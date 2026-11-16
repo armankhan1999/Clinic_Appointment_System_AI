@@ -1,6 +1,10 @@
 # Clinic Appointment Booking Agent
 
-A Telegram assistant that lets patients of a single clinic register, find doctors and manage appointments, plus a staff dashboard. Requirements: [`docs/requirements/source/brd-prd-backlog.md`](docs/requirements/source/brd-prd-backlog.md). Progress: [`PROJECT_TRACKER.md`](PROJECT_TRACKER.md).
+A Telegram assistant that lets patients of a single clinic register, find doctors and manage appointments, plus a staff dashboard.
+
+> **New here?** Follow the step-by-step [setup guide](docs/setup-guide.md): it takes you from a fresh Windows PC to a working bot and dashboard, including the Supabase database, the Telegram bot, the Gemini key and every setting in `.env`.
+
+Requirements: [`docs/requirements/source/brd-prd-backlog.md`](docs/requirements/source/brd-prd-backlog.md). Progress: [`PROJECT_TRACKER.md`](PROJECT_TRACKER.md).
 
 | Process | Command (from `apps/backend`) | What it does |
 |---|---|---|
