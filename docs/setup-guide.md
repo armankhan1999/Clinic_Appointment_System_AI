@@ -63,7 +63,7 @@ Folders in the code:
 
 | Folder | Contents |
 |---|---|
-| `apps/backend` | Python code: bot, staff API, AI agent, database models, migrations, tests |
+| `apps/backend` | Python code: bot, staff API, AI agent, database models, migrations, tests. The list of Python packages is here too: `pyproject.toml` and `uv.lock` (for uv), `requirements.txt` and `requirements-dev.txt` (for pip) |
 | `apps/web` | Dashboard code (Next.js) |
 | `infrastructure/db` | One-time SQL that prepares the database |
 | `scripts` | One-command start, stop and restart scripts, plus setup helpers |
@@ -115,7 +115,7 @@ winget install --id OpenJS.NodeJS.LTS -e --version 24.22.1
 |---|---|
 | Git | Downloads the code |
 | PowerShell 7 (`pwsh`) | Runs the project's scripts (they need PowerShell 7, not the old Windows PowerShell 5) |
-| uv | Installs Python and the backend's Python packages |
+| uv | Installs Python and the backend's Python packages (pip also works for the packages, see step 10.4) |
 | Node.js 24 (includes npm) | Builds and runs the dashboard |
 
 Why Node.js **24**: the project is tested with Node 24 (the automatic checks on GitHub use 24.22.2). Node 22.22.2
@@ -467,13 +467,67 @@ command.
 
 ### 10.4 Install the backend's Python packages
 
+The backend needs 47 Python packages (libraries), or 81 with the tools for tests and code checks. The lists are
+in `apps/backend`:
+
+| File | What it contains |
+|---|---|
+| `pyproject.toml` | The packages the project asks for directly, for example `fastapi>=0.162.0` |
+| `uv.lock` | The exact version of every package, including the packages those packages need |
+| `requirements.txt` | The same exact versions for `pip`: everything the bot, the API and the scripts need |
+| `requirements-dev.txt` | `requirements.txt` plus the tools for tests, code style and security checks |
+
+`requirements.txt` and `requirements-dev.txt` are made from `uv.lock`, so both ways below install exactly the
+same versions. Choose **one**. Way A is shorter and is what the GitHub checks use.
+
+**Way A (recommended): uv**
+
 ```powershell
 Set-Location apps/backend
 uv sync --locked
 ```
 
-This creates `apps/backend/.venv` with the exact package versions in `uv.lock`, and downloads Python 3.14 if it
-is missing.
+This creates the folder `apps/backend/.venv` (a "virtual environment": a private set of Python packages for
+this project only) with the exact versions in `uv.lock`, including the test tools. It downloads Python 3.14 if
+it is missing.
+
+**Way B: pip with `requirements.txt`**
+
+```powershell
+Set-Location apps/backend
+& (uv python find 3.14) -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+python -m pip install --no-deps -e .
+python -m pip check
+```
+
+What each line does:
+
+1. Goes to the backend folder.
+2. Creates the virtual environment `.venv` with the Python 3.14 from step 3.4.
+3. Switches this window to it. The prompt now starts with `(.venv)`, and `python` means the project's Python.
+   **Run this line again in every new PowerShell window** before you run backend commands.
+4. Installs every package at its exact version. pip checks each download against the fingerprint ("hash")
+   written in the file and refuses a file that doesn't match. If you only want to run the system and never the
+   tests, use `requirements.txt` here instead.
+5. Installs the project's own code (the `clinic` package), so that commands like `python -m clinic.api` work.
+   `--no-deps` because line 4 already installed the packages; `-e` so code changes work without installing
+   again.
+6. Checks the result. It must print `No broken requirements found.`
+
+Lines 4 and 5 take a few minutes the first time. pip may print a notice that a newer pip exists; you can ignore
+it.
+
+If you used Way B, leave out `uv run` in the backend commands from here on, with the virtual environment
+active. For example, `uv run python -m alembic -x schema=clinic upgrade head` becomes
+`python -m alembic -x schema=clinic upgrade head`. The commands that start with `uv run --no-project` (steps 8.2,
+10.2 and 10.3) stay as they are: they don't use the project's packages.
+
+The start script (step 12) works after either way. It starts the API and the bot with `uv run`, which uses the
+same `.venv`. The first time, `uv run` brings `.venv` exactly in line with `uv.lock`, so it may print
+`Uninstalled ...` and `Installed ...` lines (for example the test tools, if you installed only
+`requirements.txt`). That is expected.
 
 ### 10.5 Create the tables
 
@@ -716,6 +770,14 @@ Set-Location ../..
 pwsh scripts/start.ps1 -Rebuild
 ```
 
+If you installed the packages with pip (step 10.4, Way B), replace the `uv sync --locked` line with these two
+lines, then run the `alembic` lines without `uv run`:
+
+```powershell
+Set-Location apps/backend; .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt
+```
+
 ---
 
 ## 15. Run the tests (optional, for developers)
@@ -734,6 +796,16 @@ uv run python -m pip_audit --skip-editable   # known vulnerabilities in packages
   Paris database, and about 22 seconds next to a local database on GitHub. A nearby region is much faster.
 - Tests only use the `clinic_test` schema and wipe it. They never touch the `clinic` data.
 - Run one test session at a time.
+- With pip (step 10.4, Way B), use the same commands without `uv run` and with `python -m` in front of the tool,
+  for example `python -m ruff check`, `python -m mypy` and `python -m pytest`.
+
+If you add, remove or upgrade a Python package (`uv add`, `uv remove`, `uv lock --upgrade`), make the pip files
+again from the new `uv.lock`, in `apps/backend`. A test fails with this hint until you do:
+
+```powershell
+uv export --locked --no-dev --no-emit-project -o requirements.txt
+uv export --locked --no-emit-project -o requirements-dev.txt
+```
 
 Opt-in tests that use real services and your Gemini daily quota:
 
@@ -772,6 +844,8 @@ except the live, evaluation and end-to-end tests.
 |---|---|---|
 | `uv`, `node` or `pwsh` "is not recognized" | The window was open before the install | Close PowerShell and open a new PowerShell 7 window |
 | `... cannot be loaded. The file ... is not digitally signed` when running a script | The code came from a ZIP download, so Windows treats the scripts as "from the internet" | Use `git clone` (step 4), or in the project folder run `Get-ChildItem -Recurse \| Unblock-File` once |
+| `Activate.ps1 cannot be loaded because running scripts is disabled on this system` (step 10.4, Way B) | The window is the old Windows PowerShell 5, which can block all scripts. PowerShell 7 allows scripts made on your PC | Use a PowerShell 7 window (step 3.3). Or skip activating and call the environment's Python by its path, for example `.\.venv\Scripts\python.exe -m pip check`. Don't change Windows security settings |
+| `ModuleNotFoundError: No module named 'clinic'` (or another package name) after installing with pip | The virtual environment isn't active in this window, or line 5 of Way B was skipped | In `apps/backend` run `.\.venv\Scripts\Activate.ps1`, and if needed `python -m pip install --no-deps -e .` |
 | `start.ps1`: `.env is missing` | Step 8 not done, or you are in the wrong folder | Run from the project root; create `.env` |
 | `start.ps1`: `Dashboard dependencies are missing` | Step 11 not done | `Set-Location apps/web; npm ci` |
 | `start.ps1`: `The stack looks like it is already running (logs\stack.pids exists)` | It is running, or the PC restarted without `stop.ps1` | If it is running: `pwsh scripts/stop.ps1`. After a PC restart: `Remove-Item logs\stack.pids` (see step 14). Then start again |
@@ -848,6 +922,8 @@ More known issues and what each log event means: [`docs/operations/runbook.md`](
 | Role password SQL | `uv run --no-project python scripts/db_role_passwords.py` |
 | New random secret | `uv run --no-project python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | Install backend | `apps/backend`: `uv sync --locked` |
+| Install backend with pip | `apps/backend`: `& (uv python find 3.14) -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `python -m pip install -r requirements-dev.txt`, `python -m pip install --no-deps -e .` |
+| Remake the pip files after a package change | `apps/backend`: `uv export --locked --no-dev --no-emit-project -o requirements.txt` and `uv export --locked --no-emit-project -o requirements-dev.txt` |
 | Create or upgrade tables | `apps/backend`: `uv run python -m alembic -x schema=clinic upgrade head` (and `schema=clinic_test`) |
 | Undo the last migration | `apps/backend`: `uv run python -m alembic -x schema=clinic downgrade -1` |
 | Demo data | `apps/backend`: `uv run python scripts/seed.py --target dev` |
@@ -868,7 +944,8 @@ system on macOS or Linux has **not** been tried. If you do:
    Node.js 24 and Python 3.14 (`uv python install 3.14`).
 2. Follow steps 4 to 11 with the same commands, writing paths with `/`, and with `cp` instead of `Copy-Item` and
    any text editor instead of Notepad. For `DB_SSL_ROOT_CERT` use a full path such as
-   `/home/<you>/certs/prod-ca-2021.crt`.
+   `/home/<you>/certs/prod-ca-2021.crt`. For step 10.4 Way B, create the environment with
+   `"$(uv python find 3.14)" -m venv .venv` and activate it with `source .venv/bin/activate`.
 3. Start the three parts by hand as in [step 12's alternative](#alternative-start-each-part-by-hand), with
    `export API_PORT=8000` (or `.env.local`) before `npm run dev`.
 

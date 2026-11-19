@@ -47,6 +47,7 @@ python scripts/db_role_passwords.py   # prints ALTER ROLE ... SCRAM verifiers; r
 uv run --no-project --with "psycopg[binary]==3.3.6" --with "google-genai==2.34.0" python scripts/check_env.py
 
 # 4. Install the backend, create the schema and load the synthetic demo clinic
+#    (pip instead of uv: apps/backend/requirements.txt, see docs/setup-guide.md step 10.4)
 Set-Location apps/backend
 uv sync
 uv run alembic -x schema=clinic upgrade head
