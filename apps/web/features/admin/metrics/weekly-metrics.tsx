@@ -100,7 +100,7 @@ export function WeeklyMetrics() {
             </p>
           ) : null}
           <section aria-labelledby="bookings-heading" className="space-y-3">
-            <h2 id="bookings-heading" className="text-title font-bold">
+            <h2 id="bookings-heading" className="text-title font-medium">
               Bookings and cancellations
             </h2>
             <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -112,7 +112,7 @@ export function WeeklyMetrics() {
           </section>
 
           <section aria-labelledby="attendance-heading" className="space-y-3">
-            <h2 id="attendance-heading" className="text-title font-bold">
+            <h2 id="attendance-heading" className="text-title font-medium">
               Attendance by doctor
             </h2>
             <div className="overflow-x-auto rounded-xl border bg-card">

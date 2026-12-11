@@ -45,7 +45,7 @@ function Step({ id, title, hint, children }: { id: string; title: string; hint?:
   return (
     <section aria-labelledby={id} className="space-y-4 rounded-xl border bg-card p-5 shadow-[var(--shadow-panel)]">
       <div className="space-y-1">
-        <h2 id={id} tabIndex={-1} className="text-title font-bold outline-none">
+        <h2 id={id} tabIndex={-1} className="text-title font-medium outline-none">
           {title}
         </h2>
         {hint ? <p className="text-body-sm text-muted-foreground">{hint}</p> : null}
@@ -279,7 +279,7 @@ function BookedConfirmation({ appointment, onBookAnother }: { appointment: Appoi
     <section aria-labelledby="booked-heading" className="space-y-4 rounded-xl border border-l-4 border-l-status-booked-edge bg-card p-6">
       <CalendarCheck aria-hidden className="size-8 text-status-booked" />
       <div className="space-y-1">
-        <h2 id="booked-heading" ref={headingRef} tabIndex={-1} className="text-heading font-bold outline-none">
+        <h2 id="booked-heading" ref={headingRef} tabIndex={-1} className="text-heading font-medium outline-none">
           Appointment booked
         </h2>
         <p className="text-title">

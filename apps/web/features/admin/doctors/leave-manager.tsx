@@ -122,7 +122,7 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <section aria-labelledby="add-leave" className="space-y-4 rounded-xl border bg-card p-5">
-        <h3 id="add-leave" className="text-title font-bold">
+        <h3 id="add-leave" className="text-title font-medium">
           Add a leave day
         </h3>
 
@@ -209,7 +209,7 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
       </section>
 
       <section aria-labelledby="leave-list" className="space-y-3">
-        <h3 id="leave-list" className="text-title font-bold">
+        <h3 id="leave-list" className="text-title font-medium">
           Upcoming leave
         </h3>
         <RefetchNotice query={leaves} what="leave days" />

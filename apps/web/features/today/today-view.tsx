@@ -20,23 +20,39 @@ import { cn } from "@/lib/utils";
 import { AppointmentRow } from "./appointment-row";
 import { AttentionPanel } from "./attention-panel";
 
+function doctorInitials(name: string): string {
+  const words = name.replace(/^dr\.?\s+/i, "").trim().split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? `${words[0][0]}${words[words.length - 1][0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+}
+
 function DoctorDay({ doctor, isAdmin }: { doctor: DaySchedule["doctors"][number]; isAdmin: boolean }) {
   const active = doctor.appointments.filter((a) => a.status !== "cancelled").length;
   const headingId = `doctor-${doctor.doctor_id}`;
   return (
-    <section aria-labelledby={headingId} className="overflow-hidden rounded-xl border bg-card shadow-[var(--shadow-panel)]">
-      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b bg-muted/60 px-4 py-3">
-        <h2 id={headingId} className="text-title font-bold">
-          {doctor.name}
-          <span className="ml-2 text-body-sm font-normal text-muted-foreground">{doctor.specialty}</span>
-        </h2>
-        <p className="text-body-sm text-muted-foreground tabular">
+    <section
+      aria-labelledby={headingId}
+      className="overflow-hidden rounded-xl border bg-card shadow-[var(--shadow-panel)] transition-shadow duration-200 hover:shadow-[var(--shadow-raised)]"
+    >
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            aria-hidden
+            className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft font-heading text-body-sm font-medium text-primary-soft-foreground"
+          >
+            {doctorInitials(doctor.name)}
+          </span>
+          <h2 id={headingId} className="min-w-0 text-title font-medium">
+            {doctor.name}
+            <span className="block font-sans text-body-sm font-normal text-muted-foreground">{doctor.specialty}</span>
+          </h2>
+        </div>
+        <p className="rounded-full bg-muted px-3 py-1 text-caption font-medium text-muted-foreground tabular">
           {active} {active === 1 ? "appointment" : "appointments"}
           {doctor.appointments.length > active ? `, ${doctor.appointments.length - active} cancelled` : ""}
         </p>
       </header>
       {doctor.appointments.length === 0 ? (
-        <p className="px-4 py-4 text-muted-foreground">No appointments on this day.</p>
+        <p className="px-5 py-5 text-muted-foreground">No appointments on this day.</p>
       ) : (
         <ol className="divide-y">
           {doctor.appointments.map((appointment) => (
@@ -45,6 +61,36 @@ function DoctorDay({ doctor, isAdmin }: { doctor: DaySchedule["doctors"][number]
         </ol>
       )}
     </section>
+  );
+}
+
+const SUMMARY = [
+  { status: "booked", label: "Upcoming", tone: "text-status-booked", edge: "bg-status-booked-edge" },
+  { status: "completed", label: "Seen", tone: "text-status-completed", edge: "bg-status-completed-edge" },
+  { status: "no_show", label: "No-shows", tone: "text-status-no-show", edge: "bg-status-no-show-edge" },
+  { status: "cancelled", label: "Cancellations", tone: "text-status-cancelled", edge: "bg-status-cancelled-edge" },
+] as const;
+
+/** Day totals across all doctors, computed from the loaded schedule (no extra request). */
+function DaySummary({ doctors }: { doctors: DaySchedule["doctors"] }) {
+  const counts = new Map<string, number>();
+  for (const doctor of doctors) {
+    for (const appointment of doctor.appointments) {
+      counts.set(appointment.status, (counts.get(appointment.status) ?? 0) + 1);
+    }
+  }
+  return (
+    <dl aria-label="Day totals" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {SUMMARY.map((item) => (
+        <div key={item.status} className="relative overflow-hidden rounded-xl border bg-card px-5 py-4 shadow-[var(--shadow-panel)]">
+          <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", item.edge)} />
+          <dt className="text-caption font-medium text-muted-foreground">{item.label}</dt>
+          <dd className={cn("mt-1 font-heading text-[2rem] leading-none font-medium tracking-[-0.03em] tabular", item.tone)}>
+            {counts.get(item.status) ?? 0}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -139,6 +185,7 @@ export function TodayView() {
           />
         ) : (
           <div className="space-y-6">
+            <DaySummary doctors={schedule.data.doctors} />
             {schedule.data.doctors.map((doctor) => (
               <DoctorDay key={doctor.doctor_id} doctor={doctor} isAdmin={isAdmin} />
             ))}

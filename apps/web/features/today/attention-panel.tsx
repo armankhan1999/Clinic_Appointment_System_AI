@@ -124,7 +124,7 @@ export function AttentionPanel() {
       className="space-y-3 rounded-xl border border-status-attention-edge/50 bg-status-attention-bg/60 p-4"
     >
       {refreshProblem}
-      <h2 id="attention-heading" className="flex items-center gap-2 text-title font-bold">
+      <h2 id="attention-heading" className="flex items-center gap-2 text-title font-medium">
         Needs attention
         <span className="rounded-full bg-card px-2 text-body-sm tabular">{total}</span>
       </h2>

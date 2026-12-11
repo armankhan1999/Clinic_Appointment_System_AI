@@ -6,9 +6,9 @@ export default function GlobalError({ retry }: { error: unknown; retry: () => vo
   return (
     <html lang="en">
       <body>
-        <title>Something went wrong | Front Desk</title>
+        <title>Something went wrong | SlotSense AI</title>
         <main role="alert" className="mx-auto flex max-w-xl flex-col items-start gap-4 p-8">
-          <h1 className="text-heading font-bold">Front Desk hit a problem</h1>
+          <h1 className="text-heading font-medium">SlotSense AI hit a problem</h1>
           <p className="text-muted-foreground">Try again. If it keeps happening, reload the page or tell the clinic admin.</p>
           <button
             type="button"

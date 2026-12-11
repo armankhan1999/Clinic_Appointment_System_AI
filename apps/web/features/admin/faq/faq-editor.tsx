@@ -166,7 +166,7 @@ export function FaqEditor() {
             <li key={entry.id} className="rounded-xl border bg-card p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1">
-                  <h2 className="text-title font-bold break-all">{entry.topic}</h2>
+                  <h2 className="text-title font-medium break-all">{entry.topic}</h2>
                   {entry.aliases.length > 0 ? (
                     <p className="text-body-sm text-muted-foreground">Also matches: {entry.aliases.join(", ")}</p>
                   ) : null}

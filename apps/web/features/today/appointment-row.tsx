@@ -91,7 +91,7 @@ export function AppointmentRow({ appointment, isAdmin }: { appointment: Appointm
       )}
     >
       <div className="flex flex-col">
-        <time dateTime={a.start} className={cn("text-slot font-bold", cancelled && "text-muted-foreground line-through")}>
+        <time dateTime={a.start} className={cn("font-heading text-slot font-medium tracking-[-0.02em]", cancelled && "text-muted-foreground line-through")}>
           {a.time_label}
         </time>
         <span className="tabular text-caption text-muted-foreground">{a.reference}</span>

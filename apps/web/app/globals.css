@@ -641,84 +641,109 @@
 
 
 /* ---------------------------------------------------------------------------
- * Front Desk design tokens. Documented in docs/design/design-system.md.
+ * SlotSense AI design tokens. Source of truth and contrast ratios:
+ * .claude/skills/slotsense-design/references/tokens.md (DynPro-derived palette).
  * Light theme only (reception desks are brightly lit); the `dark` variant is
  * kept so copied shadcn components compile, but no dark palette is shipped.
  * ------------------------------------------------------------------------- */
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* Surfaces and ink */
-  --background: #f3f5f4;
-  --foreground: #17211e;
-  --card: #ffffff;
-  --card-foreground: #17211e;
-  --popover: #ffffff;
-  --popover-foreground: #17211e;
-  --muted: #e9eeec;
-  --muted-foreground: #4f5d58;
-  --border: #d5deda;
-  --input: #7d8c86;
-  --ring: #2d7a68;
+  /* Brand primitives */
+  --navy-950: #0e1038;
+  --navy-900: #11183d;
+  --navy-800: #232856;
+  --violet-600: #693cf4;
+  --violet-700: #5b2ee6;
+  --orchid-500: #c360b3;
+  --lavender-300: #b9a8ff;
+  --teal-400: #38d7bc;
+  --blue-600: #0f59eb;
+  --periwinkle-100: #e7ecff;
+  --gradient-brand-edge: linear-gradient(180deg, #693cf4, #c360b3);
 
-  /* Brand: pine, used for primary actions and the "booked" state */
-  --primary: #1d5c4e;
+  /* Surfaces and ink */
+  --background: #f5f6fb;
+  --foreground: #11183d;
+  --card: #ffffff;
+  --card-foreground: #11183d;
+  --popover: #ffffff;
+  --popover-foreground: #11183d;
+  --muted: #eceef6;
+  --muted-foreground: #4e5672;
+  --border: #e1e4f0;
+  --input: #8a90ab;
+  --ring: #693cf4;
+  --link: #0f59eb;
+
+  /* Brand: navy for primary actions, violet for focus and selection */
+  --primary: #11183d;
   --primary-foreground: #ffffff;
-  --primary-soft: #e3efeb;
-  --secondary: #e9eeec;
-  --secondary-foreground: #17211e;
-  --accent: #e3efeb;
-  --accent-foreground: #17211e;
-  --destructive: #b3261e;
+  --primary-soft: #eeebff;
+  --primary-soft-foreground: #5b2ee6;
+  --secondary: #eceef6;
+  --secondary-foreground: #11183d;
+  --accent: #eeebff;
+  --accent-foreground: #11183d;
+  --destructive: #b4232a;
   --destructive-foreground: #ffffff;
 
   /* Appointment and alert states: text, tint, edge. Never used without a text label. */
-  --status-booked: #1d5c4e;
-  --status-booked-bg: #e3efeb;
-  --status-booked-edge: #2d7a68;
-  --status-completed: #3c4a45;
-  --status-completed-bg: #eceeed;
-  --status-completed-edge: #7d8c86;
-  --status-cancelled: #56635e;
-  --status-cancelled-bg: #f1f3f2;
-  --status-cancelled-edge: #9aa6a1;
+  --status-booked: #0b47c2;
+  --status-booked-bg: #e8eeff;
+  --status-booked-edge: #0f59eb;
+  --status-completed: #0c6656;
+  --status-completed-bg: #e2f6f1;
+  --status-completed-edge: #1fa58c;
+  --status-cancelled: #555c74;
+  --status-cancelled-bg: #f0f1f6;
+  --status-cancelled-edge: #868ca7;
   --status-no-show: #8a4b08;
-  --status-no-show-bg: #fbf0e1;
-  --status-no-show-edge: #b4630f;
+  --status-no-show-bg: #fdf1e3;
+  --status-no-show-edge: #c46a10;
   --status-attention: #7a4d00;
-  --status-attention-bg: #fff4d6;
+  --status-attention-bg: #fff5d6;
   --status-attention-edge: #b07d00;
-  --status-emergency: #8e1b1b;
-  --status-emergency-bg: #fcebea;
-  --status-emergency-edge: #b42318;
+  --status-emergency: #a3161d;
+  --status-emergency-bg: #fdecec;
+  --status-emergency-edge: #d0333a;
 
-  /* Shape and depth */
-  --radius: 0.5rem;
-  --shadow-panel: 0 1px 2px rgb(23 33 30 / 0.06), 0 1px 1px rgb(23 33 30 / 0.04);
-  --shadow-overlay: 0 12px 32px rgb(23 33 30 / 0.18), 0 2px 6px rgb(23 33 30 / 0.08);
+  /* Shape and depth: navy-tinted shadows, radius by hierarchy */
+  --radius: 0.75rem;
+  --shadow-panel: 0 1px 2px rgb(17 24 61 / 0.05), 0 1px 3px rgb(17 24 61 / 0.06);
+  --shadow-raised: 0 12px 32px -12px rgb(17 24 61 / 0.18), 0 2px 6px rgb(17 24 61 / 0.05);
+  --shadow-overlay: 0 24px 64px -16px rgb(17 24 61 / 0.35), 0 4px 12px rgb(17 24 61 / 0.08);
 
-  /* Sidebar (shadcn names) */
-  --sidebar: #ffffff;
-  --sidebar-foreground: #17211e;
-  --sidebar-primary: #1d5c4e;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e3efeb;
-  --sidebar-accent-foreground: #17211e;
-  --sidebar-border: #d5deda;
-  --sidebar-ring: #2d7a68;
+  /* Sidebar: deep navy */
+  --sidebar: #0e1038;
+  --sidebar-foreground: #c3c7e4;
+  --sidebar-muted: #8e93b8;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #0e1038;
+  --sidebar-accent: #232856;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 0.08);
+  --sidebar-ring: #b9a8ff;
+  --sidebar-glow: radial-gradient(120% 55% at 0% 0%, rgb(105 60 244 / 0.3), transparent 62%),
+    radial-gradient(90% 45% at 100% 100%, rgb(195 96 179 / 0.14), transparent 70%);
+  --login-glow: radial-gradient(70% 55% at 15% 10%, rgb(105 60 244 / 0.45), transparent 65%),
+    radial-gradient(60% 50% at 95% 85%, rgb(195 96 179 / 0.3), transparent 70%),
+    radial-gradient(50% 40% at 70% 30%, rgb(15 89 235 / 0.18), transparent 70%);
 
-  --chart-1: #1d5c4e;
-  --chart-2: #b4630f;
-  --chart-3: #7d8c86;
-  --chart-4: #2d7a68;
-  --chart-5: #b07d00;
+  --chart-1: #0f59eb;
+  --chart-2: #693cf4;
+  --chart-3: #1fa58c;
+  --chart-4: #c46a10;
+  --chart-5: #868ca7;
+
+  --ease-out-soft: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @theme inline {
-  --font-sans: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible Next Fallback", ui-sans-serif, system-ui, sans-serif;
-  --font-heading: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible Next Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-text), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-headline), ui-sans-serif, system-ui, sans-serif;
 
-  /* Type scale (1.2 minor third around a 16px body) */
+  /* Type scale (16px body) */
   --text-caption: 0.8125rem;
   --text-caption--line-height: 1.35;
   --text-body-sm: 0.9375rem;
@@ -741,6 +766,7 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -752,6 +778,13 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-violet: var(--violet-600);
+  --color-navy: var(--navy-900);
+  --color-navy-deep: var(--navy-950);
+  --color-periwinkle: var(--periwinkle-100);
+  --color-lavender: var(--lavender-300);
+  --color-teal: var(--teal-400);
 
   --color-status-booked: var(--status-booked);
   --color-status-booked-bg: var(--status-booked-bg);
@@ -774,6 +807,7 @@
 
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -786,16 +820,19 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
 
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  /* sm 6, md 10, lg 12, xl 16, 2xl 20, 3xl 24 (tokens.md) */
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.8333);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: calc(var(--radius) * 1.3333);
+  --radius-2xl: calc(var(--radius) * 1.6667);
+  --radius-3xl: calc(var(--radius) * 2);
+  --radius-4xl: calc(var(--radius) * 2.6667);
 
   --shadow-panel: var(--shadow-panel);
+  --shadow-raised: var(--shadow-raised);
   --shadow-overlay: var(--shadow-overlay);
+
 }
 
 @layer base {
@@ -805,13 +842,23 @@
   html {
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
+    font-optical-sizing: auto;
   }
   body {
     @apply bg-background text-foreground antialiased;
   }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.015em;
+  }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
     cursor: pointer;
+  }
+  ::selection {
+    background: rgb(105 60 244 / 0.18);
   }
   /* Times, counts and references line up in columns. */
   time,
@@ -831,5 +878,21 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+/* Page entry: content settles in once per navigation (dashboard motion rules: 200-250 ms, transform/opacity). */
+@utility animate-page-in {
+  animation: page-in 240ms var(--ease-out-soft) both;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

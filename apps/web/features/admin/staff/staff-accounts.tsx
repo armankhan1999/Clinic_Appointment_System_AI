@@ -312,7 +312,7 @@ export function StaffAccounts() {
     <>
       <PageHeader
         title="Staff accounts"
-        description="Who can sign in to Front Desk."
+        description="Who can sign in to SlotSense AI."
         actions={
           <Button onClick={() => setCreating(true)}>
             <UserPlus aria-hidden />

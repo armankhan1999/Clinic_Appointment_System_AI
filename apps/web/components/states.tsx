@@ -45,7 +45,7 @@ export function InlineError({
     return (
       <div
         role="alert"
-        className={cn("flex gap-3 rounded-lg border border-l-4 border-l-status-attention-edge bg-status-attention-bg p-3 text-sm", className)}
+        className={cn("flex gap-3 rounded-xl border border-l-4 border-l-status-attention-edge bg-status-attention-bg p-3 text-sm", className)}
       >
         <CircleHelp aria-hidden className="mt-0.5 size-5 shrink-0 text-status-attention" />
         <div className="min-w-0 space-y-1">
@@ -60,7 +60,7 @@ export function InlineError({
     <div
       role="alert"
       className={cn(
-        "flex gap-3 rounded-lg border border-l-4 border-l-destructive bg-card p-3 text-sm",
+        "flex gap-3 rounded-xl border border-l-4 border-l-destructive bg-card p-3 text-sm",
         className,
       )}
     >
@@ -79,7 +79,7 @@ export function LoadingState({ label, rows = 4 }: { label: string; rows?: number
     <div role="status" aria-live="polite" className="space-y-3">
       <span className="sr-only">{label}</span>
       {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} className="h-14 w-full rounded-lg" />
+        <Skeleton key={i} className="h-14 w-full rounded-xl" />
       ))}
     </div>
   );
@@ -97,8 +97,10 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed bg-card px-6 py-10 text-center">
-      <Icon aria-hidden className="size-8 text-muted-foreground" />
+    <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed border-input/40 bg-card px-6 py-12 text-center">
+      <span aria-hidden className="grid size-12 place-items-center rounded-xl bg-primary-soft text-primary-soft-foreground">
+        <Icon className="size-6" />
+      </span>
       <div className="space-y-1">
         <p className="text-title font-semibold">{title}</p>
         {description ? <p className="max-w-prose text-muted-foreground">{description}</p> : null}
@@ -113,7 +115,7 @@ export function ErrorState({ error, onRetry, what }: { error: unknown; onRetry?:
   const apiError = toApiError(error);
   if (apiError.code === "FORBIDDEN") return <ForbiddenState requestId={apiError.requestId} />;
   return (
-    <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-l-4 border-l-destructive bg-card p-5">
+    <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border border-l-4 border-l-destructive bg-card p-5">
       <div className="flex items-start gap-3">
         <CircleAlert aria-hidden className="mt-0.5 size-6 shrink-0 text-destructive" />
         <div className="space-y-1">
@@ -141,7 +143,7 @@ export function StaleDataNotice({ error, onRetry, what }: { error: unknown; onRe
   return (
     <div
       role="status"
-      className="flex flex-col gap-2 rounded-lg border border-l-4 border-l-status-attention-edge bg-status-attention-bg px-4 py-3 text-body-sm text-status-attention sm:flex-row sm:items-center sm:justify-between"
+      className="flex flex-col gap-2 rounded-xl border border-l-4 border-l-status-attention-edge bg-status-attention-bg px-4 py-3 text-body-sm text-status-attention sm:flex-row sm:items-center sm:justify-between"
     >
       <div className="space-y-0.5">
         <p className="font-semibold">Couldn&apos;t refresh {what}. Showing what was loaded earlier.</p>
@@ -172,7 +174,7 @@ export function RefetchNotice({
 
 export function ForbiddenState({ requestId, message }: { requestId?: string | null; message?: string }) {
   return (
-    <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border bg-card p-5">
+    <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border bg-card p-5">
       <div className="flex items-start gap-3">
         <LockKeyhole aria-hidden className="mt-0.5 size-6 shrink-0 text-muted-foreground" />
         <div className="space-y-1">

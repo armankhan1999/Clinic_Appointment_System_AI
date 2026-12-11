@@ -78,7 +78,7 @@ function Group({ title, description, children }: { title: string; description?: 
   return (
     <section aria-labelledby={id} className="grid gap-4 border-b p-5 last:border-b-0 lg:grid-cols-[16rem_1fr]">
       <div className="space-y-1">
-        <h2 id={id} className="text-title font-bold">
+        <h2 id={id} className="text-title font-medium">
           {title}
         </h2>
         {description ? <p className="text-body-sm text-muted-foreground">{description}</p> : null}
