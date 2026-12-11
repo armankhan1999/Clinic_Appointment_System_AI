@@ -1,0 +1,346 @@
+@import "tailwindcss";
+@import "lenis/dist/lenis.css";
+
+/* Styles for content on a dark (dusk/night) chapter. */
+@custom-variant on-dark (&:where([data-tone="dark"], [data-tone="dark"] *));
+
+/*
+ * SlotSense AI product site tokens (.claude/skills/slotsense-design/references/tokens.md).
+ * The page is a hospital day from 07:00 to 21:00: every chapter sits on its own "sky" tone, light in the
+ * morning and navy at night, and the seams between chapters blend into the next tone.
+ */
+:root {
+  --navy-950: #0e1038;
+  --navy-900: #11183d;
+  --navy-800: #232856;
+  --navy-700: #2f3570;
+  --violet-600: #693cf4;
+  --violet-700: #5b2ee6;
+  --orchid-500: #c360b3;
+  --lavender-300: #b9a8ff;
+  --blue-600: #0f59eb;
+  --periwinkle-100: #e7ecff;
+  --teal-400: #38d7bc;
+  --teal-700: #0b7a67;
+  --slate-600: #4e5672;
+  --mist-200: #c3c7e4;
+  --live-50: #e3f6f1;
+  --violet-50: #eeebff;
+  --canvas-50: #f5f6fb;
+  --muted-100: #eceef6;
+  --danger-50: #fdf1f1;
+  --danger-200: #f3c5c7;
+  --danger-600: #b4232a;
+  --danger-800: #8f1b21;
+  /* Appointment status colours, same values as the dashboard (tokens.md, status table). */
+  --status-booked: #0b47c2;
+  --status-booked-bg: #e8eeff;
+  --status-booked-edge: #0f59eb;
+  --status-completed: #0c6656;
+  --status-completed-bg: #e2f6f1;
+  --status-completed-edge: #1fa58c;
+  --status-cancelled-edge: #868ca7;
+  --status-no-show-edge: #c46a10;
+
+  --gradient-brand: linear-gradient(135deg, var(--violet-600), var(--orchid-500));
+  --gradient-data: linear-gradient(100deg, var(--blue-600), var(--violet-600));
+
+  /* Sky tones, one per chapter (dawn -> night). Text contrast is checked per tone in tokens.md. */
+  --sky-dawn: #f7f6fd;
+  --sky-morning: #f2f3fb;
+  --sky-mid: #eceffd;
+  --sky-late: #e7ecff;
+  --sky-noon: #e4e7fb;
+  --sky-afternoon: #dfdef7;
+  --sky-dusk: #232856;
+  --sky-evening: #171b48;
+  --sky-night: #0e1038;
+
+  --shadow-card: 0 1px 2px rgb(17 24 61 / 0.06), 0 12px 32px -16px rgb(17 24 61 / 0.18);
+  --shadow-stage: 0 1px 2px rgb(17 24 61 / 0.08), 0 40px 80px -40px rgb(17 24 61 / 0.45);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --header-height: 4.5rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-text), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-headline), ui-sans-serif, system-ui, sans-serif;
+
+  --color-navy: var(--navy-900);
+  --color-navy-deep: var(--navy-950);
+  --color-navy-800: var(--navy-800);
+  --color-navy-700: var(--navy-700);
+  --color-violet: var(--violet-600);
+  --color-violet-700: var(--violet-700);
+  --color-orchid: var(--orchid-500);
+  --color-lavender: var(--lavender-300);
+  --color-blue: var(--blue-600);
+  --color-periwinkle: var(--periwinkle-100);
+  --color-teal: var(--teal-400);
+  --color-teal-700: var(--teal-700);
+  --color-slate: var(--slate-600);
+  --color-mist: var(--mist-200);
+  --color-live-soft: var(--live-50);
+  --color-violet-soft: var(--violet-50);
+  --color-canvas: var(--canvas-50);
+  --color-muted: var(--muted-100);
+  --color-danger-soft: var(--danger-50);
+  --color-danger-line: var(--danger-200);
+  --color-danger: var(--danger-600);
+  --color-danger-strong: var(--danger-800);
+  --color-status-booked: var(--status-booked);
+  --color-status-booked-bg: var(--status-booked-bg);
+  --color-status-booked-edge: var(--status-booked-edge);
+  --color-status-completed: var(--status-completed);
+  --color-status-completed-bg: var(--status-completed-bg);
+  --color-status-completed-edge: var(--status-completed-edge);
+  --color-status-cancelled-edge: var(--status-cancelled-edge);
+  --color-status-no-show-edge: var(--status-no-show-edge);
+
+  --radius-panel: 1.25rem;
+  --radius-stage: 1.5rem;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    background: var(--sky-dawn);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    color: var(--navy-900);
+    background: var(--sky-dawn);
+    font-feature-settings: "kern";
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background: rgb(105 60 244 / 0.22);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--violet-600);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+
+  [data-tone="dark"] :focus-visible {
+    outline-color: var(--lavender-300);
+  }
+
+  /* Chapters receive focus from the J/K shortcut; the heading below already says where you are. */
+  section[tabindex="-1"]:focus {
+    outline: none;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Chapters ------------------------------------------------------------------------------------ */
+
+.chapter {
+  position: relative;
+  background: var(--tone);
+  scroll-margin-top: var(--header-height);
+  isolation: isolate;
+  overflow-x: clip;
+}
+
+/* Seam: the last 10rem of each chapter blends into the next chapter's tone (inside its bottom padding). */
+.chapter::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: calc(10rem + 1px);
+  background: linear-gradient(to bottom, transparent, var(--next-tone, var(--tone)));
+  pointer-events: none;
+  z-index: -1;
+}
+
+.chapter[data-tone="dark"] {
+  color: #fff;
+  color-scheme: dark;
+}
+
+.eyebrow-time {
+  color: var(--violet-700);
+}
+
+[data-tone="dark"] .eyebrow-time {
+  color: var(--lavender-300);
+}
+
+.text-support {
+  color: var(--slate-600);
+}
+
+[data-tone="dark"] .text-support {
+  color: var(--mist-200);
+}
+
+/* A light card inside a dark chapter (footer, dashboard drawing) goes back to light-tone colours. */
+[data-tone="dark"] [data-tone="light"] .text-support {
+  color: var(--slate-600);
+}
+
+[data-tone="dark"] [data-tone="light"] :focus-visible {
+  outline-color: var(--violet-600);
+}
+
+.text-gradient-data {
+  background: var(--gradient-data);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---- Pointer spotlight on cards (pointer: fine only; --mx/--my set by story-motion) ---------------- */
+
+[data-spotlight] {
+  position: relative;
+  overflow: hidden;
+}
+
+@media (pointer: fine) {
+  [data-spotlight]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(22rem circle at var(--mx, 50%) var(--my, -30%), rgb(105 60 244 / 0.14), transparent 60%);
+    opacity: 0;
+    transition: opacity 300ms ease;
+    pointer-events: none;
+  }
+
+  [data-tone="dark"] [data-spotlight]::before {
+    background: radial-gradient(22rem circle at var(--mx, 50%) var(--my, -30%), rgb(185 168 255 / 0.16), transparent 60%);
+  }
+
+  [data-spotlight]:hover::before {
+    opacity: 1;
+  }
+}
+
+/* ---- Hero entrance: CSS only, so the first paint never waits for JavaScript ------------------------- */
+
+.hero-word {
+  display: inline-block;
+  overflow: clip;
+  vertical-align: top;
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
+}
+
+.hero-word > span {
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-word > span {
+    animation: rise 1s var(--ease-out-expo) both;
+    animation-delay: calc(120ms + var(--i, 0) * 55ms);
+  }
+
+  .hero-fade {
+    animation: fade-up 900ms var(--ease-out-expo) both;
+    animation-delay: var(--delay, 500ms);
+  }
+
+  .slot-pop {
+    animation: slot-pop 600ms var(--ease-out-expo) both;
+    animation-delay: calc(700ms + var(--i, 0) * 45ms);
+  }
+
+  .orbit {
+    animation: orbit 60s linear infinite;
+  }
+
+  .pulse-dot {
+    animation: pulse-dot 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(105%);
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes slot-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(56 215 188 / 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgb(56 215 188 / 0);
+  }
+}
+
+/* ---- Keycaps in the day rail ---------------------------------------------------------------------- */
+
+.keycap {
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+  box-shadow:
+    inset 0 -2px 0 rgb(17 24 61 / 0.14),
+    0 1px 2px rgb(17 24 61 / 0.08);
+}
+
+.keycap[data-pressed="true"] {
+  transform: translateY(1px);
+  background-color: var(--periwinkle-100);
+  box-shadow: inset 0 1px 0 rgb(17 24 61 / 0.12);
+}
+
+/* Content column; from 1280 px the fixed day rail takes the left gutter. */
+@utility container-story {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 84rem;
+  padding-inline: 1.25rem;
+  @media (width >= 40rem) {
+    padding-inline: 2rem;
+  }
+  @media (width >= 80rem) {
+    padding-left: 15.5rem;
+    padding-right: 3rem;
+  }
+}

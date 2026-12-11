@@ -30,7 +30,7 @@ evening navy as the day passes. That shift is the one bold idea - keep every oth
 Timing: reveals 0.8-1.1 s `power3.out`/`expo.out`, staggers 0.04-0.08 s, scrubbed scenes `scrub: 0.6`.
 Hover: magnetic buttons (max 6 px pull), spotlight cards, slot cells lift 2 px. Keyboard: `J`/`K` move to
 the next/previous chapter, keycaps in the rail press visibly; never override arrow keys, Space or Tab.
-Pin only at >= 768 px wide; on phones scenes play as simple reveals.
+Pin only at >= 1024 px wide, where copy and illustration sit side by side; narrower screens play scenes as simple reveals.
 
 Performance budget: animation code only in client islands; no images heavier than 200 KB; no layout shift
 (CLS < 0.1); 60 fps on a mid-range laptop - check with the Performance panel when adding a scene.

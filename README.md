@@ -11,6 +11,7 @@ Requirements: [`docs/requirements/source/brd-prd-backlog.md`](docs/requirements/
 | Telegram bot | `uv run clinic-bot` | Long-polls Telegram; consent-first registration; Gemini tool-calling agent; reminder job (every 5 min) and clinic-notice outbox job (every minute) |
 | Staff API | `uv run clinic-api` | FastAPI on `127.0.0.1:%API_PORT%` (default 8000): `/healthz`, `/readyz`, `/api/v1/*` |
 | Dashboard | `npm run start` (from `apps/web`, after `npm run build`) | Next.js staff UI; `/api/v1/*` is rewritten to the API |
+| Product site | `npm run start` (from `apps/site`, after `npm run build`) | Public SlotSense AI homepage on port 3200; static, no API calls |
 
 Design: [`docs/architecture/`](docs/architecture/README.md) · API contract: [`docs/api/staff-api.md`](docs/api/staff-api.md) · threat model: [`docs/security/threat-model.md`](docs/security/threat-model.md) · security review: [`docs/security/security-review.md`](docs/security/security-review.md) · decisions: [`docs/tracking/decision-log.md`](docs/tracking/decision-log.md) · operations: [`docs/operations/runbook.md`](docs/operations/runbook.md) · acceptance: [`docs/testing/acceptance-report.md`](docs/testing/acceptance-report.md).
 
@@ -112,6 +113,10 @@ npm run lint; npx tsc --noEmit; npm run test; npm run build
 ```
 
 Playwright E2E specs (`npm run test:e2e`) need the API, the dashboard and seeded staff accounts; see [`apps/web/README.md`](apps/web/README.md). Design rules: [`docs/design/design-system.md`](docs/design/design-system.md).
+
+## Product site
+
+The public SlotSense AI homepage is a separate Next.js app in [`apps/site`](apps/site/README.md): a scroll-told "day at the front desk" (GSAP ScrollTrigger and SplitText, Lenis smooth scrolling). It is fully static, calls no API and loads nothing from third parties. Copy `apps/site/.env.example` to `apps/site/.env.local` and set the dashboard URL and the demo-request email before building; the build fails if either is missing or malformed. Design rules: [`.claude/skills/slotsense-design/`](.claude/skills/slotsense-design/SKILL.md).
 
 ## Test and check
 
