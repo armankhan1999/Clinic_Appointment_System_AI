@@ -18,7 +18,7 @@ const ORBIT_RADIUS_PX = 170;
 
 type Plan = { name: string; audience: string; lead?: string; items: readonly { text: string; status: Availability }[] };
 
-/* Plan scope matches the Phase 2 BRD's SaaS model. Prices are quoted per hospital per year. */
+/* Plan scope matches the Phase 2 BRD's SaaS model. Prices are quoted per facility (hospital or branch) per year. */
 const PLANS: readonly Plan[] = [
   {
     name: "Clinic",
@@ -114,7 +114,7 @@ export function Platform() {
         <div className="mt-24">
           <h3 className="font-heading text-[1.75rem] font-normal tracking-[-0.025em]">Plans</h3>
           <p className="text-support mt-2 max-w-xl">
-            Priced per hospital per year. Book a demo for a quote. Each line says whether it ships today or is on
+            Priced per hospital or branch, per year. Book a demo for a quote. Each line says whether it ships today or is on
             the roadmap.
           </p>
           <ul data-reveal="stagger" className="mt-8 grid gap-4 lg:grid-cols-3">
