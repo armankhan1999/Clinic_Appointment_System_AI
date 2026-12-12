@@ -1,0 +1,38 @@
+<h3 id="s3-5">3.5 Data flow (d): integrations with hospital systems, ABDM and payment gateways</h3>
+<p>Each hospital's systems connect through connectors configured per tenant ({{ADR-220}}); ABDM and payment gateways are shared national or commercial networks where one SlotSense client acts for many facilities or merchants. Nothing outside our database is trusted to confirm money or slots.</p>
+<figure><pre class="diagram">
+          Hospital network (one per tenant)                       National and payment networks
+ ┌─────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────────┐
+ │ HIS (REST or FHIR R4)  LIS / PACS  HL7 v2 feeds │   │ ABDM gateway V3              Razorpay (per hospital │
+ │ hospital endpoint for our outbound webhooks     │   │ (one client, many facilities) merchant account)    │
+ └──────┬──────────────────┬───────────────▲────────┘   └──────┬─────────────▲──────────────┬──────▲────────┘
+  d1 VPN or private link,   │ d2 HL7 v2      │ d4 signed          │ d5 calls     │ d6 callbacks  │ d7   │ d8 signed
+  per-tenant credentials    │ over VPN       │ outbound webhook   │ (client      │ X-HIP-ID      │ OAuth│ webhooks
+                            │                │ (HMAC, timestamp)  │ credentials) │               │ API  │
+ ══════════ TB-11 ══════════╪════════════════╪══════════════   ═══╪═══ TB-12 ════╪═══════════════╪══════╪═══════
+        ▼                   ▼                │                    ▼              │               ▼      │
+ ┌──────────────────┐ ┌──────────────────────┴───┐  ┌─────────────────────────┐  ┌────────────────────────────┐
+ │ worker: connector│ │ Open Integration Engine   │  │ worker: ABDM client     │  │ worker: payment adapter    │
+ │ per tenant;      │◄►│ own image from v4.7.0;   │  │ (token cached, about    │  │ (OAuth tokens envelope-    │
+ │ egress allowlist │ │ admin UI private         │  │ 20 min); Fidelius       │  │ encrypted; intents in      │
+ │ to that HIS only │ └──────────────────────────┘  │ per transfer            │  │ paise)                     │
+ └────────┬─────────┘                                └────────────┬────────────┘  └─────────────┬──────────────┘
+          │ d3 inbound HIS webhooks ──► gateway (HMAC per tenant) │ ◄── d6 gateway: facility → tenant map
+          ▼                                                       ▼                            ▼ ◄── d8 gateway:
+ ═════════ TB-07 (one tenant per transaction; idempotent handlers; DLQ and replay) ══════════════   verify, inbox
+          ▼
+   Postgres (slots, holds, appointments, payments, identifiers) · S3 tenant prefix · audit chain
+</pre><figcaption>Integrations. Every inbound message is verified and mapped to one tenant; every outbound call uses that tenant's own credentials and an allowlisted destination.</figcaption></figure>
+<div class="table-wrap"><table class="data"><caption>Integration flows and their checks</caption>
+<thead><tr><th scope="col">Flow</th><th scope="col">What moves</th><th scope="col">Boundaries</th><th scope="col">Check</th><th scope="col">Controls</th></tr></thead>
+<tbody>
+<tr><td class="id">d1</td><td>HIS calls: doctors, schedules, slot hold and confirm, bills (REST, FHIR R4, database views)</td><td>[[TB-11]]</td><td>Per-tenant credentials decrypted only in the worker; site-to-site VPN or private link; responses schema-validated; FHIR resources allowlisted per use case; HIS answer within 8 s after 2 attempts or the booking stays <code>pending_his</code> ({{E04-S04}})</td><td>[[CTL-32]], [[CTL-33]], [[CTL-04]], [[CTL-21]]</td></tr>
+<tr><td class="id">d2</td><td>HL7 v2 ADT and SIU, ORU for reports</td><td>[[TB-11]]</td><td>Delimiters escaped with the message's encoding characters; profile validation; Open Integration Engine 4.7.0 rejects DOCTYPE in its strict HL7 XML parser, has no default admin and needs 15-character passwords (<a href="https://github.com/OpenIntegrationEngine/engine/releases/tag/v4.7.0">OIE 4.7.0</a>)</td><td>[[CTL-33]]</td></tr>
+<tr><td class="id">d3</td><td>Inbound HIS webhooks</td><td>[[TB-01]], [[TB-11]]</td><td>HMAC with a per-tenant secret (or mTLS where the HIS offers it); inbox dedupe</td><td>[[CTL-28]], [[CTL-29]]</td></tr>
+<tr><td class="id">d4</td><td>Outbound webhooks to hospital systems</td><td>[[TB-11]]</td><td>HMAC-SHA256 over timestamp and body with a per-subscription secret; HTTPS only; destination refused if it resolves to a private or link-local address, re-checked at every delivery; retries for up to 24 hours, then DLQ ({{E04-S08}})</td><td>[[CTL-31]], [[CTL-05]]</td></tr>
+<tr><td class="id">d5</td><td>ABDM gateway calls (ABHA verify and create, care-context linking, data transfer)</td><td>[[TB-12]]</td><td><code>client_credentials</code> session token (about 20 minutes, refreshed at 15), <code>X-CM-ID</code> per environment; Fidelius: Curve25519 ECDH, HKDF-SHA256, AES-256-GCM, a fresh key pair and nonce per transfer (<a href="https://github.com/NHA-ABDM/ABDM-wrapper">NHA ABDM-wrapper</a>); RSA padding for ABHA V3 inputs is !!NV!!</td><td>[[CTL-34]], [[CTL-40]]</td></tr>
+<tr><td class="id">d6</td><td>ABDM callbacks, including Scan &amp; Share profile shares</td><td>[[TB-01]], [[TB-12]]</td><td>Each callback's <code>X-HIP-ID</code> checked against our facility-to-tenant map; how the gateway authenticates callbacks is !!NV!!; Scan &amp; Share tokens valid about 30 minutes (<a href="https://abdm.gov.in/strapicms/uploads/ABDM_Scan_and_Share_Onboarding_Manual_18_01_2023_1_0600fe7747.pdf">ABDM playbook</a>)</td><td>[[CTL-34]], [[CTL-30]], [[CTL-28]]</td></tr>
+<tr><td class="id">d7</td><td>Payment gateway API through partner OAuth</td><td>[[TB-12]]</td><td>OAuth connect with a single-use <code>state</code>; access token about 90 days, refresh token 180 days and rotated on use (<a href="https://razorpay.com/docs/partners/technology-partners/onboard-businesses/integrate-oauth/">Razorpay</a>); amounts from our payment intent only</td><td>[[CTL-32]], [[CTL-35]]</td></tr>
+<tr><td class="id">d8</td><td>Payment webhooks</td><td>[[TB-01]], [[TB-12]]</td><td><code>X-Razorpay-Signature</code> HMAC-SHA256 with the webhook secret over the unparsed body (<a href="https://razorpay.com/docs/webhooks/validate-test/">Razorpay</a>); dedupe on <code>x-razorpay-event-id</code>; answer within 5 seconds, because Razorpay retries for 24 hours and then disables the webhook (<a href="https://razorpay.com/docs/webhooks/best-practices/">Razorpay</a>); tenant from the endpoint or merchant mapping, never from payload notes ({{E19-S03}})</td><td>[[CTL-28]], [[CTL-29]], [[CTL-35]]</td></tr>
+</tbody></table></div>
+<div class="callout warn"><span class="label">Not verified: ABDM facility linkage</span><p>An NHA HFR pathways deck says a facility can be linked to only one HRP (HMIS or LMIS), which could block hospitals that already use another HMIS; whether this still applies in 2026 is <span class="pill unverified">Not verified</span> (<a href="https://abdm.gov.in/strapicms/uploads/HFR_Pathways_cbd50f5183.pdf">ABDM HFR pathways</a>). It is a residual risk in section 14, not a security control.</p></div>

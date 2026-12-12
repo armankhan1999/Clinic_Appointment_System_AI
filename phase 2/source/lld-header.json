@@ -1,0 +1,5 @@
+{
+  "h1": "Phase 2 low-level design: the tables, APIs, events, agent and screens the build follows",
+  "lead": "Sections 1-5 define the database: conventions, topology and row-level security, every table and view with its keys, security policy and retention, the migration plan from Phase 1 and the data lifecycle. Sections 6-11 define the backend: modules, the API catalogue, events, queues and jobs, the AI agent, channel and integration adapters, and the error and configuration catalogues. Sections 12-13 define the four web apps and the end-to-end sequences. Engineers build each task from the section the task tracker names.",
+  "owner": "Principal engineers: database (1-5), backend and AI (6-11), frontend (12-13)"
+}

@@ -1,0 +1,107 @@
+<section id="s11" aria-labelledby="s11-h">
+<h2 id="s11-h">11. Security is layered so that no single mistake exposes a tenant's patients</h2>
+<p class="section-sub">A summary of the layers and how they map to OWASP Top 10:2025, API Security Top 10 2023, LLM Top 10 2025, the Agentic Top 10 2026 and ASVS 5.0.0. Threats, control IDs and tests are in the <a href="SlotSense-AI-Phase-2-Security-Architecture.html">security architecture document</a>.</p>
+
+<h3 id="s11-1">11.1 Seven layers, each able to stop an attack on its own</h3>
+<figure><pre class="diagram">
+ 1 Edge        CloudFront TLS · WAF managed rules and rate rules · origin lock · ops host IP allowlist
+ 2 Network     private subnets · security groups per flow · PrivateLink to Postgres · egress allowlist ·
+               VPC endpoints · no public database endpoint in use
+ 3 Identity    Cognito + MFA · chain SSO (1 app client per IdP) · server-side sessions · CSRF · step-up ·
+               operator JIT grants with four-eyes · patient OTP and two identifiers
+ 4 Application authorize(actor, action, resource) on every call · input validation at every boundary ·
+               signed webhooks · idempotency · strict CSP · RFC 9457 errors without internals
+ 5 Data        forced RLS · app role owns nothing · per-tenant KMS keys · field encryption · blind indexes ·
+               SSE-KMS everywhere · presigned URLs after authorization only
+ 6 AI          emergency filter · injection heuristics · SQL-only facts · Confirm gate and interrupts ·
+               grounding and policy guards · redaction before traces · per-tenant budgets
+ 7 Operations  hash-chained audit with Object Lock anchors · GuardDuty · CloudTrail · alerts and on-call ·
+               signed images and SBOM · secret scanning · incident runbooks (CERT-In 6 h, DPDP 72 h)
+</pre><figcaption>Defence in depth. Each layer assumes the one above it has failed.</figcaption></figure>
+<p>Two controls cut across the layers. One input-validation and output-encoding standard applies at every boundary: unknown request fields are rejected, webhook payloads are checked against each provider's schema, text is rendered as plain text outside one reviewed sanitiser, SQL uses bound parameters, and uploads are type- and size-checked before quarantine (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a>). People who can reach production are covered too: SlotSense staff need a confidentiality agreement, a background check under a written policy and yearly security and privacy training before getting production, AWS or operator access, lose it within 24 hours of leaving (Proposed), and are listed in a quarterly access review (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S11">P7-S11</a>).</p>
+
+<h3 id="s11-2">11.2 OWASP Top 10:2025 mapping</h3>
+<div class="table-wrap"><table class="data"><caption>OWASP Top 10:2025 (<a href="https://top10.owasp.org/2025">top10.owasp.org/2025</a>)</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Risk</th><th scope="col">Main controls in this design</th></tr></thead>
+<tbody>
+<tr><td class="id">A01</td><td>Broken Access Control</td><td>Forced RLS and tenant context per transaction (6.2); per-object authorization with role and scope (7.3); cross-tenant suite in CI; operator grants (7.4)</td></tr>
+<tr><td class="id">A02</td><td>Security Misconfiguration</td><td>Terraform only, reviewed; SCPs; Supabase Data API off; security headers (Phase 1 already sets them: <code>clinic/api/app.py:40-45</code>); config validated at start-up</td></tr>
+<tr><td class="id">A03</td><td>Software Supply Chain Failures</td><td>Lockfiles; pip-audit and npm audit (Phase 1 CI); container scanning; SBOM; signed images deployed by digest; own build of Open Integration Engine; new dependencies need approval</td></tr>
+<tr><td class="id">A04</td><td>Cryptographic Failures</td><td>TLS with verification on every hop; KMS-managed keys; AES-256-GCM field encryption with associated data; HMAC blind indexes; no home-made crypto</td></tr>
+<tr><td class="id">A05</td><td>Injection</td><td>Parameterised SQL only, enforced by a CI rule (also a residency control, 8.3); typed request models that reject unknown fields; plain-text rendering outside one reviewed sanitiser (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a>); prompt injection handled under LLM01</td></tr>
+<tr><td class="id">A06</td><td>Insecure Design</td><td>Threat model per feature; AI rule (10.2); money and identity never decided by a model; abuse cases in backlog acceptance criteria</td></tr>
+<tr><td class="id">A07</td><td>Authentication Failures</td><td>Cognito with passkey or email-OTP MFA (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S02">P3-S02</a>); step-up re-authentication within 5 minutes for high-risk actions (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S09">P3-S09</a>); server-side sessions with idle and absolute limits (7.7); WAF rate limits on sign-in and OTP; patient OTP attempt limits</td></tr>
+<tr><td class="id">A08</td><td>Software or Data Integrity Failures</td><td>Webhook signatures over raw bodies; signed images; hash-chained audit (12.7); migrations through a gated pipeline</td></tr>
+<tr><td class="id">A09</td><td>Security Logging and Alerting Failures</td><td>Structured logs 400 days in Mumbai; security events alerted; audit of every business write and every operator action</td></tr>
+<tr><td class="id">A10</td><td>Mishandling of Exceptional Conditions</td><td>Timeouts, retries and breakers on every external call; fail closed on authorization and tenant context; DLQs; safe fallbacks in the assistant</td></tr>
+</tbody></table></div>
+
+<h3 id="s11-3">11.3 API, LLM and agentic mappings</h3>
+<div class="table-wrap"><table class="data"><caption>OWASP API Security Top 10 2023 (<a href="https://api-security.owasp.org/editions/2023/en/0x11-t10">API Top 10</a>)</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Risk</th><th scope="col">Main controls</th></tr></thead>
+<tbody>
+<tr><td class="id">API1</td><td>Broken Object Level Authorization</td><td>RLS plus per-object checks; UUIDv7 IDs are not a control, the checks are</td></tr>
+<tr><td class="id">API2</td><td>Broken Authentication</td><td>Cognito, sessions, OTP limits, signed webhooks</td></tr>
+<tr><td class="id">API3</td><td>Broken Object Property Level Authorization</td><td>Explicit request and response models per role; no mass assignment; Cognito attribute writes removed</td></tr>
+<tr><td class="id">API4</td><td>Unrestricted Resource Consumption</td><td>Rate limits per tenant, user and IP; pagination; AI budgets; upload size limits</td></tr>
+<tr><td class="id">API5</td><td>Broken Function Level Authorization</td><td>Role checks in the service layer; ops APIs on a separate host and pool</td></tr>
+<tr><td class="id">API6</td><td>Unrestricted Access to Sensitive Business Flows</td><td>Booking limits per patient (Phase 1 rules), OTP throttles, payment-link limits, bot checks on public forms</td></tr>
+<tr><td class="id">API7</td><td>Server Side Request Forgery</td><td>Connector URLs validated and allowlisted per tenant; egress allowlist (5.6); no fetching of user-supplied URLs by the assistant</td></tr>
+<tr><td class="id">API8</td><td>Security Misconfiguration</td><td>As A02; CORS not needed (same-origin)</td></tr>
+<tr><td class="id">API9</td><td>Improper Inventory Management</td><td>OpenAPI generated from code; versioned <code>/v1</code>; endpoint catalogue in the LLD</td></tr>
+<tr><td class="id">API10</td><td>Unsafe Consumption of APIs</td><td>Provider responses validated against schemas; timeouts and breakers; HIS data treated as untrusted input</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table class="data"><caption>OWASP Top 10 for LLM Applications 2025 (<a href="https://genai.owasp.org/llm-top-10/">LLM Top 10</a>) and selected Agentic Top 10 2026 items (<a href="https://genai.owasp.org/top-10-for-agentic-applications-2026/">Agentic Top 10</a>)</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Risk</th><th scope="col">Main controls</th></tr></thead>
+<tbody>
+<tr><td class="id">LLM01</td><td>Prompt Injection</td><td>Input guard; retrieved text as quoted data; tools cannot be triggered by documents; actions need Confirm or approval</td></tr>
+<tr><td class="id">LLM02</td><td>Sensitive Information Disclosure</td><td>Tenant context outside the model; tools return only the current patient's data; redaction before traces; output guard</td></tr>
+<tr><td class="id">LLM03</td><td>Supply Chain</td><td>Model IDs pinned per assistant version; Vertex AI only; self-hosted embedding model from a vetted source with checksum</td></tr>
+<tr><td class="id">LLM04</td><td>Data and Model Poisoning</td><td>Only approved document versions indexed; uploads scanned; no training on patient data</td></tr>
+<tr><td class="id">LLM05</td><td>Improper Output Handling</td><td>Model output never executed or used as SQL; structured outputs validated; links generated by code</td></tr>
+<tr><td class="id">LLM06</td><td>Excessive Agency</td><td>Small typed tool set per subgraph; writes become pending actions; no refunds or merges by the model</td></tr>
+<tr><td class="id">LLM07</td><td>System Prompt Leakage</td><td>No secrets or tenant data in prompts; extraction attempts in the adversarial suite</td></tr>
+<tr><td class="id">LLM08</td><td>Vector and Embedding Weaknesses</td><td>Chunks carry <code>tenant_id</code> under RLS and explicit filters; model version per vector</td></tr>
+<tr><td class="id">LLM09</td><td>Misinformation</td><td>Facts from SQL; grounding guard; citations; "I don't know" path</td></tr>
+<tr><td class="id">LLM10</td><td>Unbounded Consumption</td><td>Per-tenant token, concurrency and daily budgets; per-turn tool and time limits</td></tr>
+<tr><td class="id">ASI01</td><td>Agent Goal Hijack</td><td>As LLM01; the supervisor's intents are a closed set</td></tr>
+<tr><td class="id">ASI02</td><td>Tool Misuse</td><td>Tool contracts, argument validation, per-tool rate limits, audit of every tool call (as in Phase 1)</td></tr>
+<tr><td class="id">ASI03</td><td>Identity and Privilege Abuse</td><td>Tools run with the caller's tenant and role, never a privileged identity</td></tr>
+<tr><td class="id">ASI06</td><td>Memory &amp; Context Poisoning</td><td>Memory scoped to one conversation and tenant; 30-day checkpoint retention; no cross-patient memory</td></tr>
+<tr><td class="id">ASI08</td><td>Cascading Failures</td><td>Breakers, budgets and deterministic fallbacks; one failing tenant cannot exhaust shared workers (6.6)</td></tr>
+<tr><td class="id">ASI09</td><td>Human-Agent Trust Exploitation</td><td>The assistant says it is automated; staff approve drafts; handoff always available (Meta's human-escalation policy)</td></tr>
+</tbody></table></div>
+<p>A 2026 edition of the LLM Top 10 exists; <span class="pill unverified">Not verified</span> whether it is final (<a href="https://genai.owasp.org/top-10-for-llm-applications-2026/">2026 list</a>). This design maps to the 2025 list, as the brief requires, and the security document tracks the 2026 list.</p>
+
+<h3 id="s11-4">11.4 ASVS 5.0.0: Level 2 everywhere, Level 3 for identity, payments and compliance</h3>
+<p>ASVS 5.0.0 (stable, 30 May 2025) has 17 chapters (<a href="https://asvs.owasp.org/">asvs.owasp.org</a>). Level 2 applies to the whole product. Level 3 applies to the modules where a failure would expose many patients or move money: the <code>identity</code>, <code>payments</code> and <code>compliance</code> contexts and the operations console.</p>
+<div class="table-wrap"><table class="data"><caption>ASVS chapters and where this design addresses them</caption>
+<thead><tr><th scope="col">Chapters</th><th scope="col">Where</th></tr></thead>
+<tbody>
+<tr><td>V1 Encoding and Sanitization; V2 Validation and Business Logic</td><td>4.5, 9.3, 10.2; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a>; LLD sections 6-7</td></tr>
+<tr><td>V3 Web Frontend Security</td><td>4.3; LLD section 12 (CSP, cookies, same origin)</td></tr>
+<tr><td>V4 API and Web Service</td><td><a href="#ADR-222">ADR-222</a>; LLD section 7</td></tr>
+<tr><td>V5 File Handling</td><td>5.5 (quarantine and malware scan), <a href="#ADR-211">ADR-211</a></td></tr>
+<tr><td>V6 Authentication; V7 Session Management; V9 Self-contained Tokens; V10 OAuth and OIDC (Level 3)</td><td>Section 7</td></tr>
+<tr><td>V8 Authorization (Level 3 for operator access)</td><td>6.2, 7.3, 7.4</td></tr>
+<tr><td>V11 Cryptography; V12 Secure Communication</td><td>8.4</td></tr>
+<tr><td>V13 Configuration</td><td>5.1, 5.5, <a href="#ADR-224">ADR-224</a></td></tr>
+<tr><td>V14 Data Protection</td><td>8.2-8.5</td></tr>
+<tr><td>V15 Secure Coding and Architecture</td><td>4.5, 16.1</td></tr>
+<tr><td>V16 Security Logging and Error Handling</td><td>12.2, 12.7, <a href="#ADR-222">ADR-222</a></td></tr>
+<tr><td>V17 WebRTC</td><td>10.8 and LiveKit settings (TURN over TLS, room tokens per participant)</td></tr>
+</tbody></table></div>
+
+<h3 id="s11-5">11.5 India rules shape specific controls</h3>
+<div class="table-wrap"><table class="data"><caption>India compliance touchpoints (detail and evidence in the security document)</caption>
+<thead><tr><th scope="col">Rule</th><th scope="col">What it requires of this design</th></tr></thead>
+<tbody>
+<tr><td>DPDP Act 2023 and Rules 2025</td><td>We are the hospital's processor for patient data and a fiduciary for our own customer and staff data. Core duties apply from 13 May 2027. Safeguards (Rule 6), breach notice to the Board without delay and a report within 72 hours (Rule 7), one-year retention of logs and data (Rules 6(1)(e), 8(3)), grievance response within at most 90 days (Rule 14(3)). Compliance centre features in F2. Penalties reach ₹250 crore for failing to take security safeguards</td></tr>
+<tr><td>CERT-In Directions (28 Apr 2022)</td><td>Report listed incidents within 6 hours; logs for a rolling 180 days in India; clocks synced to NIC or NPL time or the cloud's native time service (FAQ Q42) (<a href="https://www.cert-in.org.in/PDF/FAQs_on_CyberSecurityDirections_May2022.pdf">CERT-In FAQ</a>)</td></tr>
+<tr><td>Aadhaar Act s.8A(4), s.29</td><td>Never store Aadhaar numbers; the input guard redacts them</td></tr>
+<tr><td>ABDM</td><td>Functional testing and a CERT-In-empanelled WASA before production keys (9.5)</td></tr>
+<tr><td>NABH 6th edition</td><td>Two identifiers (7.5), KPI 22 (8.7), complaint redressal (F18), document control (10.3)</td></tr>
+<tr><td>RBI payment aggregator direction</td><td>Never hold funds (9.6)</td></tr>
+<tr><td>Meta WhatsApp policy, TRAI, NMC, Telemedicine Practice Guidelines</td><td>Human escalation always available; outbound AI reminder calls only from the hospital's own DLT-declared caller IDs (TRAI TCCCPR Third Amendment, A2P declaration; E11-S07); no paid ranking or fake reviews; doctors conduct teleconsults</td></tr>
+</tbody></table></div>
+</section>

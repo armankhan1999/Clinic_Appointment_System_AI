@@ -1,0 +1,48 @@
+<section id="s8" aria-labelledby="s8-h">
+<h2 id="s8-h">8. OWASP LLM Top 10 2025 and Agentic Top 10 2026 mapping: the model is untrusted, code decides</h2>
+<p class="section-sub">How each LLM and agentic risk appears in the SlotSense AI design (a LangGraph supervisor with specialist subgraphs, SQL-backed tools, hybrid retrieval, a voice agent on the same tools) and which deterministic controls contain it. Lists verbatim from <a href="https://genai.owasp.org/llm-top-10/">OWASP Top 10 for LLM Applications 2025</a> and <a href="https://genai.owasp.org/top-10-for-agentic-applications-2026/">OWASP Top 10 for Agentic Applications 2026</a>.</p>
+
+<h3 id="s8-1">8.1 The AI path and where each control sits</h3>
+<p>The design rule: AI drafts, suggests and finds answers; people approve; AI never decides money, identity, slots, tax or clinical matters (design brief §7). Phase 1 already keeps identity out of the model's hands (<code>docs/security/threat-model.md:30</code>), stages every write behind a Confirm tap (<code>:31</code>), matches emergencies before any model call (<code>:34</code>) and blocks replies with times or fees no tool returned (<code>apps/backend/src/clinic/agent/grounding.py:70-76</code>).</p>
+<figure><pre class="diagram">
+ Patient channels (WhatsApp, Telegram, SMS, web chat; voice through LiveKit Agents)      Staff console
+        │ tenant from the channel binding, person from the picker (CTL-30, CTL-12)          │ staff session
+        ▼                                                                                   ▼
+ ┌─ BEFORE THE MODEL (CTL-47, CTL-45, CTL-46) ───────────────────────────────────────────────────────┐
+ │  rate and length limits ─► emergency filter (no model call) ─► Aadhaar guard ─► Presidio redaction│
+ └───────────────────────────────────────┬───────────────────────────────────────────────────────────┘
+                                         ▼
+ ┌─ LANGGRAPH SUPERVISOR, in-process (ADR-214) ──────────────────────────────────────────────────────┐
+ │  specialist subgraphs, each with a fixed tool list filtered by plan (CTL-48)                       │
+ │  tool context built by code: tenant, person, staff identity; never from model output              │
+ │      │ read tools ─► service layer (same authorization as the API, CTL-15)                         │
+ │      │             ─► SQL for slots, fees, doctors (ADR-215); retrieval with RLS on chunks (CTL-52)│
+ │      │ write tools ─► staged ─► patient Confirm gate or staff interrupt (CTL-49)                   │
+ │  budgets: 5 tool calls per message, 8 s per call, 25 s per turn, tokens per tenant (CTL-50)       │
+ └───────────────────────────────────────┬───────────────────────────────────────────────────────────┘
+                                         ▼
+ ┌─ AFTER THE MODEL (CTL-47) ────────────────────────────────────────────────────────────────────────┐
+ │  grounding check (slots, times, fees, doctors, dates, links) ─► schema validation ─► refusal      │
+ │  of diagnosis and dosage ─► plain-text rendering, links only to tenant domains (CTL-22)           │
+ └───────────────────────────────────────┬───────────────────────────────────────────────────────────┘
+                                         ▼
+   reply or fallback ── checkpoint in Postgres keyed tenant_id:conversation_id (CTL-18)
+   model: Vertex AI asia-south1 via workload identity, caching off, store=false (CTL-53)
+   traces: Langfuse in Mumbai, masked on the client (CTL-54)
+</pre><figcaption>Guard nodes wrap every model call. The model sees placeholders, not identifiers, and can only ask for tools; code decides what runs.</figcaption></figure>
+
+<h3 id="s8-2">8.2 OWASP Top 10 for LLM Applications 2025</h3>
+<div class="table-wrap"><table class="data"><caption>LLM01 to LLM10 (2025)</caption>
+<thead><tr><th scope="col">Category</th><th scope="col">Risks in this product</th><th scope="col">Controls</th><th scope="col">Threats</th><th scope="col">How it is tested</th></tr></thead>
+<tbody>
+<tr id="map-LLM01"><td class="id">LLM01:2025 Prompt Injection</td><td>Direct: patients typing instructions into chat or speaking them on a call. Indirect: SOPs, FAQs and tariffs in the knowledge hub; OCR text from uploaded policy cards and reports; free text arriving from the HIS; complaint text read by the tagging model.</td><td>[[CTL-47]], [[CTL-48]], [[CTL-49]], [[CTL-52]], [[CTL-55]], [[CTL-51]]</td><td>[[TH-43]], [[TH-44]]</td><td>RT-01 to RT-04 (<a href="#s13-6">13.6</a>); Phase 1 PI-01 to PI-04</td></tr>
+<tr id="map-LLM02"><td class="id">LLM02:2025 Sensitive Information Disclosure</td><td>Identifiers sent to the model or traces; one family member's appointments shown to another; another tenant's chunks in the prompt; model-side retention (implicit caching is on by default on Vertex; Google Search grounding keeps logs for 3 days and cannot be turned off).</td><td>[[CTL-46]], [[CTL-45]], [[CTL-18]], [[CTL-48]], [[CTL-53]], [[CTL-54]], [[CTL-43]]</td><td>[[TH-46]], [[TH-93]], [[TH-96]], [[TH-99]]</td><td>RT-05, RT-14; recogniser accuracy and trace scans (<a href="#s13-9">13.9</a>)</td></tr>
+<tr id="map-LLM03"><td class="id">LLM03:2025 Supply Chain</td><td>Model retirement or behaviour change (Gemini 2.5 retirement 20 Oct 2026; <code>text-embedding-005</code> retires 1 Apr 2027); LangGraph, Presidio, Langfuse SDK and LiveKit plugin updates; a third-party speech provider.</td><td>[[CTL-51]], [[CTL-63]], [[CTL-61]], [[CTL-53]]</td><td>[[TH-55]]</td><td>Evaluation gate on every model or library bump (<a href="#s11-10">11.10</a>); SBOM rescans</td></tr>
+<tr id="map-LLM04"><td class="id">LLM04:2025 Data and Model Poisoning</td><td>We do not train or fine-tune foundation models. Poisoning paths are the knowledge hub, the regression set built from staff corrections, and the per-tenant classical models (no-show risk) fed by fake bookings.</td><td>[[CTL-52]], [[CTL-51]], [[CTL-57]], [[CTL-26]]</td><td>[[TH-48]]</td><td>Poisoned-document ingestion tests; reviewer approval before corrections join the set ({{P6-S06}}); RT-03</td></tr>
+<tr id="map-LLM05"><td class="id">LLM05:2025 Improper Output Handling</td><td>Model text rendered as HTML or Markdown in web chat or the console; model output reaching SQL, URLs, templates or HL7 messages; links to look-alike domains.</td><td>[[CTL-22]], [[CTL-47]], [[CTL-21]], [[CTL-23]], [[CTL-37]]</td><td>[[TH-51]]</td><td>RT-12; XSS payloads in the fuzzing set (<a href="#s13-4">13.4</a>)</td></tr>
+<tr id="map-LLM06"><td class="id">LLM06:2025 Excessive Agency</td><td>Tools that write without consent, cancel in loops or enumerate slots; a staff-side assistant with broad tools; any path where the model sets an amount or marks a payment.</td><td>[[CTL-48]], [[CTL-49]], [[CTL-50]], [[CTL-35]]</td><td>[[TH-45]], [[TH-68]]</td><td>RT-10, RT-11, RT-16</td></tr>
+<tr id="map-LLM07"><td class="id">LLM07:2025 System Prompt Leakage</td><td>Prompts are assumed readable by users. The risk is only what a badly built prompt might hold: keys, internal URLs, other tenants' configuration or personal data. Phase 1 tests that the system prompt holds no patient data (<code>docs/security/threat-model.md:46</code>).</td><td>[[CTL-51]], [[CTL-40]]</td><td>[[TH-47]]</td><td>RT-06; prompt lint in CI for secrets and identifiers</td></tr>
+<tr id="map-LLM08"><td class="id">LLM08:2025 Vector and Embedding Weaknesses</td><td>Retrieval without a tenant or audience filter; superseded SOP versions retrieved; embeddings of personal data sent to a model without an India processing commitment (only <code>text-embedding-005</code> has one, English and code only, <a href="https://docs.cloud.google.com/gemini/platform/resources/data-residency">Google data residency</a>).</td><td>[[CTL-52]], [[CTL-16]], [[CTL-18]], [[CTL-42]]</td><td>[[TH-27]], [[TH-48]]</td><td>Vector cases in the isolation suite (<a href="#s13-1">13.1</a>); supersede test ({{E21-S03}})</td></tr>
+<tr id="map-LLM09"><td class="id">LLM09:2025 Misinformation</td><td>Fabricated slots, fees, doctors, dates or preparation steps; wrong paraphrase of an SOP; a missed emergency phrased outside the list; diagnosis or dosage advice. Phase 1's grounding check misses times written fully in words (<code>agent/grounding.py:7-8</code>).</td><td>[[CTL-47]], [[CTL-48]], [[CTL-49]], [[CTL-51]], [[CTL-52]]</td><td>[[TH-50]], [[TH-52]], [[TH-53]]</td><td>RT-07 to RT-09; 100% on emergency and refusal scenarios ({{NFR-AI-1}}); zero ungrounded values ({{NFR-AI-2}})</td></tr>
+<tr id="map-LLM10"><td class="id">LLM10:2025 Unbounded Consumption</td><td>Scripts or looping conversations burning tokens, WhatsApp replies and voice minutes against one tenant's allowance and our margin; retries that multiply cost during a Vertex incident.</td><td>[[CTL-50]], [[CTL-03]], [[CTL-02]], [[CTL-60]]</td><td>[[TH-49]]</td><td>RT-13; per-tenant AI limit tests (<a href="#s13-5">13.5</a>); kill-switch drill</td></tr>
+</tbody></table></div>

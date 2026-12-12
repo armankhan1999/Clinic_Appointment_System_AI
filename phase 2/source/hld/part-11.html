@@ -1,0 +1,66 @@
+<section id="s8" aria-labelledby="s8-h">
+<h2 id="s8-h">8. Postgres in Mumbai is the system of record; every other store holds less, for less time</h2>
+<p class="section-sub">Where data lives, how it is classified, where it travels, how it is encrypted, how long it is kept, how it is backed up, and how reporting reads it.</p>
+
+<h3 id="s8-1">8.1 Nine stores, one system of record</h3>
+<div class="table-wrap"><table class="data"><caption>Data stores (all in <code>ap-south-1</code> unless stated)</caption>
+<thead><tr><th scope="col">Store</th><th scope="col">Holds</th><th scope="col">Highest class (8.2)</th><th scope="col">Kept for</th></tr></thead>
+<tbody>
+<tr><td>Supabase Postgres 17</td><td>All business data: tenants, people, appointments, conversations, consent, payments, usage ledger, audit chain, agent checkpoints, document metadata, knowledge chunks and vectors, outbox and webhook inbox</td><td>C3</td><td>Per retention class (8.5)</td></tr>
+<tr><td>S3</td><td>Prescriptions, reports, uploads, estimates, call recordings, exports, our database dumps, webhook payloads over 256 KB, Langfuse media, audit anchors</td><td>C3</td><td>Per retention class; lifecycle rules per prefix</td></tr>
+<tr><td>SQS</td><td>Jobs in flight: IDs and small payloads; no clinical text in message bodies (the worker reads it from Postgres)</td><td>C2</td><td>Until processed; at most the queue's retention (up to 14 days)</td></tr>
+<tr><td>ElastiCache Valkey</td><td>Rate-limit counters, locks, short caches keyed by hashed IDs</td><td>C1</td><td>Seconds to minutes; never the only copy</td></tr>
+<tr><td>Langfuse (ClickHouse, Postgres, S3)</td><td>LLM traces and scores after redaction (10.6)</td><td>C2 after masking (target); C3 if masking fails</td><td>90 days (Proposed), deleted by our own job (retention policies need the Enterprise licence)</td></tr>
+<tr><td>CloudWatch Logs</td><td>Structured application logs, access logs, security events; no message text, names or full phone numbers (12.2)</td><td>C1 (with pseudonymous IDs)</td><td>400 days (Proposed, 8.5)</td></tr>
+<tr><td>Amazon Cognito</td><td>Staff and operator identities: email, name, MFA factors. No patient data</td><td>C2</td><td>Until the staff account is removed</td></tr>
+<tr><td>Open Integration Engine</td><td>HL7 v2 messages in its message store while they are routed</td><td>C3</td><td>Pruned after 7 days (Proposed); its database is a separate small Postgres</td></tr>
+<tr><td>Vertex AI (Google, <code>asia-south1</code>)</td><td>Nothing at rest by our choice: implicit caching off, <code>store=false</code> where the API offers it (10.4)</td><td>C3 in transit</td><td>Not stored by us; Google's own handling depends on the agreement (8.3)</td></tr>
+</tbody></table></div>
+
+<h3 id="s8-2">8.2 Four data classes decide the controls</h3>
+<p>This is SlotSense AI's internal scheme for choosing controls. It is not a legal category; DPDP duties apply to all personal data.</p>
+<div class="table-wrap"><table class="data"><caption>Data classes and the controls each one triggers</caption>
+<thead><tr><th scope="col">Class</th><th scope="col">Examples</th><th scope="col">Stored as</th><th scope="col">Logs and traces</th><th scope="col">Access</th></tr></thead>
+<tbody>
+<tr><td>C3 Sensitive health</td><td>Prescriptions, reports, consult notes, symptoms typed in chat, call recordings and transcripts, insurance and claim documents, message bodies</td><td>Field-level encryption with the tenant key (8.4) or SSE-KMS objects; never in queue bodies</td><td>Never logged; redacted before any trace</td><td>Role and scope; reads of documents and recordings are audit-logged; patients need OTP</td></tr>
+<tr><td>C2 Personal</td><td>Name, date of birth, phone, email, address, ABHA number and address, UHID, Telegram user ID, caller number, IP address</td><td>Phone, email, ABHA number, UHID and address encrypted with a blind index for lookup; name and date of birth in plaintext (trade-off in 8.4)</td><td>Pseudonymous IDs only; phones masked to the last 4 digits</td><td>Role and scope</td></tr>
+<tr><td>C1 Internal</td><td>Tenant configuration, rosters, slots, plans, usage counts, audit metadata, metrics</td><td>Plaintext under RLS</td><td>Allowed</td><td>Tenant staff by role; platform operators for platform data</td></tr>
+<tr><td>C0 Public</td><td>Hospital address, doctor public profiles, product site</td><td>Plaintext</td><td>Allowed</td><td>Anyone</td></tr>
+</tbody></table></div>
+<p>Each column in the LLD's table specs carries its class (<a href="SlotSense-AI-Phase-2-LLD.html#s3">LLD section 3</a>), and a CI check fails a migration that adds a column without one (Proposed).</p>
+
+<h3 id="s8-3">8.3 Personal data stays in India, with four named exceptions</h3>
+<div class="table-wrap"><table class="data"><caption>Where personal data goes (<a href="#ADR-228">ADR-228</a>)</caption>
+<thead><tr><th scope="col">Flow</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Mitigation or condition</th></tr></thead>
+<tbody>
+<tr><td>Database, backups, PITR</td><td>Supabase <code>ap-south-1</code>; backups stay in the project's Region (<a href="https://supabase.com/legal/privacy-resources/data-residency-and-transfers-faq">residency FAQ</a>)</td><td>In India</td><td>Read replicas pinned to <code>ap-south-1</code>, because the API can place them elsewhere (<a href="https://supabase.com/docs/guides/platform/read-replicas/getting-started">read replicas</a>)</td></tr>
+<tr><td><b>Supabase platform logs, pgaudit output, telemetry; support access</b></td><td>Logs are "ingested and stored at EU-based data centers"; telemetry and service metadata are processed outside the Region; support staff may access data when we ask for help (residency FAQ, v1 of 6 Oct 2026)</td><td><b>Exception 1</b></td><td>No personal data in SQL text: parameterised queries only, no personal data in identifiers, comments or <code>application_name</code> (Phase 1 sets it to <code>clinic-&lt;role&gt;</code>, <code>clinic/db/session.py:49</code>, which is fine); support tickets never include data extracts; <code>log_statement</code> off for application roles; no pgaudit on tables with personal data; our audit trail is a table in our database plus CloudWatch in Mumbai; listed in the sub-processor register. Re-check in ADR-203 (OD-1)</td></tr>
+<tr><td><b>Vertex AI model calls</b></td><td><code>asia-south1</code> regional endpoint</td><td><b>Exception 2</b> unless on SZPT</td><td>In-India ML processing is guaranteed only with Single Zone Provisioned Throughput (<a href="https://docs.cloud.google.com/gemini/platform/models/consumption-options/provisioned-throughput/szpt">SZPT</a>; <a href="https://docs.cloud.google.com/gemini/platform/resources/data-residency">data residency</a>). Pay-as-you-go on the regional endpoint carries no guarantee. Tenants whose contract requires the guarantee run on SZPT (OD-3). Implicit caching off, no Google Search grounding on patient flows; abuse-monitoring prompt logging is waived by default only under a Google Cloud Master Agreement (<a href="https://docs.cloud.google.com/gemini/platform/models/safety/abuse-monitoring">abuse monitoring</a>), a procurement item</td></tr>
+<tr><td><b>Messaging channels</b> (WhatsApp, Telegram)</td><td>Meta's and Telegram's infrastructure. <span class="pill unverified">Not verified</span> where WhatsApp Cloud API stores message content</td><td><b>Exception 3</b> (patient's chosen channel)</td><td>The patient chose the channel; the hospital's notice names it. Notifications carry no clinical detail; documents go as OTP-protected links, not attachments, unless the tenant turns attachments on</td></tr>
+<tr><td><b>CloudFront edge</b></td><td>The edge location serving the user</td><td><b>Exception 4</b> (transit only)</td><td>TLS ends at the edge; no personal data cached (5.3; OD-6)</td></tr>
+<tr><td>Application logs, metrics, traces</td><td>CloudWatch and Langfuse in Mumbai</td><td>In India</td><td>CERT-In's 180-day logs in India are covered</td></tr>
+<tr><td>Documents, dumps, recordings</td><td>S3 Mumbai, replicated to Hyderabad</td><td>In India</td><td>Both Regions are in AWS's MeitY empanelment (<a href="https://aws.amazon.com/compliance/MeitY/">MeitY</a>)</td></tr>
+<tr><td>Staff identities</td><td>Cognito Mumbai (replica in Hyderabad if accepted)</td><td>In India</td><td>No patient data in Cognito</td></tr>
+<tr><td>Payments, SMS, voice</td><td>Indian gateways, SMS providers, SIP trunks; LiveKit in Mumbai</td><td>In India (provider choice pending a test, ADR-217)</td><td>Speech-to-text and text-to-speech provider must process in India; checked before contract</td></tr>
+<tr><td>SaaS billing data (our customers, not patients)</td><td>Zoho Billing India data centre if chosen (<a href="https://www.zoho.com/know-your-datacenter.html">Zoho data centres</a>)</td><td>In India</td><td>Chargebee has no India region (<a href="https://www.chargebee.com/docs/billing/2.0/getting-started/data-centers">Chargebee data centres</a>)</td></tr>
+</tbody></table></div>
+<div class="callout rule"><span class="label">Rule</span><p>A new processor or a new data flow out of Mumbai needs an entry in the sub-processor register, a review against this table and the DPO-facing notice in the compliance centre before it ships. There is no third-party error-tracking, analytics or session-replay service in any app (<a href="#ADR-221">ADR-221</a>).</p></div>
+
+<h3 id="s8-4">8.4 Encryption: TLS everywhere, KMS at rest, and per-tenant keys for the fields that matter</h3>
+<ul>
+<li><b>In transit.</b> TLS on every hop: browser to CloudFront, CloudFront to ALB, ALB to tasks (Proposed: HTTPS targets), tasks to Postgres with certificate and host-name verification (Phase 1 requires it in production: <code>clinic/db/session.py:19-34</code>), tasks to Valkey, Vertex AI and every provider. Webhook and connector endpoints accept TLS 1.2 or later.</li>
+<li><b>At rest, platform level.</b> Supabase encrypts with AES-256 under Supabase-managed keys and documents no customer-managed key (<a href="https://supabase.com/security">Supabase security</a>); this is why the dedicated option with a customer key uses RDS or Aurora (6.4). S3, SQS, Secrets Manager, CloudWatch Logs, EBS and Valkey use KMS keys we own.</li>
+<li><b>Field level, application.</b> Envelope encryption with a per-tenant KMS key (multi-Region). The application asks KMS for data keys, caches them in memory for a short time (Proposed 5 minutes, bounded number of uses) and encrypts each field with AES-256-GCM, binding the tenant ID, table and column as associated data so ciphertext cannot be copied to another tenant or column. Fields: phone, email, address, ABHA number, UHID, clinical free text, message bodies, tenant integration credentials (<a href="#ADR-212">ADR-212</a>).</li>
+<li><b>Lookup without decryption.</b> An HMAC-SHA256 blind index over the normalised value (E.164 phone, ABHA digits, UHID) with a per-tenant index key, so "find patient by phone" is an indexed equality query. The index key is stored encrypted under the tenant's KMS key. Each protected identifier is stored as a ciphertext column, a blind-index column and, where staff need to recognise it, a short display column: for the phone numbers of <code>patients</code> and <code>account_holders</code> these are <code>phone_ct</code>, <code>phone_bidx</code> and <code>phone_last4</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E06-S01">E06-S01</a> AC4; LLD sections 3 and 5.5-5.6). No phone number, email, ABHA number or UHID is stored in plain text.</li>
+<li><b>Trade-off.</b> Names and dates of birth stay in plaintext under RLS and platform encryption, because duplicate-record matching (F7) needs fuzzy name search (<code>pg_trgm</code>) and date comparisons. Encrypting them would remove the duplicate guard that patient safety depends on.</li>
+</ul>
+<figure><pre class="diagram">
+ KMS (multi-Region keys, one per tenant; customer-managed in the tenant's account for the RDS option)
+   │ GenerateDataKey / Decrypt (task role; key policy names the process roles; CloudTrail logs every use)
+   ▼
+ data key (in memory, short-lived) ──► AES-256-GCM(field, AAD = tenant_id | table | column) ──► bytea column
+ index key (encrypted at rest)     ──► HMAC-SHA256(normalised value) ─────────────────────────► *_bidx column
+ Delete tenant ─► schedule KMS key deletion ─► encrypted fields in every backup become unreadable
+</pre><figcaption>Key hierarchy for field-level encryption. Exact key policy and caching limits are in <a href="SlotSense-AI-Phase-2-LLD.html#s5">LLD section 5</a>.</figcaption></figure>
+<div class="callout warn"><span class="label">Limits of crypto-shredding</span><p>A per-tenant key shreds a whole tenant, not one patient. A single patient's erasure is a deletion; their rows leave backups only when the PITR window and our dump retention pass. Plaintext names and dates of birth in backups also last until then. The erasure certificate says so (6.8).</p></div>
+<p>KMS requests cost USD 0.03 per 10,000 in Mumbai and each key USD 1 a month (14.2). <span class="pill unverified">Not verified</span> the per-account KMS request quotas in Mumbai; the data-key cache keeps calls per request low, and the load test measures KMS calls per turn.</p>

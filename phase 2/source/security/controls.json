@@ -1,0 +1,1361 @@
+[
+ {
+  "id": "CTL-01",
+  "name": "WAF and DDoS protection",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "edge",
+  "where_all": [
+   "edge"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-01"
+ },
+ {
+  "id": "CTL-02",
+  "name": "Distributed rate limits per tenant and identity",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "edge"
+  ],
+  "epics": [
+   "P2",
+   "P3"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-02"
+ },
+ {
+  "id": "CTL-03",
+  "name": "Per-tenant quotas and plan entitlements",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2",
+   "E05"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-03"
+ },
+ {
+  "id": "CTL-04",
+  "name": "Network segmentation and private connectivity",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1",
+   "E04"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-04"
+ },
+ {
+  "id": "CTL-05",
+  "name": "SSRF-safe egress",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "P4",
+   "E04"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-05"
+ },
+ {
+  "id": "CTL-06",
+  "name": "TLS everywhere",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "app"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-06"
+ },
+ {
+  "id": "CTL-07",
+  "name": "Cognito staff sign-in with enforced MFA and per-tenant SSO",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "app",
+   "process"
+  ],
+  "epics": [
+   "P3"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-07",
+  "key_values": "Staff MFA: a passkey, or a password plus email OTP; no TOTP and no SMS (the Cognito DR replica cannot verify TOTP); 5 wrong codes block sign-in for 15 minutes (P3-S02)"
+ },
+ {
+  "id": "CTL-08",
+  "name": "Cognito hardening",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P3"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-08"
+ },
+ {
+  "id": "CTL-09",
+  "name": "Server-side staff sessions with cookie and CSRF",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P3"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-09",
+  "key_values": "Staff session 60 min idle, 12 h absolute; revocation effective within 60 s (NFR-SEC-2)"
+ },
+ {
+  "id": "CTL-10",
+  "name": "Step-up authentication for high-risk actions",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P3",
+   "E15",
+   "E21"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-10",
+  "key_values": "Step-up: fresh MFA within the last 5 minutes before high-risk actions, else 401 STEP_UP_REQUIRED (backlog step_up_required) (P3-S09; same window as E15-S02 and E21-S02-AC1)"
+ },
+ {
+  "id": "CTL-11",
+  "name": "Joiner, mover and leaver controls",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective",
+   "corrective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "P3",
+   "E02"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-11",
+  "key_values": "Offboarding within 60 s; dormant staff accounts suspended after 90 days without sign-in (P3-S07-AC4)"
+ },
+ {
+  "id": "CTL-12",
+  "name": "Patient identity: verified channel, two identifiers, picker",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E06",
+   "E07",
+   "E11",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-12"
+ },
+ {
+  "id": "CTL-13",
+  "name": "OTP service controls",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P8",
+   "E15",
+   "E11"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-13",
+  "key_values": "Patient OTP (every patient OTP): 6 digits, valid 5 minutes, 3 wrong attempts per code, then new codes blocked for 15 minutes, at most 5 codes per number per hour (P8-S03-AC2); patient session 30 min idle (P8-S03-AC3), 2 h absolute"
+ },
+ {
+  "id": "CTL-14",
+  "name": "Platform operator access model",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "P3",
+   "E05"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-14",
+  "key_values": "Operator grant: at most 2 hours, read-only by default, second-operator approval; write needs the tenant's chain admin (P3-S08)"
+ },
+ {
+  "id": "CTL-15",
+  "name": "Authorization on every endpoint, object and property",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2",
+   "P3",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-15",
+  "key_values": "Another tenant's object, or another branch's or department's object outside the caller's scope: 404; a role lacking the permission: 403"
+ },
+ {
+  "id": "CTL-16",
+  "name": "FORCE RLS with a non-owner application role",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "db",
+  "where_all": [
+   "db"
+  ],
+  "epics": [
+   "P2"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-16"
+ },
+ {
+  "id": "CTL-17",
+  "name": "Tenant context fails closed",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db"
+  ],
+  "epics": [
+   "P2",
+   "P4"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-17"
+ },
+ {
+  "id": "CTL-18",
+  "name": "Tenant-namespaced keys in every store",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2",
+   "P5",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-18"
+ },
+ {
+  "id": "CTL-19",
+  "name": "Tenant-safe analytics",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "db",
+  "where_all": [
+   "db",
+   "app"
+  ],
+  "epics": [
+   "E22"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-19"
+ },
+ {
+  "id": "CTL-20",
+  "name": "Dedicated (silo) tenant option",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "app"
+  ],
+  "epics": [
+   "P1",
+   "P2"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-20"
+ },
+ {
+  "id": "CTL-21",
+  "name": "Input validation on every boundary",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-21"
+ },
+ {
+  "id": "CTL-22",
+  "name": "Output encoding, CSP and security headers",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "edge"
+  ],
+  "epics": [
+   "P8",
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-22"
+ },
+ {
+  "id": "CTL-23",
+  "name": "Parameterised SQL; no personal data in database metadata",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db"
+  ],
+  "epics": [
+   "P2",
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-23"
+ },
+ {
+  "id": "CTL-24",
+  "name": "Idempotency, concurrency and integrity constraints",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db"
+  ],
+  "epics": [
+   "P2",
+   "P4",
+   "E19"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-24"
+ },
+ {
+  "id": "CTL-25",
+  "name": "API inventory and environment hygiene",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "P1",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-25"
+ },
+ {
+  "id": "CTL-26",
+  "name": "Limits on sensitive business flows",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E14",
+   "E18",
+   "E19",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-26"
+ },
+ {
+  "id": "CTL-27",
+  "name": "Error handling and dependency resilience",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "corrective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2",
+   "P4"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-27"
+ },
+ {
+  "id": "CTL-28",
+  "name": "Inbound webhook signature verification",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P4",
+   "E03",
+   "E19",
+   "E04",
+   "E08"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-28"
+ },
+ {
+  "id": "CTL-29",
+  "name": "Replay window and idempotent webhook inbox",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db"
+  ],
+  "epics": [
+   "P4",
+   "E19"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-29"
+ },
+ {
+  "id": "CTL-30",
+  "name": "Channel and facility binding to a tenant",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "E03",
+   "E05",
+   "E08",
+   "P4"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-30"
+ },
+ {
+  "id": "CTL-31",
+  "name": "Signed outbound webhooks",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E04"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-31"
+ },
+ {
+  "id": "CTL-32",
+  "name": "Integration and gateway credentials",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E04",
+   "E19",
+   "E03"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-32"
+ },
+ {
+  "id": "CTL-33",
+  "name": "HL7 v2, FHIR and Open Integration Engine hardening",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E04"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-33"
+ },
+ {
+  "id": "CTL-34",
+  "name": "ABDM integration controls",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E08"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-34"
+ },
+ {
+  "id": "CTL-35",
+  "name": "Payment integrity",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective",
+   "corrective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "E19",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-35"
+ },
+ {
+  "id": "CTL-36",
+  "name": "Voice channel controls",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E11",
+   "E12"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-36"
+ },
+ {
+  "id": "CTL-37",
+  "name": "Patient message hygiene",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "process"
+  ],
+  "epics": [
+   "E03",
+   "E14",
+   "E15",
+   "E17"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-37"
+ },
+ {
+  "id": "CTL-38",
+  "name": "Encryption at rest",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-38"
+ },
+ {
+  "id": "CTL-39",
+  "name": "Field-level envelope encryption and per-tenant blind indexes",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P2"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-39",
+  "key_values": "Patient and account-holder phones stored as phone_ct (AES-256-GCM, tenant key), phone_bidx (per-tenant HMAC blind index) and phone_last4; never in plain text (E06-S01-AC4; HLD 8.4)"
+ },
+ {
+  "id": "CTL-40",
+  "name": "Secrets management",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "corrective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-40"
+ },
+ {
+  "id": "CTL-41",
+  "name": "Key management",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-41"
+ },
+ {
+  "id": "CTL-42",
+  "name": "Residency and data minimisation",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process",
+   "app"
+  ],
+  "epics": [
+   "E02",
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-42"
+ },
+ {
+  "id": "CTL-43",
+  "name": "Retention and erasure engine",
+  "type": "corrective",
+  "types": [
+   "corrective",
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db"
+  ],
+  "epics": [
+   "E02",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-43"
+ },
+ {
+  "id": "CTL-44",
+  "name": "Consent ledger, notices and children",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E02",
+   "E06"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-44"
+ },
+ {
+  "id": "CTL-45",
+  "name": "Prohibited-data guard",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E02",
+   "E08"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-45"
+ },
+ {
+  "id": "CTL-46",
+  "name": "Presidio redaction before every LLM call and trace",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P6",
+   "E10"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-46"
+ },
+ {
+  "id": "CTL-47",
+  "name": "Deterministic guard nodes around every LLM call",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E10",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-47"
+ },
+ {
+  "id": "CTL-48",
+  "name": "Tool allowlists and code-injected identity",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E10",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-48"
+ },
+ {
+  "id": "CTL-49",
+  "name": "Human approval and the Confirm gate",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E10",
+   "E07",
+   "E15",
+   "E17",
+   "E20",
+   "E12",
+   "E09"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-49"
+ },
+ {
+  "id": "CTL-50",
+  "name": "Token, time and cost budgets; kill switch",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "corrective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-50"
+ },
+ {
+  "id": "CTL-51",
+  "name": "Prompt and model governance with evaluation gates",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process",
+   "infra"
+  ],
+  "epics": [
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-51"
+ },
+ {
+  "id": "CTL-52",
+  "name": "Knowledge ingestion governance",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app"
+  ],
+  "epics": [
+   "E21",
+   "E10",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-52"
+ },
+ {
+  "id": "CTL-53",
+  "name": "Vertex AI residency and retention settings",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "process"
+  ],
+  "epics": [
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-53"
+ },
+ {
+  "id": "CTL-54",
+  "name": "Langfuse hardening and client-side masking",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "app"
+  ],
+  "epics": [
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-54"
+ },
+ {
+  "id": "CTL-55",
+  "name": "Upload pipeline with malware scanning and isolated parsing",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E15",
+   "E20",
+   "E21"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-55"
+ },
+ {
+  "id": "CTL-56",
+  "name": "Document access by authorization and OTP",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E15",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-56",
+  "key_values": "Presigned document URL 5 minutes (P8-S05-AC1); document-access grant after a document OTP 10 minutes for that one document; prescription links expire after 7 days (E15-S04)"
+ },
+ {
+  "id": "CTL-57",
+  "name": "Tamper-evident audit log",
+  "type": "detective",
+  "types": [
+   "detective",
+   "preventive"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "db",
+   "infra"
+  ],
+  "epics": [
+   "E02",
+   "P5",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-57"
+ },
+ {
+  "id": "CTL-58",
+  "name": "Security logging, retention and time",
+  "type": "detective",
+  "types": [
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "P5"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-58"
+ },
+ {
+  "id": "CTL-59",
+  "name": "Detection and alerting",
+  "type": "detective",
+  "types": [
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "app"
+  ],
+  "epics": [
+   "P5",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-59"
+ },
+ {
+  "id": "CTL-60",
+  "name": "Cost and abuse anomaly monitoring",
+  "type": "detective",
+  "types": [
+   "detective",
+   "corrective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E05",
+   "P6"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-60"
+ },
+ {
+  "id": "CTL-61",
+  "name": "Security scanners in CI (tools Proposed)",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-61"
+ },
+ {
+  "id": "CTL-62",
+  "name": "SBOM, signed images and deploy by digest",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-62"
+ },
+ {
+  "id": "CTL-63",
+  "name": "Dependency and action pinning",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "process"
+  ],
+  "epics": [
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-63"
+ },
+ {
+  "id": "CTL-64",
+  "name": "CI/CD identity and protected deployments",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-64"
+ },
+ {
+  "id": "CTL-65",
+  "name": "Review gates and threat-model upkeep",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "process",
+  "where_all": [
+   "process"
+  ],
+  "epics": [
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-65"
+ },
+ {
+  "id": "CTL-66",
+  "name": "Least-privilege IAM and account separation",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-66"
+ },
+ {
+  "id": "CTL-67",
+  "name": "Break-glass with tenant-visible audit",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective",
+   "corrective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process",
+   "infra"
+  ],
+  "epics": [
+   "P3",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-67"
+ },
+ {
+  "id": "CTL-68",
+  "name": "Backup, restore and disaster recovery",
+  "type": "corrective",
+  "types": [
+   "corrective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra",
+   "process"
+  ],
+  "epics": [
+   "P1"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-68"
+ },
+ {
+  "id": "CTL-69",
+  "name": "Incident response",
+  "type": "corrective",
+  "types": [
+   "corrective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process"
+  ],
+  "epics": [
+   "P7",
+   "P5"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-69"
+ },
+ {
+  "id": "CTL-70",
+  "name": "Vulnerability management and external testing",
+  "type": "detective",
+  "types": [
+   "detective",
+   "corrective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process"
+  ],
+  "epics": [
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-70"
+ },
+ {
+  "id": "CTL-71",
+  "name": "Secure configuration baselines",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "infra",
+  "where_all": [
+   "infra"
+  ],
+  "epics": [
+   "P1",
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-71"
+ },
+ {
+  "id": "CTL-72",
+  "name": "Vendor and sub-processor management",
+  "type": "preventive",
+  "types": [
+   "preventive"
+  ],
+  "where": "process",
+  "where_all": [
+   "process"
+  ],
+  "epics": [
+   "E02",
+   "E05"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-72"
+ },
+ {
+  "id": "CTL-73",
+  "name": "Personnel security and training",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "corrective"
+  ],
+  "where": "process",
+  "where_all": [
+   "process"
+  ],
+  "epics": [
+   "P7"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-73"
+ },
+ {
+  "id": "CTL-74",
+  "name": "Video consultation access",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "infra"
+  ],
+  "epics": [
+   "E16",
+   "P8"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-74"
+ },
+ {
+  "id": "CTL-75",
+  "name": "Tenant domains, embeds and patient-session binding",
+  "type": "preventive",
+  "types": [
+   "preventive",
+   "detective"
+  ],
+  "where": "app",
+  "where_all": [
+   "app",
+   "edge"
+  ],
+  "epics": [
+   "P8",
+   "E03"
+  ],
+  "anchor": "SlotSense-AI-Phase-2-Security-Architecture.html#CTL-75"
+ }
+]

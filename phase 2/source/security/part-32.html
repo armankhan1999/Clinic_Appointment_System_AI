@@ -1,0 +1,46 @@
+<section id="s12" aria-labelledby="s12-h">
+<h2 id="s12-h">12. Incident response and breach handling: three clocks, two parties, one record</h2>
+<p class="section-sub">Severity levels, on-call, the CERT-In 6-hour report, the DPDP Board and patient notices, who acts when SlotSense AI is the processor and the hospital is the fiduciary, evidence preservation, message templates and drills. Controls: <a href="#CTL-69">CTL-69</a>, <a href="#CTL-57">CTL-57</a>, <a href="#CTL-58">CTL-58</a>, <a href="#CTL-59">CTL-59</a>; stories <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S06">P5-S06</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S09">P7-S09</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a>.</p>
+
+<h3 id="s12-1">12.1 Roles</h3>
+<div class="table-wrap"><table class="data"><caption>Incident roles</caption>
+<thead><tr><th scope="col">Role</th><th scope="col">Who</th><th scope="col">Does</th></tr></thead>
+<tbody>
+<tr><td>Incident commander</td><td>SlotSense on-call engineering lead</td><td>Declares the incident, sets severity, opens the channel, runs the timeline and hands over explicitly</td></tr>
+<tr><td>Security lead</td><td>SlotSense security engineer on call</td><td>Decides whether it is a security incident, leads containment and forensics, decides and files the CERT-In report for our platform; is the CERT-In point of contact (<a href="#CM-18">CM-18</a>)</td></tr>
+<tr><td>Privacy lead</td><td>SlotSense DPO or responsible person</td><td>Decides whether personal data is involved, opens the breach record, notifies each affected hospital and prepares the facts it needs</td></tr>
+<tr><td>Account owner</td><td>SlotSense customer success</td><td>Single contact for each affected hospital; keeps its DPO and chain admin updated</td></tr>
+<tr><td>Communications</td><td>SlotSense operations</td><td>Status page and customer updates; nothing with personal data (<a href="SlotSense-AI-Phase-2-HLD.html#ADR-228">ADR-228</a>)</td></tr>
+<tr><td>Hospital DPO</td><td>Named in the tenant's privacy contacts (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S01">E02-S01</a>)</td><td>Decides and files the Board intimation and patient notices; decides on the hospital's own CERT-In report</td></tr>
+<tr><td>Hospital chain admin and IT admin</td><td>Tenant roles</td><td>Act on the hospital side: IdP accounts, devices, staff, HIS</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-2">12.2 Severity levels</h3>
+<p>Operational severity follows the matrix in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S06">P5-S06</a>. A security or privacy flag raises it: any suspected personal-data breach or cross-tenant exposure is at least Sev 2 and opens a breach record with the CERT-In clock started at the time noticed (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S06">P5-S06</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a>).</p>
+<div class="table-wrap"><table class="data"><caption>Severity matrix</caption>
+<thead><tr><th scope="col">Severity</th><th scope="col">Operational definition (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S06">P5-S06</a>)</th><th scope="col">Security and privacy examples</th><th scope="col">Response targets</th></tr></thead>
+<tbody>
+<tr><td class="id">Sev 1</td><td>Patient channels or staff console down for any tenant</td><td>Confirmed breach of personal data; active intrusion; data of more than one tenant exposed; ransomware; leaked production secret with evidence of use</td><td>First response within 15 minutes (Proposed) and resolution within 4 hours (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AVAIL-3">NFR-AVAIL-3</a>); status page within 10 minutes, then every 30 minutes</td></tr>
+<tr><td class="id">Sev 2</td><td>A major feature down or degraded for many tenants</td><td>Suspected breach under investigation; one tenant's data exposed to another; leaked secret without evidence of use; successful prompt injection that disclosed personal data</td><td>First response within 30 minutes, 24x7 (Proposed)</td></tr>
+<tr><td class="id">Sev 3</td><td>Minor or single-tenant degradation</td><td>Blocked attack with no data access; a guard-node miss with no disclosure; a critical finding not yet exploited</td><td>Next business day (Proposed); fix by the deadline in <a href="#s11-12">11.12</a></td></tr>
+<tr><td class="id">Sev 4</td><td>Cosmetic</td><td>Informational security finding</td><td>Backlog</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-3">12.3 On-call and escalation</h3>
+<ul>
+<li>A 24x7 rotation with a primary and a secondary engineer (Proposed), paged by the alerting in <a href="#CTL-59">CTL-59</a>; every alert links its runbook (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S04">P5-S04</a>).</li>
+<li>Security detections (login-failure and MFA-reset spikes, cross-tenant denials, webhook signature failures, OTP send spikes, bulk exports, break-glass use) page the on-call engineer, who pulls in the security lead for anything Sev 2 or above.</li>
+<li>Vendor escalation paths are listed in the runbook. Supabase support targets an initial response of 24 hours for urgent issues on the Team plan and 1 hour on Enterprise (<a href="https://supabase.com/sla">Supabase SLA</a>), which affects how fast we can get facts from them (<a href="#RR-13">RR-13</a>).</li>
+</ul>
+
+<h3 id="s12-4">12.4 The notification clocks</h3>
+<p>Three legal clocks and one contractual clock run from different starting points. We start all of them at the time SlotSense notices, because the hospital's awareness depends on our notice. Whether a processor's awareness legally starts the fiduciary's 72 hours is <span class="pill unverified">Not verified</span> (<a href="#OI-06">OI-06</a>). The DPDP clocks apply from 13 May 2027; the CERT-In clock applies now. We run all four from R1 so the process is practised before it is mandatory.</p>
+<div class="table-wrap"><table class="data"><caption>Who reports what, to whom, by when</caption>
+<thead><tr><th scope="col">Clock</th><th scope="col">Who reports</th><th scope="col">To whom</th><th scope="col">Deadline</th><th scope="col">Content</th><th scope="col">Source</th></tr></thead>
+<tbody>
+<tr><td class="id">CERT-In</td><td>SlotSense for incidents on our platform; each hospital for its own systems</td><td>CERT-In: incident@cert-in.org.in, phone 1800-11-4949, fax 1800-11-6969</td><td>Within 6 hours of noticing or being told</td><td>Annexure I incident type and details; logs on request (current report form <span class="pill unverified">Not verified</span>)</td><td><a href="https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf">CERT-In Directions (ii)</a></td></tr>
+<tr><td class="id">Hospital</td><td>SlotSense (processor)</td><td>Each affected tenant's DPO and chain admin</td><td>Within 6 hours of our noticing (Proposed; a DPA term)</td><td>What happened, when noticed, data categories and estimated count for that tenant only, containment, next update</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-4">NFR-PRIV-4</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a></td></tr>
+<tr><td class="id">Board (a)</td><td>Hospital (fiduciary)</td><td>Data Protection Board</td><td>"Without delay"</td><td>Description including nature, extent, timing, location and likely impact</td><td>Rule 7(2)(a), <a href="https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf">DPDP Rules</a></td></tr>
+<tr><td class="id">Board (b)</td><td>Hospital (fiduciary)</td><td>Data Protection Board</td><td>Within 72 hours of becoming aware, or longer if the Board allows on a written request</td><td>Updated details; facts and reasons; mitigation; findings about who caused it; remedial measures; report on notices to Data Principals</td><td>Rule 7(2)(b)</td></tr>
+<tr><td class="id">Patients</td><td>Hospital (fiduciary), sent through the product</td><td>Each affected Data Principal, through their account or registered channel (WhatsApp, SMS or email)</td><td>"Without delay"</td><td>Description; likely consequences; mitigation taken; safety measures they can take; business contact of someone who can respond</td><td>Rule 7(1)</td></tr>
+</tbody></table></div>

@@ -1,0 +1,186 @@
+{
+  "E01-S01": {
+    "sec": "tenant isolation and audit of branch records",
+    "doc": "new branch endpoints and problem codes in the staff API"
+  },
+  "E01-S02": {
+    "sec": "plan-limit and function-level authorization on branch activation",
+    "doc": "new add, activate and deactivate endpoints and problem codes"
+  },
+  "E01-S03": {
+    "sec": "tenant isolation and plan gating of the department catalogue",
+    "doc": "department endpoints, the mapping review list and the department tenant setting"
+  },
+  "E01-S04": {
+    "sec": "branch-scoped authorization and booking integrity on rosters",
+    "doc": "roster endpoints, problem codes and the travel-buffer tenant setting"
+  },
+  "E01-S05": {
+    "sec": "money values and tenant isolation of price lists",
+    "doc": "fee endpoints and branch-override behaviour"
+  },
+  "E01-S06": {
+    "sec": "branch-scoped access to emergency alerts and handoff tickets with patient data",
+    "doc": "ticket move endpoint and the central-queue and escalation tenant settings"
+  },
+  "E01-S07": {
+    "sec": "personal data shared across branches and legal entities",
+    "doc": "tenant setting share_patient_record_across_branches"
+  },
+  "E01-S08": {
+    "sec": "branch-scoped search results and neutral ranking (NMC)",
+    "doc": "earliest-slot search endpoint and its ranking rule"
+  },
+  "E01-S09": {
+    "sec": "AI tool use over cross-branch slots and tenant-scoped branch names",
+    "doc": null
+  },
+  "E01-S10": {
+    "sec": "AI suggestion to patients that must not name conditions",
+    "doc": "tenant switch for the department guide"
+  },
+  "E01-S11": {
+    "sec": "billing data and tenant isolation of the usage view",
+    "doc": "runbook for facility-count reconciliation tickets"
+  },
+  "E02-S01": {
+    "sec": "DPO-only privacy settings that govern personal-data retention",
+    "doc": "consent-notice, retention and privacy-contact endpoints and tenant settings"
+  },
+  "E02-S02": {
+    "sec": "consent evidence for personal and children's data",
+    "doc": "consent endpoints for staff and patients"
+  },
+  "E02-S03": {
+    "sec": "consent withdrawal for personal data processing",
+    "doc": "withdrawal endpoints and the per-language stop-word tenant setting"
+  },
+  "E02-S04": {
+    "sec": "data-principal requests that disclose or change personal data",
+    "doc": "rights-request endpoints for staff and patients"
+  },
+  "E02-S05": {
+    "sec": "deletion of personal and health data by retention rules",
+    "doc": "retention dry-run and legal-hold endpoints, and a runbook for failed runs"
+  },
+  "E02-S06": {
+    "sec": "erasure of personal and health data in the database and S3",
+    "doc": "restore runbook must re-apply the erasure log"
+  },
+  "E02-S07": {
+    "sec": "erasure of personal data from AI memory, traces and recordings",
+    "doc": null
+  },
+  "E02-S08": {
+    "sec": "personal-data breach handling and regulator reporting",
+    "doc": "breach endpoints and the ops platform-breach endpoint"
+  },
+  "E02-S09": {
+    "sec": "tamper evidence of the audit trail",
+    "doc": "audit export endpoint and the offline verifier"
+  },
+  "E02-S10": {
+    "sec": "evidence of DPA acceptance (staff identity and IP) and objection handling",
+    "doc": "DPA text and sub-processor register content, plus acceptance and objection endpoints"
+  },
+  "E02-S11": {
+    "sec": "AI redaction of identifiers and regex denial-of-service",
+    "doc": "privacy-shield and identifier-pattern endpoints (tenant setting)"
+  },
+  "E02-S12": {
+    "sec": "staff identity, roles and session revocation",
+    "doc": "access-review endpoints"
+  },
+  "E05-S01": {
+    "sec": "operator access to tenant records (assignment-scoped) and evidence uploads",
+    "doc": "ops API for tenants and onboarding, and the onboarding runbook"
+  },
+  "E05-S02": {
+    "sec": "file uploads and tenant binding of imported reference data",
+    "doc": "spreadsheet template and import endpoints"
+  },
+  "E05-S03": {
+    "sec": "function-level authorization for go-live and pause",
+    "doc": "go-live and pause endpoints and the pause runbook"
+  },
+  "E05-S04": {
+    "sec": "commercial prices and two-person control",
+    "doc": "ops plan and price-book endpoints"
+  },
+  "E05-S05": {
+    "sec": "tenant access tied to billing state and data export at termination",
+    "doc": "subscription status endpoints and the suspension and termination runbook"
+  },
+  "E05-S06": {
+    "sec": "file uploads (SVG), tax identity of each facility and tenant isolation of settings",
+    "doc": "feature-switch, billing-profile and branding endpoints (tenant settings)"
+  },
+  "E05-S07": {
+    "sec": "billing ledger integrity and tenant isolation of usage",
+    "doc": "usage-correction and provider-bill endpoints and the reconciliation runbook"
+  },
+  "E05-S08": {
+    "sec": "billing data per tenant and the export of usage",
+    "doc": "usage endpoints and the overage-policy tenant setting"
+  },
+  "E05-S09": {
+    "sec": "money, tax and invoice integrity (ASVS L3 for billing)",
+    "doc": "invoice endpoints, the CA-approved tax rules and the invoice-run runbook"
+  },
+  "E05-S10": {
+    "sec": "money collection, write-offs and our own payment webhook",
+    "doc": "collections endpoints and the collections and TDS runbook"
+  },
+  "E05-S11": {
+    "sec": "support access through break-glass and attachments that may hold personal data",
+    "doc": "support ticket endpoints and the support runbook"
+  },
+  "E05-S12": {
+    "sec": "financial reporting restricted to the ops finance role",
+    "doc": "business-metric definitions and endpoints"
+  },
+  "E03-S01": {
+    "sec": "channel credentials, channel-to-tenant binding and tenant isolation",
+    "doc": "WhatsApp onboarding endpoint and new Meta variables in .env.example"
+  },
+  "E03-S02": {
+    "sec": "inbound webhooks, signatures and personal data in logs",
+    "doc": "webhook runbook and Meta secret variables in .env.example"
+  },
+  "E03-S03": {
+    "sec": "encrypted Flows endpoint that reads family members and books for patients (personal data, AI fallback)",
+    "doc": "Flows key rotation and 421 handling runbook"
+  },
+  "E03-S04": {
+    "sec": "consent-gated marketing, minors and tenant isolation of templates",
+    "doc": "template endpoints and template categories"
+  },
+  "E03-S05": {
+    "sec": "AI pause and human takeover in patient chats",
+    "doc": null
+  },
+  "E03-S06": {
+    "sec": "SMS and email delivery-report webhooks and patient contact data",
+    "doc": "SMS and email provider variables in .env.example and the fallback runbook"
+  },
+  "E03-S07": {
+    "sec": "patient sessions, OTP abuse, embedding and third-party scripts on hospital websites",
+    "doc": "embed snippet guide for hospitals and web-chat configuration endpoint"
+  },
+  "E03-S08": {
+    "sec": "bot tokens, webhook secrets and inbound webhooks",
+    "doc": "Telegram cut-over runbook and removal of TELEGRAM_BOT_TOKEN from .env.example"
+  },
+  "E03-S09": {
+    "sec": "billing accuracy and tenant isolation of message usage",
+    "doc": "message usage endpoint"
+  },
+  "E03-S10": {
+    "sec": "logo uploads, plan gating and tenant isolation of channel settings",
+    "doc": "channel, branding and language tenant settings"
+  },
+  "E03-S11": {
+    "sec": "Meta account webhooks and alerts that must carry no patient data",
+    "doc": "runbook for quality drops and Meta outages"
+  }
+}

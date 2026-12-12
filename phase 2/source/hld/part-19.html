@@ -1,0 +1,79 @@
+<section id="s13" aria-labelledby="s13-h">
+<h2 id="s13-h">13. The design scales by adding tasks first and splitting databases last</h2>
+<p class="section-sub">A capacity model built on stated assumptions, how each tier grows, caching rules, latency budgets and the load tests that will replace the assumptions with measurements.</p>
+
+<h3 id="s13-1">13.1 Capacity model: three customer sizes, all figures assumed until pilots measure them</h3>
+<div class="table-wrap"><table class="data"><caption>Planning assumptions (all Proposed; to be replaced by pilot data in R1)</caption>
+<thead><tr><th scope="col">Customer</th><th scope="col">Messages per day</th><th scope="col">AI calls per peak hour</th><th scope="col">Staff active at peak</th><th scope="col">Derived peak load</th></tr></thead>
+<tbody>
+<tr><td>Clinic</td><td>About 1,500 (about 100 bookings)</td><td>None or few</td><td>5-10</td><td>Under 1 message per second</td></tr>
+<tr><td>Hospital</td><td>About 8,000</td><td>60-120</td><td>50-150</td><td>About 2 messages per second at peak; up to 6 concurrent calls</td></tr>
+<tr><td>Chain of 10 hospitals</td><td>About 80,000</td><td>600-1,200</td><td>500-1,500</td><td>If 15% of a day's messages arrive in the peak hour: about 3.3 messages per second, bursts to about 10; 1,200 calls of 3 minutes give about 60 concurrent calls</td></tr>
+</tbody></table></div>
+<p><b>Model throughput, rough.</b> Phase 1's prompt was 1,613 tokens per call (<code>docs/tracking/decision-log.md:61</code>). Provisioned throughput counts each Flash-Lite input token as 1 and each output token as 9 against a GSU's 3,360 tokens per second (<a href="https://docs.cloud.google.com/gemini/platform/models/consumption-options/provisioned-throughput/supported-models">PT supported models</a>, page dated 11 Dec 2026). If 40% of peak messages need a model turn of two calls, each about 1,800 input and 200 output tokens (Proposed assumption), one turn burns 2 × (1,800 + 9 × 200) = 7,200 tokens. A chain of ten at its 10-messages-per-second burst then needs 4 turns × 7,200 = 28,800 tokens per second, about 9 GSUs; at its 3.3-per-second peak hour, about 3 GSUs. Output tokens drive this, so replies stay short and structured steps use Flows. Pilots measure tokens per turn before any GSU is bought (cost in 14.4).</p>
+
+<h3 id="s13-2">13.2 Application tiers scale horizontally on their own signals</h3>
+<ul>
+<li><code>api</code> and <code>gateway</code> scale on CPU and request rate (4.2); both are stateless, so the limit is the database connection budget (13.3).</li>
+<li><code>worker</code> pools scale on queue backlog per task. A tenant whose share of agent turns exceeds 25% in a peak hour gets its own queue and worker pool (Proposed threshold), so it cannot delay smaller tenants.</li>
+<li><code>voice-agent</code> scales on concurrent calls, with one task of headroom; LiveKit hosts scale on CPU and LiveKit's own load metrics. Sixty concurrent calls for a chain is a load test target, not a sizing (13.6).</li>
+<li><code>scheduler</code> does not scale; it only enqueues. If its sweep takes longer than its interval, sweeps are split per tenant and enqueued as jobs.</li>
+</ul>
+
+<h3 id="s13-3">13.3 The database grows in five steps, cheapest first</h3>
+<div class="table-wrap"><table class="data"><caption>Supabase compute sizes (list prices per month; <a href="https://supabase.com/docs/guides/platform/compute-and-disk">compute and disk</a>)</caption>
+<thead><tr><th scope="col">Size</th><th scope="col">USD per month</th><th scope="col">Max direct connections</th><th scope="col">Max pooler clients</th></tr></thead>
+<tbody>
+<tr><td>Large</td><td>110</td><td>160</td><td>800</td></tr>
+<tr><td>XL</td><td>210</td><td>240</td><td>1,000</td></tr>
+<tr><td>2XL</td><td>410</td><td>380</td><td>1,500</td></tr>
+<tr><td>4XL</td><td>960</td><td>480</td><td>3,000</td></tr>
+<tr><td>8XL</td><td>1,870</td><td>490</td><td>6,000</td></tr>
+</tbody></table></div>
+<ol>
+<li><b>Fewer round trips per turn.</b> Phase 1 spent a median 3.9 s of each agent turn on the database at 128 ms per round trip to Paris (<code>PROJECT_TRACKER.md:59</code>). Co-location removes most of that; batching tool queries removes more.</li>
+<li><b>Right-size compute</b> using the table above. Connection budget rule: the sum over tasks of each task's pool size must stay under the pooler's client limit, and the pooler's pool size per role under the direct-connection limit, with 20% headroom for migrations, the scheduler and support.</li>
+<li><b>Read replica</b> for reports and exports (8.7).</li>
+<li><b>Partitioning and retention</b> keep hot tables small (8.8).</li>
+<li><b>Split tenants</b>: a large chain moves to a dedicated database (6.4), and new tenants land on a second pooled database (6.5). Both are routing changes, not code changes.</li>
+</ol>
+
+<h3 id="s13-4">13.4 Caches never decide money, identity or slots</h3>
+<div class="table-wrap"><table class="data"><caption>Caching rules (Proposed TTLs)</caption>
+<thead><tr><th scope="col">Data</th><th scope="col">Where</th><th scope="col">TTL</th><th scope="col">Invalidation</th></tr></thead>
+<tbody>
+<tr><td>Tenant catalog, settings, entitlements</td><td>Process memory</td><td>60 s</td><td>Catalog-changed and settings-changed events clear it at once</td></tr>
+<tr><td>Doctor, department and branch lists</td><td>Valkey, per tenant</td><td>5 min</td><td>Outbox event on change deletes the key</td></tr>
+<tr><td>Cognito signing keys</td><td>Process memory</td><td>Until an unknown key ID appears</td><td>Refetch on unknown key ID</td></tr>
+<tr><td>KMS data keys</td><td>Process memory</td><td>5 min or a use count</td><td>Expiry only</td></tr>
+<tr><td>Slot availability, prices, payment status, patient identity</td><td>Not cached</td><td>-</td><td>Always read from Postgres in the transaction that acts on it</td></tr>
+<tr><td>Static assets</td><td>CloudFront</td><td>Long, content-hashed names</td><td>New file names per build</td></tr>
+</tbody></table></div>
+
+<h3 id="s13-5">13.5 Latency budgets: 5 seconds for chat, about 1.5 seconds for voice</h3>
+<div class="table-wrap"><table class="data"><caption>Patient chat turn budget (targets; Proposed split)</caption>
+<thead><tr><th scope="col">Step</th><th scope="col">Budget</th><th scope="col">Basis</th></tr></thead>
+<tbody>
+<tr><td>Gateway: verify, inbox, enqueue</td><td>0.2 s</td><td>Target; measured in load tests</td></tr>
+<tr><td>Queue to worker pickup</td><td>0.2 s</td><td>Long polling keeps a receive call open</td></tr>
+<tr><td>Guards, redaction, routing</td><td>0.2 s</td><td>Code only; Presidio cost measured per message</td></tr>
+<tr><td>Database work for the whole turn</td><td>0.3 s</td><td>In-Region round trips. <span class="pill unverified">Not verified</span> the round-trip time from our VPC to Supabase over PrivateLink</td></tr>
+<tr><td>Model calls (at most 2 on a typical turn)</td><td>3.2 s</td><td>Phase 1 measured 1.12-1.60 s per Flash-Lite call with outliers up to 51 s on the free tier (<code>docs/tracking/decision-log.md:61</code>); Vertex AI in Mumbai is expected to be faster and steadier but SZPT has no latency SLO</td></tr>
+<tr><td>Send to the channel</td><td>0.5 s</td><td><span class="pill unverified">Not verified</span> Meta send API latency from Mumbai</td></tr>
+<tr><td><b>Total</b></td><td><b>4.6 s</b></td><td>Against the 5 s p95 target; today's p95 is 20.3 s (<code>README.md:24</code>)</td></tr>
+</tbody></table></div>
+<p>Structured steps (picking a doctor, a date, a family member) use WhatsApp Flows and buttons, which need no model call at all. The voice budget is about 1.5 seconds at p50 and at most 2.5 seconds at p95 from the caller stopping to the first audio (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-4">NFR-PERF-4</a>): end-of-speech detection, final transcript, first model tokens, first synthesised audio and network. <span class="pill unverified">Not verified</span> for any provider combination; the voice spike in R0 measures each step before a split is fixed.</p>
+
+<h3 id="s13-6">13.6 Load tests replace assumptions before each release</h3>
+<div class="table-wrap"><table class="data"><caption>Load and resilience tests in staging (synthetic data only)</caption>
+<thead><tr><th scope="col">Test</th><th scope="col">Shape</th><th scope="col">Pass when</th></tr></thead>
+<tbody>
+<tr><td>Chain peak</td><td>Simulated signed Meta webhooks at 10 messages per second for an hour, 1,500 staff sessions on a realistic API mix</td><td>SLOs in 12.3 hold; database connections under 80% of limits</td></tr>
+<tr><td>Noisy neighbour</td><td>One tenant at ten times its normal rate while others run normally</td><td>Other tenants' p95 changes by less than 10%</td></tr>
+<tr><td>Voice</td><td>60 concurrent SIP calls through the chosen trunk</td><td>Latency budget met at p95; no dropped calls</td></tr>
+<tr><td>Database outage</td><td>Postgres unreachable for 10 minutes during load, with providers simulated by a retrying sender</td><td>Webhooks get 503 and nothing is written (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04-AC5">P4-S04-AC5</a>); after recovery every retried event lands in the inbox exactly once and no inbound message is lost (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AVAIL-4">NFR-AVAIL-4</a>)</td></tr>
+<tr><td>Dependency failure</td><td>Vertex AI errors and timeouts injected</td><td>Fallback mode within one turn; no retries outside India</td></tr>
+<tr><td>Restore</td><td>PITR restore and Hyderabad restore with production-sized synthetic data</td><td>Measured RTO recorded against 5.10</td></tr>
+</tbody></table></div>
+<p>Capacity runs can replace the model with a fixed-latency stub to test our own tiers at scale; a separate run at lower volume uses the real Vertex AI endpoint to measure latency and tokens. The stub never runs in production.</p>
+</section>

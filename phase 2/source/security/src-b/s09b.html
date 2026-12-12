@@ -1,0 +1,32 @@
+<div class="table-wrap"><table class="data"><caption>ASVS 5.0.0 chapters V10 to V17</caption>
+<thead><tr><th scope="col">Chapter</th><th scope="col">What it covers in this product (L2)</th><th scope="col">Level 3 additions (identity, payments, compliance)</th><th scope="col">Controls</th><th scope="col">Evidence</th></tr></thead>
+<tbody>
+<tr id="asvs-V10"><td class="id">V10 OAuth and OIDC</td><td>Our backend is the OIDC client for Cognito, with state, nonce and a login-CSRF binding cookie (LLD-frontend proposal); one app client per chain IdP; Meta Embedded Signup codes exchanged server to server; Google workload identity federation instead of keys</td><td>Razorpay OAuth Technology Partner flow with <code>state</code> for CSRF, encrypted tokens, refresh before the roughly 90-day expiry and handling of <code>account.app.authorization_revoked</code> (<a href="https://razorpay.com/docs/partners/technology-partners/onboard-businesses/integrate-oauth/">Razorpay OAuth</a>)</td><td>[[CTL-07]], [[CTL-09]], [[CTL-32]], [[CTL-40]]</td><td>Negative tests: wrong state, replayed code, IdP A user on tenant B's client</td></tr>
+<tr id="asvs-V11"><td class="id">V11 Cryptography</td><td>AWS KMS keys, encryption at rest everywhere; HMAC-SHA256 webhook checks in constant time</td><td>Per-tenant data keys and blind indexes; OTPs stored as HMACs; key administrators separate from key users; Fidelius exactly as NHA implements it for ABDM</td><td>[[CTL-38]], [[CTL-39]], [[CTL-41]], [[CTL-13]], [[CTL-34]], [[CTL-28]]</td><td>Crypto unit tests; dump inspection; key-policy review</td></tr>
+<tr id="asvs-V12"><td class="id">V12 Secure Communication</td><td>TLS 1.2 or later at CloudFront and the ALB; HSTS; database TLS with full verification (Phase 1 refuses unverified TLS in production, <code>docs/security/threat-model.md:51</code>); certificate checks on every provider call</td><td>SIP over TLS with SRTP where the carrier supports it; private links for HIS connectors</td><td>[[CTL-06]], [[CTL-04]]</td><td>TLS scan in DAST; configuration checks</td></tr>
+<tr id="asvs-V13"><td class="id">V13 Configuration</td><td>Secrets in Secrets Manager; no debug or interactive docs in production; hardened baselines for every component; dependency and build policy</td><td>Configuration of identity, payment and compliance services changed only through reviewed IaC</td><td>[[CTL-40]], [[CTL-71]], [[CTL-25]], [[CTL-61]], [[CTL-63]]</td><td>Drift checks (<a href="#s11-13">11.13</a>); IaC scan</td></tr>
+<tr id="asvs-V14"><td class="id">V14 Data Protection</td><td>Classification and minimisation; Presidio redaction before models and traces; no Aadhaar numbers; <code>Cache-Control: no-store</code> on personal data; data in India</td><td>Retention classes, legal holds and certified erasure across every store; consent ledger; residency register</td><td>[[CTL-42]], [[CTL-43]], [[CTL-44]], [[CTL-45]], [[CTL-46]], [[CTL-39]]</td><td>Privacy tests (<a href="#s13-9">13.9</a>); erasure certificates</td></tr>
+<tr id="asvs-V15"><td class="id">V15 Secure Coding and Architecture</td><td>Bounded contexts with dependencies pointing to <code>shared</code>; one tenant-context mechanism; concurrency safety for bookings; threat modelling per epic; reviewed dependencies</td><td>Two reviewers, one from security, on L3 module changes</td><td>[[CTL-65]], [[CTL-63]], [[CTL-24]], [[CTL-17]]</td><td>Review records; architecture lint (Proposed)</td></tr>
+<tr id="asvs-V16"><td class="id">V16 Security Logging and Error Handling</td><td>Structured logs with tenant and request IDs and no personal data; security events alerted; RFC 9457 errors with stable codes and no stack traces</td><td>Tamper-evident audit chain with daily anchors; tenant-visible operator access; 365-day retention in India</td><td>[[CTL-57]], [[CTL-58]], [[CTL-59]], [[CTL-27]]</td><td>Audit contract tests; tamper test; alert drills</td></tr>
+<tr id="asvs-V17"><td class="id">V17 WebRTC</td><td>Video consultations and voice on self-hosted LiveKit in Mumbai: join only through our OTP page, room tokens per participant, TURN over TLS, no recording or egress by default ({{E16-S06}})</td><td>Not in an L3 module</td><td>[[CTL-74]], [[CTL-36]], [[CTL-06]]</td><td>E16 acceptance tests; SIP and media exposure scan</td></tr>
+</tbody></table></div>
+
+<h3 id="s9-3">9.3 How verification is evidenced</h3>
+<ol>
+<li><strong>Checklist per release.</strong> The requirement list is generated from the official ASVS 5.0.0 release files and filtered by the level of each module in <a href="#s9-1">9.1</a>. Each row records: applicable or not (with the reason), status (Pass, Fail, Not yet), the evidence link, and the owner.</li>
+<li><strong>Evidence types.</strong> An automated test run in CI (preferred), a configuration export, a code-review record, a drill record, or a closed VAPT finding. A requirement marked Pass without one of these counts as Not yet.</li>
+<li><strong>Sign-off.</strong> The security lead reviews and signs the checklist for every release; the release checklist is blocked until it is signed (<a href="#s11-1">11.1</a>, {{NFR-SEC-1}}).</li>
+<li><strong>Independent check.</strong> The VAPT scope ({{P7-S05}}) uses the L2 and L3 requirement sets as its baseline, and findings update the checklist.</li>
+<li><strong>Change tracking.</strong> The checklist lives in the repository next to this document (path Proposed: <code>docs/security/asvs/</code>), so its history shows what changed and when.</li>
+</ol>
+
+<h3 id="s9-4">9.4 Order of verification (Proposed)</h3>
+<div class="table-wrap"><table class="data"><caption>What is verified by which release</caption>
+<thead><tr><th scope="col">Release</th><th scope="col">Verified scope</th></tr></thead>
+<tbody>
+<tr><td class="id">R0 Foundation</td><td>L3 for <code>identity</code> ({{P3}}) and the tenant-context and crypto parts of <code>shared</code> ({{P2}}); L2 for V4, V12, V13, V15 and V16 across the platform</td></tr>
+<tr><td class="id">R1 Clinic plan GA</td><td>L2 for every module shipped in R1; L3 for <code>compliance</code> ({{E02}}), which must be ready before 13 May 2027</td></tr>
+<tr><td class="id">R2 Hospital plan GA</td><td>L3 for <code>payments</code> ({{E19}}) and <code>apps/ops</code>; full L2 and L3 checklist before the VAPT ({{P7-S05}})</td></tr>
+<tr><td class="id">R3 Hospital chain plan GA</td><td>Re-verification of V6, V8 and V10 for chain SSO and cross-branch access ({{P3-S04}}, {{E01}})</td></tr>
+</tbody></table></div>
+</section>

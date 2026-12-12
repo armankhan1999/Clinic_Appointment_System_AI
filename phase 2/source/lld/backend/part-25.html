@@ -1,0 +1,105 @@
+
+<h3 id="s10-9">10.9 Payment gateways: each hospital's own account, Razorpay first, paid only when a signed webhook says so</h3>
+<p>Money goes straight to each hospital's merchant account; SlotSense AI never holds funds, which keeps us outside RBI's payment-aggregator rules (ADR-218; <code>research/security-compliance-integrations.md</code> section 10). Amounts come from the fee master or an issued estimate, never from a client (7.3). The browser's return from a payment page changes nothing (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S02">E19-S02</a> AC3).</p>
+<pre><code># clinic/payments/app/ports.py
+class PaymentGateway(Protocol):
+    provider: ClassVar[Literal["razorpay", "cashfree", "payu"]]
+    # connection
+    def authorize_url(self, state: str) -&gt; str: ...
+    async def exchange_code(self, code: str) -&gt; GatewayTokens: ...
+    async def refresh(self, tokens: GatewayTokens) -&gt; GatewayTokens: ...
+    async def revoke(self, tokens: GatewayTokens) -&gt; None: ...
+    # collecting
+    async def create_link(self, intent: IntentView, *, expire_by: datetime, upi_only: bool) -&gt; GatewayLink: ...
+    async def cancel_link(self, link_ref: str) -&gt; None: ...
+    async def create_upi_qr(self, intent: IntentView, *, close_by: datetime) -&gt; GatewayQr: ...
+    async def close_qr(self, qr_ref: str) -&gt; None: ...
+    async def fetch_by_reference(self, reference: str) -&gt; GatewayStatus | None: ...
+    # refunds and settlement
+    async def refund(self, payment_ref: str, amount_paise: int, *, idempotency_key: str) -&gt; GatewayRefund: ...
+    async def fetch_refund(self, refund_ref: str) -&gt; GatewayRefund: ...
+    async def settlements(self, business_date: date) -&gt; Sequence[SettlementLine]: ...
+    # webhooks (verification itself runs in the gateway process)
+    def parse_event(self, body: bytes, headers: Mapping[str, str]) -&gt; GatewayEvent: ...</code></pre>
+<p><code>GatewayEvent</code> is normalised: provider event id, type (<code>captured</code>, <code>failed</code>, <code>link_expired</code>, <code>link_cancelled</code>, <code>refund_processed</code>, <code>refund_failed</code>, <code>authorization_revoked</code>), our reference, provider payment id, amount in paise, currency and the gateway's own timestamp. The payments service applies it through one state machine whatever its source: webhook, the status poller or a replay.</p>
+
+<h4 id="s10-9-razorpay">Razorpay</h4>
+<ul>
+<li><strong>Connection by partner OAuth</strong>, so we never hold the hospital's API key (verified, research section 10): authorize at <code>https://auth.razorpay.com/authorize</code> with scope <code>read_write</code> and a single-use <code>state</code> bound to the staff session; exchange at <code>POST https://auth.razorpay.com/token</code>; API calls use <code>Authorization: Bearer &lt;access token&gt;</code>; access tokens expire every 90 days and refresh tokens 180 days after issue, rotating on use; revoke at <code>POST https://auth.razorpay.com/revoke</code>; subscribe to <code>account.app.authorization_revoked</code>. A missing, reused or foreign <code>state</code> stores nothing, shows "Connection failed" and logs <code>payments.oauth_state_invalid</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S01">E19-S01</a> AC1-AC3). The daily <code>gateway_tokens.refresh</code> job (8.5) refreshes well before the 7-day margin the backlog asks for (E19-S01 AC4). Requires Technology Partner status. <span class="pill unverified">Not verified</span> Whether <code>read_write</code> covers Payment Links, QR codes and refunds on a merchant's behalf.</li>
+<li><strong>Pay-to-confirm</strong>: a payment link with <code>reference_id</code> = our intent id (36 characters; the limit is 40 and reuse returns 400, verified for UPI links and <span class="pill unverified">Not verified</span> for standard links), <code>expire_by</code> = the hold expiry (at least 15 minutes ahead, which is why the hold window is 15-30 minutes), INR, amount at least 100 paise; <code>upi_link: true</code> for UPI-only links, which are INR only, allow no partial payments and do not work in test mode (verified, research section 10; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S09">E19-S09</a> AC1). Creation times out after 10 s and retries up to 3 times with the same reference; a 400 for a duplicate reference means the first attempt succeeded, so the adapter fetches the existing link instead of creating another (E19-S02 AC7). <span class="pill unverified">Not verified</span> The fetch-by-reference and link-cancel endpoints (the cancel page returned 404 in this session), and the QR-code API's single-use and close-on-expiry behaviour (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S05">E19-S05</a> notes).</li>
+<li><strong>Webhooks</strong> (7.6): <code>X-Razorpay-Signature</code> = HMAC-SHA256 of the unparsed body with the webhook secret; dedupe on <code>x-razorpay-event-id</code>; at-least-once, unordered, answered within 5 s, retried for 24 hours then disabled (research section 10). The tenant comes from the path's <code>{gateway_account_id}</code> or the server-side merchant-account mapping in <a href="#tbl-channel_routes">channel_routes</a>, never from payload notes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S03">E19-S03</a> AC1). <span class="pill unverified">Not verified</span> Whether partner-app webhooks carry one secret per partner application or per merchant, and the exact event names for links, QR codes and refunds.</li>
+<li><strong>Refunds</strong>: <code>POST /v1/payments/{payment_id}/refund</code> with header <code>X-Refund-Idempotency</code> = our refund request id (at least 10 characters of letters, digits, hyphens and underscores; the retry must repeat the same body; a request still processing returns 409) and <code>receipt</code> = the same id; Razorpay rejects an amount above the captured amount with 400 (Razorpay refund API page, fetched 12 Dec 2026). We check the cap first, so the total refunded never exceeds the capture (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S07">E19-S07</a> AC3). A refund call that times out after 10 s shows Pending and is polled every 15 minutes for 24 hours until the verified refund webhook sets Processed (AC4). Refunds go only to the original method; AI never starts or approves one (AC1-AC2).</li>
+<li><strong>Reconciliation</strong> at 06:00 tenant time with the tenant's own credentials: payments, refunds and settlements of the previous day matched to intents, appointments and HIS receipts; unmatched items fall into the backlog's categories (paid not booked, booked not paid, missing HIS receipt, amount mismatch, refund mismatch, settlement differs, unknown payment); a report API outage retries hourly up to 6 times, then alerts and leaves the day "Not reconciled" (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S08">E19-S08</a>). <span class="pill unverified">Not verified</span> The settlement report endpoint and its fields.</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>Payment state machine rules the adapter's events feed</caption>
+<thead><tr><th scope="col">Event</th><th scope="col">Rule</th><th scope="col">Backlog</th></tr></thead>
+<tbody>
+<tr><td class="id">captured, amount and reference match, hold live</td><td>Intent paid; appointment <code>pending_payment</code> to <code>booked</code>; receipt flow; HIS receipt posted with the gateway payment id as idempotency key</td><td>E19-S02 AC3, E19-S06 AC2</td></tr>
+<tr><td class="id">captured after the hold expired</td><td>Confirm if the slot is still free (<code>hold_expired</code> to <code>booked</code>); otherwise start a full refund automatically, tell the patient, and list the case in reconciliation. This resolves <code>KNOWN-CONFLICTS.md</code> item 2 in favour of the backlog; frontend 13.3's cashier-approved refund does not apply to this case</td><td>E19-S03 AC4</td></tr>
+<tr><td class="id">captured, amount differs</td><td>Not confirmed; <code>amount_mismatch</code> gap for finance</td><td>E19-S03 AC5</td></tr>
+<tr><td class="id">event older than the state (refund before capture)</td><td>Applied in gateway-timestamp order; an early event is parked and retried, never dropped; 5 failed processing attempts with jitter go to the DLQ for replay, applied exactly once</td><td>E19-S03 AC6</td></tr>
+<tr><td class="id">hold expires unpaid</td><td><code>holds.expire</code> cancels the link at the gateway, releases the slot, tells the patient</td><td>E19-S02 AC4</td></tr>
+<tr><td class="id">no webhook</td><td>Status poller (<a href="#job-payments-poll">payments.poll_pending</a>) fetches every open intent every 15 minutes through the same state machine and inbox dedupe; on-call is alerted when a tenant has open intents and no verified webhook for 1 hour</td><td>E19-S03 AC7</td></tr>
+<tr><td class="id">authorization revoked</td><td>Within 1 minute the account shows Disconnected, no new intent is created, open intents are listed for the cashier, audit <code>payments.gateway_disconnect</code></td><td>E19-S01 AC5</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Breaker per tenant and gateway account</strong>: 5 consecutive failed calls within 60 s open it for 2 minutes and alert on-call; while open, a pay-to-confirm booking follows the tenant's fallback, <code>booked_pay_at_counter</code> with a cashier flag or Pause (no booking, call-back offered), and audits <code>payments.fallback_used</code>; one tenant's failing gateway never opens another's breaker (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S10">E19-S10</a>).</li>
+<li><strong>Cashfree and PayU</strong> (R2+) implement the same port. <span class="pill unverified">Not verified</span> Whether either offers a partner OAuth model; if not, write-only credentials (7.3 <code>PUT /payment-gateways/{provider}</code>) need their own ADR (E19-S01 notes). Their webhook signature schemes are also unverified.</li>
+</ul>
+
+<h3 id="s10-10">10.10 Credentials, tokens and signing keys: where each lives and who can read it</h3>
+<p>Platform secrets live in AWS Secrets Manager and reach a process as environment variables (6.11, 11.2). Tenant credentials are envelope-encrypted in Postgres with the tenant's KMS key (ADR-212, 6.7) and decrypted in memory for one call only, by the task role that needs them; each decrypt is counted per tenant (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S02">E04-S02</a> AC3). APIs return at most the last 4 characters and the update time (E04-S02 AC1).</p>
+<div class="callout decision"><span class="label">Decision BE-33 <span class="pill">Proposed</span></span><p>Every tenant ciphertext is encrypted with a KMS encryption context that names its purpose (<code>webhook_secret</code>, <code>provider_token</code>, <code>flows_key</code>, <code>connector_secret</code>, <code>field</code>), and the key policy allows each ECS task role to decrypt only the purposes it needs. The worker therefore cannot decrypt webhook secrets even though both read the same tenant key (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P1-S07">P1-S07</a> AC2). <span class="pill unverified">Not verified</span> The exact KMS condition key for encryption-context values with data keys cached for 5 minutes (6.7); check in the P1 IAM spike.</p></div>
+<div class="table-wrap"><table class="data"><caption>Credential register</caption>
+<thead><tr><th scope="col">Credential</th><th scope="col">Scope</th><th scope="col">Stored in</th><th scope="col">Decrypted by</th><th scope="col">Rotation</th></tr></thead>
+<tbody>
+<tr><td class="id">Meta App Secret</td><td>Platform</td><td>Secrets Manager</td><td>gateway, api (Flows)</td><td>Two values accepted during rotation (7.6)</td></tr>
+<tr><td class="id">WhatsApp webhook verify token</td><td>Platform</td><td>Secrets Manager</td><td>gateway</td><td>Any time; Meta re-verifies</td></tr>
+<tr><td class="id">WhatsApp business token</td><td>Per account</td><td><code>channel_accounts.credentials_ct</code></td><td>worker, api (onboarding)</td><td>Re-onboard on failure; daily health check</td></tr>
+<tr><td class="id">Flows RSA private key</td><td>Per phone number</td><td><a href="#tbl-channel_accounts">channel_accounts</a> (new column <code>flows_private_key_ct</code>, requested from LLD section 3)</td><td>api</td><td>New pair, upload public key, expect <code>VALID</code>, keep the old key until Meta stops using it</td></tr>
+<tr><td class="id">Telegram bot token and webhook secret</td><td>Per bot</td><td><code>credentials_ct</code>, <code>webhook_secret_ct</code></td><td>worker (token), gateway (secret)</td><td><code>setWebhook</code> with a new secret</td></tr>
+<tr><td class="id">SMS provider credentials</td><td>Per tenant</td><td><code>channel_accounts.credentials_ct</code></td><td>worker</td><td>Write-only replace</td></tr>
+<tr><td class="id">SES sending</td><td>Platform</td><td>IAM task role; no secret</td><td>worker</td><td>n/a</td></tr>
+<tr><td class="id">LiveKit API key and secret</td><td>Platform</td><td>Secrets Manager</td><td>api (join tokens), voice-agent, gateway (webhook check), worker (dispatch rules)</td><td>Two keys configured on the server during rotation</td></tr>
+<tr><td class="id">SIP trunk credentials</td><td>Platform</td><td>Secrets Manager, LiveKit SIP config</td><td>LiveKit SIP</td><td>With the provider</td></tr>
+<tr><td class="id">Speech vendor API key</td><td>Platform</td><td>Secrets Manager</td><td>voice-agent</td><td>Quarterly <span class="pill">Proposed</span></td></tr>
+<tr><td class="id">ABDM client id and secret</td><td>Platform (one client)</td><td>Secrets Manager; production values arrive by email and go straight to the vault (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E08-S09">E08-S09</a> AC3)</td><td>api, worker</td><td>On NHA's process</td></tr>
+<tr><td class="id">Razorpay partner client id and secret</td><td>Platform</td><td>Secrets Manager</td><td>api (code exchange), worker (refresh)</td><td>With Razorpay</td></tr>
+<tr><td class="id">Razorpay access and refresh tokens</td><td>Per merchant</td><td><a href="#tbl-payment_gateway_accounts">payment_gateway_accounts</a></td><td>api, worker</td><td>Refreshed by job; refresh token rotates on use</td></tr>
+<tr><td class="id">Razorpay webhook secret</td><td>Partner app or merchant <span class="pill unverified">Not verified</span></td><td>Secrets Manager or <code>payment_gateway_accounts</code></td><td>gateway</td><td>Two values during rotation</td></tr>
+<tr><td class="id">HIS connector credentials</td><td>Per connector</td><td><a href="#tbl-connectors">connectors</a></td><td>worker, api (test)</td><td>New value tested first; old kept 24 h for in-flight jobs, then destroyed (E04-S02 AC2)</td></tr>
+<tr><td class="id">HIS and OIE inbound HMAC secret</td><td>Per connector</td><td><code>connectors</code></td><td>gateway</td><td>Two values for 24 h</td></tr>
+<tr><td class="id">Outbound webhook signing secret</td><td>Per subscription</td><td><a href="#tbl-outbound_webhook_subscriptions">outbound_webhook_subscriptions</a> (encrypted, not hashed: we must sign with it)</td><td>worker</td><td>Old and new both sign for 24 h (10.11)</td></tr>
+<tr><td class="id">Internal service-token key, call-context key, flow-token key</td><td>Platform</td><td>Secrets Manager</td><td>api, voice-agent (service token); api (call context, flow token)</td><td>Key id in each token; two keys accepted during rotation</td></tr>
+</tbody></table></div>
+
+<h3 id="s10-11">10.11 Signed outbound webhooks to hospital systems</h3>
+<p>Hospital-chain tenants (<code>F4.hub</code>) subscribe HTTPS endpoints to events (7.3 <code>/webhook-subscriptions</code>; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S08">E04-S08</a>). Deliveries are built by the relay from internal events (8.2) and sent by the <a href="#q-outbound-webhooks">outbound-webhooks</a> consumer; each attempt is a row in <a href="#tbl-outbound_webhook_deliveries">outbound_webhook_deliveries</a>.</p>
+<div class="table-wrap"><table class="data"><caption>Public event names (stable contract) and the internal events behind them</caption>
+<thead><tr><th scope="col">Public event</th><th scope="col">From internal event (8.2)</th><th scope="col">Data (ids and status only)</th></tr></thead>
+<tbody>
+<tr><td class="id">appointment.created</td><td><a href="#evt-appointment_booked">appointment.booked</a></td><td>appointment id, status, branch id, department id, doctor id, start, source channel</td></tr>
+<tr><td class="id">appointment.updated</td><td><a href="#evt-appointment_rescheduled">appointment.rescheduled</a>, <a href="#evt-appointment_attended">appointment.attended</a>, pay-to-confirm <a href="#evt-payment_captured">payment.captured</a></td><td>as above, plus previous start where it changed</td></tr>
+<tr><td class="id">appointment.cancelled</td><td><a href="#evt-appointment_cancelled">appointment.cancelled</a></td><td>appointment id, reason code</td></tr>
+<tr><td class="id">payment.captured, refund.processed</td><td><a href="#evt-payment_captured">payment.captured</a>, <a href="#evt-refund_processed">refund.processed</a></td><td>intent id, gateway payment or refund id, amount in paise</td></tr>
+</tbody></table></div>
+<pre><code>POST /hooks/slotsense HTTP/1.1
+Content-Type: application/json
+SlotSense-Webhook-Id: 0193f6c2-7b1e-7c4a-9d0e-2f5a1c3b8e47
+SlotSense-Webhook-Timestamp: 1768451467
+SlotSense-Signature: v1=9f2c…e1, v1=47ab…0c          # second value only during a secret rotation
+
+{"id": "0193f6c2-7b1e-7c4a-9d0e-2f5a1c3b8e47", "type": "appointment.created", "schema_version": 1,
+ "occurred_at": "2027-01-14T04:31:07Z", "tenant_id": "0193f0aa-…",
+ "data": {"appointment_id": "0193f6c2-…", "status": "booked", "branch_id": "…", "doctor_id": "…",
+          "start": "2027-01-15T05:00:00Z"}}
+
+signature = hex(HMAC_SHA256(secret, f"{timestamp}.{raw_body}"))</code></pre>
+<div class="callout decision"><span class="label">Decision BE-30 <span class="pill">Proposed</span></span><p>Header names, the <code>v1=</code> scheme and the retry schedule below. Receivers should reject timestamps more than 5 minutes old and dedupe on <code>SlotSense-Webhook-Id</code>; the API guide publishes a verification snippet.</p></div>
+<ul>
+<li>Signature: HMAC-SHA256 over timestamp and body with the subscription's secret (E04-S08 AC1). After a rotation every request carries signatures for the old and the new secret for 24 hours, then only the new one (AC3).</li>
+<li>Payload: ids and status only; names, phones or clinical text only if the tenant's DPO approved a field list for that subscription (AC5). <code>schema_version</code> follows the versioning rules in 7.2.</li>
+<li>Delivery: 10 s timeout; any 2xx is success; 3xx is not followed and counts as failure; other answers and timeouts retry with jitter at about 30 s, 2 min, 5 min, 15 min, 30 min, 1 h, 2 h, 4 h, 6 h and 8 h (about 22 hours in total), then the delivery is dead-lettered and the tenant's IT admin alerted (AC2). Delays over SQS's 15-minute message delay use <code>ChangeMessageVisibility</code> (maximum 12 hours, 8.4).</li>
+<li>SSRF guard: the URL must be HTTPS on port 443 or 8443 <span class="pill">Proposed</span>; at save and at every delivery the host is resolved and refused if any address is private, loopback, link-local (including 169.254.169.254), carrier-grade NAT, multicast or IPv6 unique-local; the connection is made to the checked address with the original host name for TLS, so DNS rebinding cannot switch it (AC4). Refusals return <code>WEBHOOK_URL_NOT_ALLOWED</code>.</li>
+<li>Order is not guaranteed; receivers use <code>occurred_at</code> and the resource's status. Response bodies are not stored: only status code, latency and error class.</li>
+</ul>

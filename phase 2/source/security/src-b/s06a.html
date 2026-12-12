@@ -1,0 +1,43 @@
+<section id="s6" aria-labelledby="s6-h">
+<h2 id="s6-h">6. OWASP Top 10:2025 mapping: where each web risk appears in this product and what stops it</h2>
+<p class="section-sub">The ten categories of the final 2025 edition, with the product's concrete risks, the controls that answer them, the threats they trace to and the tests that prove them. Category names are verbatim from <a href="https://top10.owasp.org/2025">top10.owasp.org/2025</a>.</p>
+<p>The 2025 edition is the current release ("The most current released version is the OWASP Top 10 2025", <a href="https://owasp.org/www-project-top-ten/">OWASP project page</a>); its release date is !!NV!!. Phase 1 mapped its controls to the 2021 edition (<code>docs/security/security-review.md:1-3</code>); this section replaces that mapping for Phase 2. A01:2025 lists CWE-918 (server-side request forgery) and CWE-352 (cross-site request forgery) among its mapped weaknesses (<a href="https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/">A01:2025 page</a>, fetched 12 Dec 2026), so both appear under A01 here.</p>
+
+<h3 id="s6-1">6.1 A01 to A05</h3>
+<div class="table-wrap"><table class="data"><caption>OWASP Top 10:2025, A01 to A05</caption>
+<thead><tr><th scope="col">Category</th><th scope="col">Risks in this product</th><th scope="col">Controls</th><th scope="col">Threats</th><th scope="col">How it is tested</th></tr></thead>
+<tbody>
+<tr id="map-A01"><td class="id">A01:2025 Broken Access Control</td><td><ul>
+<li>Tenant A reads or changes tenant B's appointments, documents or patients through an API, a job, a cache key, an S3 path, a vector query, a checkpoint or an analytics view; the pooled design makes this the top risk.</li>
+<li>Inside one tenant: a patient opens a stranger's or a family member's record by changing an ID; a front-desk executive calls refund or export endpoints; a branch admin acts outside their branch.</li>
+<li>RLS silently off because the app connects as the table owner (Phase 1 policies are permissive, <code>docs/security/threat-model.md:66</code>).</li>
+<li>Operators browsing tenant data; cross-site request forgery against staff writes; server-side request forgery from webhook and HIS URLs.</li>
+</ul></td><td>[[CTL-15]], [[CTL-16]], [[CTL-17]], [[CTL-18]], [[CTL-19]], [[CTL-56]], [[CTL-75]], [[CTL-14]], [[CTL-67]], [[CTL-09]] (CSRF), [[CTL-05]] (SSRF)</td><td>[[TH-20]] to [[TH-29]], [[TH-31]], [[TH-32]], [[TH-11]], [[TH-41]], [[TH-75]], [[TH-89]], [[TH-103]]</td><td>Isolation suite (<a href="#s13-1">13.1</a>); authorization matrix (<a href="#s13-2">13.2</a>); SSRF set (<a href="#s13-4">13.4</a>); DAST with swapped tenant sessions (<a href="#s11-9">11.9</a>)</td></tr>
+<tr id="map-A02"><td class="id">A02:2025 Security Misconfiguration</td><td><ul>
+<li>Insecure vendor defaults or drift: Supabase SSL enforcement is off by default; the Supabase Data API switched back on (Phase 1 keeps it off, <code>docs/security/threat-model.md:45</code>); Cognito app clients that can write every attribute unless restricted; Vertex implicit caching on by default; the Langfuse AWS module open to <code>0.0.0.0/0</code>; LiveKit secure trunking off by default.</li>
+<li>OpenAPI and Swagger pages exposed outside development (Phase 1 shows them only in development, <code>apps/backend/src/clinic/api/app.py:128-130</code>).</li>
+<li>Missing HSTS or a weak CSP once apps face the internet (Phase 1 has no HSTS, <code>docs/security/threat-model.md:67</code>; static CSP with <code>'unsafe-inline'</code>, <code>apps/web/next.config.ts:26-37</code>).</li>
+<li>Direct access to the ALB or a LiveKit host that skips CloudFront and the WAF.</li>
+</ul></td><td>[[CTL-71]], [[CTL-22]], [[CTL-25]], [[CTL-08]], [[CTL-53]], [[CTL-54]], [[CTL-06]], [[CTL-04]], [[CTL-38]], [[CTL-01]]</td><td>[[TH-03]], [[TH-09]], [[TH-36]], [[TH-80]], [[TH-88]]</td><td>IaC scan (<a href="#s11-8">11.8</a>); daily baseline drift checks (<a href="#s11-13">11.13</a>); DAST and header checks (<a href="#s11-9">11.9</a>); Security Hub CIS findings</td></tr>
+<tr id="map-A03"><td class="id">A03:2025 Software Supply Chain Failures</td><td><ul>
+<li>Dependency confusion on the shared workspace packages; typosquatted PyPI or npm packages.</li>
+<li>A compromised GitHub Action or build tool steals deploy credentials or ships a backdoor.</li>
+<li>An image pushed outside the pipeline or a mutable tag overwritten.</li>
+<li>Outdated third-party images: Open Integration Engine on Docker Hub stops at 4.5.2 and misses the CVEs fixed in 4.7.0.</li>
+<li>Model and framework drift: retiring Gemini versions, LangGraph and LiveKit plugin updates.</li>
+</ul></td><td>[[CTL-61]], [[CTL-62]], [[CTL-63]], [[CTL-64]], [[CTL-65]], [[CTL-51]]</td><td>[[TH-55]], [[TH-83]] to [[TH-88]]</td><td>CI scanners and gates (<a href="#s11-5">11.5</a>); dependency and image policy (<a href="#s11-6">11.6</a>); unsigned-image refusal test; nightly SBOM rescan</td></tr>
+<tr id="map-A04"><td class="id">A04:2025 Cryptographic Failures</td><td><ul>
+<li>Database TLS without hostname verification (Phase 1 dev runs use unverified TLS until the CA is installed, BLK-05, <code>docs/security/threat-model.md:51</code>).</li>
+<li>One global key for phone or ABHA hashes, which links people across hospitals.</li>
+<li>KMS key policies that let every process decrypt; data keys cached too long or logged.</li>
+<li>OTPs or session tokens stored in clear; non-constant-time signature comparison.</li>
+<li>A wrong Fidelius implementation for ABDM transfers; no customer-managed keys on Supabase ([[RR-02]]).</li>
+</ul></td><td>[[CTL-06]], [[CTL-38]], [[CTL-39]], [[CTL-40]], [[CTL-41]], [[CTL-13]], [[CTL-09]], [[CTL-28]], [[CTL-34]], [[CTL-20]]</td><td>[[TH-10]], [[TH-17]], [[TH-71]], [[TH-77]], [[TH-79]], [[TH-92]]</td><td>TLS scan and Phase 1 <code>tests/unit/test_db_tls.py</code>; database-dump inspection shows ciphertext; cross-tenant blind-index test (<a href="#s13-1">13.1</a>); constant-time unit test (<a href="#s13-3">13.3</a>)</td></tr>
+<tr id="map-A05"><td class="id">A05:2025 Injection</td><td><ul>
+<li>SQL injection through any text field (Phase 1 uses bound parameters only, <code>docs/security/threat-model.md:41</code>).</li>
+<li>Stored XSS through patient names, FAQ text, complaint text or AI output in the staff console or web chat.</li>
+<li>HL7 v2 delimiter injection from chat text into ADT or SIU messages.</li>
+<li>Formula injection in CSV exports; template-variable injection in WhatsApp and SMS templates.</li>
+<li>Prompt injection, treated in full in <a href="#s8">section 8</a>.</li>
+</ul></td><td>[[CTL-23]], [[CTL-21]], [[CTL-22]], [[CTL-33]], [[CTL-37]], [[CTL-47]], [[CTL-48]]</td><td>[[TH-12]], [[TH-43]], [[TH-44]], [[TH-51]], [[TH-64]]</td><td>Fuzzing and injection set (<a href="#s13-4">13.4</a>); SAST and the raw-HTML and string-SQL lint rules ({{P7-S10}}, <a href="#s11-5">11.5</a>); red-team scenarios (<a href="#s13-6">13.6</a>)</td></tr>
+</tbody></table></div>

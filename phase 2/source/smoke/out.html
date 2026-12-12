@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlotSense AI | Phase 2 Product backlog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23693cf4%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c360b3%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22url%28%23g%29%22/%3E%3Cg%20fill%3D%22%23fff%22%20transform%3D%22translate%286.7%206.7%29%20scale%280.775%29%22%3E%3Crect%20x%3D%223%22%20y%3D%224%22%20width%3D%2213%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Crect%20x%3D%223%22%20y%3D%2210.4%22%20width%3D%2218%22%20height%3D%223.2%22%20rx%3D%221.6%22/%3E%3Crect%20x%3D%223%22%20y%3D%2216.8%22%20width%3D%229%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Ccircle%20cx%3D%2219.5%22%20cy%3D%225.6%22%20r%3D%222.1%22/%3E%3C/g%3E%3C/svg%3E">
+<style>
+
+  /* SlotSense AI engineering-document kit (Phase 2). Brand tokens match SlotSense-AI-Phase-2-BRD.html. */
+  :root {
+    --bg: #F5F6FB; --panel: #ECEEF6; --card: #FFFFFF;
+    --line: #E1E4F0; --line-strong: #C9CDE6;
+    --text: #11183D; --text-2: #3A4163; --muted: #4E5672;
+    --accent: #693CF4; --accent-text: #5B2EE6; --accent-tint: #EEEBFF; --accent-strong: #4A22C4; --accent-line: #D5CCFF;
+    --rule-color: #0B7A67; --rule-tint: #E3F6F1; --rule-line: #BFE5DA;
+    --warn-color: #8A4B00; --warn-tint: #FFF3E0; --warn-line: #F3D2A2;
+    --risk-color: #A3122A; --risk-tint: #FDECEF; --risk-line: #F4C2CB;
+    --heading: "Stack Sans Headline", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --body: "Stack Sans Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 16px; }
+  body { margin: 0; background: var(--bg); color: var(--text-2); font: 15.5px/1.6 var(--body); }
+  a { color: var(--accent-text); text-underline-offset: 3px; }
+  a:hover { color: var(--accent-strong); }
+  a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  h1, h2, h3, h4 { font-family: var(--heading); color: var(--text); font-weight: 500; margin: 0; }
+  code, kbd, pre { font-family: var(--mono); }
+  code { font-size: 0.9em; color: var(--text); background: var(--panel); padding: 1px 5px; border-radius: 4px; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 16px; top: 16px; background: #fff; padding: 8px 12px; z-index: 10; }
+
+  /* Header */
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+  header.doc-head { padding: 56px 0 36px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--body); color: var(--text); margin-bottom: 26px; }
+  .brand-mark { width: 26px; height: 26px; flex: none; }
+  .brand .doc { color: var(--muted); font-weight: 400; }
+  h1 { font-size: clamp(30px, 4.2vw, 44px); line-height: 1.12; letter-spacing: -0.012em; max-width: 24ch; }
+  .lead { font-size: 18px; line-height: 1.55; max-width: 70ch; margin: 16px 0 28px; }
+  .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin: 0; }
+  .meta div { border-top: 2px solid var(--line-strong); padding-top: 10px; }
+  .meta dt { font-size: 13px; color: var(--muted); }
+  .meta dd { margin: 2px 0 0; color: var(--text); font-size: 15px; }
+  .doc-nav { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
+
+  /* Layout: sticky table of contents + content */
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 44px; align-items: start; }
+  nav.toc { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; padding: 28px 0; font-size: 13.5px; }
+  nav.toc h2 { font: 600 12.5px/1 var(--body); color: var(--muted); margin-bottom: 10px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; }
+  nav.toc ol ol { padding-left: 12px; margin: 2px 0 6px; }
+  nav.toc a { display: block; padding: 3px 0; color: var(--text-2); text-decoration: none; }
+  nav.toc a:hover { color: var(--accent-text); text-decoration: underline; }
+  main { min-width: 0; padding-bottom: 40px; }
+
+  /* Sections */
+  section { padding: 44px 0 6px; }
+  section + section { border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; line-height: 1.2; }
+  h3 { font-size: 21px; line-height: 1.3; margin-top: 30px; }
+  h4 { font-size: 17px; line-height: 1.35; margin-top: 22px; }
+  .section-sub { margin: 8px 0 0; color: var(--muted); max-width: 78ch; }
+  main p, main li { max-width: 92ch; }
+  main ul, main ol { padding-left: 22px; }
+  main li + li { margin-top: 4px; }
+  b, strong { color: var(--text); font-weight: 600; }
+
+  /* Data tables */
+  .table-wrap { overflow-x: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.data caption { text-align: left; padding: 12px 14px 4px; font: 600 13.5px/1.4 var(--body); color: var(--text); }
+  table.data th { text-align: left; font: 600 12.5px/1.4 var(--body); color: var(--muted); background: var(--panel);
+    padding: 9px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; position: sticky; top: 0; }
+  table.data td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.data tr:last-child td { border-bottom: 0; }
+  table.data td code { white-space: nowrap; }
+  table.data td.id, table.data th.id { white-space: nowrap; font-weight: 600; color: var(--text); }
+
+  /* Diagrams, code and figures */
+  figure { margin: 18px 0 0; }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  pre { margin: 14px 0 0; padding: 16px 18px; background: #0F1533; color: #E7E9F5; border-radius: 8px;
+    overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+  pre.diagram { background: var(--card); color: var(--text); border: 1px solid var(--line-strong); font-size: 12.5px; line-height: 1.35; }
+
+  /* Callouts */
+  .callout { margin: 16px 0 0; padding: 14px 18px; border-radius: 0 8px 8px 0; border-left: 3px solid var(--accent);
+    background: var(--accent-tint); color: var(--text); max-width: 96ch; }
+  .callout > :first-child { margin-top: 0; }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout.decision { border-color: var(--accent); background: var(--accent-tint); }
+  .callout.rule { border-color: var(--rule-color); background: var(--rule-tint); }
+  .callout.warn { border-color: var(--warn-color); background: var(--warn-tint); }
+  .callout.risk { border-color: var(--risk-color); background: var(--risk-tint); }
+  .callout .label { display: block; font: 600 12.5px/1.4 var(--body); color: var(--muted); margin-bottom: 4px; }
+
+  /* Pills: status, priority, plan, layer */
+  .pill { display: inline-block; font: 600 11.5px/1 var(--body); padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: var(--panel); color: var(--text); white-space: nowrap; vertical-align: 1px; }
+  .pill.must, .pill.p0 { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent-strong); }
+  .pill.should, .pill.p1 { background: var(--rule-tint); border-color: var(--rule-line); color: var(--rule-color); }
+  .pill.could, .pill.p2 { background: var(--panel); }
+  .pill.todo { background: var(--panel); color: var(--muted); }
+  .pill.doing { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn-color); }
+  .pill.review { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent-strong); }
+  .pill.done { background: var(--rule-tint); border-color: var(--rule-line); color: var(--rule-color); }
+  .pill.blocked { background: var(--risk-tint); border-color: var(--risk-line); color: var(--risk-color); }
+  .pill.unverified { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn-color); }
+
+  /* Story and acceptance-criteria cards */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-top: 14px; }
+  .card h4 { margin-top: 0; }
+  .card .story { margin: 8px 0 0; color: var(--text); }
+  .card .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  ol.ac { margin: 10px 0 0; padding-left: 0; list-style: none; counter-reset: ac; }
+  ol.ac > li { counter-increment: ac; position: relative; padding: 8px 0 8px 64px; border-top: 1px solid var(--line); max-width: none; }
+  ol.ac > li::before { content: "AC" counter(ac); position: absolute; left: 0; top: 8px; font: 600 12px/1.6 var(--body); color: var(--accent-strong); }
+  .gwt { display: grid; grid-template-columns: 54px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; }
+  .gwt span { font: 600 12.5px/1.6 var(--body); color: var(--muted); }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  details > summary { cursor: pointer; padding: 12px 16px; font: 500 16.5px/1.35 var(--heading); color: var(--text); }
+  details > div { padding: 0 16px 14px; }
+
+  /* Filters and progress (tracker) */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 18px; }
+  .controls label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .controls select, .controls input { font: 14px/1.2 var(--body); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: #fff; color: var(--text); min-height: 38px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 18px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .kpi b { display: block; font: 500 26px/1.1 var(--heading); color: var(--text); }
+  .kpi span { font-size: 13px; color: var(--muted); }
+  .bar { height: 8px; background: var(--panel); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .bar > i { display: block; height: 100%; background: var(--rule-color); }
+
+  footer.doc-foot { margin-top: 48px; padding: 26px 0 52px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  footer.doc-foot p { margin: 0 0 6px; max-width: 100ch; }
+
+  @media (max-width: 1000px) {
+    .layout { grid-template-columns: 1fr; gap: 0; }
+    nav.toc { position: static; max-height: none; padding: 20px 0 0; border-bottom: 1px solid var(--line); }
+  }
+  @media (max-width: 700px) {
+    .wrap { padding: 0 18px; }
+    .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    ol.ac > li { padding-left: 0; padding-top: 28px; }
+    .gwt { grid-template-columns: 1fr; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12px; }
+    nav.toc, .controls { display: none; }
+    .layout { grid-template-columns: 1fr; }
+    .card, table.data tr, figure { break-inside: avoid; }
+    a { color: var(--text); }
+    pre { white-space: pre-wrap; }
+  }
+
+
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="doc-head">
+  <div class="wrap">
+    <div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#693cf4"/><stop offset="1" stop-color="#c360b3"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><g fill="#fff" transform="translate(6.7 6.7) scale(0.775)"><rect x="3" y="4" width="13" height="3.2" rx="1.6" opacity="0.55"/><rect x="3" y="10.4" width="18" height="3.2" rx="1.6"/><rect x="3" y="16.8" width="9" height="3.2" rx="1.6" opacity="0.55"/><circle cx="19.5" cy="5.6" r="2.1"/></g></svg>SlotSense AI <span class="doc">Product backlog, Phase 2</span></div>
+    <h1>Phase 2 product backlog: epics, user stories and acceptance criteria</h1>
+    <p class="lead">Everything Phase 2 will build, as 1 epics and 1 user stories with 1 testable acceptance criteria. Engineers pull stories from here in release order; the task tracker breaks each story into frontend, backend and other tasks.</p>
+    <dl class="meta">
+      <div><dt>Status</dt><dd>Version 1, for review</dd></div>
+      <div><dt>Date</dt><dd>12 December 2026</dd></div>
+      <div><dt>Owner</dt><dd>Product owner</dd></div>
+      <div><dt>Applies to</dt><dd>Phase 2, branch dev</dd></div>
+    </dl>
+    <nav class="doc-nav" aria-label="Phase 2 documents">
+<a href="index.html">All Phase 2 documents</a>
+<a href="SlotSense-AI-Phase-2-BRD.html">BRD</a>
+<a href="SlotSense-AI-Phase-2-Product-Backlog.html" aria-current="page">Product backlog</a>
+<a href="SlotSense-AI-Phase-2-HLD.html">High-level design</a>
+<a href="SlotSense-AI-Phase-2-LLD.html">Low-level design</a>
+<a href="SlotSense-AI-Phase-2-Security-Architecture.html">Security architecture</a>
+<a href="SlotSense-AI-Phase-2-Task-Tracker.html">Task tracker</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap layout"><nav class="toc" aria-label="Contents">
+<h2>Contents</h2>
+<ol>
+<li><a href="#s1">1. How to use this backlog</a>
+<ol>
+<li><a href="#s1-1">1.1 Definition of ready</a></li>
+<li><a href="#s1-2">1.2 Definition of done</a></li>
+</ol>
+</li>
+<li><a href="#s2">2. Product goal and how success is measured</a>
+<ol>
+<li><a href="#s2-1">2.1 Outcomes each pilot measures first</a></li>
+<li><a href="#s2-2">2.2 Business measures (operations console)</a></li>
+</ol>
+</li>
+<li><a href="#s3">3. Personas</a>
+</li>
+<li><a href="#s4">4. Epic catalog</a>
+</li>
+<li><a href="#s5">5. Release plan</a>
+<ol>
+<li><a href="#s5-1">5.1 Dates that constrain the plan</a></li>
+</ol>
+</li>
+<li><a href="#g-platform">Platform enablers</a>
+<ol>
+<li><a href="#P2">P2 Multi-tenancy core</a></li>
+</ol>
+</li>
+<li><a href="#g-foundations">SaaS platform foundations (F1-F5)</a>
+</li>
+<li><a href="#g-identity">Patient identity (F6-F8)</a>
+</li>
+<li><a href="#g-access">Access and front office (F9-F14)</a>
+</li>
+<li><a href="#g-care">Care after the consultation (F15-F18)</a>
+</li>
+<li><a href="#g-money">Money, knowledge and insight (F19-F22)</a>
+</li>
+<li><a href="#s-nfr">Non-functional requirements</a>
+</li>
+<li><a href="#s-trace">Dependencies and traceability</a>
+<ol>
+<li><a href="#s-trace-1">Epic dependencies</a></li>
+<li><a href="#s-trace-2">Regulation and standard to epic</a></li>
+</ol>
+</li>
+<li><a href="#s-open">Open questions and items to verify</a>
+</li>
+</ol>
+</nav>
+  <main id="content">
+<section id="s1" aria-labelledby="s1-h">
+<h2 id="s1-h">1. How to use this backlog</h2>
+<p class="section-sub">1 epics, 1 user stories, 1 acceptance criteria and 5 story points, all traced to the 22 approved features.</p>
+<ul>
+<li><b>IDs.</b> Epics <code>E01</code>-<code>E22</code> match features F1-F22 one to one (E07 is F7). Platform enablers are <code>P1</code>-<code>P8</code>. Stories are <code>E07-S01</code>, acceptance criteria <code>E07-S01-AC1</code>, tasks <code>E07-S01-T01</code> (in the <a href="SlotSense-AI-Phase-2-Task-Tracker.html">task tracker</a>), architecture decisions <code>ADR-2NN</code> (in the <a href="SlotSense-AI-Phase-2-HLD.html">HLD</a>).</li>
+<li><b>Priority</b> is MoSCoW within the story's release: <span class="pill must">Must</span> blocks the release, <span class="pill should">Should</span> is expected but can slip one release with the product owner's approval, <span class="pill could">Could</span> is optional.</li>
+<li><b>Points</b> use the Fibonacci scale 1, 2, 3, 5, 8, 13 for relative effort, including tests, docs and review. Anything above 13 is split before it is pulled into a sprint.</li>
+<li><b>Layers</b> show which disciplines a story needs: BE backend, FE frontend, DB database, AI agent and models, INT integrations, OPS infrastructure and observability, SEC security, QA tests, DOC documentation.</li>
+<li><b>Plan gate</b> names the lowest plan that includes the story. Plan checks run in the service layer and the screen hides what the plan does not include (ADR-227).</li>
+<li>Every acceptance criterion is written as Given / When / Then with concrete values, so it becomes an automated test. A story is done only when all its criteria pass in CI.</li>
+</ul>
+<h3 id="s1-1">1.1 Definition of ready</h3>
+<ul>
+<li>The story names its persona, plan gate, release, priority and points, and links its epic's feature in the BRD.</li>
+<li>Acceptance criteria cover the happy path, validation and negative paths, tenant isolation, audit, and external failures where an outside system is called.</li>
+<li>Dependencies are done or scheduled earlier in the same sprint; API and data changes are reflected in the <a href="SlotSense-AI-Phase-2-LLD.html">LLD</a>.</li>
+<li>UI stories have a design from the <code>slotsense-ui-designer</code> agent that follows the SlotSense design system, including empty, loading and error states.</li>
+<li>Security-relevant stories (identity, money, personal data, AI) have their threats and controls listed in the <a href="SlotSense-AI-Phase-2-Security-Architecture.html">security architecture</a>.</li>
+<li>Anything marked Not verified that the story depends on is resolved or has a spike story ahead of it.</li>
+</ul>
+<h3 id="s1-2">1.2 Definition of done</h3>
+<ul>
+<li>Every acceptance criterion has an automated test (unit, integration against a real Postgres with RLS on, or Playwright end to end) and it passes in CI.</li>
+<li>The cross-tenant isolation suite passes: no query, API, job, cache key, file path or log line can reach another tenant's data.</li>
+<li>Lint, format and type checks are clean for every app touched (<code>uv run ruff check</code>, <code>uv run ruff format --check</code>, <code>uv run mypy</code>, <code>uv run pytest -q</code>; <code>npm run lint</code>, <code>npx tsc --noEmit</code>, <code>npm run test</code>, <code>npm run build</code>).</li>
+<li>Security checks pass: dependency audit, secret scan and static analysis with no new high or critical finding; inputs validated at every trust boundary; authorization checked on every endpoint; no secrets or personal data in logs.</li>
+<li>Business-data writes and security events are audit-logged; errors return RFC 9457 problem details with stable codes; every external call has a timeout, retries with backoff and a user-facing fallback.</li>
+<li>Migrations are reversible, tested up and down, and safe for existing data (expand, backfill, then contract).</li>
+<li>UI meets WCAG 2.2 AA, works by keyboard, has no console errors, and was checked in a live browser at 1440x900 and 390x844, including the network panel.</li>
+<li>AI changes pass the evaluation suites in CI (the 38 Phase 1 scenarios plus the feature's own suite) with no drop in faithfulness or safety scores.</li>
+<li>Metering events are recorded for every billable action the story adds, and the plan gate is enforced.</li>
+<li>Docs are updated (API reference, runbook, <code>.env.example</code>) and the task tracker row is marked done with the commit reference.</li>
+</ul>
+</section>
+<section id="s2" aria-labelledby="s2-h">
+<h2 id="s2-h">2. Product goal and how success is measured</h2>
+<p class="section-sub">SlotSense AI runs the front door of multispecialty hospitals and hospital chains in India and is sold per facility on a yearly subscription.</p>
+<p>Phase 2 turns the single-clinic Phase 1 system into a multi-tenant SaaS with 22 features across five groups. The design rule stays the same: AI drafts, suggests and finds answers, and people approve. Money, identity, slots, tax and clinical decisions stay with rules and clinicians.</p>
+<h3 id="s2-1">2.1 Outcomes each pilot measures first</h3>
+<p>Most Indian outcome figures in this market are vendor claims, so each pilot hospital records its own baseline before features are switched on, then the same measures after go-live.</p>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Measure</th><th scope="col">Definition</th><th scope="col">Epics</th></tr></thead><tbody>
+<tr><td>No-show rate</td><td>Booked appointments marked no-show divided by booked appointments, per branch and month</td><td><a href="#E14">E14</a></td></tr>
+<tr><td>NABH KPI 22, OPD waiting time</td><td>Scheduled time (or arrival for walk-ins) to consultant start, every patient, monthly</td><td><a href="#E13">E13</a>, <a href="#E22">E22</a></td></tr>
+<tr><td>Registration time</td><td>Arrival to token issued, with and without Scan &amp; Share</td><td><a href="#E08">E08</a></td></tr>
+<tr><td>Call answer rate</td><td>Answered calls divided by offered calls, by hour</td><td><a href="#E11">E11</a>, <a href="#E12">E12</a></td></tr>
+<tr><td>Cost per booking</td><td>Metered WhatsApp, voice and AI cost divided by bookings, per tenant</td><td><a href="#E05">E05</a>, <a href="#E22">E22</a></td></tr>
+<tr><td>Assistant reply time</td><td>p95 of patient-message-in to reply-out, target under 5 s (20.3 s in Phase 1)</td><td><a href="#E10">E10</a></td></tr>
+</tbody></table></div>
+<h3 id="s2-2">2.2 Business measures (operations console)</h3>
+<p>Monthly recurring revenue without usage, annual recurring revenue without onboarding fees, facility churn, net and gross revenue retention, gross margin after each tenant's metered costs, and months to recover customer acquisition cost. Definitions follow the BRD section "How SlotSense AI is sold"; they are built in <a href="#E05">E05</a>.</p>
+</section>
+<section id="s3" aria-labelledby="s3-h">
+<h2 id="s3-h">3. Personas</h2>
+<p class="section-sub">Stories name one of these people. The names are used exactly in every story.</p>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Persona</th><th scope="col">Who</th><th scope="col">Needs</th><th scope="col">Uses</th></tr></thead><tbody><tr><td class="id">Patient</td><td>x</td><td>y</td><td>WhatsApp</td></tr></tbody></table></div>
+</section>
+<section id="s4" aria-labelledby="s4-h">
+<h2 id="s4-h">4. Epic catalog</h2>
+<p class="section-sub">Thirty epics: eight platform enablers and one epic per feature.</p>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Epic</th><th scope="col">Title</th><th scope="col">Feature</th><th scope="col">Release</th><th scope="col">Priority</th><th scope="col">Plans</th><th scope="col">Stories</th><th scope="col">Points</th></tr></thead><tbody><tr><td class="id">P1</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id"><a href="#P2">P2</a></td><td>Multi-tenancy core</td><td>-</td><td>R0</td><td><span class="pill must">Must</span></td><td>All</td><td>1</td><td>5</td></tr><tr><td class="id">P3</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">P4</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">P5</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">P6</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">P7</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">P8</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E01</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E02</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E03</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E04</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E05</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E06</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E07</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E08</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E09</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E10</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E11</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E12</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E13</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E14</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E15</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E16</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E17</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E18</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E19</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E20</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E21</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr><tr><td class="id">E22</td><td colspan="7"><span class="pill blocked">Missing from the backlog parts</span></td></tr></tbody></table></div>
+</section>
+<section id="s5" aria-labelledby="s5-h">
+<h2 id="s5-h">5. Release plan</h2>
+<p class="section-sub">Releases are ordered by dependency and by what can be sold. Calendar dates depend on team size, which is not decided yet.</p>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Release</th><th scope="col">Goal</th><th scope="col">Stories</th><th scope="col">Points</th><th scope="col">Must / Should / Could</th><th scope="col">Epics with stories in it</th></tr></thead><tbody><tr><td class="id">R0</td><td><b>Foundation</b><br>Phase 1 runs as tenant 1 on AWS Mumbai with Supabase Mumbai, multi-tenant underneath. Users see no change.</td><td>1</td><td>5</td><td>1 / 0 / 0</td><td><a href="#P2">P2</a></td></tr><tr><td class="id">R1</td><td><b>Clinic plan GA</b><br>First paying clinics on WhatsApp; DPDP-ready before 13 May 2027.</td><td>0</td><td>0</td><td>0 / 0 / 0</td><td></td></tr><tr><td class="id">R2</td><td><b>Hospital plan GA</b><br>Multispecialty hospitals: departments, HIS connector, ABDM, voice, queue, care after the consultation, payments, estimates, knowledge hub.</td><td>0</td><td>0</td><td>0 / 0 / 0</td><td></td></tr><tr><td class="id">R3</td><td><b>Hospital chain plan GA</b><br>Chains: multi-hospital administration with single sign-on, the full integration hub, chain analytics and the dedicated-database option.</td><td>0</td><td>0</td><td>0 / 0 / 0</td><td></td></tr></tbody></table></div>
+<h3 id="s5-1">5.1 Dates that constrain the plan</h3>
+<ul>
+<li><b>31 December 2026:</b> every hospital's WhatsApp Business account must be billed in rupees, or Meta stops delivering its messages on 1 January 2027. This is an onboarding check in <a href="#E03">E03</a> and <a href="#E05">E05</a>.</li>
+<li><b>13 May 2027:</b> the DPDP Rules' core duties apply (notice and consent, safeguards, 72-hour breach reports, rights handling, one-year log retention). <a href="#E02">E02</a> ships in R1.</li>
+<li><b>ABDM go-live</b> needs empanelled functional testing, a WASA audit by a CERT-In-empanelled firm and an NHA demo, about two to four months. <a href="#E08">E08</a> starts early in R2.</li>
+</ul>
+</section>
+<section id="g-platform" aria-labelledby="g-platform-h">
+<h2 id="g-platform-h">Platform enablers</h2>
+<p class="section-sub">Work every hospital depends on before and alongside the features: cloud, tenancy, identity, messaging, observability, AI operations, security assurance and the patient web app.</p>
+<h3 id="P2">P2 Multi-tenancy core</h3>
+<div class="facts" style="margin-top:8px"><span class="pill must">Must</span><span class="pill ">R0</span><span class="pill ">1 stories</span><span class="pill ">5 pts</span></div>
+<p>g</p>
+<div class="table-wrap"><table class="data"><tbody><tr><th scope="row" style="width:180px">Feature</th><td>Platform enabler</td></tr><tr><th scope="row" style="width:180px">Pain</th><td>Enabler for every feature.</td></tr><tr><th scope="row" style="width:180px">Plans</th><td>All</td></tr><tr><th scope="row" style="width:180px">Metered</th><td>Nothing</td></tr><tr><th scope="row" style="width:180px">Each hospital sets</th><td>x</td></tr><tr><th scope="row" style="width:180px">Depends on</th><td>P1</td></tr><tr><th scope="row" style="width:180px">Compliance</th><td>DPDP s.8</td></tr><tr><th scope="row" style="width:180px">NFRs</th><td><a href="#NFR-PERF-1">NFR-PERF-1</a></td></tr></tbody></table></div><div class="table-wrap"><table class="data"><thead><tr><th scope="col">In scope</th><th scope="col">Out of scope</th></tr></thead><tbody><tr><td><ul><li>a</li></ul></td><td><ul><li>b</li></ul></td></tr></tbody></table></div>
+<details open><summary>Stories and acceptance criteria for P2</summary><div>
+<div class="card" id="P2-S01">
+<h4>P2-S01 Tenant <code>catalog</code></h4>
+<p class="story">As a Platform operator, I want w, so that s.</p>
+<div class="facts"><span class="pill must">Must</span><span class="pill ">R0</span><span class="pill ">5 pts</span><span class="pill ">All plans</span><span class="pill ">BE DB</span></div>
+
+<ol class="ac">
+<li id="P2-S01-AC1"><div class="gwt"><span>Given</span><div>g &lt;b&gt;</div><span>When</span><div>w</div><span>Then</span><div>t</div></div></li>
+</ol>
+<p class="section-sub"><span class="pill unverified">Not verified</span> x</p>
+</div>
+</div></details>
+</section>
+<section id="g-foundations" aria-labelledby="g-foundations-h">
+<h2 id="g-foundations-h">SaaS platform foundations (F1-F5)</h2>
+<p class="section-sub">What every hospital or chain needs before go-live.</p>
+
+</section>
+<section id="g-identity" aria-labelledby="g-identity-h">
+<h2 id="g-identity-h">Patient identity (F6-F8)</h2>
+<p class="section-sub">Family booking and the two identity checks Indian hospitals use, without ever storing an Aadhaar number.</p>
+
+</section>
+<section id="g-access" aria-labelledby="g-access-h">
+<h2 id="g-access-h">Access and front office (F9-F14)</h2>
+<p class="section-sub">How patients reach the right doctor by chat, phone or in person.</p>
+
+</section>
+<section id="g-care" aria-labelledby="g-care-h">
+<h2 id="g-care-h">Care after the consultation (F15-F18)</h2>
+<p class="section-sub">Prescriptions, reports, follow-ups and the patient&#x27;s voice.</p>
+
+</section>
+<section id="g-money" aria-labelledby="g-money-h">
+<h2 id="g-money-h">Money, knowledge and insight (F19-F22)</h2>
+<p class="section-sub">Faster payments, clear costs, current SOPs and numbers leaders trust.</p>
+
+</section>
+<section id="s-nfr" aria-labelledby="s-nfr-h">
+<h2 id="s-nfr-h">Non-functional requirements</h2>
+<p class="section-sub">Product-wide qualities. Each one is tested, and stories that touch an area must keep it true.</p>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">ID</th><th scope="col">Requirement</th><th scope="col">Target</th><th scope="col">How it is verified</th><th scope="col">Source</th></tr></thead><tbody><tr id="NFR-PERF-1"><td class="id">NFR-PERF-1</td><td>r</td><td>p95 &lt; 300 ms</td><td>k6</td><td>Proposed</td></tr></tbody></table></div>
+</section>
+<section id="s-trace" aria-labelledby="s-trace-h">
+<h2 id="s-trace-h">Dependencies and traceability</h2>
+<p class="section-sub">What each epic needs first, what it unblocks, and which rule or standard each epic satisfies.</p>
+<h3 id="s-trace-1">Epic dependencies</h3>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Epic</th><th scope="col">Depends on</th><th scope="col">Unblocks</th></tr></thead><tbody><tr><td class="id"><a href="#P2">P2</a></td><td>P1</td><td>None</td></tr></tbody></table></div>
+<h3 id="s-trace-2">Regulation and standard to epic</h3>
+<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Requirement</th><th scope="col">Epics</th></tr></thead><tbody><tr><td>DPDP s.8</td><td><a href="#P2">P2</a></td></tr></tbody></table></div>
+</section>
+<section id="s-open" aria-labelledby="s-open-h">
+<h2 id="s-open-h">Open questions and items to verify</h2>
+<p class="section-sub">Stories that depend on a fact not yet confirmed. Each needs an answer or a spike before it is pulled into a sprint.</p>
+<ul><li>P2-S01: Not verified: x</li></ul>
+</section>
+  </main>
+</div>
+<footer class="doc-foot"><div class="wrap">
+<p>Story points are relative estimates for planning, not commitments. Figures quoted in stories come from the BRD and its research notes.</p>
+<p><b>Sources.</b></p><ul><li>SlotSense-AI-Phase-2-BRD.html and Hospital chain SaaS phase 2 features.md (version 3, 12 December 2026)</li><li>research_notes/Hospital SaaS phase 2 additions and research_notes/Hospital chain SaaS phase 2 features</li><li>Phase 1 code in apps/backend and apps/web, read on 12 December 2026</li></ul>
+</div></footer>
+
+</body>
+</html>

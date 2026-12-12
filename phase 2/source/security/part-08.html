@@ -1,0 +1,45 @@
+<h3 id="s3-4">3.4 Data flow (c): the AI path through Presidio, Vertex AI and Langfuse</h3>
+<p>The assistant drafts, finds and suggests; code checks every step and people approve what matters (<a href="SlotSense-AI-Phase-2-HLD.html#ADR-214">ADR-214</a>). Two boundaries matter here: <a href="#TB-09">TB-09</a>, where raw text becomes redacted text and leaves AWS for Google, and <a href="#TB-10">TB-10</a>, where model output re-enters our code as untrusted data.</p>
+<figure><pre class="diagram">
+ patient text (WhatsApp, web chat) or a voice transcript chunk          staff question (knowledge hub)
+                     │                                                               │
+                     ▼                                                               ▼
+ ┌──────────────────────────────── worker or voice-agent process, AWS Mumbai ──────────────────────────────┐
+ │ c1 pre-guards (code): emergency phrases per tenant and language → length and rate → Aadhaar guard       │
+ │        │                                     └── emergency → fixed 108 / 112 reply, no model call       │
+ │        ▼                                                                                                │
+ │ c2 Presidio redaction: phone, ABHA, UHID, Aadhaar, names outside allowed flows → typed placeholders     │
+ │ ═══════════════════════════════ TB-09 (raw on the left of this line, redacted below) ════════════════════ │
+ │        ▼                                                                                                │
+ │ c3 LangGraph supervisor → one specialist subgraph (tool list fixed per subgraph, filtered by plan)      │
+ │        │   ▲ c4 tool calls: identity from code-built context (tenant, person, staff), never from the model │
+ │        │   │    SQL tools: slots, fees, prices, bookings (RLS) ─────────────────► Postgres               │
+ │        │   │    retrieval: pgvector + FTS, tenant and audience filtered, returned as quoted data         │
+ │ ═══════╪═══╪═══════════════════ TB-10 (model output and retrieved text are untrusted) ════════════════════ │
+ │        │   c5 post-guards: grounding of times, fees, names and dates; schema check; refusal of           │
+ │        │      diagnosis and dosage; writes staged for the patient's Confirm tap or a staff interrupt     │
+ │        ▼                                                                                                │
+ │ c6 checkpoint keyed tenant_id:conversation_id ──► Postgres          c8 spans masked (mask_otel_spans)    │
+ └────────┬──────────────────────────────────────────────────────────────────────────────┬───────────────┘
+  ════════╪═══ TB-09: AWS to Google, workload identity federation, no stored key ═════════╪═══ TB-09 ═════════
+          ▼ c7                                                                           ▼
+ ┌────────────────────────────────────────────────────┐       ┌────────────────────────────────────────────┐
+ │ Vertex AI asia-south1 regional endpoint             │       │ Langfuse v4, self-hosted in AWS Mumbai      │
+ │ gemini-3.5-flash-lite / gemini-3.5-flash             │       │ web and worker on ECS, ClickHouse, Postgres, │
+ │ implicit caching off, store=false, no Search         │       │ S3; private network; SSO; our own retention │
+ │ grounding; India processing guaranteed only on SZPT  │       │ and erasure jobs                             │
+ └────────────────────────────────────────────────────┘       └────────────────────────────────────────────┘
+</pre><figcaption>The AI path. Redaction happens before anything leaves the process; nothing the model says can change identity, tenant, money or slots.</figcaption></figure>
+<div class="table-wrap"><table class="data"><caption>AI flows and their checks</caption>
+<thead><tr><th scope="col">Flow</th><th scope="col">What moves</th><th scope="col">Boundaries</th><th scope="col">Check</th><th scope="col">Controls</th></tr></thead>
+<tbody>
+<tr><td class="id">c1</td><td>Inbound text to pre-guards</td><td><a href="#TB-06">TB-06</a></td><td>Deterministic emergency filter before any model call (Phase 1 <code>apps/backend/src/clinic/agent/guardrails.py:26-29</code>; 0 model calls on emergencies, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-2">NFR-AI-2</a>); 1,000-character limit (<code>apps/backend/src/clinic/conversation/service.py:39</code>)</td><td><a href="#CTL-47">CTL-47</a>, <a href="#CTL-45">CTL-45</a>, <a href="#CTL-02">CTL-02</a></td></tr>
+<tr><td class="id">c2</td><td>Redaction</td><td><a href="#TB-09">TB-09</a></td><td>Presidio 2.2.366 with the six India recognisers enabled (off by default) and our own ABHA and UHID recognisers (<code>research/data-ai-infra.md</code> section 4); failure or a slow analyzer means no model call (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S03">P6-S03</a>)</td><td><a href="#CTL-46">CTL-46</a></td></tr>
+<tr><td class="id">c3</td><td>Routing to a subgraph</td><td><a href="#TB-10">TB-10</a></td><td>Fixed tool lists per subgraph; entitlement filter; per-turn limits (5 tool calls, <code>apps/backend/src/clinic/agent/loop.py:59</code>)</td><td><a href="#CTL-48">CTL-48</a>, <a href="#CTL-50">CTL-50</a></td></tr>
+<tr><td class="id">c4</td><td>Tool calls and retrieval</td><td><a href="#TB-07">TB-07</a>, <a href="#TB-10">TB-10</a></td><td>Identity from the code-built context (Phase 1 <code>apps/backend/src/clinic/agent/tools.py:43-49</code>); prices, slots and fees only from SQL tools (<a href="SlotSense-AI-Phase-2-HLD.html#ADR-215">ADR-215</a>); chunks filtered by tenant and audience and passed as quoted data</td><td><a href="#CTL-48">CTL-48</a>, <a href="#CTL-52">CTL-52</a>, <a href="#CTL-16">CTL-16</a></td></tr>
+<tr><td class="id">c5</td><td>Model reply to post-guards</td><td><a href="#TB-10">TB-10</a></td><td>Grounding check extended from times and amounts (Phase 1 <code>apps/backend/src/clinic/agent/grounding.py:70-76</code>); Confirm token single use, 10 minutes (<code>apps/backend/src/clinic/agent/pending.py:15</code>); AI drafts need named approval (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-3">NFR-AI-3</a>)</td><td><a href="#CTL-47">CTL-47</a>, <a href="#CTL-49">CTL-49</a></td></tr>
+<tr><td class="id">c6</td><td>Checkpoints</td><td><a href="#TB-07">TB-07</a>, <a href="#TB-08">TB-08</a></td><td>Keyed by tenant and conversation, under RLS; erased with the patient (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S07">E02-S07</a>)</td><td><a href="#CTL-18">CTL-18</a>, <a href="#CTL-43">CTL-43</a></td></tr>
+<tr><td class="id">c7</td><td>Prompt to Vertex AI</td><td><a href="#TB-09">TB-09</a></td><td>Regional endpoint only. India ML processing is listed for gemini-3.5-flash-lite and gemini-3.5-flash but guaranteed only with Single Zone Provisioned Throughput; pay-as-you-go carries no guarantee (<a href="https://docs.cloud.google.com/gemini/platform/resources/data-residency">Google</a>, <a href="https://docs.cloud.google.com/gemini/platform/resources/supported-capabilities">Google</a>). Implicit caching is on by default and is turned off per project (<a href="https://docs.cloud.google.com/gemini/platform/resources/zero-data-retention">Google</a>)</td><td><a href="#CTL-53">CTL-53</a>, <a href="#CTL-40">CTL-40</a></td></tr>
+<tr><td class="id">c8</td><td>Trace spans to Langfuse</td><td><a href="#TB-09">TB-09</a></td><td>Client-side masking with <code>mask_otel_spans</code> calling Presidio (<a href="https://langfuse.com/docs/observability/features/masking">Langfuse</a>), because server-side masking, retention policies and audit logs need the Enterprise licence (<a href="https://langfuse.com/self-hosting/license-key">Langfuse</a>)</td><td><a href="#CTL-54">CTL-54</a>, <a href="#CTL-46">CTL-46</a></td></tr>
+</tbody></table></div>
+<p>Embeddings follow the same boundary: Google's embedding models are used only for documents without personal data, because the only one with an India processing commitment, <code>text-embedding-005</code>, is English and code only and retires on 1 April 2027 (<code>research/cloud-aws-vertex.md</code>, Q7); a self-hosted multilingual model in Mumbai is Proposed for anything sensitive (<a href="#CTL-52">CTL-52</a>).</p>

@@ -1,0 +1,394 @@
+## s3-10 | 3.10 Care: documents, prescriptions signed line by line, held reports, teleconsults and journeys
+p Clinical content is written by people and only drafted by AI (brief section 7). Every file lives in S3 {{ap-south-1}} under a tenant prefix with SSE-KMS and is listed in [[documents]]; patients open files only through a short-lived presigned URL after OTP (ADR-211). Clinical text columns are encrypted (section <a href="#s5-5">5.5</a>).
+erd Care tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ prescription_lines   │─────▶│ prescriptions        │─────▶│ appointments,        │
+│ (checked, signed)    │      │ status, verify code  │─────▶│ teleconsults,        │
+└──────────────────────┘      └──────▲───────▲───────┘      │ patients, doctors    │
+  prescription_signatures (A) ───────┘       │ pdf          └──────────────────────┘
+  prescription_templates                     ▼
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ reports              │─────▶│ documents (S3 index) │◀─────│ document_deliveries  │─────▶ partner_pharmacies,
+│ held / released      │      │ tenant-prefixed key  │      │ OTP link, 7-day life │       account_holders
+└──────────────────────┘      └──────────────────────┘      └──────────────────────┘
+  result_hold_rules
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ journey_templates    │◀─────│ journeys (enrolment) │◀─────│ journey_steps        │◀──── journey_flags
+│ steps, warning rules │      │ consent, locale      │      │ check-in answers     │      (nurse queue)
+└──────────────────────┘      └──────────────────────┘      └──────────────────────┘
+end
+
+T documents | clinic | M | T1 | RC-CLIN | sensitive health | New
+d The index of every file a tenant holds in S3: prescriptions and reports as PDFs, files patients upload before a visit (E08-S05), insurance cards, estimates, receipts, message media, erasure certificates and exports. The file itself never sits in Postgres.
+c patient_id | uuid | Y | | NULL for files about no patient (letterheads, exports of aggregates)
+c branch_id | uuid | Y | |
+c appointment_id | uuid | Y | | the visit a file belongs to, for example a previous report or referral letter a patient uploads before the visit (E08-S05-AC1)
+c kind | text | N | | {{prescription_pdf}}, {{report}}, {{referral_letter}}, {{previous_report}}, {{insurance_card}}, {{policy_ecard}}, {{estimate_pdf}}, {{receipt}}, {{message_media}}, {{letterhead}}, {{doctor_photo}}, {{erasure_certificate}}, {{export}}, {{support_attachment}}, {{dlt_evidence}} (a voice number's DLT declaration, E11-S07-AC1)
+c source | text | N | | {{patient_upload}}, {{staff_upload}}, {{generated}}, {{his}}, {{channel}}
+c object_key | text | N | | {{<tenant_id>/<kind>/<uuid>}}; never contains a name or phone number
+c content_type | text | N | | allow-listed types only
+c size_bytes | bigint | N | | counted for storage metering (E15-S12, E21-S11)
+c sha256 | bytea | N | |
+c scan_status | text | N | 'pending' | {{pending}}, {{clean}}, {{infected}}, {{failed}}; only {{clean}} files are ever served
+c scanned_at | timestamptz | Y | |
+c deleted_at | timestamptz | Y | | soft delete; the object is removed by the retention or erasure job
+c purge_after | timestamptz | Y | | set from the tenant's retention policy for the kind
+ck ck_documents_key_prefix CHECK (starts_with(object_key, tenant_id::text || '/')) -- a row can only point inside its own tenant's prefix (ADR-211)
+uq uq_documents_object_key (object_key)
+ix ix_documents_patient (tenant_id, patient_id, created_at DESC) WHERE deleted_at IS NULL
+ix ix_documents_purge (purge_after) WHERE deleted_at IS NULL AND purge_after IS NOT NULL
+ix ix_documents_appointment (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL AND deleted_at IS NULL
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+n Upload flow: the API issues a presigned PUT to a quarantine prefix, the scanner moves a clean object to its final key and sets {{scan_status}}; an infected object is deleted and the row kept with {{infected}} as evidence. Presigned GET URLs live 5 minutes and are served with {{Cache-Control: no-store}} (P8-S05-AC1).
+
+T prescription_templates | clinic | M | T1 | RC-CFG | none | New
+d Templates and a doctor's favourites for the prescription pad (E15-S01, E15-S11), plus the letterhead per branch.
+c owner_kind | text | N | | {{tenant}}, {{department}}, {{doctor}}
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c name | text | N | |
+c is_favourite | boolean | N | false |
+c lines_doc | jsonb | N | '{"schema_version": 1, "lines": []}' | generic names, strengths, frequency codes; no patient data
+c letterhead_document_id | uuid | Y | |
+c status | text | N | 'active' | {{active}}, {{retired}}
+ck ck_prescription_templates_owner CHECK ((owner_kind = 'doctor') = (doctor_id IS NOT NULL) AND (owner_kind = 'department') = (department_id IS NOT NULL))
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, letterhead_document_id -> documents(tenant_id, id) restrict
+
+T drug_master | platform | P | T3 | RC-CFG | none | New | care
+d The platform drug reference behind the prescription pad's search (E15-S01): generic name first, strength, form, brand names, and the two flags the pad enforces: the regulatory schedule (Schedule X and NDPS drugs are refused on a video consult) and the Telemedicine Practice Guidelines list. No patient data. Not verified: the data source and its licence (CDCI through SNOMED CT, or a commercial drug master); the loader is built against a sample file until the user decides (E15-S01-T02).
+c code | text | N | | the source's drug code
+c source | text | N | | the dataset the row came from, for example a licensed master's name
+c source_version | text | N | | release of that dataset; a reload is a new version, rows of the old one become {{withdrawn}}
+c generic_name | text | N | |
+c strength | text | Y | |
+c dosage_form | text | Y | |
+c brand_names | text[] | N | '{}' |
+c schedule | text | N | 'none' | {{none}}, {{h}}, {{h1}}, {{x}}, {{ndps}}; the source's classification, Not verified against the Drugs Rules
+c telemedicine_list | text | Y | | {{o}}, {{a}}, {{b}}, {{prohibited}} (TPG 2020 lists; Not verified against the current text, as on [[prescription_lines]])
+c status | text | N | 'active' | {{active}}, {{withdrawn}}
+uq uq_drug_master_source_code (source, source_version, code)
+ck ck_drug_master_schedule CHECK (schedule IN ('none', 'h', 'h1', 'x', 'ndps'))
+ck ck_drug_master_telemedicine CHECK (telemedicine_list IS NULL OR telemedicine_list IN ('o', 'a', 'b', 'prohibited'))
+ix ix_drug_master_generic_trgm USING gin (lower(generic_name) gin_trgm_ops) WHERE status = 'active' -- search as the doctor types; needs {{pg_trgm}}, available on the dev project (1.6) but not installed, so {{bootstrap_phase2.sql}} installs it (Proposed)
+n Platform revision {{p004}} creates it; rows are loaded by an operations job, never by a tenant. A tenant's own formulary limits are prescription templates, not edits to this table.
+
+T prescriptions | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A prescription written for one visit or teleconsult (E15). It is issued only after the doctor checks and signs every line; an AI dictation draft (E15-S09) only fills lines that the doctor must check. Issued prescriptions are never edited: a correction cancels the issued row with a reason (kept in the record) and issues a replacement with a new reference and verification code whose {{replaces_prescription_id}} points at the cancelled one; the old QR then shows Cancelled with the cancellation date, and the replacement is delivered as replacing the earlier one (E15-S02-AC4; backend LLD 7.3).
+c reference | text | N | | {{RX-000123}} from [[tenant_counters]]
+c patient_id | uuid | N | |
+c doctor_id | uuid | N | |
+c branch_id | uuid | N | |
+c appointment_id | uuid | Y | |
+c teleconsult_id | uuid | Y | |
+c consult_mode | text | N | 'in_person' | {{in_person}}, {{video}}; video applies the telemedicine drug-list guard (E16-S05)
+c replaces_prescription_id | uuid | Y | | the cancelled prescription this one replaces
+c status | text | N | 'draft' | {{draft}}, {{ready_to_sign}}, {{signed}}, {{issued}}, {{cancelled}}
+c advice_ct | bytea | Y | | advice and follow-up text
+c enc_key_version | smallint | Y | |
+c signature_tier | text | N | | {{image_signature}}, {{dsc}}, {{esign}} (tenant setting, E15-S11); the legal sufficiency of each tier is <span class="pill unverified">Not verified</span>
+c verification_code | text | Y | | random code in the QR; {{/verify/<code>}} shows validity and the issuing doctor only, never patient data
+c pdf_document_id | uuid | Y | |
+c issued_at | timestamptz | Y | |
+c cancelled_at | timestamptz | Y | | shown on the verify page as the cancellation date
+c cancelled_by | uuid | Y | | the doctor's staff account that cancelled
+c cancelled_reason | text | Y | | staff text, at most 300 characters; kept in the record, never shown on the verify page
+c his_writeback_status | text | N | 'not_applicable' | {{not_applicable}}, {{pending}}, {{done}}, {{failed}} (E15-S03, idempotent by prescription ID)
+c abha_linked_at | timestamptz | Y | | linked as a care context (E15-S10)
+uq uq_prescriptions_tenant_id_reference (tenant_id, reference) -- a replacement gets a new reference
+uq ux_prescriptions_replaces (tenant_id, replaces_prescription_id) WHERE replaces_prescription_id IS NOT NULL -- a cancelled prescription is replaced at most once
+ck ck_prescriptions_cancelled CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL) AND (status <> 'cancelled' OR (cancelled_by IS NOT NULL AND cancelled_reason IS NOT NULL)))
+ck ck_prescriptions_replaces CHECK (replaces_prescription_id IS DISTINCT FROM id)
+uq ux_prescriptions_verification_code (verification_code) WHERE verification_code IS NOT NULL -- global: the code is random and looked up before the tenant is known
+ck ck_prescriptions_issued CHECK (status NOT IN ('signed', 'issued') OR verification_code IS NOT NULL)
+ck ck_prescriptions_pdf CHECK (status <> 'issued' OR (pdf_document_id IS NOT NULL AND issued_at IS NOT NULL))
+ix ix_prescriptions_patient (tenant_id, patient_id, created_at DESC)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, teleconsult_id -> teleconsults(tenant_id, id) restrict
+fk tenant_id, pdf_document_id -> documents(tenant_id, id) restrict
+fk tenant_id, replaces_prescription_id -> prescriptions(tenant_id, id) restrict
+fk tenant_id, cancelled_by -> staff_users(tenant_id, id) restrict
+tr prescriptions_sign_guard -- BEFORE UPDATE OF status; moving to {{signed}} fails unless every line has {{checked_at}} and {{signed_at}}, and an issued row rejects any change other than the move to {{cancelled}} with its three cancellation columns
+n The verify page runs before any tenant context exists, so it calls a T6-style definer function {{clinic.verify_prescription(code)}} that returns only validity (including Cancelled and the cancellation date), issue date, doctor name and registration number, never patient data.
+
+T prescription_lines | clinic | M | T1 | RC-CLIN | sensitive health | New
+d One medicine on a prescription, generic name first (E15-S01). Every line is checked and signed by the doctor (E15-S02, E15-S09).
+c prescription_id | uuid | N | |
+c line_no | smallint | N | |
+c generic_name | text | N | |
+c brand_name | text | Y | |
+c strength | text | Y | |
+c dosage_form | text | Y | |
+c dose | text | N | |
+c frequency_code | text | N | | for example {{1-0-1}}; the patient's schedule is built from approved phrases for this code, not LLM text (frontend LLD decision)
+c duration_days | smallint | Y | |
+c route | text | Y | |
+c instruction_phrase_code | text | Y | | an approved [[translation_strings]] phrase
+c note_ct | bytea | Y | | free-text note, encrypted
+c enc_key_version | smallint | Y | |
+c source | text | N | 'manual' | {{template}}, {{favourite}}, {{manual}}, {{ai_draft}}
+c telemedicine_list | text | Y | | drug list category for video consults; the category values are <span class="pill unverified">Not verified</span> against the Telemedicine Practice Guidelines
+c checked_at | timestamptz | Y | |
+c signed_at | timestamptz | Y | |
+c guard_override_reason_ct | bytea | Y | | the doctor's reason for a drug outside the tenant's telemedicine list mapping after a consult fell back to audio, encrypted like {{note_ct}} because it is clinical free text, at most 300 characters before encryption (E16-S05-AC3; task name {{guard_override_reason}})
+uq uq_prescription_lines_no (tenant_id, prescription_id, line_no)
+ck ck_prescription_lines_signed CHECK (signed_at IS NULL OR checked_at IS NOT NULL)
+fk tenant_id, prescription_id -> prescriptions(tenant_id, id) cascade
+
+T prescription_signatures | clinic | A | T1 + T5 | RC-CLIN | personal | New
+d Evidence of each signing: who signed, after which re-authentication, with which tier, over which content hash (E15-S02).
+c prescription_id | uuid | N | |
+c signer_staff_user_id | uuid | N | |
+c signer_doctor_id | uuid | N | |
+c tier | text | N | |
+c reauthenticated_at | timestamptz | N | | within 5 minutes before signing (frontend LLD decision)
+c content_sha256 | bytea | N | | hash of the canonical prescription including every line
+c certificate_ref | text | Y | | DSC or eSign reference
+c signature | bytea | N | | the signature value over {{content_sha256}}: from the tenant's signing key for the image tier, or as the DSC or eSign provider returns it (E15-S02-AC2); the legal form is Not verified (story notes)
+c signed_at | timestamptz | N | now() |
+ix ix_prescription_signatures_rx (tenant_id, prescription_id)
+fk tenant_id, prescription_id -> prescriptions(tenant_id, id) restrict
+fk tenant_id, signer_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, signer_doctor_id -> doctors(tenant_id, id) restrict
+
+T partner_pharmacies | clinic | M | T1 | RC-CFG | none | New
+d Pharmacies a patient may choose to receive a prescription (E15-S05, E15-S11). Any pharmacy the patient names can be added; there is no ranking or commission.
+c branch_id | uuid | Y | |
+c name | text | N | |
+c delivery_channel | text | N | | {{whatsapp}}, {{email}}
+c delivery_address | text | N | | business number or email
+c source | text | N | 'tenant_partner' | {{tenant_partner}} (listed to patients), {{patient_entered}} (typed by a patient for one share and never listed to anyone else, E15-S05, E15-S11)
+c whatsapp_opt_in_at | timestamptz | Y | | when the pharmacy opted in to messages from the hospital's WhatsApp number; a share goes to the pharmacy directly on WhatsApp only when set, otherwise only by email or through the patient's own forward (E15-S05-AC3)
+c whatsapp_opt_in_evidence | text | Y | | how the opt-in was recorded (for example the inbound message ID or a signed form's document ID); never message text
+c status | text | N | 'active' | {{active}}, {{inactive}}
+ck ck_partner_pharmacies_source CHECK (source IN ('tenant_partner', 'patient_entered'))
+ck ck_partner_pharmacies_opt_in CHECK (whatsapp_opt_in_at IS NULL OR (delivery_channel = 'whatsapp' AND source = 'tenant_partner' AND whatsapp_opt_in_evidence IS NOT NULL))
+ix ix_partner_pharmacies_list (tenant_id, branch_id) WHERE source = 'tenant_partner' AND status = 'active'
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T reports | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A lab or radiology report received from the HIS, LIS or RIS, or uploaded by staff (E15-S06). Sensitive tests and critical values are held for a doctor before any delivery (E15-S07).
+c patient_id | uuid | N | |
+c branch_id | uuid | N | |
+c appointment_id | uuid | Y | |
+c ordering_doctor_id | uuid | Y | | the clinician who ordered the test, from the LIS or RIS; a held or critical result goes to them, or to the branch's on-call doctor ({{alerts.on_call_doctor_staff_user_id}}) when NULL (E15-S06, E15-S07-AC2)
+c source | text | N | | {{his}}, {{lis}}, {{ris}}, {{staff_upload}}
+c external_ref | text | Y | | the source system's report ID
+c test_code | text | Y | |
+c category | text | N | | {{lab}}, {{radiology}}, {{other}}
+c title_ct | bytea | N | | the test name can reveal a condition
+c enc_key_version | smallint | N | |
+c ordered_at | timestamptz | Y | | from the LIS or RIS
+c diagnostic_started_at | timestamptz | Y | | diagnostic-start event, needed for NABH KPI 23 (E22-S04)
+c diagnostic_wait_started_at | timestamptz | Y | | start of the patient's wait for the test as the LIS or RIS sends it: the diagnostic appointment time, or the patient's arrival at the lab or imaging desk (E22-S04-AC3; PO decision 12 Dec 2026)
+c diagnostic_wait_basis | text | Y | | {{appointment}}, {{arrival}}: which of the two the start of wait is; KPI 23 applies the KPI 22 rules (scheduled time for appointments, arrival for walk-ins, zero if started early)
+c encounter_class | text | N | 'unknown' | {{outpatient}}, {{inpatient}}, {{emergency}}, {{unknown}} as the LIS or RIS sends it; KPI 23 counts outpatients only, and a test without both times is counted and listed as an exclusion (E22-S04-AC3)
+c is_critical | boolean | N | false |
+c status | text | N | 'received' | {{received}}, {{held}}, {{released}}, {{withdrawn}}
+c hold_rule_id | uuid | Y | | the [[result_hold_rules]] row that matched
+c released_by | uuid | Y | | the doctor who released a held report
+c released_at | timestamptz | Y | |
+c document_id | uuid | N | |
+c abha_linked_at | timestamptz | Y | |
+uq ux_reports_external (tenant_id, source, external_ref) WHERE external_ref IS NOT NULL
+ck ck_reports_hold CHECK (status <> 'held' OR hold_rule_id IS NOT NULL OR is_critical)
+ck ck_reports_kpi23 CHECK ((diagnostic_wait_started_at IS NULL) = (diagnostic_wait_basis IS NULL) AND (diagnostic_wait_basis IS NULL OR diagnostic_wait_basis IN ('appointment', 'arrival')) AND encounter_class IN ('outpatient', 'inpatient', 'emergency', 'unknown'))
+ck ck_reports_release CHECK (status <> 'released' OR (hold_rule_id IS NULL AND NOT is_critical) OR released_by IS NOT NULL) -- a held report is released only by a doctor
+ix ix_reports_patient (tenant_id, patient_id, created_at DESC)
+ix ix_reports_held (tenant_id, branch_id, created_at) WHERE status = 'held'
+ix ix_reports_held_doctor (tenant_id, ordering_doctor_id, created_at) WHERE status = 'held'
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, hold_rule_id -> result_hold_rules(tenant_id, id) restrict
+fk tenant_id, released_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+fk tenant_id, ordering_doctor_id -> doctors(tenant_id, id) restrict
+
+T result_hold_rules | clinic | M | T1 | RC-CFG | none | New
+d The tenant's list of tests and categories whose results wait for a doctor's release (E15-S07, E15-S11).
+c branch_id | uuid | Y | | NULL for every branch
+c match_kind | text | N | | {{test_code}}, {{category}}
+c match_value | text | N | |
+c notify_role_id | uuid | Y | | role told that a result waits
+c status | text | N | 'active' | {{active}}, {{inactive}}
+uq uq_result_hold_rules_match UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, match_kind, match_value)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, notify_role_id -> roles(tenant_id, id) restrict
+
+T document_deliveries | clinic | M | T1 | RC-COMM | personal | New
+d Each delivery of a document to a patient, an approved family member, a pharmacy, the HIS or the patient's ABHA app. The default mode is a link that needs OTP, valid for 7 days (backlog E15; frontend LLD decision); a PDF attachment is a tenant option.
+c document_id | uuid | N | |
+c patient_id | uuid | N | |
+c recipient_kind | text | N | | {{account_holder}}, {{pharmacy}}, {{his}}, {{abha}}
+c account_holder_id | uuid | Y | |
+c partner_pharmacy_id | uuid | Y | |
+c channel | text | N | | {{whatsapp}}, {{sms}}, {{email}}, {{web}}, {{his}}, {{abdm}}
+c delivery_mode | text | N | 'otp_link' | {{otp_link}}, {{pdf}}
+c link_token_hash | bytea | Y | | SHA-256 of the link token
+c link_expires_at | timestamptz | Y | |
+c consent_record_id | uuid | Y | | required for a pharmacy or a family member other than a child's guardian (E15-S05, E15-S08)
+c notification_id | uuid | Y | |
+c status | text | N | 'pending' | {{pending}}, {{sent}}, {{delivered}}, {{opened}}, {{failed}}, {{expired}}, {{revoked}}
+c first_opened_at | timestamptz | Y | |
+c open_count | integer | N | 0 |
+c error_code | text | Y | |
+uq ux_document_deliveries_link (link_token_hash) WHERE link_token_hash IS NOT NULL
+ck ck_document_deliveries_recipient CHECK ((recipient_kind = 'account_holder') = (account_holder_id IS NOT NULL) AND (recipient_kind = 'pharmacy') = (partner_pharmacy_id IS NOT NULL))
+ck ck_document_deliveries_pharmacy_consent CHECK (recipient_kind <> 'pharmacy' OR consent_record_id IS NOT NULL)
+ck ck_document_deliveries_link CHECK (delivery_mode <> 'otp_link' OR (link_token_hash IS NOT NULL AND link_expires_at IS NOT NULL))
+ix ix_document_deliveries_document (tenant_id, document_id)
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, partner_pharmacy_id -> partner_pharmacies(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+fk tenant_id, notification_id -> notifications(tenant_id, id) restrict
+n Each delivered document writes one usage event (E15-S12). A link token is looked up through a definer function that also checks the tenant from the host name, then the OTP step-up runs under that tenant's context.
+
+T teleconsults | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A video follow-up on a LiveKit room in Mumbai (E16). Recording is off unless the hospital turns it on and the patient consents (E16-S06).
+c appointment_id | uuid | N | |
+c patient_id | uuid | N | |
+c doctor_id | uuid | N | |
+c room_name | text | N | | random; carries no names
+c status | text | N | 'scheduled' | {{scheduled}}, {{checklist_pending}}, {{waiting}}, {{in_progress}}, {{completed}}, {{doctor_no_show}}, {{patient_no_show}}, {{dropped}}, {{cancelled}}
+c identity_confirmed_at | timestamptz | Y | | name and date of birth confirmed (E16-S04)
+c age_confirmed_years | smallint | Y | |
+c consent_record_id | uuid | Y | | teleconsult consent
+c accompanying_adult_ct | bytea | Y | | name and relationship of the adult with a minor
+c enc_key_version | smallint | Y | |
+c checklist_completed_at | timestamptz | Y | | the consult cannot start before this
+c doctor_joined_at | timestamptz | Y | |
+c patient_joined_at | timestamptz | Y | |
+c started_at | timestamptz | Y | |
+c ended_at | timestamptz | Y | |
+c duration_seconds | integer | Y | |
+c recording_enabled | boolean | N | false |
+c recording_consent_record_id | uuid | Y | |
+c metered_at | timestamptz | Y | | video minutes are counted once per consult (E16-S09)
+uq ux_teleconsults_appointment (tenant_id, appointment_id)
+ck ck_teleconsults_started CHECK (started_at IS NULL OR checklist_completed_at IS NOT NULL)
+ck ck_teleconsults_recording CHECK (NOT recording_enabled OR recording_consent_record_id IS NOT NULL)
+ix ix_teleconsults_doctor (tenant_id, doctor_id, status)
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+fk tenant_id, recording_consent_record_id -> consent_records(tenant_id, id) restrict
+n Join tokens are minted per participant when they join and are never stored. A doctor who has not joined 15 minutes after the start (tenant setting) lets the patient choose a reschedule or a refund to the original method (E16-S07-AC2).
+n Created in {{0024}} with the rest of the care context (R2, E16). No earlier revision creates it; the stories of E16 build on this revision (TASK-FINDINGS t1 gap).
+
+T teleconsult_events | clinic | A | T1 + T5 | RC-CLIN | personal | New
+d The teleconsult interaction log the Telemedicine Practice Guidelines ask for instead of a recording (TPG 3.7.2; E16-S06-AC2): joins and leaves, mode switches, the consent event and recording start. Append-only; it follows the teleconsult record's retention and is erased with it (E16-S06-AC3).
+c teleconsult_id | uuid | N | |
+c event | text | N | | {{joined}}, {{left}}, {{reconnected}}, {{mode_switched}}, {{consent_given}}, {{consent_declined}}, {{recording_started}}, {{recording_stopped}}
+c participant_kind | text | N | | {{patient}}, {{doctor}}, {{accompanying_adult}}, {{system}}
+c staff_user_id | uuid | Y | | the doctor or staff participant
+c mode | text | Y | | {{video}}, {{audio}} after a mode switch
+c consent_record_id | uuid | Y | | for the consent events
+c occurred_at | timestamptz | N | | the LiveKit event time; {{created_at}} is our receipt time (section <a href="#s1-3">1.3</a>)
+c provider_event_id | text | Y | | LiveKit webhook event ID; a redelivery is a no-op
+ck ck_teleconsult_events_event CHECK (event IN ('joined', 'left', 'reconnected', 'mode_switched', 'consent_given', 'consent_declined', 'recording_started', 'recording_stopped'))
+ck ck_teleconsult_events_mode CHECK ((event = 'mode_switched') = (mode IS NOT NULL))
+uq ux_teleconsult_events_provider (tenant_id, provider_event_id) WHERE provider_event_id IS NOT NULL
+ix ix_teleconsult_events_tc (tenant_id, teleconsult_id, occurred_at)
+fk tenant_id, teleconsult_id -> teleconsults(tenant_id, id) restrict
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+n No names, numbers, IP addresses or media details are stored; room names are random (E16-S06-AC5). Created in {{0024}}.
+
+T journey_templates | clinic | M | T1 | RC-CFG | none | New
+d A follow-up or discharge pathway approved by the hospital's doctors: its steps, check-in days and fixed warning-sign rules (E17-S01, E17-S08). Each language version's texts are approved [[translation_strings]] rows; a journey sends only in a locale whose texts are all approved, otherwise it falls back and records {{journey_language_fallback}}.
+c code | text | N | |
+c name | text | N | |
+c trigger | text | N | | {{discharge}}, {{opd_visit}}
+c department_id | uuid | Y | |
+c version_no | integer | N | |
+c steps_doc | jsonb | N | | steps with offsets in days and message keys
+c rules_doc | jsonb | N | | warning-sign rules: answer patterns to {{red}} or {{amber}}, no free-text scoring
+c response_targets_doc | jsonb | N | | nurse response minutes per severity and the escalation chain
+c status | text | N | 'draft' | {{draft}}, {{pending_approval}}, {{approved}}, {{retired}}
+c approved_by | uuid | Y | | a doctor's staff account
+c approved_at | timestamptz | Y | |
+uq uq_journey_templates_version (tenant_id, code, version_no)
+uq ux_journey_templates_approved (tenant_id, code) WHERE status = 'approved'
+ck ck_journey_templates_approval CHECK (status <> 'approved' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
+ck ck_journey_templates_targets CHECK (status <> 'approved' OR (response_targets_doc ? 'red' AND response_targets_doc ? 'amber')) -- no default clinical target is assumed (E17-S08-AC2)
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+
+T journeys | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A patient's enrolment in a journey at discharge or after an OPD visit, with consent (E17-S02).
+c journey_template_id | uuid | N | | the approved version at enrolment; later versions do not change it
+c patient_id | uuid | N | |
+c account_holder_id | uuid | N | | who receives the messages
+c appointment_id | uuid | Y | |
+c prescription_id | uuid | Y | | source of medicine reminders (E17-S05)
+c med_reminder_times | time[] | Y | | local times (branch time zone) the patient chose for medicine reminders; NULL uses the tenant's morning and night times (E17-S05-AC1)
+c source | text | N | | {{discharge}}, {{opd_visit}}, {{staff}}
+c consent_record_id | uuid | N | |
+c locale | text | N | |
+c status | text | N | 'active' | {{active}}, {{completed}}, {{stopped}}, {{opted_out}}
+c enrolled_by | uuid | Y | |
+c stopped_reason | text | Y | |
+ix ix_journeys_patient (tenant_id, patient_id, status)
+ck ck_journeys_med_times CHECK (med_reminder_times IS NULL OR cardinality(med_reminder_times) BETWEEN 1 AND 6)
+fk tenant_id, journey_template_id -> journey_templates(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, prescription_id -> prescriptions(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+
+T journey_steps | clinic | M | T1 | RC-CLIN | sensitive health | New
+d One scheduled step of a journey: an instruction, a follow-up offer with real slots (E17-S04), a medicine reminder (E17-S05) or a symptom check-in (E17-S06).
+c journey_id | uuid | N | |
+c step_no | smallint | N | |
+c kind | text | N | | {{instruction}}, {{follow_up_offer}}, {{medicine_reminder}}, {{check_in}}
+c due_at | timestamptz | N | |
+c status | text | N | 'scheduled' | {{scheduled}}, {{sent}}, {{answered}}, {{skipped}}, {{failed}}, {{cancelled}}
+c notification_id | uuid | Y | |
+c response_ct | bytea | Y | | check-in answers, encrypted
+c enc_key_version | smallint | Y | |
+c responded_at | timestamptz | Y | |
+c rule_outcome | text | Y | | {{ok}}, {{amber}}, {{red}} from the fixed rules
+uq uq_journey_steps_no (tenant_id, journey_id, step_no)
+ix ix_journey_steps_due (due_at) WHERE status = 'scheduled'
+fk tenant_id, journey_id -> journeys(tenant_id, id) cascade
+fk tenant_id, notification_id -> notifications(tenant_id, id) restrict
+n Each sent step writes one usage event (E17-S09).
+
+T journey_flags | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A task in the nurse escalation queue, ordered by urgency, with timers (E17-S07): a warning sign raised by a check-in, a patient who cannot be reached, a consent still needed before enrolment, incomplete discharge data, or a question the patient asked. One table keeps every nurse task in one queue (E17-S01 to E17-S07).
+c kind | text | N | 'warning_sign' | {{warning_sign}}, {{unreachable}}, {{consent_needed}}, {{incomplete_discharge_data}}, {{patient_question}}
+c source | text | N | 'rule' | {{rule}} (the fixed rules), {{ai}} (an LLM flag, which may add but never suppress a rule flag, E17-S06), {{system}}
+c model_version | text | Y | | the model and prompt version of an {{ai}} flag
+c journey_id | uuid | Y | | NULL only for {{consent_needed}}, raised before the journey exists
+c journey_step_id | uuid | Y | | the check-in that raised a {{warning_sign}}
+c patient_id | uuid | N | |
+c severity | text | N | | {{red}}, {{amber}}
+c rule_code | text | Y | | the fixed rule that matched; required for {{source = 'rule'}}
+c status | text | N | 'open' | {{open}}, {{acknowledged}}, {{contacted}}, {{escalated}}, {{closed}}
+c respond_by | timestamptz | N | |
+c assigned_staff_user_id | uuid | Y | |
+c escalation_level | smallint | N | 0 |
+c acknowledged_at | timestamptz | Y | |
+c closed_at | timestamptz | Y | |
+c outcome_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+ix ix_journey_flags_queue (tenant_id, status, severity, respond_by) WHERE status IN ('open', 'acknowledged', 'escalated')
+ck ck_journey_flags_kind CHECK (kind IN ('warning_sign', 'unreachable', 'consent_needed', 'incomplete_discharge_data', 'patient_question') AND source IN ('rule', 'ai', 'system'))
+ck ck_journey_flags_links CHECK ((kind = 'consent_needed' OR journey_id IS NOT NULL) AND (kind <> 'warning_sign' OR journey_step_id IS NOT NULL))
+ck ck_journey_flags_source CHECK ((source <> 'rule' OR rule_code IS NOT NULL) AND (source <> 'ai' OR model_version IS NOT NULL))
+fk tenant_id, journey_id -> journeys(tenant_id, id) restrict
+fk tenant_id, journey_step_id -> journey_steps(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, assigned_staff_user_id -> staff_users(tenant_id, id) restrict
+n A {{red}} flag also tells the patient to seek urgent care or call the emergency number at once; the queue is for follow-up, never the only response.

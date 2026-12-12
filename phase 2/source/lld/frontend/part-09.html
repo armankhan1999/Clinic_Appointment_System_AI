@@ -1,0 +1,83 @@
+
+<h3 id="s13-7">13.7 A hospital is onboarded branch by branch and goes live only when its checklist is green</h3>
+<p>F5 asks for guided onboarding that imports branches, departments, doctors and schedules from the HIS or a spreadsheet and goes live branch by branch. Two consoles share the work: SlotSense implementation staff in the ops console (<code>/tenants/[id]/onboarding</code>) and the hospital's admins and IT in <code>/settings/onboarding</code>.</p>
+<figure id="seq-tenant-onboarding"><pre class="diagram">
+ Ops console (IMP)     Staff console (CA/BA/IT)    api + worker                 Meta / gateway / AWS        Postgres
+   │ create tenant: plan, region, catalog entry ──►│ tenants, subscriptions, clinic_settings ──────────────────►│
+   │ invite chain admin ──────────────────────────►│ staff invitation (email) ─────────────────────────────────►│
+   │                    │ per branch: name, time zone, GSTIN, HFR id ─►│ branches, departments ─────────────►│
+   │                    │ upload sheet (presigned PUT) or run HIS import ►│ scan; parse; validate             │
+   │                    │◄── preview: counts, row errors, no patient rows │ onboarding_imports ──────────────►│
+   │                    │ approve import ──────────────►│ apply in one transaction per branch ───────────────►│
+   │                    │ connect WhatsApp number ─────►│ number, WABA, billing currency ►│ Meta               │
+   │                    │                               │ templates submitted; test message to a staff phone │
+   │                    │ gateway keys + webhook secret ►│ encrypt (KMS); test-mode call + test webhook        │
+   │                    │ custom patient domain ───────►│ CNAME check ► CloudFront tenant + ACM cert          │
+   │                    │◄── checklist per branch: each item green / red with the reason ────────────────────│
+   │                    │ "Go live: Andheri" (step-up) ─►│ branch live; channels route; audit; event ─────────►│
+</pre><figcaption>Tenant onboarding. Each branch has its own checklist and goes live on its own.</figcaption></figure>
+<ol>
+<li><strong>Tenant record.</strong> Implementation staff create the tenant with its plan, data placement (pooled or a dedicated database, ADR-205) and slug, writing <a href="#tbl-tenants"><code>tenants</code></a>, <a href="#tbl-subscriptions"><code>subscriptions</code></a> and <a href="#tbl-clinic_settings"><code>clinic_settings</code></a>. The chain admin is invited by email (13.6, invitation rule). Implementation staff can configure only under an active access grant once the tenant has data (ADR-225).</li>
+<li><strong>Structure.</strong> The admin adds the organisation, branches (time zone, GSTIN, HFR id for ABDM) and departments: <a href="#tbl-organisations"><code>organisations</code></a>, <a href="#tbl-branches"><code>branches</code></a>, <a href="#tbl-departments"><code>departments</code></a>.</li>
+<li><strong>Import.</strong> A spreadsheet from our template is uploaded through a presigned S3 URL, scanned for malware and parsed by the worker; or a configured HIS connector pulls the same data (<a href="#tbl-sync_runs"><code>sync_runs</code></a>). The result is an <a href="#tbl-onboarding_imports"><code>onboarding_imports</code></a> row with a preview: counts, row-level errors and warnings (for example overlapping schedules). Only reference data is imported (doctors, schedules, leaves, fees), never patients <span class="pill">Proposed</span>. Approval applies the import in one transaction per branch, keyed by external id so a re-run updates instead of duplicating: <a href="#tbl-doctors"><code>doctors</code></a>, <a href="#tbl-doctor_schedules"><code>doctor_schedules</code></a>, <a href="#tbl-doctor_leaves"><code>doctor_leaves</code></a>, <a href="#tbl-fee_schedules"><code>fee_schedules</code></a>.</li>
+<li><strong>WhatsApp number.</strong> The hospital connects its own number and business account. The backend checks that the account is billed in INR (F3: "its own INR-billed number"), because India-sold accounts not on INR billing by 31 December 2026 stop delivering messages on 1 January 2027 (<code>phase 2/Hospital chain SaaS phase 2 features.md:130</code>, citing Meta's pricing page). It then submits the tenant's templates, and sends a test message to a staff phone; the reply proves the webhook route. Result: <a href="#tbl-channel_accounts"><code>channel_accounts</code></a>.</li>
+<li><strong>Payments</strong> (only where pay-to-confirm or counter QR is used). Gateway keys and webhook secret are envelope-encrypted (ADR-212) in <a href="#tbl-payment_gateway_accounts"><code>payment_gateway_accounts</code></a>; a test-mode call proves the keys and a test webhook proves the signature set-up.</li>
+<li><strong>Patient domain.</strong> Every tenant gets <code>&lt;slug&gt;.care.&lt;product-domain&gt;</code>. A custom domain is added in <a href="#tbl-tenant_domains"><code>tenant_domains</code></a> as pending; the worker checks the CNAME, then creates the CloudFront distribution tenant and certificate, and marks it active (12.2). Branding passes the contrast checks in 12.17 (<a href="#tbl-tenant_branding"><code>tenant_branding</code></a>).</li>
+<li><strong>Checklist and go-live.</strong> <a href="#tbl-onboarding_checklists"><code>onboarding_checklists</code></a> holds one row per branch and item, recomputed after each change: doctors with schedules and fees; emergency number and phrases; consent notice approved in every enabled language; DPO and breach contacts; WhatsApp test passed; payment test passed if used; HIS connector healthy if used; at least one front-desk user and one admin; branding checks passed. When all are green, a branch admin presses "Go live" (step-up, 12.8). The branch status changes, channel routing starts for that branch, <code>branch.went_live</code> is published, and the audit entry records who did it.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Import file has errors</td><td>The preview lists each row and the reason; nothing is applied until the file is fixed and re-uploaded, or the admin excludes the bad rows explicitly.</td></tr>
+<tr><td>Malware scan flags the file</td><td>File quarantined; import refused; security log entry.</td></tr>
+<tr><td>WhatsApp account not billed in INR, or number not verified</td><td>Checklist item red with the reason; go-live blocked for every branch that uses that number.</td></tr>
+<tr><td>A template is rejected by Meta</td><td>Item red with Meta's reason; the admin edits and resubmits; branches can go live only when the booking and reminder templates are approved.</td></tr>
+<tr><td>CNAME not found</td><td>The worker retries with back-off for 72 hours, then marks the domain failed; the default <code>&lt;slug&gt;.care</code> domain keeps working.</td></tr>
+<tr><td>HIS connector failing</td><td>Item red with the connector-health reason; the admin may go live in "SlotSense master" mode only if the plan and the hospital's IT sign-off allow it (ADR-220 default is HIS master).</td></tr>
+<tr><td>Problems after go-live</td><td>"Pause branch" stops new bookings by chat and voice; patients get the branch phone number; existing appointments stay.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>tenants</code>, <code>subscriptions</code>, <code>clinic_settings</code>, <code>organisations</code>, <code>branches</code>, <code>departments</code>, <code>onboarding_imports</code>, <code>doctors</code>, <code>doctor_schedules</code>, <code>doctor_leaves</code>, <code>fee_schedules</code>, <code>channel_accounts</code>, <code>payment_gateway_accounts</code>, <code>tenant_domains</code>, <code>tenant_branding</code>, <code>sync_runs</code>, <code>onboarding_checklists</code>, <a href="#tbl-staff_users"><code>staff_users</code></a>, <a href="#tbl-staff_invitations"><code>staff_invitations</code></a> and <a href="#tbl-memberships"><code>memberships</code></a>.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>Whether Meta's Embedded Signup can be used by a SaaS provider for each hospital's own number, and which API reports the account's billing currency; the features file records that this was not researched (<code>phase 2/Hospital chain SaaS phase 2 features.md:812</code>). Section 10 must confirm both before R1. <span class="pill unverified">Not verified</span></p></div>
+
+<h3 id="s13-8">13.8 A DPDP erasure request removes the person from every store, with each step tracked</h3>
+<p>F2: a rights desk with a 90-day timer and a retention and erasure engine; "erasure also purges vectors, agent checkpoints and traces". The retention classes and the exact cascade per table are owned by section 5; this sequence shows the flow and the user-visible states.</p>
+<figure id="seq-dpdp-erasure"><pre class="diagram">
+ Patient (WhatsApp, /rights)    api (compliance)           DPO (/compliance/rights)     worker: erasure steps
+   │ "Delete my data" ──────────►│ rights_requests (90-day timer starts)                   │
+   │◄── OTP to registered phone; confirm name + DOB          │                              │
+   │ code ──────────────────────►│ identity verified ──────►│ review: legal holds,        │
+   │                             │                          │ clinical retention, dependants
+   │                             │◄── approve (step-up) ────│                              │
+   │                             │ erasure_jobs + erasure_steps (one per store) ──────────►│
+   │                             │                          │    1 Postgres rows (delete or pseudonymise)
+   │                             │                          │    2 vector rows from the person's text
+   │                             │                          │    3 agent checkpoints (thread keys)
+   │                             │                          │    4 LLM traces (our deletion job)
+   │                             │                          │    5 S3 objects and versions (not under hold)
+   │                             │                          │    6 Valkey keys; search indexes
+   │                             │                          │    7 HIS and processors: notices / tasks
+   │                             │◄── step results ─────────────────────────────────────────│
+   │                             │                          │ progress per step; retries   │
+   │◄── "Your data has been erased. We kept X because the law requires it, until DATE." ────│
+</pre><figcaption>DPDP erasure, from request to confirmation.</figcaption></figure>
+<ol>
+<li>The request arrives by WhatsApp, the patient app (<code>/rights</code>) or a DPO entering a written request. A <a href="#tbl-rights_requests"><code>rights_requests</code></a> row starts the 90-day timer.</li>
+<li>Identity: OTP to the registered phone plus full name and date of birth (<a href="#tbl-otp_challenges"><code>otp_challenges</code></a>). Until the OTP passes, nothing is shared or changed and the request stays <code>awaiting_verification</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S04">E02-S04</a> AC2). A request for a dependant from an account holder is routed to the DPO for a relationship check; nothing is erased on the account holder's word alone.</li>
+<li>The DPO reviews in <code>/compliance/rights</code>: which records fall under legal retention (for example clinical records the hospital must keep), active legal holds, open bills or insurance cases. Approval needs step-up (an MFA within the last 5 minutes, 12.8) and records the reason for anything retained.</li>
+<li>Approval creates an <a href="#tbl-erasure_jobs"><code>erasure_jobs</code></a> row and one <a href="#tbl-erasure_steps"><code>erasure_steps</code></a> row per store, each processed by an idempotent worker handler so a retry is always safe.</li>
+<li>Steps: Postgres rows for the person are deleted or pseudonymised according to their retention class (<a href="#tbl-patients"><code>patients</code></a>, <a href="#tbl-account_holders"><code>account_holders</code></a> where the person is one, <a href="#tbl-person_identifiers"><code>person_identifiers</code></a>, <a href="#tbl-family_links"><code>family_links</code></a>, <a href="#tbl-messages"><code>messages</code></a>, <a href="#tbl-conversations"><code>conversations</code></a>, <a href="#tbl-documents"><code>documents</code></a>); vector rows derived from the person's text; LangGraph <a href="#tbl-checkpoints"><code>checkpoints</code></a> for every thread key of the person's conversations; LLM traces through our own deletion job, because Langfuse's retention and server-side masking need its Enterprise licence (brief section 11); S3 objects including old versions, except those under a legal hold; Valkey keys; and notices to processors and the HIS, which is the master record and follows the hospital's own process.</li>
+<li><a href="#tbl-consent_records"><code>consent_records</code></a> keep a minimal, pseudonymous proof that consent was withdrawn and the request completed; <a href="#tbl-audit_log"><code>audit_log</code></a> entries are never rewritten (hash chain, ADR-225), which is why audit rows carry ids and actions but no names or phone numbers.</li>
+<li>When every step is done and verified, or explicitly retained, the request closes with an erasure certificate (each store, time and verification result, a SHA-256 hash; records kept under a hold or a retention duty listed with the reason; backups ageing out within 35 days), issued within 30 days of approval (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S06">E02-S06</a> AC3-AC5, NFR-PRIV-5). The patient is told what was erased and what was kept, why and until when.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Identity check fails</td><td>The request stays <code>awaiting_verification</code>; the patient can try again or visit the hospital; the timer keeps running and the DPO sees it.</td></tr>
+<tr><td>A step fails (for example Langfuse or another store is unavailable)</td><td>Retries with back-off while the request stays <code>in_progress</code>; an alert goes to the DPO and the on-call engineer after 24 hours, other steps continue, and no certificate is issued until every store is verified (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S07">E02-S07</a> AC6).</td></tr>
+<tr><td>The request is still open at 20, 60 and 80 days</td><td>The DPO is reminded at 20 days (internal target 30 days, Proposed); the DPO and the chain admin are alerted at 60 and at 80 days (E02-S04 AC3). Each reminder also shows on the compliance dashboard; the 90-day timer is the legal ceiling.</td></tr>
+<tr><td>Legal retention applies</td><td>Those records are pseudonymised where possible, kept until their retention date, then deleted by the scheduler; the patient is told.</td></tr>
+<tr><td>A database backup is restored later</td><td>The restore runbook replays completed erasure jobs before the database serves traffic, so erased people do not reappear.</td></tr>
+<tr><td>The person messages again after erasure</td><td>They are treated as a new contact; nothing old is linked back.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>rights_requests</code>, <code>otp_challenges</code>, <code>erasure_jobs</code>, <code>erasure_steps</code>, deletes and pseudonymisation across the tables in step 5, <code>consent_records</code>, <a href="#tbl-notifications"><code>notifications</code></a>.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>Which Indian rules set the retention periods for clinical and billing records, and therefore what erasure must keep; Langfuse's deletion API for traces; whether a request by an account holder for an adult dependant is valid under the DPDP Rules. These are legal and section 5 items. <span class="pill unverified">Not verified</span></p></div>

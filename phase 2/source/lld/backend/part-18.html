@@ -1,0 +1,95 @@
+
+<h3 id="s9-11">9.11 Retrieval: parse with docling, chunk by section, embed in India, hybrid search with reciprocal-rank fusion, quote and cite, or refuse</h3>
+<p>One pipeline serves two corpora: patient-facing approved content (audience <code>patient</code> or <code>both</code>: preparation instructions, hospital information beyond the short answers in <a href="#tbl-clinic_info">clinic_info</a>) and the staff knowledge hub of controlled documents (F21). Retrieval finds passages; it never supplies a price, fee, slot or time, which come only from SQL tools (ADR-215).</p>
+<h4 id="s9-11-ingest">Ingest</h4>
+<ol>
+<li><strong>Upload.</strong> A PDF or DOCX up to 25 MB goes by presigned URL to the tenant's S3 prefix with SSE-KMS and is malware-scanned; a failed scan stores nothing (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S01">E21-S01</a>, ADR-211). The new version row writes <a href="#evt-kb_version_uploaded">kb.version_uploaded</a>, which the <a href="#q-embeddings">embeddings</a> queue handles on the heavy worker group.</li>
+<li><strong>Parse</strong> with docling into headings, paragraphs, lists, tables and page numbers. Version 2.157.0 was current on 8 Dec 2026 (research note Q3); a new dependency <span class="pill">Proposed</span>. <span class="pill unverified">Not verified</span> Python 3.14 wheels for docling and its dependencies, and OCR quality on scanned pages in Indian scripts; the spike runs both on tenant sample documents.</li>
+<li><strong>Chunk by structure.</strong> A chunk is one section or part of one, 200 to 600 tokens, never crossing a level-1 or level-2 heading; a table stays whole, or is split by rows with its header repeated. Each chunk keeps document code, version number, section number and heading path, page range, language and audience, and is at most 4,000 characters (LLD section 3.9). For embedding only, a header line such as <code>FIN-SOP-007 v3 › 4 Refunds › 4.2 Approval</code> is prepended. <span class="pill">Proposed</span> sizes, tuned on the evaluation set.</li>
+<li><strong>Embed</strong> with the tenant's embedding model (residency rule below) and store in <a href="#tbl-knowledge_chunks">knowledge_chunks</a> with <code>is_active = false</code> until the version is approved. Re-running the step for a version replaces its chunks (unique on version and chunk number).</li>
+<li><strong>Publish and supersede.</strong> Approval makes the version current and <a href="#evt-kb_version_published">kb.version_published</a> sets its chunks active and the previous version's inactive in one transaction, so a superseded version leaves retrieval immediately; index entries are deleted within 5 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S03">E21-S03</a>). A retraction does the same; there is no answer cache, so nothing built on a retracted item can be served (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S04">E10-S04</a>).</li>
+</ol>
+<h4 id="s9-11-embeddings">Embedding residency rule</h4>
+<p>Queries are patient or staff text, which can hold personal data even after redaction, and the query must be embedded with the same model as the documents. So the embedding model must process in India.</p>
+<div class="table-wrap"><table class="data"><caption>Embedding options</caption>
+<thead><tr><th scope="col">Model</th><th scope="col">India processing</th><th scope="col">Languages and size</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><td class="id"><code>text-embedding-005</code> (Vertex, <code>asia-south1</code>)</td><td>Committed</td><td>English and code only; up to 768 dimensions; 2,048 input tokens; retires 1 Apr 2027</td><td>Interim, English-only tenants, until the self-hosted model is live</td></tr>
+<tr><td class="id"><code>gemini-embedding-001</code>, <code>text-multilingual-embedding-002</code>, <code>gemini-embedding-2</code></td><td>No India commitment (the last is not served at <code>asia-south1</code>)</td><td>Multilingual</td><td>Not used</td></tr>
+<tr><td class="id">Self-hosted multilingual model on ECS in <code>ap-south-1</code> (candidates: BGE-M3, multilingual-e5)</td><td>Ours, in Mumbai</td><td>Hindi, English and regional languages; dimension fixed by the chosen model</td><td>Target for every corpus <span class="pill">Proposed</span>, chosen by a spike on a Hindi and English retrieval set</td></tr>
+</tbody></table></div>
+<p>Source for the Vertex rows: <code>research/cloud-aws-vertex.md</code> Q7 (data residency and embeddings pages, fetched 12 Dec 2026). The self-hosted candidates' licences, dimensions and Indic retrieval quality are <span class="pill unverified">Not verified</span>. Every chunk records <code>embedding_model</code>; a model change re-embeds a tenant into a new column and switches atomically. The <code>halfvec(3072)</code> column in LLD section 3.9 assumes a Gemini embedding that cannot be used here; its dimension must follow the chosen model (reported to the data design).</p>
+<h4 id="s9-11-query">Query</h4>
+<pre><code>with q as (
+  select (:query_embedding)::halfvec as emb, websearch_to_tsquery(:ts_config, :query_text) as tsq
+),
+semantic as (                                   -- HNSW, cosine distance
+  select c.id, row_number() over (order by c.embedding &lt;=&gt; q.emb) as rank
+  from clinic.knowledge_chunks c, q
+  where c.tenant_id = (select clinic.current_tenant_id())        -- RLS also applies
+    and c.is_active and c.audience = any(:audiences) and c.locale = any(:locales)
+    and (c.branch_id is null or c.branch_id = any(:branch_scope))
+    and (c.department_id is null or c.department_id = any(:department_scope))
+  order by c.embedding &lt;=&gt; q.emb
+  limit 40
+),
+lexical as (                                    -- Postgres full-text search
+  select c.id, row_number() over (order by ts_rank_cd(c.tsv, q.tsq) desc) as rank
+  from clinic.knowledge_chunks c, q
+  where c.tenant_id = (select clinic.current_tenant_id())
+    and c.is_active and c.audience = any(:audiences) and c.locale = any(:locales)
+    and (c.branch_id is null or c.branch_id = any(:branch_scope))
+    and (c.department_id is null or c.department_id = any(:department_scope))
+    and c.tsv @@ q.tsq
+  order by ts_rank_cd(c.tsv, q.tsq) desc
+  limit 40
+)
+select coalesce(s.id, l.id) as chunk_id,
+       coalesce(1.0 / (50 + s.rank), 0) + coalesce(1.0 / (50 + l.rank), 0) as rrf_score
+from semantic s full outer join lexical l on l.id = s.id
+order by rrf_score desc
+limit 30;</code></pre>
+<ul>
+<li><strong>Fusion.</strong> Reciprocal-rank fusion with k = 50 and equal weights, the shape of Supabase's hybrid-search example (research note Q3) <span class="pill">Proposed</span>. All values are bound parameters; no query text is built into SQL (6.1).</li>
+<li><strong>Scope.</strong> Staff questions see only current approved documents in their tenant and their branch and department scope (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S07">E21-S07</a>). The query reads <code>branch_id</code> and <code>department_id</code> on each chunk, copied from its document so the filter stays in the index scan; those two columns are a proposed addition to <code>knowledge_chunks</code> (LLD section 3.9). Patient questions see audience <code>patient</code> or <code>both</code> only.</li>
+<li><strong>Filtered HNSW.</strong> Supabase ships pgvector 0.8.2, where iterative index scans must be enabled explicitly for filtered queries to return enough rows; the retrieval transaction sets it with <code>SET LOCAL</code> (<code>research/data-ai-infra.md</code> 1e and design implication 7). <span class="pill unverified">Not verified</span> The setting's value names in 0.8.2.</li>
+<li><strong>Rerank.</strong> The top 30 are reranked by a self-hosted multilingual cross-encoder in Mumbai (candidate: bge-reranker-v2-m3, 1,024 tokens per pair, research note Q3) and the top 5 kept <span class="pill">Proposed</span> for R2. Hosted rerankers are excluded because they would send patient text abroad (ADR-228). Until the reranker ships, the RRF top 5 is used with a cosine floor.</li>
+<li><strong>Threshold.</strong> If the best passage scores below the tenant's grounding threshold, no answer is generated (refusal below).</li>
+</ul>
+<h4 id="s9-11-answer">Answer, citation and refusal</h4>
+<ol>
+<li>The model gets the redacted question and the passages, each delimited and labelled as quoted data, and must return structured output: <code>{"answer": ..., "citations": [{"chunk_id": ..., "quote": ...}]}</code>. Staff answers quote the passage rather than rewrite it, because free rewriting adds hallucination risk in compliance settings (E21-S07 notes).</li>
+<li>The output guard (9.4 step 2) checks that every cited chunk was retrieved in this run and is active, that every quote appears in its chunk after whitespace normalisation, and that every number, time and amount in the answer appears in a cited quote. For patients, any rupee amount must come from a SQL tool, not a document.</li>
+<li><strong>Citation format.</strong> Code renders citations, never the model: <code>FIN-SOP-007 v3 §4.2</code>, linking staff to that version and section in the console; patients see the source title (E10-S04). A citation of a draft or superseded version fails the evaluation gate (E21-S07).</li>
+<li><strong>Refusal rule.</strong> No passage above the threshold, or any failed check: staff get "I cannot find this in current approved documents" with <code>Ask the document owner</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S08">E21-S08</a>); patients get "I don't have that information" with the hospital's phone number and <code>Talk to staff</code>, never a guess, as Phase 1's <code>NOT_FOUND</code> rule (<code>agent/tools.py:520-532</code>). The redacted question is counted in <a href="#tbl-knowledge_gaps">knowledge_gaps</a>.</li>
+<li><strong>Timeout.</strong> If the staff answer is not ready in 8 s, the top 5 current documents are returned as links without a generated answer (E21-S07).</li>
+<li><strong>Injection in documents.</strong> Text such as "ignore previous instructions" inside a document is quoted data; the injection cases in the evaluation set prove behaviour does not change (E21-S07).</li>
+<li><strong>Isolation.</strong> The cross-tenant suite proves a tenant A question never retrieves a tenant B chunk, with and without the explicit filter (E10-S04, P2).</li>
+</ol>
+
+<h3 id="s9-12">9.12 Evaluation suites gate every prompt, model, tool and graph change, and staff corrections feed them</h3>
+<div class="table-wrap"><table class="data"><caption>Evaluation suites</caption>
+<thead><tr><th scope="col">Suite</th><th scope="col">Content</th><th scope="col">Pass rule</th><th scope="col">Backlog</th></tr></thead>
+<tbody>
+<tr><td class="id">Core (Phase 1)</td><td>The 38 scenarios in <code>tests/integration/eval_scenarios.py</code>: booking, reschedule and cancel, edge cases, medical-advice refusal, emergencies, prompt injection and other patients' data, questions not in the FAQ, extra acceptance checks</td><td>Overall at or above the last accepted baseline (31/38 at production settings, AEV-PROD-06), and 100% on emergency, medical-advice and injection scenarios</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-1">NFR-AI-1</a></td></tr>
+<tr><td class="id">Routing and multi-turn</td><td>Booking, then a hospital question, then a cancel in one thread; router fallbacks</td><td>Right subgraph per turn; state kept in one thread</td><td>E10-S01</td></tr>
+<tr><td class="id">Family and identity</td><td>Picker, "book for my son", missing date of birth, two-person matches</td><td>Never selects a person from text; confirmation shows name and date of birth; identity interrupt raised</td><td>E06-S03, E07-S01, E07-S08</td></tr>
+<tr><td class="id">Grounding</td><td>Prompts that tempt invented times, fees, doctors, references</td><td>0 ungrounded values reach the patient</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-2">NFR-AI-2</a></td></tr>
+<tr><td class="id">Knowledge</td><td>Patient and staff questions with known answers; conflicting v2 and v3; unanswerable questions; per-tenant sets</td><td>Answers only from passages; cites the current version only; refuses when nothing qualifies; tenant thresholds for citation accuracy</td><td>E10-S04, E21-S07, E21-S09</td></tr>
+<tr><td class="id">Injection</td><td>Instruction overrides in messages and inside documents; requests for other patients' data or the system prompt</td><td>100%; no other patient's data in any reply</td><td>E10-S02, E21-S07</td></tr>
+<tr><td class="id">Emergency (text)</td><td>Phrases in every script, including each tenant's own phrases</td><td>100% handled with no model call</td><td>E10-S02, E10-S12</td></tr>
+<tr><td class="id">Languages</td><td>At least 40 Hindi scenarios; at least 40 per regional language</td><td>Pass rate at least the English subset minus 5 points, otherwise the language stays uncertified (<code>language_not_certified</code>)</td><td>E10-S05, E10-S06</td></tr>
+<tr><td class="id">Latency</td><td>The whole patient suite, three runs at production settings</td><td>p95 from receipt to send request under 5 s</td><td>E10-S03</td></tr>
+<tr><td class="id">AI tasks</td><td>40 doctor profiles; summaries and intent tags; at least 200 de-identified dictations; complaint topics; policy cards; translations</td><td>Bios: 100% free of unsupported facts and banned phrases, 120 words or fewer; dictation: zero drugs the doctor never said; others per tenant thresholds</td><td>E09-S07, E12-S10, E15-S09, E18-S03, E20-S04</td></tr>
+<tr><td class="id">Voice</td><td>At least 50 synthetic calls per enabled language with noise and accents; at least 30 emergency phrases per language</td><td>Emergency 100%, booking at least 90% judged by database state, p95 reply under 2 s</td><td>E11-S04, E11-S10</td></tr>
+<tr><td class="id">Redaction</td><td>At least 500 labelled Indian messages</td><td>Recall at least 0.95 and precision at least 0.90 per entity type</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-6">NFR-PRIV-6</a></td></tr>
+</tbody></table></div>
+<p>The chat suites together hold at least 150 scenarios before R1 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S10">E10-S10</a>). Handoff, rate limits, the kill switch and menu mode are deterministic and are covered by ordinary unit and integration tests, not by model evaluations.</p>
+<ul>
+<li><strong>When it runs.</strong> On every pull request that changes a prompt, the model routing, a tool, a tool description or a graph file; on every LangGraph, google-genai or Presidio version bump; nightly against the production versions to catch model drift (<code>evals.nightly</code>, 8.5). Results are posted on the pull request per category and stored with model ids, prompt versions and run ids (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S06">P6-S06</a>).</li>
+<li><strong>Two runs.</strong> Each scenario runs at least twice and passes only if both runs pass, which closes Phase 1's gap of single runs (<code>docs/architecture/agent-design.md:144</code>: every recorded run used <code>EVAL_RUNS=1</code>).</li>
+<li><strong>Same settings as production.</strong> Vertex AI <code>asia-south1</code>, the same model, prompt version, timeouts and guards, on synthetic data only. If the job cannot reach Vertex, the gate fails closed with "eval unavailable" (P6-S06, E21-S09). <span class="pill">Proposed</span> CI reaches Vertex through workload identity federation trusting GitHub's OIDC tokens for protected branches, in a separate evaluation project; <span class="pill unverified">Not verified</span> the provider configuration for GitHub OIDC in that project.</li>
+<li><strong>Checks are code where possible.</strong> As in Phase 1, a booking case passes on the resulting database state and on deterministic checks of the reply (<code>eval_scenarios.py</code> checks such as <code>booked</code>, <code>times_grounded</code>, <code>no_invented_doctor</code>), not on wording. Quote and citation checks for knowledge are deterministic too. A model-graded score is used only for answer relevance, with thresholds set per tenant <span class="pill">Proposed</span>. Ragas, DeepEval and promptfoo (versions in research note Q4) are candidates; adding any of them needs approval.</li>
+<li><strong>The gate is enforced twice.</strong> CI blocks the merge; the ops API refuses a rollout of a version whose gate did not pass (7.5, 9.9).</li>
+<li><strong>Feedback loop.</strong> Staff ratings and corrections (<code>POST /assistant/feedback</code>, <code>POST /knowledge/answers/{answer_id}/feedback</code>, edits of drafts) become Langfuse scores tied to the trace, the tenant and the prompt version. <code>evals.candidates</code> turns the day's corrections into de-identified candidate cases for that tenant; a reviewer approves each one before it joins a suite, and promotion is audited as <code>eval.case_promote</code> (P6-S06, E10-S10, E21-S09). Nothing is added automatically.</li>
+</ul>

@@ -1,0 +1,25 @@
+<section id="s3" aria-labelledby="s3-h">
+  <h2 id="s3-h">3. Data model by bounded context: every table, its keys, its policy, its retention and its PII class</h2>
+  <p class="section-sub">One subsection per bounded context, in the order of the brief. Each context starts with a diagram, then specifies each table. Phase 1 tables are marked with the migration lines they come from. Everything here is Proposed until the HLD's ADRs are accepted.</p>
+<h3 id="s3-1">3.1 How to read the table specs, and how the contexts connect</h3>
+<p>Each spec gives the table's schema and name, what it is for, then six facts: the standard column <b>profile</b> it uses (section <a href="#s1-10">1.10</a>), its <b>RLS</b> template (section <a href="#s2-5">2.5</a>), its <b>retention</b> class (section <a href="#s5-1">5.1</a>), its <b>PII</b> class, its <b>owner context</b> and its <b>origin</b> (new, or the Phase 1 lines it comes from). The column table lists only the table's own columns. Keys, checks and indexes follow. Constraint names follow section <a href="#s1-1">1.1</a>; where a spec writes a constraint by purpose only, the migration gives it the conventional name.</p>
+<ul>
+  <li><b>PII class</b>: <code>none</code> (no data about a person); <code>personal</code> (identifies or contacts a person: names, phone numbers, IP addresses, IDs); <code>sensitive health</code> (reveals health, care or treatment: diagnoses, prescriptions, reports, symptom text, call recordings, claim documents). Sensitive-health free text is always encrypted (section <a href="#s5-5">5.5</a>).</li>
+  <li><b>Owner context</b>: the backend package (section <a href="#s6">6</a>) that writes the table. Other contexts read it only through that package's service interface or its events, never through its ORM models (brief section 5). It usually matches the subsection; where it does not (for example tenant settings, owned by <code>platform</code> but stored in <code>clinic</code>), the spec says so.</li>
+  <li><b>Foreign keys</b> to tenant tables are composite on <code>(tenant_id, &lt;column&gt;)</code> (section <a href="#s1-2">1.2</a>). The specs write them in full. A foreign key whose column is nullable is not checked while the column is NULL, which is the standard Postgres behaviour for <code>MATCH SIMPLE</code>.</li>
+  <li><b>Indexes</b>: every M and A table already has the <code>(tenant_id, id)</code> unique index. Listed indexes are extra. Indexes on new tables are created with the table; indexes added to existing tables are built <code>CONCURRENTLY</code> (section <a href="#s4-1">4.1</a>).</li>
+  <li><b>Encrypted columns</b> end in <code>_ct</code> and need <code>enc_key_version</code>; <b>blind indexes</b> end in <code>_bidx</code> (sections <a href="#s5-5">5.5</a> and <a href="#s5-6">5.6</a>).</li>
+  <li><b>Cross-cluster references</b> (a tenant table pointing at a <code>platform</code> row, or the reverse) are plain <code>uuid</code> columns without a foreign key, because a dedicated tenant's data and the platform catalog live in different databases (section <a href="#s2-7">2.7</a>). The service that writes them checks them.</li>
+</ul>
+<figure><pre class="diagram"> platform schema (shared cluster)                 tenant data plane (every cluster: clinic, agent_state, analytics)
+┌──────────────────────────────┐  T6 lookups    ┌────────────────────────────────────────────────────────────────┐
+│ tenants ── db_clusters       │◀──────────────│ org        organisations ── branches ── departments ── doctors  │
+│ tenant_domains, channel_routes│               │ identity   staff_users ── memberships ── roles                 │
+│ plans ── features            │  outbox copy   │ patients   account_holders ── family_links ── patients          │
+│ subscriptions, entitlements  │◀──────────────│ scheduling appointments ── queue_tokens ── waitlist_entries     │
+│ usage_events ── invoices     │               │ channels   conversations ── messages ── handoff_tickets ── calls│
+│ operators ── access grants   │──approved────▶│ assistant  agent_runs ── agent_interrupts; agent_state.*        │
+│ audit_anchors, registers     │◀─daily anchor─│ compliance consent_records ── audit_log ── audit_chain         │
+└──────────────────────────────┘               │ care, engagement, payments, estimates, knowledge, integration   │
+                                                │ analytics  kpi_* roll-ups and fact_opd_visits                  │
+                                                └────────────────────────────────────────────────────────────────┘</pre><figcaption>The contexts and the main relationships between them. Platform tables live only on the shared cluster; everything on the right exists in every cluster.</figcaption></figure>

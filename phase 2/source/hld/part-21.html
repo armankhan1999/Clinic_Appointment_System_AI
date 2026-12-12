@@ -1,0 +1,63 @@
+<h3 id="s14-3">14.3 Fixed monthly cost per environment: a priced floor of about USD 470, 1,540 and 4,580</h3>
+<div class="table-wrap"><table class="data"><caption>Always-on cost per environment in USD per month (sizing Proposed; prices from 14.2; production as at R1)</caption>
+<thead><tr><th scope="col">Driver</th><th scope="col">Sizing: dev / staging / prod</th><th scope="col">dev</th><th scope="col">staging</th><th scope="col">prod R1</th></tr></thead>
+<tbody>
+<tr><td>Supabase</td><td>Small / Large / Team plan, XL compute and 14-day PITR. HIPAA add-on and Enterprise not priced</td><td>15</td><td>110</td><td>1,009</td></tr>
+<tr><td>ECS Fargate</td><td>10 tasks (3.75 vCPU, 7.5 GB) / 17 tasks (10 vCPU, 24 GB) / 29 tasks (19 vCPU, 44 GB): api 3, gateway 3, agent-turn workers 3, other worker pools 8, scheduler 2, Next.js apps 6, Langfuse 4</td><td>142</td><td>392</td><td>740</td></tr>
+<tr><td>NAT gateways</td><td>1 / 3 / 3, with 10 / 50 / 200 GB processed</td><td>41</td><td>125</td><td>134</td></tr>
+<tr><td>Interface VPC endpoints</td><td>7 in one zone / 8 in three zones / 8 in three zones</td><td>66</td><td>228</td><td>229</td></tr>
+<tr><td>Application Load Balancer</td><td>One each; 1 / 2 / 5 LCU on average</td><td>23</td><td>29</td><td>47</td></tr>
+<tr><td>AWS WAF</td><td>1 / 2 / 3 web ACLs with 10 rules each; 30 million requests in prod</td><td>15</td><td>30</td><td>63</td></tr>
+<tr><td>CloudFront</td><td>Prod: 200 GB and 30 million HTTPS requests in India; dev and staging negligible</td><td>0</td><td>0</td><td>58</td></tr>
+<tr><td>AWS Network Firewall</td><td>None / 1 endpoint / 3 endpoints</td><td>0</td><td>292</td><td>878</td></tr>
+<tr><td>ElastiCache Valkey</td><td>2 t4g.small / 2 t4g.medium and 1 t4g.small / 3 m7g.large for the application and 2 t4g.small for Langfuse (it needs <code>noeviction</code>, 4.4)</td><td>48</td><td>119</td><td>335</td></tr>
+<tr><td>ClickHouse for Langfuse on EC2</td><td>1 r7g.large and 100 GB / same / 3 r7g.large replicas, 3 m7i.large Keeper nodes and 600 GB gp3</td><td>64</td><td>64</td><td>451</td></tr>
+<tr><td>CloudWatch</td><td>Logs 10 / 30 / 150 GB a month (prod stored for 400 days, about 1,970 GB at steady state); 100 / 300 / 1,000 metrics; 20 / 50 / 150 alarms</td><td>39</td><td>116</td><td>475</td></tr>
+<tr><td>KMS</td><td>5 / 10 / 60 keys (prod: 10 platform keys and one per tenant at 50 tenants); 2 million requests in prod</td><td>5</td><td>10</td><td>66</td></tr>
+<tr><td>Secrets Manager</td><td>20 / 30 / 40 secrets</td><td>8</td><td>12</td><td>16</td></tr>
+<tr><td>S3, malware scanning, SQS, public IPv4</td><td>Prod: 2 TB stored (documents, hourly dumps kept 7 days, daily dumps kept 35 days), 19 GB of uploads scanned, 30 million SQS requests, 3 NAT addresses</td><td>5</td><td>16</td><td>82</td></tr>
+<tr><td>Cognito</td><td>Fewer than 10,000 local staff users is free on Essentials; federated chain users from R3 cost 0.015 each after 50</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>Vertex AI</td><td>Pay-as-you-go by usage (14.4); SZPT only where OD-3 decides, at 2,200 to 2,970 per GSU-month</td><td>usage</td><td>usage</td><td>usage</td></tr>
+<tr><td><b>Priced floor</b></td><td>Excludes everything listed as not priced in 14.2</td><td><b>472</b></td><td><b>1,543</b></td><td><b>4,582</b></td></tr>
+</tbody></table></div>
+<ul>
+<li><b>R2 adds to production</b> about USD 189 for the <code>voice-agent</code> and Open Integration Engine tasks, about USD 521 for three LiveKit hosts (c6in.xlarge, 150 GB gp3, three Elastic IPs), and at least USD 210 for an XL read replica (<span class="pill unverified">Not verified</span> full replica price), for a floor of about USD 5,500. Staging gains one LiveKit host for voice load tests (about USD 174).</li>
+<li><b>Where production money goes</b> at R1: Supabase 22%, AWS Network Firewall 19%, Fargate 16%, CloudWatch 10%, ClickHouse for Langfuse 10%, Valkey 7%. Three of the six are controls (egress filtering, logs kept 400 days, LLM traces), which is the price of the residency and audit duties in sections 8 and 12.</li>
+<li><b>Hyderabad pilot light</b> is mostly storage: replicated S3 objects and dumps, ECR replicas, multi-Region KMS replica keys, Secrets Manager replicas, and Cognito replication at USD 0.0045 per monthly active user if adopted (5.11). <span class="pill unverified">Not verified</span>: Hyderabad prices and cross-Region transfer charges.</li>
+<li><b>Per tenant</b>, the production floor works out at about USD 229 a month with 20 tenants (the load profile in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-1">NFR-PERF-1</a>), USD 92 with 50 and USD 23 with 200 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SCAL-1">NFR-SCAL-1</a>), before the Supabase Enterprise and HIPAA lines, AI, messaging and voice.</li>
+</ul>
+
+<h3 id="s14-4">14.4 Per-unit costs: messages pass through to the hospital, AI is cheap per turn, and voice needs a new estimate</h3>
+<div class="table-wrap"><table class="data"><caption>BRD per-unit costs checked against this design (AI token counts per call are Proposed assumptions until the R1 pilot measures them)</caption>
+<thead><tr><th scope="col">Unit</th><th scope="col">BRD estimate</th><th scope="col">This design</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><td>WhatsApp booking chat: six bot replies, a confirmation, two reminders and AI</td><td>₹1.3 to 1.8; ceiling ₹1.8 in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-COST-3">NFR-COST-3</a></td><td>Meta charges: three utility messages at ₹0.115 (₹0.35), plus ₹0.69 for the six replies once a number has used its 1,000 free service messages that month, so ₹0.35 to ₹1.04; Meta bills the hospital directly (<a href="#ADR-231">ADR-231</a>). AI: six turns of one or two Flash-Lite calls, each about 1,800 input and 200 output tokens on the regional endpoint, is USD 0.0069 to 0.0137 per chat</td><td>The ceiling holds only if the AI share, converted at finance's exchange rate, stays within ₹0.76 to ₹1.45. Flows and buttons for structured steps and one model call on a typical turn are the levers; the pilot measures tokens per turn</td></tr>
+<tr><td>One WhatsApp reminder</td><td>₹0.115</td><td>Unchanged; billed by Meta to the hospital</td><td>Confirmed (Meta pricing)</td></tr>
+<tr><td>Three-minute AI phone call</td><td>₹5 to 7.5: ₹0.38 a minute for the line plus ₹1.30 to 2.13 a minute for a real-time speech model</td><td>The real-time speech model is no longer the default (<a href="#ADR-217">ADR-217</a>). Line: ₹1.14 for three minutes (Plivo). LLM: about USD 0.0046 a minute at six Flash-Lite turns of 1,500 input and 100 output tokens. Indian speech-to-text and text-to-speech: not priced. LiveKit hosts: USD 521 a month spread over the month's minutes (for example USD 0.005 a minute at 100,000 minutes)</td><td>Re-estimate after the telephony and speech test call (OD-5). The speech provider's per-minute price, not the LLM, will decide the figure</td></tr>
+<tr><td>Staff knowledge answer (4,000 input and 400 output tokens)</td><td>About USD 0.0022 (features file, Gemini API list prices)</td><td>About USD 0.0024 on the <code>asia-south1</code> regional endpoint, which is priced 10% above global</td><td>Confirmed from the pricing page; measured in R2</td></tr>
+<tr><td>Patient payment</td><td>2.36% of the amount, paid by the hospital</td><td>Unchanged: the payment goes to the hospital's own gateway account (<a href="#ADR-218">ADR-218</a>)</td><td>Not our cost</td></tr>
+</tbody></table></div>
+<div class="callout warn"><span class="label">SZPT is a residency premium, not a saving</span><p>One GSU at the regional one-year price (USD 2,200 a month) equals the pay-as-you-go cost of about 960,000 two-call turns (USD 0.0023 each). At full use, one GSU serves about 1.2 million such turns in a 30-day month (3,360 tokens per second, output tokens counted nine times, 13.1). Break-even therefore needs about 80% average use, which peaky patient traffic will not reach; at the one-month price (USD 2,970) a GSU is never cheaper than pay-as-you-go. Buy SZPT only for tenants whose contracts require guaranteed in-India processing, and price it into those contracts (OD-3, <a href="#ADR-213">ADR-213</a>).</p></div>
+
+<h3 id="s14-5">14.5 Each tenant's cost is counted from the ledger; the dedicated option is priced from its own resources</h3>
+<ul>
+<li><b>Variable cost per tenant</b> = usage-ledger counts (messages, tokens by model, voice minutes, documents, storage) multiplied by the price table held in configuration (10.5). The monthly report gives gross margin per tenant (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S12">E05-S12</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-COST-2">NFR-COST-2</a>).</li>
+<li><b>Fixed platform cost</b> is allocated by facility, the unit the BRD prices on (Proposed).</li>
+<li><b>WhatsApp is pass-through by construction.</b> As a Meta Tech Provider we have no credit line, so Meta bills each hospital for its own messages (<a href="#ADR-231">ADR-231</a>). We still count every message so the hospital sees it and NFR-COST-3 can be checked. The BRD's "Meta's rate plus a published markup" then has to be a separate per-message platform fee on our invoice, or we become a Solution Partner with a credit line; this is open decision OD-15.</li>
+<li><b>Dedicated Supabase project</b> for a chain: at least its own compute (XL, USD 210) and 14-day PITR (USD 200), about USD 410 a month before the HIPAA add-on, any separate plan fee and our operating time. A <b>dedicated RDS or Aurora</b> database with a customer-managed key is not priced in this version (<span class="pill unverified">Not verified</span>). <b>Account-level isolation</b> repeats the network floor (NAT, endpoints, firewall, load balancer: about USD 1,290 a month at prod sizing), so it is priced well above the dedicated database (6.4).</li>
+</ul>
+
+<h3 id="s14-6">14.6 Levers and traps to act on in R0</h3>
+<div class="table-wrap"><table class="data"><caption>Cost levers (all Proposed; none changes a security or residency control without a decision)</caption>
+<thead><tr><th scope="col">Item</th><th scope="col">Why it matters</th><th scope="col">Action</th></tr></thead>
+<tbody>
+<tr><td>Network Firewall</td><td>USD 0.395 per endpoint-hour: about USD 290 per zone per month, 19% of the production floor</td><td>Prod only, one endpoint in staging. Compare with the egress proxy on ECS named in 5.6 (two small tasks cost about USD 19 a month at Fargate prices, but we operate it); decide in R0</td></tr>
+<tr><td>Interface VPC endpoints</td><td>USD 9.49 per endpoint per zone per month, but USD 0.01 per GB against the NAT gateway's USD 0.056</td><td>Keep all in prod; in dev keep only the high-traffic ones, in one zone</td></tr>
+<tr><td>CloudWatch metric dimensions</td><td>Every distinct dimension set is a billed metric at USD 0.30 a month: 20 metrics with a <code>tenant_id</code> dimension at 200 tenants is 4,000 metrics, about USD 1,200 a month</td><td>No tenant dimension on metrics; per-tenant views come from logs (USD 0.0067 per GB scanned) and the usage ledger</td></tr>
+<tr><td>Log volume</td><td>USD 0.67 per GB ingested, kept 400 days</td><td>No debug logging in prod; sample load-balancer health-check logs; a CI budget check on log lines per request</td></tr>
+<tr><td>Non-production hours</td><td>Dev and staging tasks run all week</td><td>Scale dev and staging to zero outside working hours (about 30% of the week on saves about 70% of their Fargate cost), except during load tests and DR drills</td></tr>
+<tr><td>Langfuse cluster</td><td>Six EC2 nodes and their disks, about USD 451 a month</td><td>The production starting point Langfuse documents; a single node in R1 is possible because traces are not records, at the cost of losing traces in a node failure</td></tr>
+<tr><td>Model routing</td><td>Flash costs five times Flash-Lite per input token and 3.6 times per output token</td><td>Flash only on the routes in 10.5; routing changes pass the cost gate in 10.7</td></tr>
+<tr><td>Commitments</td><td>No Savings Plans, Graviton Fargate or reserved nodes are priced here</td><td><span class="pill unverified">Not verified</span>: their prices. Evaluate after three months of measured steady load</td></tr>
+</tbody></table></div>
+</section>

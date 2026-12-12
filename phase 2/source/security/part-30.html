@@ -1,0 +1,99 @@
+<section id="s11" aria-labelledby="s11-h">
+<h2 id="s11-h">11. Secure development lifecycle: security work is planned with each epic and enforced by gates</h2>
+<p class="section-sub">How security enters design, code, review, the pipeline, release and operations, which checks block a merge or a release, and how fast vulnerabilities are fixed. Tool names are Proposed until the user approves them (<a href="#Q-SEC-09">Q-SEC-09</a>).</p>
+
+<h3 id="s11-1">11.1 The lifecycle at a glance</h3>
+<figure><pre class="diagram">
+ DESIGN                BUILD                 VERIFY (every PR)         RELEASE                 OPERATE
+ ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────────┐  ┌──────────────────┐  ┌───────────────────┐
+ │ threat model and │  │ security stories │  │ SAST, SCA, secrets,  │  │ signed image,    │  │ detection, IR     │
+ │ DFD delta (11.2) │─►│ and SEC tasks    │─►│ container, IaC scans │─►│ deploy by digest │─►│ (section 12)      │
+ │ data inventory   │  │ (11.3)           │  │ (11.5-11.8)          │  │ release checklist│  │ vulnerability SLA │
+ │ ASVS chapters    │  │ code review gate │  │ isolation suite,     │  │ (ASVS, section 9)│  │ (11.12), drift    │
+ │ (section 9)      │  │ (11.4)           │  │ authz matrix, evals  │  │ weekly DAST      │  │ (11.13), pen tests│
+ └──────────────────┘  └──────────────────┘  │ (13.1, 13.2, 11.10)  │  │ (11.9)           │  │ (11.11)           │
+                                             └──────────────────────┘  └──────────────────┘  └───────────────────┘
+</pre><figcaption>Each stage has an owner and a gate. A gate that fails stops the work at that stage; exceptions need a recorded risk acceptance with an expiry.</figcaption></figure>
+<div class="table-wrap"><table class="data"><caption>What blocks a release</caption>
+<thead><tr><th scope="col">Condition</th><th scope="col">Rule</th><th scope="col">Source</th></tr></thead>
+<tbody>
+<tr><td>A threat in this document without a mapped control</td><td>Blocked unless the security lead accepts the risk with an expiry date</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S04">P7-S04</a></td></tr>
+<tr><td>An open critical or high finding from SAST, SCA, secret, container or IaC scanning</td><td>The pull request fails; nothing unresolved reaches the release</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S01">P7-S01</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-4">NFR-SEC-4</a></td></tr>
+<tr><td>A high DAST finding</td><td>The release checklist is blocked until it is fixed or formally accepted</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S03">P7-S03</a></td></tr>
+<tr><td>An evaluation score below the accepted baseline, or below 100% on emergency, medical-advice refusal or prompt injection</td><td>The merge is blocked; "eval unavailable" also blocks</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S06">P6-S06</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-1">NFR-AI-1</a></td></tr>
+<tr><td>A table or endpoint without tenant-isolation coverage</td><td>The build fails and names it</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S10">P2-S10</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-6">NFR-SEC-6</a></td></tr>
+<tr><td>The ASVS checklist for the release not reviewed</td><td>The security lead signs it per release</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-1">NFR-SEC-1</a>, <a href="#s9-3">9.3</a></td></tr>
+</tbody></table></div>
+
+<h3 id="s11-2">11.2 Threat-model and data-flow review per epic</h3>
+<p>This document is the threat model. It is updated when an epic reaches design review, and the review is linked from the epic (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S04">P7-S04</a>, <a href="#CTL-65">CTL-65</a>). The review covers:</p>
+<ul>
+<li><strong>Data-flow delta.</strong> Which diagrams in section 3 change: new processes, stores, external entities and trust-boundary crossings.</li>
+<li><strong>STRIDE per element</strong> that crosses a trust boundary, and <strong>LINDDUN</strong> for every new flow of personal data. Each new threat gets a <code>TH-nn</code> row with an owner, a mapped control and a test or evidence reference; a threat without one blocks the release (<a href="#s11-1">11.1</a>).</li>
+<li><strong>Data inventory.</strong> Fields, purposes, retention class, who can see them and which processor receives them (<a href="#CTL-42">CTL-42</a>). A new processor or a new region goes through the sub-processor register first (<a href="#CTL-72">CTL-72</a>).</li>
+<li><strong>Standards touched.</strong> The OWASP rows in sections 6 to 8 and the ASVS chapters in section 9 that the epic affects, and the India rows in section 10 it changes.</li>
+<li><strong>Abuse cases.</strong> How a patient, a staff member, another tenant or a bot would misuse the feature; each becomes a negative acceptance criterion.</li>
+</ul>
+<p>Reviews also run outside epics when a new sub-processor, integration, AI tool, data category or region is proposed, and after every incident review (<a href="#s12-10">12.10</a>). Participants: the epic's tech lead, a security reviewer, and the DPO (our privacy lead) for LINDDUN rows.</p>
+
+<h3 id="s11-3">11.3 Security stories and SEC tasks</h3>
+<p>Security work is in the backlog, not on the side. The platform security epics are <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2">P2</a> (tenancy), <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3">P3</a> (identity, including step-up in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S09">P3-S09</a>), <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5">P5</a> (logging), <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6">P6</a> (AI platform), <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7">P7</a> (assurance, including the validation and encoding standard in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a> and personnel security in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S11">P7-S11</a>) and <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02">E02</a> (privacy centre). Inside feature epics, security appears in three ways:</p>
+<ul>
+<li><strong>Acceptance criteria.</strong> The backlog rules require tenant-isolation, permission and audit criteria on every story that touches tenant data, plus external-failure criteria where a provider is called (backlog SCHEMA rules). Example: <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S03">E19-S03</a> carries the webhook signature, replay and out-of-order criteria.</li>
+<li><strong>SEC tasks.</strong> Tasks tagged <code>[SEC]</code> under a story (<code>&lt;story&gt;-Tnn [SEC]</code>) for threat rows, negative tests and configuration checks; the task tracker owns them.</li>
+<li><strong>Definition of Ready and Done.</strong> Ready: data inventory filled, trust boundaries named, abuse cases written, ASVS chapters listed. Done: isolation suite and authorization matrix updated, audit-row contract test passing (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-OBS-4">NFR-OBS-4</a>), log scan clean (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-8">NFR-PRIV-8</a>), threat rows closed or accepted.</li>
+</ul>
+
+<h3 id="s11-4">11.4 Code-review gates</h3>
+<p>Every change is reviewed by someone other than its author. Changes in sensitive paths need two approvals, one from a security reviewer, through CODEOWNERS and branch protection (<a href="#CTL-65">CTL-65</a>):</p>
+<div class="table-wrap"><table class="data"><caption>Paths that need a security reviewer</caption>
+<thead><tr><th scope="col">Path or area</th><th scope="col">Why</th></tr></thead>
+<tbody>
+<tr><td><code>identity</code>, <code>payments</code>, <code>compliance</code> packages</td><td>ASVS Level 3 modules (<a href="#s9-1">9.1</a>)</td></tr>
+<tr><td><code>shared</code>: tenant context, crypto, idempotency, outbox</td><td>Every context relies on them; a bug here is a cross-tenant bug</td></tr>
+<tr><td>Migrations that touch RLS policies, grants, roles or <code>tenant_id</code></td><td><a href="#CTL-16">CTL-16</a>; the app role must never own tables or gain BYPASSRLS</td></tr>
+<tr><td>Agent tools, guard nodes, prompts and model routing</td><td><a href="#CTL-47">CTL-47</a>, <a href="#CTL-48">CTL-48</a>; prompt changes also pass the eval gate</td></tr>
+<tr><td>The webhook gateway and channel adapters</td><td><a href="#CTL-28">CTL-28</a>, <a href="#CTL-30">CTL-30</a></td></tr>
+<tr><td>Terraform, CI workflows, Dockerfiles</td><td><a href="#CTL-64">CTL-64</a>, <a href="#CTL-66">CTL-66</a>; a workflow change can leak deploy credentials</td></tr>
+</tbody></table></div>
+<p>The review checklist asks: is the tenant taken only from the session or channel binding; does the route declare a policy; do input models forbid extra fields; is any personal data written to logs, SQL text or traces; do errors fail closed; is a new dependency approved (<a href="#s11-6">11.6</a>). Code written with AI assistance gets the same review. Required status checks: all of <a href="#s11-5">11.5</a>, the isolation suite and the route-policy test.</p>
+
+<h3 id="s11-5">11.5 CI pipeline security gates</h3>
+<p>Phase 1 CI already runs locked installs, lint, type checks, tests and dependency audits on every push and pull request, with read-only default permissions and actions pinned by commit SHA (<code>.github/workflows/ci.yml:8-9</code>, <code>:48-49</code>, <code>:56</code>, <code>:67-68</code>, <code>:95-96</code>, <code>:128-129</code>). Ruff's <code>S</code> (bandit) rules are on for the backend (<code>apps/backend/pyproject.toml:49</code>). It runs no secret scanning (<code>docs/security/threat-model.md:44</code>), and evaluations are excluded from CI (<code>ci.yml:65</code>). Phase 2 adds the checks below (<a href="#CTL-61">CTL-61</a>, <a href="#CTL-62">CTL-62</a>, <a href="#CTL-63">CTL-63</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S01">P7-S01</a>).</p>
+<div class="table-wrap"><table class="data"><caption>Pipeline checks (tool names Proposed)</caption>
+<thead><tr><th scope="col">Check</th><th scope="col">Phase 1 today</th><th scope="col">Phase 2</th><th scope="col">Proposed tool</th><th scope="col">Gate</th></tr></thead>
+<tbody>
+<tr><td>SAST</td><td>Ruff <code>S</code> rules (Python); ESLint (TypeScript)</td><td>Python and TypeScript SAST with SARIF upload</td><td>Semgrep Community Edition or GitHub CodeQL</td><td>New critical or high fails the PR</td></tr>
+<tr><td>Dependency scan (SCA)</td><td><code>pip-audit</code>; <code>npm audit --omit=dev --audit-level=high</code></td><td>Keep both; add a lockfile scanner across <code>uv.lock</code> and each <code>package-lock.json</code></td><td>OSV-Scanner</td><td>Critical or high fails the PR</td></tr>
+<tr><td>Secret scanning</td><td>None (one-off scan SEC-SCAN-01 before the first push)</td><td>Diff on every PR, full history weekly, pre-commit hook</td><td>gitleaks; GitHub push protection if our plan includes it <span class="pill unverified">Not verified</span></td><td>Any finding fails; the secret is rotated even after removal (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S01">P7-S01</a>)</td></tr>
+<tr><td>Container scan</td><td>No images</td><td>Every image at build, plus a nightly rescan of running images' SBOMs (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S02">P7-S02</a>)</td><td>Trivy or Grype</td><td>Critical or high fails the build; nightly findings open register entries</td></tr>
+<tr><td>IaC scan</td><td>No IaC</td><td>Terraform plan scanned before apply (<a href="#s11-8">11.8</a>)</td><td>Checkov or Trivy config</td><td>High fails the plan job</td></tr>
+<tr><td>SBOM and signing</td><td>None</td><td>CycloneDX or SPDX SBOM per image; image digest signed; signature verified before deploy</td><td>Syft; Sigstore cosign or AWS Signer</td><td>Unsigned or differently signed digest is refused. Native enforcement by ECS is <span class="pill unverified">Not verified</span>; the deploy job enforces it</td></tr>
+<tr><td>Tenant isolation suite and route-policy test</td><td>None</td><td><a href="#s13-1">13.1</a> and <a href="#s13-2">13.2</a> on every PR</td><td>pytest (existing)</td><td>Any leak or uncovered route fails</td></tr>
+<tr><td>Schema lint</td><td>None</td><td>Every tenant table: <code>tenant_id</code>, ENABLE and FORCE RLS, index leading with <code>tenant_id</code>, owner is not the app role</td><td>pytest against the migrated schema</td><td>Any violation fails</td></tr>
+<tr><td>OpenAPI diff</td><td>None</td><td>Generated OpenAPI 3.1 compared with the committed inventory (<a href="#CTL-25">CTL-25</a>)</td><td>Script (Proposed)</td><td>Undocumented route change fails</td></tr>
+<tr><td>AI evaluation gate</td><td>Evals run by hand; excluded from CI</td><td>Suites plus red-team scenarios on prompt, model, tool and graph changes (<a href="#s11-10">11.10</a>)</td><td>Existing eval harness</td><td>Below baseline or below 100% on safety categories fails</td></tr>
+</tbody></table></div>
+<p>Rules for every scanner: results upload as SARIF; a suppression needs a reason, an expiry of at most 90 days and a security reviewer's approval (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S01">P7-S01</a>); scanners are pinned like any other dependency; pull requests from forks get no secrets (<a href="#CTL-64">CTL-64</a>). Each new tool is a new dependency and needs the user's approval (<a href="#Q-SEC-09">Q-SEC-09</a>).</p>
+<p>The pipeline itself is protected: GitHub Actions reach AWS through OIDC roles scoped to repository, branch and environment, with no long-lived keys; production deploys run in a protected environment with required reviewers; Terraform plans are reviewed before apply; Alembic migrations run as a gated pre-deploy job (<a href="SlotSense-AI-Phase-2-HLD.html#ADR-224">ADR-224</a>, <a href="#CTL-64">CTL-64</a>).</p>
+
+<h3 id="s11-6">11.6 Dependency and image policy</h3>
+<ul>
+<li><strong>Locked installs only</strong>: <code>uv sync --locked</code> and <code>npm ci</code>, as Phase 1 does (<code>ci.yml:56</code>, <code>:84</code>, <code>:115</code>) (<a href="#CTL-63">CTL-63</a>).</li>
+<li><strong>New dependencies</strong> are approved before use: actively maintained, no known vulnerabilities, an acceptable licence, and a recorded reason. Automated update pull requests wait a short cooling-off period before merge, except security fixes (period Proposed).</li>
+<li><strong>Internal package names</strong> (the shared UI, schema and API-client packages in LLD section 12) resolve only from our own registry or workspace, with no public fallback, to stop dependency confusion (<a href="#TH-83">TH-83</a>).</li>
+<li><strong>Images</strong>: minimal base images pinned by digest and rebuilt weekly; processes run as a non-root user; ECR tags are immutable and only the pipeline role can push (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S02">P7-S02</a>); production deploys by digest (<a href="#CTL-62">CTL-62</a>).</li>
+<li><strong>SBOM</strong> per image, kept with the release; the nightly rescan opens a register entry when a new CVE affects a running image. CERT-In's SBOM guidelines were not read (<a href="#OI-04">OI-04</a>).</li>
+<li><strong>Components we build ourselves</strong>: Open Integration Engine from v4.7.0 or later source, because the Docker Hub images stop at 4.5.2 and miss the engine CVEs fixed in 4.7.0 (<a href="https://github.com/OpenIntegrationEngine/engine/releases/tag/v4.7.0">OIE v4.7.0 release notes</a>); Presidio pinned, since the project moved to the Data Privacy Stack organisation (<a href="https://github.com/data-privacy-stack/presidio">Presidio repository</a>).</li>
+<li><strong>AI models</strong> are pinned by version and changed only through the evaluation gate (<a href="#CTL-51">CTL-51</a>). The Gemini 2.5 models list a retirement date of 20 Oct 2026, so only 3.5-series models are used (<a href="https://docs.cloud.google.com/gemini/platform/models/model-versions">Gemini model versions</a>).</li>
+</ul>
+
+<h3 id="s11-7">11.7 Secrets scanning and secret hygiene</h3>
+<p>Phase 1 ran one secret scan before the first push and none in CI (<code>docs/security/threat-model.md:44</code>, <code>:70</code>), and some setup credentials were shared in chat and still need rotation (R-CRED, <code>docs/security/security-review.md:40</code>). Phase 2 rules:</p>
+<ul>
+<li>Scan every diff in CI and the full history weekly; a pre-commit hook catches most leaks before they reach the remote (tool Proposed, <a href="#s11-5">11.5</a>).</li>
+<li>A finding fails the build and alerts the owner; the runbook rotates the secret even when the commit is removed, because history and forks may keep it (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S01">P7-S01</a>).</li>
+<li>Secrets live only in AWS Secrets Manager and are injected at task start; Vertex uses workload identity federation with no stored Google key; tenant integration credentials are envelope-encrypted with KMS (<a href="#CTL-40">CTL-40</a>, <a href="#CTL-32">CTL-32</a>).</li>
+<li>The secrets inventory names an owner and a rotation runbook for each: Meta app secret and per-tenant business tokens, Razorpay OAuth tokens and webhook secrets, ABDM client secret, Cognito app-client secrets, database role passwords, the Telegram bot token, HIS connector credentials.</li>
+<li>Logs and traces never carry secrets, tokens or OTPs; the redaction corpus test enforces it (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-8">NFR-PRIV-8</a>).</li>
+</ul>

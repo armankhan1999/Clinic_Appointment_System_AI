@@ -1,0 +1,47 @@
+<h3 id="s6-6">6.6 Per-tenant limits stop one busy hospital from slowing the others</h3>
+<div class="table-wrap"><table class="data"><caption>Noisy-neighbour controls (limits come from the plan; values are set per plan in the catalog)</caption>
+<thead><tr><th scope="col">Where</th><th scope="col">Limit</th><th scope="col">Mechanism</th><th scope="col">When exceeded</th></tr></thead>
+<tbody>
+<tr><td>Channel front door</td><td>Inbound messages per tenant per minute; per patient, Phase 1's 20 messages per minute and 1,000 characters (<code>docs/security/threat-model.md:37</code>)</td><td>Valkey token buckets keyed by tenant and by hashed patient ID</td><td>Patient gets one "please wait" notice, then silence for the window; tenant-level excess is queued, not dropped</td></tr>
+<tr><td>Every AI call</td><td>Tokens per minute and concurrent agent turns per tenant; daily AI budget per tenant</td><td>Valkey counters and a semaphore checked before each model call; usage events after</td><td>Turns over the per-minute limit wait up to 10 s, then get the button menu and a "Talk to staff" option (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S08-AC1">P6-S08-AC1</a>); at the daily budget, the tenant's assistant falls back to buttons, Flows and handoff, and the tenant admin is told</td></tr>
+<tr><td>Agent-turn queue</td><td>Fair share of workers</td><td>FIFO message groups per conversation; large tenants get their own queue and worker pool (Proposed threshold in 13.2). <span class="pill unverified">Not verified</span> how evenly SQS FIFO interleaves many message groups under load; the load test measures it</td><td>Separate pool for that tenant</td></tr>
+<tr><td>Outbound WhatsApp</td><td>Each hospital sends from its own number and portfolio, so Meta's 80 messages per second per number and its portfolio messaging tiers are already per tenant (<a href="https://developers.facebook.com/docs/whatsapp/messaging-limits">messaging limits</a>)</td><td>Per-number send rate in the notification workers</td><td>Back off on error <code>130429</code></td></tr>
+<tr><td>Voice</td><td>Concurrent AI calls per facility (plan entitlement)</td><td>Counter checked by the LiveKit dispatch handler</td><td>Extra calls go to the hospital's own number</td></tr>
+<tr><td>Integration</td><td>Sync concurrency and request rate per connector</td><td>Per-connector token bucket and breaker</td><td>Back-pressure; DLQ after retries</td></tr>
+<tr><td>Staff and patient APIs</td><td>Requests per tenant, per user and per client IP; OTP sends per phone per hour</td><td>WAF rate rules at the edge, Valkey buckets in the app; rate-limit headers on responses (<a href="#ADR-222">ADR-222</a>)</td><td><code>429</code> problem response</td></tr>
+<tr><td>Database</td><td>Statement time (Phase 1 sets <code>statement_timeout = 10s</code> per app role: <code>docs/architecture/hld-lld.md:276</code>); exports and analytics</td><td>Role settings; heavy reads routed to the read replica; exports run as background jobs</td><td>Query cancelled; export queued</td></tr>
+</tbody></table></div>
+<p>Each tenant also has an <b>AI kill switch</b> in the operations console that turns the assistant into the deterministic menu flow at once, without a deploy.</p>
+
+<h3 id="s6-7">6.7 Configuration is layered: plan, tenant, branch, department</h3>
+<figure><pre class="diagram">
+ platform defaults ─► plan entitlements ─► tenant settings ─► branch overrides ─► department overrides
+ (code constants)     (features F1-F22,     (time zone, consent   (hours, address,     (pay-to-confirm,
+                       limits, allowances)   wording, emergency    emergency number,    video consults,
+                                             phrases, retention,   price list)          fees)
+                                             branding, channels)
+</pre><figcaption>Resolution order: the most specific value wins, but a tenant or branch can never exceed its plan.</figcaption></figure>
+<ul>
+<li><b>Entitlements</b> (<a href="#ADR-227">ADR-227</a>): plan → features → limits, stored in our database. Checked in the service layer on every call, never only in the UI; mirrored to the UI through a <code>/v1/me/entitlements</code> response so screens hide what the plan does not include.</li>
+<li><b>Settings</b> carry forward everything Phase 1 keeps in its one-row <code>clinic_settings</code> (hours, emergency number and phrases, cut-off, booking window, per-patient limits: <code>clinic/db/models.py:100-118</code>) and add each feature's "each hospital sets" row from the BRD.</li>
+<li><b>Changes</b> to entitlements and settings are audited with before and after values and take effect within the cache lifetime (60 seconds, Phase 1 uses 30 seconds per process: <code>docs/architecture/hld-lld.md:251</code>).</li>
+</ul>
+
+<h3 id="s6-8">6.8 Onboarding is a checklist in the operations console; offboarding ends in crypto-shredding</h3>
+<div class="table-wrap"><table class="data"><caption>Tenant lifecycle</caption>
+<thead><tr><th scope="col">Stage</th><th scope="col">Steps</th><th scope="col">Exit check</th></tr></thead>
+<tbody>
+<tr><td>Onboarding</td><td>Create tenant and plan; facilities with HFR IDs and GSTINs; import departments, doctors and rosters from the HIS or a spreadsheet; per-tenant KMS key; WhatsApp through Embedded Signup with the INR-billing check (<a href="#ADR-231">ADR-231</a>); payment gateway authorization; chain SSO (IdP metadata and email-domain identifiers); consent notice and templates; staff invitations; connector set-up and test</td><td>Tenant in <code>onboarding</code> status can message only allowlisted test numbers; every checklist item green; go-live branch by branch</td></tr>
+<tr><td>Suspension</td><td>Non-payment or contract hold: patient channels answer with the hospital's phone number; staff read-only</td><td>Reversible by the operations team</td></tr>
+<tr><td>Offboarding: export</td><td>Machine-readable export of the tenant's data (CSV or JSON per table, FHIR bundles where a profile exists, documents from S3) delivered to the tenant's DPO through a short-lived link behind OTP</td><td>DPO confirms receipt</td></tr>
+<tr><td>Offboarding: deletion</td><td>Batched deletion of every tenant row, the S3 prefix, vectors, agent checkpoints, Langfuse traces (our own deletion job), Valkey keys; channel and gateway tokens revoked; then the tenant's KMS key is scheduled for deletion so that field-encrypted values in backups become unreadable</td><td>Deletion certificate issued; backups age out within the PITR window and our dump retention; audit anchors (hashes only) remain</td></tr>
+</tbody></table></div>
+<p>The hospital is the data fiduciary for patient data and SlotSense AI its processor; the fiduciary must make its processor erase data (DPDP Act s.8(7)(b), <a href="https://www.indiacode.nic.in/bitstream/123456789/22037/1/a2023-22.pdf">Act text</a>). Deletion therefore runs on the hospital's written instruction. Whether any health-records law requires keeping patient records longer is an open question for counsel (security research, open question 2).</p>
+
+<h3 id="s6-9">6.9 Prompts, models and features roll out tenant by tenant</h3>
+<ul>
+<li><b>Rings.</b> Ring 0: internal demo tenant. Ring 1: pilot tenants who opted in. Ring 2: all tenants on one plan. Ring 3: everyone. The catalog stores each tenant's ring.</li>
+<li><b>Versioned assistant.</b> Prompts, tool schemas and model IDs are versioned together in the repository as an assistant version. A tenant moves to a new version only after the evaluation gates pass (10.7), ring by ring, with a one-click rollback to the previous version per tenant.</li>
+<li><b>Features</b> are switched per tenant through entitlements; schema changes are never per tenant (expand-and-contract for all).</li>
+</ul>
+</section>

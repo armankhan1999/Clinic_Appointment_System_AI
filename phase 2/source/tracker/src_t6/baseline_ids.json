@@ -1,0 +1,1457 @@
+{
+"E18-S01-T01": {
+"story": "E18-S01",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S01-T02": {
+"story": "E18-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S01-T03": {
+"story": "E18-S01",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E18-S01-T04": {
+"story": "E18-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S01-T05": {
+"story": "E18-S01",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S01-T06": {
+"story": "E18-S01",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S02-T01": {
+"story": "E18-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S02-T02": {
+"story": "E18-S02",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E18-S02-T03": {
+"story": "E18-S02",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E18-S02-T04": {
+"story": "E18-S02",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S02-T05": {
+"story": "E18-S02",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S02-T06": {
+"story": "E18-S02",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S02-T07": {
+"story": "E18-S02",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S02-T08": {
+"story": "E18-S02",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S02-T09": {
+"story": "E18-S02",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S03-T01": {
+"story": "E18-S03",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E18-S03-T02": {
+"story": "E18-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S03-T03": {
+"story": "E18-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S03-T04": {
+"story": "E18-S03",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S03-T05": {
+"story": "E18-S03",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S03-T06": {
+"story": "E18-S03",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S03-T07": {
+"story": "E18-S03",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S04-T01": {
+"story": "E18-S04",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S04-T02": {
+"story": "E18-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S04-T03": {
+"story": "E18-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S04-T04": {
+"story": "E18-S04",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S04-T05": {
+"story": "E18-S04",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S04-T06": {
+"story": "E18-S04",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S04-T07": {
+"story": "E18-S04",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S05-T01": {
+"story": "E18-S05",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S05-T02": {
+"story": "E18-S05",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S05-T03": {
+"story": "E18-S05",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S05-T04": {
+"story": "E18-S05",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S05-T05": {
+"story": "E18-S05",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S06-T01": {
+"story": "E18-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S06-T02": {
+"story": "E18-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S06-T03": {
+"story": "E18-S06",
+"layer": "DOC",
+"agent": "slotsense-healthcare-compliance-analyst"
+},
+"E18-S06-T04": {
+"story": "E18-S06",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S06-T05": {
+"story": "E18-S06",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S06-T06": {
+"story": "E18-S06",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S06-T07": {
+"story": "E18-S06",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S07-T01": {
+"story": "E18-S07",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S07-T02": {
+"story": "E18-S07",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S07-T03": {
+"story": "E18-S07",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S07-T04": {
+"story": "E18-S07",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S07-T05": {
+"story": "E18-S07",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S07-T06": {
+"story": "E18-S07",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S07-T07": {
+"story": "E18-S07",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S08-T01": {
+"story": "E18-S08",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S08-T02": {
+"story": "E18-S08",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S08-T03": {
+"story": "E18-S08",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S08-T04": {
+"story": "E18-S08",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S08-T05": {
+"story": "E18-S08",
+"layer": "DOC",
+"agent": "slotsense-healthcare-compliance-analyst"
+},
+"E18-S08-T06": {
+"story": "E18-S08",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S08-T07": {
+"story": "E18-S08",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S08-T08": {
+"story": "E18-S08",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S09-T01": {
+"story": "E18-S09",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S09-T02": {
+"story": "E18-S09",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S09-T03": {
+"story": "E18-S09",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E18-S09-T04": {
+"story": "E18-S09",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E18-S09-T05": {
+"story": "E18-S09",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S09-T06": {
+"story": "E18-S09",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E18-S10-T01": {
+"story": "E18-S10",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E18-S10-T02": {
+"story": "E18-S10",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E18-S10-T03": {
+"story": "E18-S10",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E18-S10-T04": {
+"story": "E18-S10",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S01-T01": {
+"story": "E19-S01",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S01-T02": {
+"story": "E19-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S01-T03": {
+"story": "E19-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S01-T04": {
+"story": "E19-S01",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E19-S01-T05": {
+"story": "E19-S01",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E19-S01-T06": {
+"story": "E19-S01",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S01-T07": {
+"story": "E19-S01",
+"layer": "DOC",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S01-T08": {
+"story": "E19-S01",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S02-T01": {
+"story": "E19-S02",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E19-S02-T02": {
+"story": "E19-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S02-T03": {
+"story": "E19-S02",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S02-T04": {
+"story": "E19-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S02-T05": {
+"story": "E19-S02",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E19-S02-T06": {
+"story": "E19-S02",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S02-T07": {
+"story": "E19-S02",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S02-T08": {
+"story": "E19-S02",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S03-T01": {
+"story": "E19-S03",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S03-T02": {
+"story": "E19-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S03-T03": {
+"story": "E19-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S03-T04": {
+"story": "E19-S03",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S03-T05": {
+"story": "E19-S03",
+"layer": "DOC",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S03-T06": {
+"story": "E19-S03",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S04-T01": {
+"story": "E19-S04",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S04-T02": {
+"story": "E19-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S04-T03": {
+"story": "E19-S04",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S04-T04": {
+"story": "E19-S04",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S05-T01": {
+"story": "E19-S05",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S05-T02": {
+"story": "E19-S05",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S05-T03": {
+"story": "E19-S05",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E19-S05-T04": {
+"story": "E19-S05",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E19-S05-T05": {
+"story": "E19-S05",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S05-T06": {
+"story": "E19-S05",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S06-T01": {
+"story": "E19-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S06-T02": {
+"story": "E19-S06",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S06-T03": {
+"story": "E19-S06",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S06-T04": {
+"story": "E19-S06",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S07-T01": {
+"story": "E19-S07",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S07-T02": {
+"story": "E19-S07",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S07-T03": {
+"story": "E19-S07",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E19-S07-T04": {
+"story": "E19-S07",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E19-S07-T05": {
+"story": "E19-S07",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S07-T06": {
+"story": "E19-S07",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S08-T01": {
+"story": "E19-S08",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E19-S08-T02": {
+"story": "E19-S08",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S08-T03": {
+"story": "E19-S08",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S08-T04": {
+"story": "E19-S08",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E19-S08-T05": {
+"story": "E19-S08",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E19-S08-T06": {
+"story": "E19-S08",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S08-T07": {
+"story": "E19-S08",
+"layer": "DOC",
+"agent": "slotsense-integration-engineer"
+},
+"E19-S08-T08": {
+"story": "E19-S08",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S09-T01": {
+"story": "E19-S09",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E19-S09-T02": {
+"story": "E19-S09",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S09-T03": {
+"story": "E19-S09",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E19-S09-T04": {
+"story": "E19-S09",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E19-S09-T05": {
+"story": "E19-S09",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S09-T06": {
+"story": "E19-S09",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S09-T07": {
+"story": "E19-S09",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E19-S10-T01": {
+"story": "E19-S10",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E19-S10-T02": {
+"story": "E19-S10",
+"layer": "OPS",
+"agent": "slotsense-devops-engineer"
+},
+"E19-S10-T03": {
+"story": "E19-S10",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E19-S10-T04": {
+"story": "E19-S10",
+"layer": "DOC",
+"agent": "slotsense-devops-engineer"
+},
+"E19-S10-T05": {
+"story": "E19-S10",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S01-T01": {
+"story": "E20-S01",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E20-S01-T02": {
+"story": "E20-S01",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E20-S01-T03": {
+"story": "E20-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S01-T04": {
+"story": "E20-S01",
+"layer": "DOC",
+"agent": "slotsense-integration-engineer"
+},
+"E20-S01-T05": {
+"story": "E20-S01",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S02-T01": {
+"story": "E20-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S02-T02": {
+"story": "E20-S02",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E20-S02-T03": {
+"story": "E20-S02",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S02-T04": {
+"story": "E20-S02",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S02-T05": {
+"story": "E20-S02",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S02-T06": {
+"story": "E20-S02",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S03-T01": {
+"story": "E20-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S03-T02": {
+"story": "E20-S03",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S03-T03": {
+"story": "E20-S03",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S03-T04": {
+"story": "E20-S03",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S03-T05": {
+"story": "E20-S03",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S03-T06": {
+"story": "E20-S03",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S04-T01": {
+"story": "E20-S04",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E20-S04-T02": {
+"story": "E20-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S04-T03": {
+"story": "E20-S04",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S04-T04": {
+"story": "E20-S04",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S04-T05": {
+"story": "E20-S04",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S04-T06": {
+"story": "E20-S04",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S05-T01": {
+"story": "E20-S05",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S05-T02": {
+"story": "E20-S05",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E20-S05-T03": {
+"story": "E20-S05",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S05-T04": {
+"story": "E20-S05",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S06-T01": {
+"story": "E20-S06",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E20-S06-T02": {
+"story": "E20-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S06-T03": {
+"story": "E20-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S06-T04": {
+"story": "E20-S06",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S06-T05": {
+"story": "E20-S06",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S06-T06": {
+"story": "E20-S06",
+"layer": "DOC",
+"agent": "slotsense-healthcare-compliance-analyst"
+},
+"E20-S06-T07": {
+"story": "E20-S06",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S06-T08": {
+"story": "E20-S06",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S07-T01": {
+"story": "E20-S07",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S07-T02": {
+"story": "E20-S07",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S07-T03": {
+"story": "E20-S07",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S07-T04": {
+"story": "E20-S07",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S08-T01": {
+"story": "E20-S08",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S08-T02": {
+"story": "E20-S08",
+"layer": "INT",
+"agent": "slotsense-integration-engineer"
+},
+"E20-S08-T03": {
+"story": "E20-S08",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S08-T04": {
+"story": "E20-S08",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S09-T01": {
+"story": "E20-S09",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E20-S09-T02": {
+"story": "E20-S09",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S09-T03": {
+"story": "E20-S09",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E20-S09-T04": {
+"story": "E20-S09",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E20-S09-T05": {
+"story": "E20-S09",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S09-T06": {
+"story": "E20-S09",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E20-S10-T01": {
+"story": "E20-S10",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E20-S10-T02": {
+"story": "E20-S10",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E20-S10-T03": {
+"story": "E20-S10",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E20-S10-T04": {
+"story": "E20-S10",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E20-S10-T05": {
+"story": "E20-S10",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S01-T01": {
+"story": "E21-S01",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S01-T02": {
+"story": "E21-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S01-T03": {
+"story": "E21-S01",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S01-T04": {
+"story": "E21-S01",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S01-T05": {
+"story": "E21-S01",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S01-T06": {
+"story": "E21-S01",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S02-T01": {
+"story": "E21-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S02-T02": {
+"story": "E21-S02",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S02-T03": {
+"story": "E21-S02",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S02-T04": {
+"story": "E21-S02",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S02-T05": {
+"story": "E21-S02",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S03-T01": {
+"story": "E21-S03",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S03-T02": {
+"story": "E21-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S03-T03": {
+"story": "E21-S03",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S03-T04": {
+"story": "E21-S03",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S03-T05": {
+"story": "E21-S03",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S04-T01": {
+"story": "E21-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S04-T02": {
+"story": "E21-S04",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S04-T03": {
+"story": "E21-S04",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S05-T01": {
+"story": "E21-S05",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S05-T02": {
+"story": "E21-S05",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S05-T03": {
+"story": "E21-S05",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S05-T04": {
+"story": "E21-S05",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S05-T05": {
+"story": "E21-S05",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S06-T01": {
+"story": "E21-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S06-T02": {
+"story": "E21-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S06-T03": {
+"story": "E21-S06",
+"layer": "OPS",
+"agent": "slotsense-devops-engineer"
+},
+"E21-S06-T04": {
+"story": "E21-S06",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S06-T05": {
+"story": "E21-S06",
+"layer": "DOC",
+"agent": "slotsense-devops-engineer"
+},
+"E21-S06-T06": {
+"story": "E21-S06",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S07-T01": {
+"story": "E21-S07",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S07-T02": {
+"story": "E21-S07",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S07-T03": {
+"story": "E21-S07",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S07-T04": {
+"story": "E21-S07",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S07-T05": {
+"story": "E21-S07",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S07-T06": {
+"story": "E21-S07",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S07-T07": {
+"story": "E21-S07",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S07-T08": {
+"story": "E21-S07",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S08-T01": {
+"story": "E21-S08",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S08-T02": {
+"story": "E21-S08",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S08-T03": {
+"story": "E21-S08",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S08-T04": {
+"story": "E21-S08",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S08-T05": {
+"story": "E21-S08",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S09-T01": {
+"story": "E21-S09",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S09-T02": {
+"story": "E21-S09",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E21-S09-T03": {
+"story": "E21-S09",
+"layer": "OPS",
+"agent": "slotsense-devops-engineer"
+},
+"E21-S09-T04": {
+"story": "E21-S09",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S09-T05": {
+"story": "E21-S09",
+"layer": "DOC",
+"agent": "slotsense-devops-engineer"
+},
+"E21-S09-T06": {
+"story": "E21-S09",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S10-T01": {
+"story": "E21-S10",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S10-T02": {
+"story": "E21-S10",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S10-T03": {
+"story": "E21-S10",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E21-S10-T04": {
+"story": "E21-S10",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E21-S10-T05": {
+"story": "E21-S10",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S10-T06": {
+"story": "E21-S10",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E21-S11-T01": {
+"story": "E21-S11",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E21-S11-T02": {
+"story": "E21-S11",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E21-S11-T03": {
+"story": "E21-S11",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E21-S11-T04": {
+"story": "E21-S11",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S01-T01": {
+"story": "E22-S01",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E22-S01-T02": {
+"story": "E22-S01",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S01-T03": {
+"story": "E22-S01",
+"layer": "OPS",
+"agent": "slotsense-devops-engineer"
+},
+"E22-S01-T04": {
+"story": "E22-S01",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E22-S01-T05": {
+"story": "E22-S01",
+"layer": "DOC",
+"agent": "slotsense-devops-engineer"
+},
+"E22-S01-T06": {
+"story": "E22-S01",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S02-T01": {
+"story": "E22-S02",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S02-T02": {
+"story": "E22-S02",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E22-S02-T03": {
+"story": "E22-S02",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S02-T04": {
+"story": "E22-S02",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S03-T01": {
+"story": "E22-S03",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S03-T02": {
+"story": "E22-S03",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S03-T03": {
+"story": "E22-S03",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S04-T01": {
+"story": "E22-S04",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S04-T02": {
+"story": "E22-S04",
+"layer": "DOC",
+"agent": "slotsense-healthcare-compliance-analyst"
+},
+"E22-S04-T03": {
+"story": "E22-S04",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S04-T04": {
+"story": "E22-S04",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S05-T01": {
+"story": "E22-S05",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S05-T02": {
+"story": "E22-S05",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S05-T03": {
+"story": "E22-S05",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E22-S05-T04": {
+"story": "E22-S05",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S06-T01": {
+"story": "E22-S06",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S06-T02": {
+"story": "E22-S06",
+"layer": "AI",
+"agent": "slotsense-ai-engineer"
+},
+"E22-S06-T03": {
+"story": "E22-S06",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S06-T04": {
+"story": "E22-S06",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E22-S06-T05": {
+"story": "E22-S06",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S07-T01": {
+"story": "E22-S07",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S07-T02": {
+"story": "E22-S07",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S07-T03": {
+"story": "E22-S07",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S08-T01": {
+"story": "E22-S08",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S08-T02": {
+"story": "E22-S08",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S08-T03": {
+"story": "E22-S08",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S09-T01": {
+"story": "E22-S09",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S09-T02": {
+"story": "E22-S09",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E22-S09-T03": {
+"story": "E22-S09",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S09-T04": {
+"story": "E22-S09",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E22-S09-T05": {
+"story": "E22-S09",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S10-T01": {
+"story": "E22-S10",
+"layer": "DB",
+"agent": "slotsense-database-engineer"
+},
+"E22-S10-T02": {
+"story": "E22-S10",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S10-T03": {
+"story": "E22-S10",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E22-S10-T04": {
+"story": "E22-S10",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S10-T05": {
+"story": "E22-S10",
+"layer": "DOC",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S10-T06": {
+"story": "E22-S10",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+},
+"E22-S11-T01": {
+"story": "E22-S11",
+"layer": "OPS",
+"agent": "slotsense-devops-engineer"
+},
+"E22-S11-T02": {
+"story": "E22-S11",
+"layer": "BE",
+"agent": "slotsense-backend-engineer"
+},
+"E22-S11-T03": {
+"story": "E22-S11",
+"layer": "FE",
+"agent": "slotsense-frontend-engineer"
+},
+"E22-S11-T04": {
+"story": "E22-S11",
+"layer": "FE",
+"agent": "slotsense-ui-designer"
+},
+"E22-S11-T05": {
+"story": "E22-S11",
+"layer": "SEC",
+"agent": "slotsense-security-engineer"
+},
+"E22-S11-T06": {
+"story": "E22-S11",
+"layer": "DOC",
+"agent": "slotsense-devops-engineer"
+},
+"E22-S11-T07": {
+"story": "E22-S11",
+"layer": "QA",
+"agent": "slotsense-qa-engineer"
+}
+}

@@ -1,0 +1,60 @@
+<section id="s9" aria-labelledby="s9-h">
+<h2 id="s9-h">9. Every external exchange is signed, recorded, queued and retried, and nothing outside the database is trusted to confirm money or slots</h2>
+<p class="section-sub">The channel layer, the asynchronous backbone, webhook handling, the integration hub, ABDM, patient payments and SaaS billing.</p>
+
+<h3 id="s9-1">9.1 One message model serves six channels</h3>
+<p>Phase 1 has one channel, Telegram, wired straight into the conversation service. Phase 2 puts a channel layer between transports and the assistant: each adapter turns a provider event into one transport-neutral inbound message (tenant, channel account, sender identity, text or structured reply, attachments as S3 references) and turns an outbound message into the provider's format. The assistant and staff inbox never see provider payloads.</p>
+<div class="table-wrap"><table class="data"><caption>Channel adapters (detail in <a href="SlotSense-AI-Phase-2-LLD.html#s10">LLD section 10</a>)</caption>
+<thead><tr><th scope="col">Channel</th><th scope="col">Inbound</th><th scope="col">Outbound</th><th scope="col">Facts that shape the design</th></tr></thead>
+<tbody>
+<tr><td>WhatsApp (Cloud API)</td><td>Webhooks to the gateway; Flows data endpoint served by <code>api</code> on the <code>hooks.*</code> host (4.2)</td><td>Graph API send, per tenant number</td><td>We onboard hospitals as a Tech Provider through Embedded Signup v4 (v2 and v3 deprecated on 15 Oct 2026), which returns <code>waba_id</code>, <code>phone_number_id</code> and a code exchanged server to server for a business token (<a href="https://developers.facebook.com/docs/whatsapp/embedded-signup">Embedded Signup</a>; <a href="#ADR-231">ADR-231</a>). Tech Providers have no credit line: each hospital pays Meta directly (<a href="https://developers.facebook.com/docs/whatsapp/solution-providers">solution providers</a>). Meta requires eligible customers (Sold-To country India) to move every messaging account to INR by 31 Dec 2026 and stops delivering from non-INR accounts on 1 Jan 2027 (<a href="https://developers.facebook.com/docs/whatsapp/pricing">pricing</a>); whether each hospital counts as eligible is an open question, so onboarding checks the account currency for every tenant. Outside the 24-hour customer service window only templates can be sent (same page). Up to 80 messages per second per number by default (<a href="https://developers.facebook.com/docs/whatsapp/throughput">throughput</a>)</td></tr>
+<tr><td>WhatsApp Flows</td><td>Encrypted data-exchange requests</td><td>Encrypted response in the same request</td><td>A 2048-bit RSA key pair per phone number; Meta asks for responses in under 1 second and may throttle a slow Flow to 10 messages per hour (<a href="https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/healthmonitoring/">Flows health</a>). Flows calls run only fast reads and holds, never a model call</td></tr>
+<tr><td>Telegram</td><td>Bot webhook, one secret path per tenant bot</td><td>Bot API</td><td>Phase 1's bot uses long polling (<code>clinic/bot/telegram_app.py:1</code>) in one process (<code>docs/architecture/system-architecture.md:32</code>); Phase 2 moves to webhooks so any gateway task can receive updates</td></tr>
+<tr><td>SMS</td><td>Delivery reports</td><td>Indian provider, DLT-registered templates as the BRD specifies</td><td>OTP and reminder fallback; provider chosen in R1 (<span class="pill unverified">Not verified</span>: provider APIs and delivery-report formats)</td></tr>
+<tr><td>Email</td><td>Bounces and complaints</td><td>Transactional email</td><td><span class="pill unverified">Not verified</span> Amazon SES features in <code>ap-south-1</code>; Cognito's own email is limited to 50 a day by default (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/quotas.html">Cognito quotas</a>), so Cognito sends through our verified sender</td></tr>
+<tr><td>Web chat</td><td>Patient app and the embedded widget, through the patient API; every call carries a short-lived <code>X-Chat-Token</code> header, not a cookie, because the widget runs in a third-party iframe (LLD BE-24, FE-06)</td><td>Event stream read with <code>fetch</code> so the header can be sent</td><td>Same message model. The chat token (2 hours, held only in the page's memory, bound to tenant, chat and the registered embedding origin) never unlocks personal records; those need the OTP session (7.5)</td></tr>
+<tr><td>Voice</td><td>SIP trunk into LiveKit</td><td>Speech</td><td>Transcript turns enter the same model after the call for the summary and staff inbox (10.8)</td></tr>
+</tbody></table></div>
+<p>Per-tenant channel credentials (business tokens, bot tokens, SMS keys) are envelope-encrypted rows (<a href="#ADR-212">ADR-212</a>). A tenant can have several numbers, for example one per branch; each number maps to one tenant and optionally a default branch.</p>
+
+<h3 id="s9-2">9.2 The outbox and SQS carry all asynchronous work</h3>
+<figure><pre class="diagram">
+ service call (one Postgres transaction, tenant context set)
+   ├─ business rows (appointment, payment intent, message ...)
+   ├─ outbox row {id, tenant_id, type, key, payload ≤ 256 KB or S3 pointer}
+   └─ usage event and audit row
+        │ commit
+        ▼
+ outbox relay (worker pool): SELECT ... FOR UPDATE SKIP LOCKED ─► SQS SendMessage ─► mark sent
+        ▼
+ SQS queue (standard, or FIFO with group = tenant:entity) ─► consumer pool
+        │   handler: set tenant context ─► check processed_messages(key) ─► do work ─► record key (same transaction)
+        │   failure: message becomes visible again after the visibility timeout, with backoff
+        ▼ after maxReceiveCount (Proposed 5)
+ DLQ (same Region and type) ─► alarm ─► ops console: inspect, fix, redrive (StartMessageMoveTask, ≤ 500 messages/s)
+</pre><figcaption>Transactional outbox to SQS. The relay reuses Phase 1's lease pattern (<code>clinic/services/notifications.py:4-7</code>).</figcaption></figure>
+<ul>
+<li><b>Why an outbox.</b> The business change and the intent to notify commit together, so a crash cannot leave a booking without its confirmation or a confirmation without its booking. The relay gives at-least-once delivery; handlers are idempotent through a processed-key table written in the same transaction as their effect.</li>
+<li><b>Why SQS rather than a Postgres job queue.</b> The BRD named procrastinate. SQS is chosen (<a href="#ADR-208">ADR-208</a>) because it scales consumers per queue, gives managed DLQs and redrive, and takes job polling load off the database, which is the shared resource every tenant depends on. The cost is one more managed service and the outbox relay.</li>
+<li><b>Limits we design for.</b> Messages up to 256 KB (AWS pages disagree, 256 KB is the safe figure), larger payloads in S3; retention up to 14 days; the DLQ must be the same type and Region (<a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html">DLQs</a>); redrive tasks run at most 36 hours and at most 500 messages per second (<a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html">redrive</a>). FIFO high-throughput mode allows 9,000 transactions per second in Mumbai and 2,400 in Hyderabad (<a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-fifo.html">FIFO quotas</a>).</li>
+<li><b>Ordering.</b> FIFO queues where order per entity matters: inbound messages per conversation, connector updates per HIS entity. Standard queues elsewhere (notifications, metering, documents), where idempotency is enough.</li>
+<li><b>Scheduled work.</b> The scheduler (4.2) writes due jobs into the same outbox. EventBridge Scheduler is not used for per-appointment timers; one leader scanning indexed due times is simpler at our scale and keeps the timers in the database with the data they depend on.</li>
+</ul>
+
+<h3 id="s9-3">9.3 Webhooks are verified, stored once, acknowledged, then processed</h3>
+<div class="table-wrap"><table class="data"><caption>Inbound webhook handling (<a href="#ADR-209">ADR-209</a>)</caption>
+<thead><tr><th scope="col">Provider</th><th scope="col">Verification</th><th scope="col">Duplicate key</th><th scope="col">Response limit and retries</th></tr></thead>
+<tbody>
+<tr><td>Meta (WhatsApp)</td><td><code>X-Hub-Signature-256</code>, HMAC-SHA256 of the raw body with the App Secret; optional mutual TLS with Meta's client CA (<a href="https://developers.facebook.com/docs/graph-api/webhooks/getting-started">Graph webhooks</a>)</td><td>Message or status ID</td><td>No timeout stated; we answer at once. Retries for up to 7 days with duplicates; payloads up to 3 MB (<a href="https://developers.facebook.com/docs/whatsapp/webhooks">WhatsApp webhooks</a>). The generic Graph page says 36 hours; the WhatsApp page is more specific</td></tr>
+<tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code>, HMAC-SHA256 of the raw body with the webhook secret</td><td><code>x-razorpay-event-id</code></td><td>Answer within 5 seconds; retries for 24 hours, then the webhook is disabled (<a href="https://razorpay.com/docs/webhooks/best-practices/">best practices</a>)</td></tr>
+<tr><td>Telegram</td><td>Per-bot secret in the <code>X-Telegram-Bot-Api-Secret-Token</code> header, compared in constant time (<a href="https://core.telegram.org/bots/api#setwebhook">Bot API setWebhook</a>)</td><td>Update ID per bot</td><td>Answer at once</td></tr>
+<tr><td>ABDM gateway</td><td>Gateway authentication; facility from <code>X-HIP-ID</code></td><td>Request ID</td><td><span class="pill unverified">Not verified</span> response windows (9.5)</td></tr>
+<tr><td>HIS connectors</td><td>Per-connector HMAC over timestamp and body, or mutual TLS</td><td>Connector event ID</td><td>Agreed per connector</td></tr>
+</tbody></table></div>
+<ol>
+<li>The <code>gateway</code> reads the raw body, verifies the signature before parsing JSON, and rejects failures with a 401 and a security event. A correctly signed payload that does not match the provider's schema is stored as <code>rejected_schema</code>, acknowledged so the provider stops retrying, and alerted; no business table changes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10-AC2">P7-S10-AC2</a>).</li>
+<li>It resolves the tenant (6.3) and inserts into <code>webhook_inbox</code> with a unique (provider, event ID); a duplicate is acknowledged and dropped.</li>
+<li>It sends a small SQS message (payloads over 256 KB go to S3 first) and returns 200. Target: under 2 seconds at p99, which leaves room inside Razorpay's 5 seconds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-5">NFR-PERF-5</a>).</li>
+<li><b>Database down.</b> If the inbox insert fails, the gateway returns 503 and keeps nothing, so the provider redelivers and nothing is half-written (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04-AC5">P4-S04-AC5</a>). Meta retries for up to 7 days, so WhatsApp messages arrive after recovery. Razorpay retries for 24 hours and then disables the webhook; the database-outage runbook therefore checks each payment webhook after recovery, re-enables any that Razorpay disabled, and runs reconciliation by polling. An alarm fires on the first 503. An SQS buffer that acknowledges events while the database is down was considered and not adopted, because the backlog asks for 503 and a second intake path adds a place where events can be lost or replayed twice.</li>
+<li>Workers process inbox rows idempotently. Payment confirmation happens only here, from a verified event or reconciliation, never from a browser redirect (<a href="#ADR-218">ADR-218</a>).</li>
+</ol>

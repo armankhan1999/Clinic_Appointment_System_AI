@@ -1,0 +1,351 @@
+## s3-12 | 3.12 Payments: the hospital's own gateway account, intents confirmed only by verified webhooks, refunds and daily reconciliation
+p Money goes straight to each hospital's merchant account; SlotSense AI never holds funds (ADR-218). A payment counts as paid only after a signature-verified webhook or the gateway's own report says so; a browser redirect changes nothing (E19-S02-AC3). Amounts are integer paise (section <a href="#s1-4">1.4</a>). The gateway credentials are OAuth tokens from the partner flow, encrypted per tenant (E19-S01, ADR-212).
+erd Payment tables. Arrows point from the referencing table to the referenced one.
+┌────────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ payment_gateway_       │◀─────│ payment_intents      │─────▶│ appointments,        │
+│ accounts (OAuth, enc.) │      │ idempotency key,     │      │ teleconsults,        │
+└──────────▲─────────────┘      │ reference = intent id│      │ insurance_cases      │
+           │                    └──────▲───────────────┘      └──────────────────────┘
+           │                           │
+┌──────────┴─────────────┐      ┌──────┴───────────────┐      ┌──────────────────────┐
+│ settlements            │      │ payments (captured)  │◀─────│ refunds              │
+└──────────▲─────────────┘      └──────▲───────────────┘      └──────────────────────┘
+           │                           │      payment_events (A): every verified state change
+┌──────────┴─────────────┐      ┌──────┴───────────────┐
+│ reconciliation_runs    │◀─────│ reconciliation_items │      payment_receipts ─▶ payments, documents
+└────────────────────────┘      └──────────────────────┘
+end
+
+T payment_gateway_accounts | clinic | M | T1 | RC-CFG | none | New
+d A hospital's own merchant account at Razorpay (primary), Cashfree or PayU, connected through the gateway's partner OAuth flow so we never hold the hospital's API keys (E19-S01; research: Razorpay OAuth Technology Partner, access token about 90 days, refresh token 180 days).
+c provider | text | N | | {{razorpay}}, {{cashfree}}, {{payu}}
+c branch_id | uuid | Y | | NULL when one account serves every branch
+c auth_kind | text | N | 'oauth_partner' | {{oauth_partner}}, {{api_key}} (only where a gateway has no partner flow)
+c merchant_account_id | text | N | | the provider's account ID
+c access_token_ct | bytea | Y | |
+c refresh_token_ct | bytea | Y | |
+c access_expires_at | timestamptz | Y | |
+c refresh_expires_at | timestamptz | Y | |
+c webhook_secret_ct | bytea | Y | | verifies {{X-Razorpay-Signature}} (HMAC-SHA256)
+c enc_key_version | smallint | Y | |
+c status | text | N | 'connecting' | {{connecting}}, {{active}}, {{revoked}}, {{disabled}}, {{error}}
+c revoked_at | timestamptz | Y | | set on {{account.app.authorization_revoked}}
+c connected_by | uuid | Y | |
+c last_verified_at | timestamptz | Y | |
+uq uq_payment_gateway_accounts_merchant (tenant_id, provider, merchant_account_id)
+ck ck_payment_gateway_accounts_active CHECK (status <> 'active' OR (webhook_secret_ct IS NOT NULL AND (auth_kind <> 'oauth_partner' OR refresh_token_ct IS NOT NULL)))
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, connected_by -> staff_users(tenant_id, id) restrict
+n The matching [[channel_routes]] row ({{channel = 'razorpay'}}, {{external_key}} = merchant account) lets the gateway process resolve the tenant from a webhook before any tenant data is read.
+
+T payment_intents | clinic | M | T1 | RC-FIN | personal | New
+d One request to collect a known amount for a known purpose: a pay-to-confirm slot (E19-S02), a teleconsult (E16-S02), a counter QR (E19-S05), or the patient's share at discharge (E20-S08). The intent ID is the gateway reference, so a webhook maps back without guessing.
+c gateway_account_id | uuid | N | |
+c purpose | text | N | | {{opd_pay_to_confirm}}, {{teleconsult}}, {{counter}}, {{discharge_share}}, {{deposit}}, {{other}}
+c appointment_id | uuid | Y | |
+c teleconsult_id | uuid | Y | |
+c insurance_case_id | uuid | Y | |
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c amount_paise | bigint | N | | CHECK {{>= 100}}; the fee comes from the fee master, never from the model
+c currency | char(3) | N | 'INR' | CHECK {{= 'INR'}}
+c channel | text | N | | {{whatsapp_card}}, {{payment_link}}, {{counter_qr}}, {{web}}
+c provider_order_id | text | Y | |
+c provider_link_id | text | Y | |
+c expires_at | timestamptz | N | | the hold end; a gateway link cannot expire sooner than 15 minutes (backlog E19-S02 notes)
+c status | text | N | 'created' | {{created}}, {{link_sent}}, {{paid}}, {{expired}}, {{cancelled}}, {{failed}}, {{refunded}}, {{partially_refunded}}
+c idempotency_key | text | N | | the client's {{Idempotency-Key}}
+c request_hash | bytea | N | | same key with a different amount returns 409 {{idempotency_conflict}} (E19-S02-AC2)
+c create_attempts | smallint | N | 0 | at most 3 gateway attempts (E19-S02-AC7)
+uq ux_payment_intents_idempotency (tenant_id, idempotency_key)
+uq ux_payment_intents_order (gateway_account_id, provider_order_id) WHERE provider_order_id IS NOT NULL
+ck ck_payment_intents_subject CHECK (purpose <> 'opd_pay_to_confirm' OR appointment_id IS NOT NULL)
+ix ix_payment_intents_expiry (expires_at) WHERE status IN ('created', 'link_sent')
+fk tenant_id, gateway_account_id -> payment_gateway_accounts(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, teleconsult_id -> teleconsults(tenant_id, id) restrict
+fk tenant_id, insurance_case_id -> insurance_cases(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+
+T payments | clinic | M | T1 | RC-FIN | personal | New
+d A payment the gateway reports for an intent, recorded only from a verified webhook or the gateway's report.
+c payment_intent_id | uuid | N | |
+c gateway_account_id | uuid | N | |
+c provider_payment_id | text | N | |
+c method | text | N | | {{upi}}, {{card}}, {{netbanking}}, {{wallet}}, {{other}}
+c amount_paise | bigint | N | | CHECK {{> 0}}
+c status | text | N | | {{authorized}}, {{captured}}, {{failed}}, {{refunded}}, {{partially_refunded}}
+c captured_at | timestamptz | Y | | the gateway's time
+c verified_via | text | N | | {{webhook}}, {{reconciliation}}, {{external}} (cash or card taken on the HIS and recorded by staff with the HIS receipt number, E19-S05-AC3; never a gateway capture)
+c his_receipt_ref | text | Y | | receipt posted to the HIS (E19-S06); for {{external}}, the HIS receipt number the staff entered
+uq uq_payments_provider (gateway_account_id, provider_payment_id)
+ck ck_payments_external CHECK (verified_via <> 'external' OR his_receipt_ref IS NOT NULL)
+ix ix_payments_intent (tenant_id, payment_intent_id)
+fk tenant_id, payment_intent_id -> payment_intents(tenant_id, id) restrict
+fk tenant_id, gateway_account_id -> payment_gateway_accounts(tenant_id, id) restrict
+n A captured amount different from the intent's amount, or a capture with a different reference, does not confirm anything: it becomes a reconciliation item.
+
+T payment_events | clinic | A | T1 + T5 | RC-FIN | none | New
+d Every verified state change of an intent, payment or refund, with the provider event that caused it. It is the evidence behind each status and the input to reconciliation.
+c payment_intent_id | uuid | Y | |
+c payment_id | uuid | Y | |
+c refund_id | uuid | Y | |
+c source | text | N | | {{webhook}}, {{reconciliation}}, {{api_response}}
+c provider_event_id | text | Y | | for Razorpay, the {{x-razorpay-event-id}} header
+c event_type | text | N | |
+c old_status | text | Y | |
+c new_status | text | N | |
+c amount_paise | bigint | Y | |
+c webhook_inbox_id | uuid | Y | |
+c occurred_at | timestamptz | N | | the provider's time
+uq ux_payment_events_provider (tenant_id, source, provider_event_id) WHERE provider_event_id IS NOT NULL
+ck ck_payment_events_subject CHECK (num_nonnulls(payment_intent_id, payment_id, refund_id) >= 1)
+ix ix_payment_events_intent (tenant_id, payment_intent_id, occurred_at)
+fk tenant_id, payment_intent_id -> payment_intents(tenant_id, id) restrict
+fk tenant_id, payment_id -> payments(tenant_id, id) restrict
+fk tenant_id, refund_id -> refunds(tenant_id, id) restrict
+fk tenant_id, webhook_inbox_id -> webhook_inbox(tenant_id, id) restrict
+
+T refunds | clinic | M | T1 | RC-FIN | personal | New
+d A refund, always to the original payment method (E19-S07): automatic for a late capture whose slot is gone (E19-S03-AC4) and for a doctor who never joined a video consult (E16-S07), otherwise requested by staff under the tenant's refund rules.
+c payment_id | uuid | N | |
+c amount_paise | bigint | N | | CHECK {{> 0}}
+c rule | text | N | | {{auto_late_payment}}, {{auto_doctor_no_show}}, {{staff_request}}
+c reason_code | text | N | |
+c requested_by | uuid | Y | | NULL for automatic refunds
+c approved_by | uuid | Y | | required for staff requests above the tenant's threshold
+c status | text | N | 'requested' | {{requested}}, {{approved}}, {{processing}}, {{processed}}, {{failed}}, {{rejected}}
+c provider_refund_id | text | Y | |
+c idempotency_key | text | N | |
+c processed_at | timestamptz | Y | |
+uq ux_refunds_idempotency (tenant_id, idempotency_key)
+uq ux_refunds_provider (tenant_id, provider_refund_id) WHERE provider_refund_id IS NOT NULL
+ck ck_refunds_two_person CHECK (approved_by IS NULL OR approved_by IS DISTINCT FROM requested_by)
+fk tenant_id, payment_id -> payments(tenant_id, id) restrict
+fk tenant_id, requested_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+tr refunds_total_guard -- BEFORE INSERT; locks the payment row and rejects a refund that would take the refunded total above the captured amount
+
+T settlements | clinic | M | T1 | RC-FIN | none | New
+d A settlement batch the gateway paid into the hospital's bank account, read from the gateway's settlement report.
+c gateway_account_id | uuid | N | |
+c provider_settlement_id | text | N | |
+c settled_on | date | N | |
+c amount_paise | bigint | N | | net amount paid out
+c fees_paise | bigint | N | 0 |
+c tax_paise | bigint | N | 0 |
+c utr | text | Y | | bank reference
+c items_count | integer | N | 0 |
+c fetched_at | timestamptz | N | now() |
+uq uq_settlements_provider (tenant_id, gateway_account_id, provider_settlement_id)
+fk tenant_id, gateway_account_id -> payment_gateway_accounts(tenant_id, id) restrict
+n <span class="pill unverified">Not verified</span>: settlement-report API coverage for Cashfree and PayU (backlog E19-S08 notes).
+
+T reconciliation_runs | clinic | M | T1 | RC-FIN | none | New
+d The daily reconciliation of one gateway account for one business day, run at 06:00 tenant time (E19-S08).
+c gateway_account_id | uuid | N | |
+c business_date | date | N | | the tenant-local day reconciled
+c status | text | N | 'running' | {{running}}, {{completed}}, {{failed}}, {{not_reconciled}}
+c attempts | smallint | N | 0 | retried hourly up to 6 times, then {{not_reconciled}} and an alert (E19-S08-AC4)
+c started_at | timestamptz | N | now() |
+c finished_at | timestamptz | Y | |
+c counts_doc | jsonb | N | '{}' | items per category
+uq uq_reconciliation_runs_day (tenant_id, gateway_account_id, business_date)
+fk tenant_id, gateway_account_id -> payment_gateway_accounts(tenant_id, id) restrict
+
+T reconciliation_items | clinic | M | T1 | RC-FIN | none | New
+d One gap found by a run, in exactly one category (E19-S08-AC2), worked to closure by the finance team (E19-S08-AC3).
+c reconciliation_run_id | uuid | N | |
+c category | text | N | | {{paid_not_booked}}, {{booked_not_paid}}, {{missing_his_receipt}}, {{amount_mismatch}}, {{refund_mismatch}}, {{settlement_differs}}, {{unknown_payment}}
+c payment_intent_id | uuid | Y | |
+c payment_id | uuid | Y | |
+c refund_id | uuid | Y | |
+c settlement_id | uuid | Y | |
+c appointment_id | uuid | Y | |
+c provider_payment_id | text | Y | | for an unknown payment with no row of ours
+c expected_paise | bigint | Y | |
+c actual_paise | bigint | Y | |
+c status | text | N | 'open' | {{open}}, {{assigned}}, {{resolved}}
+c owner_staff_user_id | uuid | Y | |
+c resolution_note | text | Y | | no patient data
+c resolved_at | timestamptz | Y | |
+ck ck_reconciliation_items_resolved CHECK (status <> 'resolved' OR (resolution_note IS NOT NULL AND resolved_at IS NOT NULL))
+ix ix_reconciliation_items_open (tenant_id, status, created_at) WHERE status <> 'resolved'
+fk tenant_id, reconciliation_run_id -> reconciliation_runs(tenant_id, id) cascade
+fk tenant_id, payment_intent_id -> payment_intents(tenant_id, id) restrict
+fk tenant_id, payment_id -> payments(tenant_id, id) restrict
+fk tenant_id, refund_id -> refunds(tenant_id, id) restrict
+fk tenant_id, settlement_id -> settlements(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+
+T payment_receipts | clinic | M | T1 | RC-FIN | personal | New
+d The receipt sent to the patient, with the tax tags the HIS assigns, and its posting to the HIS (E19-S06).
+c payment_id | uuid | N | |
+c receipt_no | text | N | |
+c document_id | uuid | Y | |
+c his_tax_tags_doc | jsonb | N | '{}' | tax tags as received from the HIS
+c his_post_status | text | N | 'pending' | {{pending}}, {{posted}}, {{failed}}, {{not_applicable}}
+c his_receipt_ref | text | Y | |
+c sent_at | timestamptz | Y | |
+uq uq_payment_receipts_no (tenant_id, receipt_no)
+uq ux_payment_receipts_payment (tenant_id, payment_id)
+fk tenant_id, payment_id -> payments(tenant_id, id) restrict
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+
+## s3-13 | 3.13 Estimates: synced tariffs, itemised estimates and the cashless-insurance case with immutable clock events
+p The HIS is the master for tariffs and bills by default (ADR-220), so tariffs here are a synced copy. The AI reads documents and drafts, and the TPA desk confirms; amounts come only from tariffs and the desk (brief section 7). Emergency care is never blocked for an estimate, a deposit or a document (E20-S07).
+erd Estimate and insurance tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────┐      ┌──────────────────┐      ┌──────────────────────┐
+│ estimate_lines   │─────▶│ estimates        │─────▶│ patients, branches,  │
+│ ─▶ tariffs       │      │ valid_until, PDF │─────▶│ payers               │
+└──────────────────┘      └────────▲─────────┘      └──────────────────────┘
+                                   │
+┌──────────────────────────┐ ┌─────┴────────────┐      ┌──────────────────────┐
+│ insurance_case_documents │▶│ insurance_cases  │◀─────│ insurance_case_events│
+│ AI extraction, confirmed │ │ status, payer    │      │ (A) IRDAI clock times│
+└──────────────────────────┘ └──────────────────┘      └──────────────────────┘
+end
+
+T tariffs | clinic | M | T1 | RC-FIN | none | New
+d Services, procedures, rooms and packages with prices, synced from the HIS (E20-S01). A payer-specific tariff has a {{payer_id}}.
+c branch_id | uuid | Y | | NULL for every branch
+c payer_id | uuid | Y | |
+c code | text | N | | the HIS code
+c name | text | N | |
+c kind | text | N | | {{service}}, {{procedure}}, {{room}}, {{package}}
+c amount_paise | bigint | N | | CHECK {{>= 0}}
+c unit | text | N | 'each' | {{each}}, {{day}}, {{hour}}
+c package_doc | jsonb | Y | | inclusions and exclusions of a package
+c his_tax_tags_doc | jsonb | N | '{"schema_version": 1}' | the line's tax tags exactly as the HIS sends them (for example taxable flag and rate code), copied onto estimate and receipt lines; SlotSense AI computes no tax (E20-S01-AC1, E19-S06)
+c source | text | N | 'his' | {{his}}, {{local}}
+c synced_at | timestamptz | Y | |
+c effective_from | date | N | |
+c effective_to | date | Y | |
+c status | text | N | 'active' | {{active}}, {{retired}}
+uq uq_tariffs_version UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, payer_id, code, effective_from)
+ix ix_tariffs_lookup (tenant_id, code, effective_from DESC)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, payer_id -> payers(tenant_id, id) restrict
+
+T payers | clinic | M | T1 | RC-CFG | none | New
+d Insurers, TPAs and schemes the hospital works with, each with its non-payable list and document checklist (E20-S09).
+c code | text | N | |
+c name | text | N | |
+c kind | text | N | | {{insurer}}, {{tpa}}, {{government_scheme}}, {{corporate}}
+c non_payables_doc | jsonb | N | '{"schema_version": 1}' | items the payer does not pay
+c checklist_doc | jsonb | N | '{"schema_version": 1}' | documents to collect before admission
+c desk_contact | text | Y | | the TPA desk's work number or email
+c status | text | N | 'active' | {{active}}, {{inactive}}
+uq uq_payers_tenant_id_code (tenant_id, code)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T estimates | clinic | M | T1 | RC-FIN | sensitive health | New
+d An itemised cost estimate issued as a dated PDF (E20-S02). A revised estimate is a new row that supersedes the old one.
+c reference | text | N | | {{EST-000012}} from [[tenant_counters]]
+c patient_id | uuid | N | |
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c payer_id | uuid | Y | | NULL for self-pay
+c procedure_ct | bytea | N | | the procedure reveals a condition
+c enc_key_version | smallint | N | |
+c version_no | integer | N | 1 |
+c supersedes_id | uuid | Y | |
+c status | text | N | 'draft' | {{draft}}, {{issued}}, {{superseded}}, {{expired}}, {{accepted}}
+c valid_until | date | Y | | tenant's estimate validity (E20-S09)
+c total_paise | bigint | N | 0 |
+c payer_share_paise | bigint | N | 0 |
+c patient_share_paise | bigint | N | 0 | the lower end of the patient's share
+c patient_share_max_paise | bigint | Y | | the upper end when the share is shown as a range (likely non-payables, E20-S02-AC1); NULL for a single figure
+c document_id | uuid | Y | |
+c issued_by | uuid | Y | |
+c issued_at | timestamptz | Y | |
+uq uq_estimates_tenant_id_reference_version_no (tenant_id, reference, version_no)
+ck ck_estimates_split CHECK (total_paise = payer_share_paise + patient_share_paise)
+ck ck_estimates_share_range CHECK (patient_share_max_paise IS NULL OR (patient_share_max_paise >= patient_share_paise AND patient_share_max_paise <= total_paise))
+ck ck_estimates_issued CHECK (status NOT IN ('issued', 'accepted') OR (issued_by IS NOT NULL AND document_id IS NOT NULL AND valid_until IS NOT NULL))
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, payer_id -> payers(tenant_id, id) restrict
+fk tenant_id, supersedes_id -> estimates(tenant_id, id) restrict
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+fk tenant_id, issued_by -> staff_users(tenant_id, id) restrict
+
+T estimate_lines | clinic | M | T1 | RC-FIN | none | New
+d One line of an estimate, priced from a tariff.
+c estimate_id | uuid | N | |
+c line_no | smallint | N | |
+c tariff_id | uuid | Y | | NULL only for a manual line, which needs a reason
+c description | text | N | |
+c quantity | numeric(12,3) | N | 1 | CHECK {{> 0}}
+c unit_price_paise | bigint | N | |
+c amount_paise | bigint | N | | rounded half up to the paisa
+c payable_by | text | N | | {{patient}}, {{payer}}, {{non_payable}}
+c manual_reason | text | Y | |
+uq uq_estimate_lines_no (tenant_id, estimate_id, line_no)
+ck ck_estimate_lines_manual CHECK (tariff_id IS NOT NULL OR manual_reason IS NOT NULL)
+fk tenant_id, estimate_id -> estimates(tenant_id, id) cascade
+fk tenant_id, tariff_id -> tariffs(tenant_id, id) restrict
+
+T insurance_cases | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A cashless-insurance admission followed from documents to settlement, with family updates (E20-S03 to E20-S05) and the IRDAI clocks (E20-S06).
+c reference | text | N | | {{INS-000004}}
+c patient_id | uuid | N | |
+c account_holder_id | uuid | Y | | the family contact who gets status updates
+c branch_id | uuid | N | |
+c payer_id | uuid | N | |
+c admission_ref | text | Y | | the HIS in-patient number
+c is_emergency | boolean | N | false | an emergency case never waits for documents or a deposit (E20-S07)
+c policy_number_ct | bytea | Y | |
+c policy_number_last4 | text | Y | |
+c member_id_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+c status | text | N | 'collecting_documents' | {{collecting_documents}}, {{preauth_submitted}}, {{preauth_query}}, {{preauth_approved}}, {{preauth_rejected}}, {{enhancement_requested}}, {{final_auth_requested}}, {{final_approved}}, {{discharged}}, {{settled}}, {{closed}}
+c estimate_id | uuid | Y | |
+c approved_amount_paise | bigint | Y | |
+c patient_share_paise | bigint | Y | | collected at discharge through a payment intent (E20-S08)
+uq uq_insurance_cases_tenant_id_reference (tenant_id, reference)
+ix ix_insurance_cases_open (tenant_id, branch_id, status) WHERE status NOT IN ('settled', 'closed')
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, payer_id -> payers(tenant_id, id) restrict
+fk tenant_id, estimate_id -> estimates(tenant_id, id) restrict
+
+T insurance_case_events | clinic | A | T1 + T5 | RC-CLIN | personal | New
+d The case timeline. Each IRDAI clock event, such as {{discharge_auth_requested}}, is stored from the server's NTP-synced clock in UTC and never changed; a correction is a new event that names the one it corrects, with a mandatory reason (E20-S06-AC1). The case screen and the timeline PDF read the latest uncorrected event of each kind.
+c insurance_case_id | uuid | N | |
+c event | text | N | | {{documents_complete}}, {{preauth_submitted}}, {{preauth_decided}}, {{enhancement_requested}}, {{final_auth_requested}} (stored as {{discharge_auth_requested_at}} in the API), {{final_approved}}, {{discharged}}, {{status_note}}, {{correction}}
+c recorded_at | timestamptz | N | now() | the server clock; never sent by a client
+c source | text | N | | {{desk}}, {{his}}
+c actor | text | N | | {{staff:<id>}}, {{his}}
+c corrects_event_id | uuid | Y | |
+c reason | text | Y | | required for a correction
+c note_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+ck ck_insurance_case_events_correction CHECK ((event = 'correction') = (corrects_event_id IS NOT NULL) AND (corrects_event_id IS NULL OR reason IS NOT NULL))
+ix ix_insurance_case_events_case (tenant_id, insurance_case_id, recorded_at)
+fk tenant_id, insurance_case_id -> insurance_cases(tenant_id, id) restrict
+fk tenant_id, corrects_event_id -> insurance_case_events(tenant_id, id) restrict
+n The scheduler raises the "over 1 hour" alert on a pre-authorisation and the 3-hour alert after {{final_auth_requested}} from these rows (E20-S06-AC2, AC3; IRDAI paragraph numbers as cited in the backlog).
+
+T insurance_case_documents | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A document collected for a case against the payer's checklist, with fields an AI extracted for the TPA desk to confirm (E20-S03, E20-S04). Each AI read is counted as cost in [[ai_usage]] (E20-S10).
+c insurance_case_id | uuid | N | |
+c document_id | uuid | N | |
+c doc_type | text | N | | {{policy_card}}, {{e_card}}, {{id_proof}}, {{prescription}}, {{investigation}}, {{discharge_summary}}, {{other}}
+c checklist_item_code | text | Y | |
+c extraction_status | text | N | 'none' | {{none}}, {{pending}}, {{extracted}}, {{confirmed}}, {{rejected}}
+c extracted_ct | bytea | Y | | AI-extracted fields, encrypted
+c enc_key_version | smallint | Y | |
+c confirmed_by | uuid | Y | | the TPA desk executive
+c confirmed_at | timestamptz | Y | |
+ck ck_insurance_case_documents_confirmed CHECK (extraction_status <> 'confirmed' OR confirmed_by IS NOT NULL)
+ix ix_insurance_case_documents_case (tenant_id, insurance_case_id)
+fk tenant_id, insurance_case_id -> insurance_cases(tenant_id, id) restrict
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+fk tenant_id, confirmed_by -> staff_users(tenant_id, id) restrict

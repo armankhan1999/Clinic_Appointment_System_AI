@@ -1,0 +1,886 @@
+## s3-2 | 3.2 Platform: the tenant catalog, plans, metering, our invoices and operator access, with no patient data
+p The {{platform}} schema exists only on the shared cluster and holds no patient data (brief section 7). Staff work identities appear only as pseudonymous Cognito subjects. Revisions of the {{platform}} Alembic branch create these tables (section <a href="#s4-9">4.9</a>).
+erd Platform tables. Arrows point from the referencing table to the referenced one.
+┌─────────────┐      ┌──────────────────┐      ┌─────────────────────────────────────────────────────┐
+│ db_clusters │◀─────│ tenants          │◀─────│ tenant_domains, channel_routes, tenant_controls,     │
+└─────────────┘      │ (id = tenant_id) │      │ tenant_data_keys, idp_connections, facilities,       │
+                     └────────▲─────────┘      │ staff_identity_index, oidc_login_states              │
+                              │                └─────────────────────────────────────────────────────┘
+   ┌──────────────────────────┼──────────────────────────────┬───────────────────────────────┐
+┌──┴────────────────┐ ┌───────┴─────────────┐ ┌──────────────┴─────────┐ ┌───────────────────┴──────┐
+│ subscriptions     │ │ tenant_entitlements │ │ usage_events (monthly) │ │ operator_access_grants   │
+│  ─▶ price_books   │ │  ─▶ features        │ │ usage_aggregates       │ │  ─▶ operators            │
+│  ─▶ billing_      │ └─────────────────────┘ │ invoices ◀─ invoice_   │ │  ─▶ support_tickets      │
+│     entities      │ plans ◀─ plan_features  │   lines, credit_notes, │ │ operator_sessions        │
+└───────────────────┘ price_books ◀─ price_   │   invoice_payments,    │ │ support_ticket_events    │
+                        book_items ─▶ features│   tds_receivables      │ └──────────────────────────┘
+                                              └────────────────────────┘
+ Reference (T3): retention_classes, specialties, role_templates, connector_types, prompt_versions ◀─ prompt_rollouts
+ Evidence: platform_audit_log ◀─ platform_audit_chain; audit_anchors; security_incidents; dpa_acceptances;
+           sub_processors ◀─ sub_processor_tenant_notices
+ Operations: platform_outbox_events, unrouted_webhooks, job_runs, invoice_series, cost_allocations, status_page_subscribers
+end
+
+T tenants | platform | P | T6 (enabled, not forced) + ops_all | RC-CFG | none | New
+d The tenant catalog: one row per customer (clinic, hospital or chain). Its {{id}} is the {{tenant_id}} in every data-plane table and the key of [[organisations]] in the tenant's cluster.
+c slug | text | N | | URL-safe handle, {{^[a-z0-9-]{3,40}$}}
+c legal_name | text | N | | 2-200 characters
+c display_name | text | N | | 2-120 characters
+c status | text | N | 'onboarding' | {{onboarding}}, {{active}}, {{suspended}}, {{offboarding}}, {{closed}}
+c tier | text | N | 'pooled' | {{pooled}}, {{dedicated}}
+c db_cluster_id | uuid | N | | cluster holding the tenant's data
+c data_region | text | N | 'ap-south-1' | CHECK {{data_region = 'ap-south-1'}} (ADR-228)
+c kms_key_arn | text | N | | per-tenant KMS key that wraps the tenant's data keys (section <a href="#s5-5">5.5</a>)
+c default_locale | text | N | 'en' | BCP 47 tag
+c timezone | text | N | 'Asia/Kolkata' | IANA name; branches may override
+c suspended_reason | text | Y | | required when {{status = 'suspended'}}
+c offboard_requested_at | timestamptz | Y | |
+c closed_at | timestamptz | Y | |
+c is_canary | boolean | N | false | our own test tenant in production; excluded from billing and KPIs (E01-S11-AC2)
+uq uq_tenants_slug (slug)
+fk db_cluster_id -> platform.db_clusters(id) restrict
+ck ck_tenants_suspended CHECK (status <> 'suspended' OR suspended_reason IS NOT NULL)
+n Runtime roles have no privilege on the table; they call {{platform.list_active_tenants()}} and {{platform.tenant_runtime_config(tenant_id)}}. Tenant 1 (the Phase 1 clinic) is inserted by revision {{p001}} with the fixed ID from section <a href="#s4-3">4.3</a>.
+
+T db_clusters | platform | P | ops_all; runtime through T6 functions | RC-CFG | none | New
+d One row per Postgres cluster that holds tenant data: the shared Supabase project and each dedicated Supabase project or RDS/Aurora cluster (section <a href="#s2-1">2.1</a>).
+c name | text | N | | for example {{prod-shared-1}}
+c provider | text | N | | {{supabase}}, {{rds}}, {{aurora}}
+c kind | text | N | | {{shared}}, {{dedicated}}
+c region | text | N | 'ap-south-1' | CHECK {{region = 'ap-south-1'}}
+c pg_major | smallint | N | | 17 for every cluster today
+c dsn_secret_arn | text | N | | Secrets Manager ARN; no DSN or password in the table
+c replica_dsn_secret_arn | text | Y | | read replica in {{ap-south-1}}, if the plan has one
+c cmk_key_arn | text | Y | | customer-managed key for storage encryption
+c status | text | N | 'provisioning' | {{provisioning}}, {{active}}, {{draining}}, {{retired}}
+uq uq_db_clusters_name (name)
+ck ck_db_clusters_cmk CHECK (cmk_key_arn IS NULL OR provider IN ('rds', 'aurora')) -- Supabase offers no customer-managed keys (research {{data-ai-infra.md:118}})
+
+T tenant_domains | platform | P | T6 + T2 tenant_read + ops_all | RC-CFG | none | New
+d Host names that resolve a tenant for the patient web app and the staff console (P8, white-label domains).
+c tenant_id | uuid | N | |
+c host | text | N | | lower-case fully qualified name
+c kind | text | N | | {{patient_web}}, {{staff_web}}, {{widget_origin}} (a hospital website allowed to embed the booking widget, P8-S04; checked as a CSP {{frame-ancestors}} source, no DNS step)
+c status | text | N | 'pending_dns' | {{pending_dns}}, {{verifying}}, {{active}}, {{disabled}}
+c verification_token_hash | bytea | Y | | SHA-256 of the DNS TXT token
+c verified_at | timestamptz | Y | |
+c certificate_ref | text | Y | | CloudFront and ACM reference
+uq ux_tenant_domains_host (lower(host))
+fk tenant_id -> platform.tenants(id) restrict
+ck ck_tenant_domains_host CHECK (host = lower(host) AND host ~ '^[a-z0-9.-]{4,253}$')
+n Read at runtime through {{platform.resolve_tenant_domain(host)}}, which returns the tenant only when {{status = 'active'}}.
+
+T channel_routes | platform | P | T6 + T2 tenant_read + ops_all | RC-CFG | none | New
+d Maps an inbound channel identity to a tenant before any tenant context exists: WhatsApp phone number ID, Telegram bot ID, inbound phone number, payment gateway account, connector endpoint.
+c tenant_id | uuid | N | |
+c branch_id | uuid | Y | | branch in the tenant's cluster; no foreign key (section <a href="#s3-1">3.1</a>)
+c channel | text | N | | {{whatsapp}}, {{telegram}}, {{voice}}, {{sms}}, {{email}}, {{razorpay}}, {{cashfree}}, {{payu}}, {{connector}}, {{abdm_hip}} (an ABDM callback routed by its {{X-HIP-ID}} header, E08-S01-AC4; {{branch_id}} is the registered facility)
+c external_key | text | N | | provider's identifier for our account, never a patient identifier; for {{abdm_hip}} the facility's HFR ID
+c channel_account_id | uuid | Y | | the matching [[channel_accounts]] or [[payment_gateway_accounts]] row
+c status | text | N | 'active' | {{pending_approval}}, {{active}}, {{disabled}}
+c changed_by_kind | text | N | 'system' | {{system}} (created by onboarding, for example WhatsApp Embedded Signup) or {{operator}}
+c requested_by_operator_id | uuid | Y | |
+c approved_by_operator_id | uuid | Y | | a second operator; the change takes effect within 60 seconds of approval (P2-S03-AC6)
+uq ux_channel_routes_active (channel, external_key) WHERE status = 'active' -- one live owner per provider identity
+ck ck_channel_routes_two_person CHECK (changed_by_kind <> 'operator' OR status <> 'active' OR (approved_by_operator_id IS NOT NULL AND approved_by_operator_id IS DISTINCT FROM requested_by_operator_id))
+fk requested_by_operator_id -> platform.operators(id) restrict
+fk approved_by_operator_id -> platform.operators(id) restrict
+ix ix_channel_routes_tenant_id (tenant_id)
+fk tenant_id -> platform.tenants(id) restrict
+
+T tenant_controls | platform | X | T2 tenant_read + ops_all | RC-CFG | none | New
+d Emergency switches the operations team or the tenant's admin can flip without a deploy (F5): the AI kill switch, voice, outbound messaging and read-only mode for tenant moves.
+c tenant_id | uuid | N | | primary key
+c ai_enabled | boolean | N | true | false stops every LLM call; channels fall back to menus and staff
+c ai_disabled_reason | text | Y | |
+c voice_enabled | boolean | N | true |
+c outbound_messaging_enabled | boolean | N | true |
+c read_only_mode | boolean | N | false | set during a tenant move (section <a href="#s2-7">2.7</a>)
+c updated_at | timestamptz | N | now() |
+c updated_by | text | Y | | {{operator:<id>}} or {{staff:<id>}}
+c version | integer | N | 1 |
+pk pk_tenant_controls (tenant_id)
+fk tenant_id -> platform.tenants(id) restrict
+n Services read it through {{platform.tenant_runtime_config()}} and cache it in process for at most 30 seconds (Proposed), so a kill switch takes effect within 30 seconds.
+
+T tenant_data_keys | platform | P | T2 tenant_read + ops_all | RC-CFG | none | New
+d Per-tenant data keys, stored only in wrapped form (encrypted by the tenant's KMS key). Plaintext keys exist only in process memory (section <a href="#s5-5">5.5</a>).
+c tenant_id | uuid | N | |
+c purpose | text | N | | {{field_encryption}}, {{blind_index}}
+c key_version | smallint | N | | 1, 2, ... per tenant and purpose
+c wrapped_key | bytea | N | | KMS ciphertext of a 32-byte key
+c kms_key_arn | text | N | | key that wrapped it; changes when a tenant moves to a customer-managed key
+c status | text | N | 'active' | {{active}}, {{decrypt_only}}, {{retired}}, {{destroyed}}
+c retired_at | timestamptz | Y | |
+c destroyed_at | timestamptz | Y | | set by crypto-shredding at tenant closure
+uq uq_tenant_data_keys_tenant_id_purpose_key_version (tenant_id, purpose, key_version)
+uq ux_tenant_data_keys_active (tenant_id, purpose) WHERE status = 'active'
+fk tenant_id -> platform.tenants(id) restrict
+
+T staff_identity_index | platform | X | T6 + ops_all | RC-CFG | personal | New | identity
+d Maps a Cognito subject to the tenants where that person has a staff account, so the staff console can offer a tenant picker after sign-in (ADR-206). The staff record itself lives in the tenant's [[staff_users]].
+c id | uuid | N | gen_random_uuid() | UUIDv7 from the app
+c cognito_sub | text | N | | pseudonymous Cognito subject
+c tenant_id | uuid | N | |
+c staff_user_id | uuid | N | | [[staff_users]] row in the tenant's cluster
+c status | text | N | 'active' | {{active}}, {{disabled}}
+c created_at | timestamptz | N | now() |
+c updated_at | timestamptz | N | now() |
+pk pk_staff_identity_index (id)
+uq uq_staff_identity_index_cognito_sub_tenant_id (cognito_sub, tenant_id)
+fk tenant_id -> platform.tenants(id) restrict
+n Kept in step by the identity service through the outbox when a staff user is created, disabled or removed. Read only through {{platform.staff_tenants_for_sub(sub)}}.
+
+T idp_connections | platform | P | T2 tenant_read + ops_all; T6 for realm discovery | RC-CFG | none | New | identity
+d A chain's own identity provider federated into the staff Cognito pool (SAML or OIDC, F1 SSO).
+c tenant_id | uuid | N | |
+c protocol | text | N | | {{oidc}}, {{saml}}
+c cognito_provider_name | text | N | | name registered in the Cognito pool
+c display_name | text | N | |
+c issuer | text | Y | | OIDC issuer URL
+c client_id | text | Y | | OIDC client ID
+c client_secret_ct | bytea | Y | | encrypted (section <a href="#s5-5">5.5</a>)
+c enc_key_version | smallint | Y | |
+c saml_metadata_url | text | Y | |
+c email_domains | text[] | N | '{}' | lower-case domains for home-realm discovery
+c status | text | N | 'draft' | {{draft}}, {{testing}}, {{active}}, {{disabled}}
+uq uq_idp_connections_cognito_provider_name (cognito_provider_name)
+ck ck_idp_connections_protocol CHECK ((protocol = 'oidc') = (issuer IS NOT NULL AND client_id IS NOT NULL))
+fk tenant_id -> platform.tenants(id) restrict
+ix ix_idp_connections_email_domains USING gin (email_domains)
+
+T oidc_login_states | platform | X | T6 only | RC-TMP | none | New | identity
+d Single-use state for an OIDC sign-in in progress (staff console and operations console): the hashed state and nonce and the encrypted PKCE verifier.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | Y | | NULL for operator sign-in
+c client | text | N | | {{staff_web}}, {{ops}}
+c state_hash | bytea | N | | SHA-256 of the {{state}} parameter
+c nonce_hash | bytea | N | |
+c pkce_verifier_ct | bytea | N | | encrypted with the platform key
+c redirect_path | text | N | '/' | relative path only, CHECK {{redirect_path ~ '^/[^/]'}} or {{'/'}}
+c created_at | timestamptz | N | now() |
+c expires_at | timestamptz | N | | 10 minutes after creation
+c consumed_at | timestamptz | Y | |
+pk pk_oidc_login_states (id)
+uq uq_oidc_login_states_state_hash (state_hash)
+ix ix_oidc_login_states_expires_at (expires_at)
+n Consumed with one statement, {{UPDATE ... SET consumed_at = now() WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > now() RETURNING ...}}, so a replayed callback finds nothing. Rows are deleted one hour after expiry.
+
+T plans | platform | P | T3 | RC-FIN | none | New
+d Sellable plans (Clinic, Hospital, Hospital chain). Prices are not here: they live in versioned [[price_books]], so a price change never rewrites what a tenant contracted (E05-S04).
+c code | text | N | | for example {{hospital}}
+c name | text | N | |
+c status | text | N | 'draft' | {{draft}}, {{active}}, {{retired}}
+c sort_order | smallint | N | 0 |
+uq uq_plans_code (code)
+
+T features | platform | P | T3 | RC-CFG | none | New
+d The entitlement catalogue: switches (a feature is on or off), limits (a ceiling such as branches or seats) and meters (counted usage such as WhatsApp messages, voice seconds, LLM tokens). ADR-227.
+c code | text | N | | {{F10.regional}}, {{limit.branches}}, {{meter.whatsapp_message}}
+c name | text | N | |
+c kind | text | N | | {{switch}}, {{limit}}, {{meter}}
+c unit | text | Y | | {{message}}, {{second}}, {{minute}}, {{token}}, {{document}}, {{sms}}, {{seat}}, {{branch}}, {{day}}, {{connector}}, {{conversation}}, {{count}}, {{megabyte}}, {{gb_month}}
+c aggregation | text | Y | | {{sum}}, {{max}}; meters only
+c billable | boolean | N | true | false for count-only meters that never reach an invoice line (ABHA counts, E08-S10-AC2); rating and invoice drafting skip them
+c description | text | N | '' |
+uq uq_features_code (code)
+ck ck_features_unit CHECK (kind = 'switch' OR unit IS NOT NULL)
+ck ck_features_aggregation CHECK ((kind = 'meter') = (aggregation IS NOT NULL))
+ck ck_features_billable CHECK (kind = 'meter' OR billable)
+n Moved from {{p003}} to {{p001}} with [[plans]], [[plan_features]] and [[tenant_entitlements]], because the R0 entitlement check (P2-S07) needs them (section <a href="#s4-9">4.9</a>). The meter rows are seeded by the platform revision of the story that first writes them; the catalogue follows.
+grid The meter catalogue ({{features}} rows of kind {{meter}}). One message is one usage event: a purpose a story names (queue update, reminder, waitlist offer, survey, journey, document delivery) is an attribute of that event, never a second billable row, so no message is metered twice (settled rule; E03-S09, E05-S07). Codes in the last column are the names the stories and the backend LLD use; the codes no story names ({{meter.video_minute}}, {{meter.document_storage_mb}}, {{meter.ai_conversation}}, {{meter.ai_token}}) are Proposed.
+| Code | Unit | Aggregation | Billable | Written when (idempotency key) | Attributes (non-personal only) | Names used elsewhere |
+| {{meter.facility_day}} | {{day}} | {{sum}} | yes | daily per active facility ({{facility:<branch id>:<date>}}) | none | E01-S11 |
+| {{meter.whatsapp_message}} | {{message}} | {{sum}} | per event: Meta's {{billable}} flag in the attributes decides rating | Meta status with a {{pricing}} object ({{msg:<provider message id>}}) | {{category}}, {{billable}}, {{pricing_type}}, {{purpose}} (copied from the sending [[messages]] row's {{purpose}}: {{queue_update}}, {{reminder}}, {{waitlist_offer}}, {{survey}}, {{journey}}, {{document_delivery}}, {{booking}}, {{notification}}, {{other}} and the rest of that list), {{document_type}} | {{whatsapp_message}}; {{whatsapp.utility.queue_update}} (E13-S10), {{whatsapp.utility.reminder}} and {{whatsapp.utility.waitlist_offer}} (E14-S10), {{whatsapp.utility.survey}} (E18-S10), {{whatsapp.utility.journey}} (E17-S09), {{documents.delivered}} (E15-S12) are this meter with that {{purpose}} |
+| {{meter.sms_segment}} | {{sms}} | {{sum}} | yes | provider acceptance ({{sms:<provider message id>}}), quantity = segments | {{purpose}}, {{document_type}} | {{sms_segment}}; {{sms.reminder}} (E14-S10), {{sms.journey}} (E17-S09) |
+| {{meter.voice_ai_minute}} | {{minute}} | {{sum}} | yes | call end, AI leg rounded up per call ({{call:<call id>}}) | none | E11-S09 |
+| {{meter.call_minute}} | {{minute}} | {{sum}} | yes | call end, staff leg ({{call:<call id>:staff}}) | none | E11-S09-AC2, E12-S11 |
+| {{meter.staff_seat}} | {{seat}} | {{max}} | yes (seat price may be zero) | daily count of active contact-centre seats ({{seat:<date>}}) | none | E12-S11 |
+| {{meter.video_minute}} | {{minute}} | {{sum}} | yes | teleconsult end, started minutes while both parties were connected ({{room:<room name>}}) | none | {{video.minutes}} (E16-S09) |
+| {{meter.document_storage_mb}} | {{megabyte}} | {{max}} | yes | nightly measurement per tenant and facility ({{storage:<date>}}) | none | {{documents.storage_mb}} (E15-S12, E21-S11) |
+| {{meter.his_connector_setup}} | {{connector}} | {{sum}} | yes | first move to {{active}} in {{production}} ({{connector_setup:<connector id>}}) | none | E04-S11 |
+| {{meter.his_connector_month}} | {{connector}} | {{max}} | yes | each month a production connector is active ({{connector_month:<connector id>:<month>}}) | none | E04-S11 |
+| {{meter.abha_verified}}, {{meter.abha_created}}, {{meter.scan_share_token}}, {{meter.abha_failed}} | {{count}} | {{sum}} | no ({{billable = false}}) | per [[abdm_transactions]] row ({{abdm:<transaction id>}}) | none | E08-S10 |
+| {{meter.ai_conversation}} | {{conversation}} | {{sum}} | yes | a thread's first model call in a rolling 24-hour window ({{aiconv:<thread id>:<window start>}}) | none | {{ai_conversation}} (backend LLD 9.10, E10-S11) |
+| {{meter.ai_token}} | {{token}} | {{sum}} | as the plan says (cost always recorded) | per [[ai_usage]] row ({{ai:<ai_usage id>}}) | {{purpose}}, {{model}}, {{direction}} | P6-S07; {{ai.staff_answer}} (E21-S11) and {{ai.document_read}} (E20-S10) are this meter with that {{purpose}} |
+end
+grid Switches and limits named by stories and not listed elsewhere ({{features}} rows of kind {{switch}} or {{limit}}).
+| Code | Kind and unit | Meaning | Story |
+| {{F22.embedded_bi}} | switch | Embedded BI dashboards; an add-on priced in [[price_book_items]] {{addon_price_paise}} | E22-S11 |
+| {{F15.dictation}} | switch, operations only | AI dictation for the prescription pad. Off for every tenant by default; only SlotSense AI operations turns it on, as an approved [[tenant_entitlements]] {{override}} row, never a tenant's [[feature_switches]] row, and only after the Vertex AI terms for clinical documentation are confirmed and the dictation eval set holds 200 approved items (E15-S09-AC1, AC2; Not verified: the terms) | E15-S09 |
+| {{F14.risk_model}} | switch | The trained no-show risk model; the tenant admin turns it off in [[feature_switches]] as a kill switch and scoring falls back to the rules within 1 minute (settings cache under 30 s). Needs {{F14.risk}} in the plan | E14-S08-AC4 |
+| {{limit.connectors}} | limit, {{connector}} | Active production connectors a tenant may have; the Hospital plan allows 1 standard connector, so activating a second returns 409 {{plan_limit_reached}} naming the Hospital chain plan; drafts may still be saved (values per plan in [[plan_features]]) | E04-S01-AC2 |
+end
+
+T plan_features | platform | X | T3 | RC-FIN | none | New
+d What each plan switches on and its limits. Allowances and overage prices are commercial terms and live in [[price_book_items]].
+c plan_id | uuid | N | |
+c feature_id | uuid | N | |
+c enabled | boolean | N | true |
+c limit_value | bigint | Y | | for {{limit}} features
+pk pk_plan_features (plan_id, feature_id)
+fk plan_id -> platform.plans(id) cascade
+fk feature_id -> platform.features(id) restrict
+n A published change reaches the entitlement check within 60 seconds (E05-S04-AC4), because services cache [[tenant_entitlements]] for at most 30 seconds.
+
+T price_books | platform | P | ops_all; tenants read their contracted version through a T6 function | RC-FIN | none | New
+d A versioned price book for a plan: per-facility price, onboarding fee, tax and proration (E05-S04). A published version never changes: an edit creates the next version, and a tenant stays on its contracted version until renewal or a signed change (E05-S04-AC2).
+c plan_id | uuid | N | |
+c version_no | integer | N | |
+c status | text | N | 'draft' | {{draft}}, {{pending_approval}}, {{published}}, {{retired}}
+c billing_period | text | N | | {{monthly}}, {{annual}} (annual in advance is the Proposed default)
+c per_facility_price_paise | bigint | N | | CHECK {{>= 0}}
+c onboarding_fee_paise | bigint | N | 0 | CHECK {{>= 0}}
+c currency | char(3) | N | 'INR' | CHECK {{= 'INR'}}
+c tax_rate_bp | smallint | N | 1800 | GST in basis points
+c sac_code | text | Y | | <span class="pill unverified">Not verified</span>: sources differ (998313-998315 or 998431); a chartered accountant confirms (backlog E05-S09 notes)
+c proration | text | N | 'daily' | {{daily}}, {{none}}; daily proration is Proposed (E01-S11-AC1, E05-S05-AC2)
+c effective_from | date | N | |
+c submitted_by_operator_id | uuid | Y | |
+c approved_by_operator_id | uuid | Y | | the second operator of the two-person rule (E05-S04-AC1)
+c published_at | timestamptz | Y | |
+uq uq_price_books_plan_id_version_no (plan_id, version_no)
+uq uq_price_books_id_plan_id (id, plan_id) -- target of the composite key from [[subscriptions]]
+ck ck_price_books_two_person CHECK (approved_by_operator_id IS NULL OR approved_by_operator_id <> submitted_by_operator_id)
+ck ck_price_books_published CHECK (status NOT IN ('published', 'retired') OR (approved_by_operator_id IS NOT NULL AND published_at IS NOT NULL))
+fk plan_id -> platform.plans(id) restrict
+fk submitted_by_operator_id -> platform.operators(id) restrict
+fk approved_by_operator_id -> platform.operators(id) restrict
+tr price_books_frozen -- BEFORE UPDATE; once {{status = 'published'}} only the move to {{retired}} is allowed
+n Tenants never read this table directly: {{platform.tenant_runtime_config()}} returns only the version their subscription points at, so draft prices and other tenants' prices are never visible (E05-S04-AC5).
+
+T price_book_items | platform | X | ops_all; tenants through the same T6 function | RC-FIN | none | New
+d Per-meter and add-on terms of a price book: allowance per facility, overage rate, add-on price and one-time setup fees.
+c price_book_id | uuid | N | |
+c feature_id | uuid | N | |
+c included_per_facility | bigint | Y | | allowance per facility and billing period, for meters (for example WhatsApp conversations, AI voice minutes)
+c overage_price_micros | bigint | Y | | INR micros per unit above the allowance
+c addon_price_paise | bigint | Y | | for add-ons such as embedded BI (E22-S11)
+c setup_fee_paise | bigint | Y | | one-time fee, for example a connector setup (E04-S11)
+pk pk_price_book_items (price_book_id, feature_id)
+ck ck_price_book_items_amounts CHECK (coalesce(included_per_facility, 0) >= 0 AND coalesce(overage_price_micros, 0) >= 0 AND coalesce(addon_price_paise, 0) >= 0 AND coalesce(setup_fee_paise, 0) >= 0)
+fk price_book_id -> platform.price_books(id) cascade
+fk feature_id -> platform.features(id) restrict
+
+T subscriptions | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d A tenant's subscription: the plan, the contracted price-book version and the lifecycle from pilot to termination (E05-S05).
+c tenant_id | uuid | N | |
+c plan_id | uuid | N | |
+c price_book_id | uuid | N | | the contracted version; changes only at renewal or by a signed change
+c billing_entity_id | uuid | N | | the default billing GSTIN
+c status | text | N | 'pilot' | {{pilot}}, {{active}}, {{past_due}}, {{suspended}}, {{terminating}}, {{terminated}}
+c billing_provider | text | N | | {{zoho_billing}}, {{razorpay_subscriptions}}, {{manual}} (ADR-219 is open; brief section 11 recommends Zoho Billing)
+c provider_subscription_id | text | Y | |
+c mandate_status | text | N | 'none' | {{none}}, {{pending}}, {{active}}, {{revoked}} (UPI Autopay or card mandate)
+c pilot_ends_on | date | Y | | 90-day pilot (Proposed, E05-S05-AC1)
+c current_period_start | date | N | |
+c current_period_end | date | N | |
+c renews_on | date | Y | | renewal reminders at 60 and 30 days (E05-S05-AC3)
+c status_reason | text | Y | | required for suspension and termination
+c status_requested_by_operator_id | uuid | Y | |
+c status_approved_by_operator_id | uuid | Y | | second operator (E05-S05-AC6)
+c data_export_until | date | Y | | 30 days after termination (Proposed, E05-S05-AC5)
+uq ux_subscriptions_live (tenant_id) WHERE status <> 'terminated' -- one live subscription per tenant
+uq ux_subscriptions_provider (billing_provider, provider_subscription_id) WHERE provider_subscription_id IS NOT NULL
+ck ck_subscriptions_two_person CHECK (status NOT IN ('suspended', 'terminating', 'terminated') OR (status_reason IS NOT NULL AND status_approved_by_operator_id IS NOT NULL AND status_approved_by_operator_id IS DISTINCT FROM status_requested_by_operator_id))
+fk tenant_id -> platform.tenants(id) restrict
+fk price_book_id, plan_id -> platform.price_books(id, plan_id) restrict -- the price book must belong to the plan
+fk tenant_id, billing_entity_id -> platform.billing_entities(tenant_id, id) restrict
+n A suspended tenant keeps emergency replies, the hospital-phone fallback, reminders for existing bookings and compliance features; only new AI bookings stop (E05-S05-AC4). The services read {{status}} through {{platform.tenant_runtime_config()}}.
+
+T tenant_entitlements | platform | P | T2 tenant_read + ops_all | RC-CFG | none | New
+d The effective entitlements of one tenant, one row per feature and source. The service resolves {{override}}, then {{pilot}}, then {{plan}}. A plan change rewrites the {{plan}} rows in the same transaction as the subscription change.
+c tenant_id | uuid | N | |
+c feature_id | uuid | N | |
+c source | text | N | | {{plan}}, {{pilot}}, {{override}}
+c enabled | boolean | N | |
+c limit_value | bigint | Y | |
+c effective_from | timestamptz | N | now() |
+c effective_to | timestamptz | Y | |
+c reason | text | Y | | required for overrides
+c approved_by_operator_id | uuid | Y | | required for overrides
+uq ux_tenant_entitlements_current (tenant_id, feature_id, source) WHERE effective_to IS NULL
+ck ck_tenant_entitlements_override CHECK (source <> 'override' OR (reason IS NOT NULL AND approved_by_operator_id IS NOT NULL))
+fk tenant_id -> platform.tenants(id) restrict
+fk feature_id -> platform.features(id) restrict
+
+T billing_entities | platform | P | T2 tenant_read + ops_all | RC-FIN | personal | New
+d A GST registration we invoice for a tenant (a chain may have several), with the state code that decides CGST and SGST versus IGST. One invoice is raised per entity per month, with a line per facility (E05-S09).
+c tenant_id | uuid | N | |
+c legal_name | text | N | |
+c gstin | text | Y | | upper case; format check below
+c state_code | char(2) | N | | GST state code of the place of supply
+c billing_address | text | N | |
+c billing_email | text | N | | lower case; a person's address is personal data
+c is_default | boolean | N | false |
+ck ck_billing_entities_gstin CHECK (gstin IS NULL OR gstin ~ '^[0-9]{2}[0-9A-Z]{13}$') -- the full GSTIN structure and checksum rule are <span class="pill unverified">Not verified</span>; the service validates further
+uq ux_billing_entities_default (tenant_id) WHERE is_default
+uq uq_billing_entities_tenant_id_id (tenant_id, id)
+fk tenant_id -> platform.tenants(id) restrict
+
+T facilities | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d The billing view of a tenant's branches: one row per [[branches]] row, kept in step through the outbox (branch created, activated, deactivated). Subscriptions are priced per facility (E01-S11) and each facility maps to a GSTIN (E05-S06). The backlog's E01 stories say {{facilities}} and {{facility_id}} for the branch itself; in the tenant's data plane that is [[branches]] and {{branch_id}}, and this table is only its billing mirror, because the platform cannot read a dedicated tenant's cluster (section <a href="#s2-7">2.7</a>).
+c tenant_id | uuid | N | |
+c branch_id | uuid | N | | the branch in the tenant's cluster; no foreign key (section <a href="#s3-1">3.1</a>)
+c name | text | N | |
+c state_code | char(2) | N | |
+c billing_entity_id | uuid | Y | | NULL bills to the tenant's default entity, and finance is told before issue (E05-S09-AC3, Proposed)
+c status | text | N | 'setup' | {{setup}}, {{active}}, {{inactive}}
+c activated_on | date | Y | |
+c deactivated_on | date | Y | |
+uq uq_facilities_tenant_id_branch_id (tenant_id, branch_id)
+ck ck_facilities_dates CHECK (deactivated_on IS NULL OR (activated_on IS NOT NULL AND deactivated_on >= activated_on))
+fk tenant_id -> platform.tenants(id) restrict
+fk tenant_id, billing_entity_id -> platform.billing_entities(tenant_id, id) restrict
+n The scheduler writes one {{meter.facility_day}} [[usage_events]] row per active facility per day, skipping {{setup}} facilities and canary tenants; a branch active from 10 to 20 March counts 11 days (E01-S11-AC1, AC2). A daily comparison with the tenant's branch list opens a reconciliation ticket on any difference (E01-S11-AC3).
+
+T usage_events | platform | PA | T2 tenant_read + tenant_insert, T5 | RC-METER | none | New
+d The append-only metering ledger (brief section 5, SaaS billing). One row per metered fact. Corrections are new rows with a negative quantity that point at the corrected row.
+c tenant_id | uuid | N | |
+c feature_code | text | N | | a {{meter}} code from [[features]]
+c quantity | bigint | N | | CHECK {{quantity <> 0}}
+c occurred_at | timestamptz | N | | partition key
+c recorded_at | timestamptz | N | now() |
+c idempotency_key | text | N | | derived from the source event, for example {{msg:<message id>}}
+c source | text | N | | {{api}}, {{worker}}, {{gateway}}, {{scheduler}} (voice usage is recorded by the api, because the voice agent has no database connection: backend LLD 9.13)
+c branch_id | uuid | Y | |
+c cost_micros | bigint | Y | | provider cost, for margin reports
+c cost_currency | char(3) | Y | | {{INR}}, {{USD}}
+c correction_of | uuid | Y | |
+c attributes | jsonb | N | '{}' | non-personal dimensions only: channel, model, template category, {{purpose}}, {{billable}}, {{pricing_type}}, {{document_type}} (meter catalogue above)
+c rate_card_id | uuid | Y | | the [[provider_rate_cards]] row that priced {{cost_micros}} (E05-S07-AC1; P6-S07 "price table version")
+pk pk_usage_events (id, occurred_at) -- a partitioned table's unique keys must include the partition key
+uq uq_usage_events_tenant_id_idempotency_key_occurred_at (tenant_id, idempotency_key, occurred_at)
+ix ix_usage_events_tenant_id_feature_code_occurred_at (tenant_id, feature_code, occurred_at)
+fk rate_card_id -> platform.provider_rate_cards(id) restrict
+n Partitioned {{BY RANGE (occurred_at)}}, one partition per month, created three months ahead by {{platform.ensure_partitions()}} (a definer function run by the scheduler). The worker copies each event from the tenant's [[outbox_events]] with the same idempotency key, so a retry cannot double-count.
+n One provider message is one row: the per-message producer (E03-S09) writes the event with the story's purpose in {{attributes.purpose}}, and the purpose stories (E13-S10, E14-S10, E15-S12, E17-S09, E18-S10) add that attribute through the same call instead of writing a row of their own. The idempotency key is the provider message ID, so a second writer for the same message hits {{uq_usage_events_tenant_id_idempotency_key_occurred_at}} and adds nothing. Usage pages that must show the last minutes read this ledger directly; everything else reads the hourly [[usage_rollups]] (E13-S10-AC3).
+
+T usage_rollups | platform | X | T2 tenant_read + ops_all | RC-FIN | none | New
+d The roll-up ledger of E05-S07-AC4: the hourly job adds the past hour's [[usage_events]] per tenant, facility and meter, and daily totals (IST days) and monthly totals are derived from these rows by summing, never stored twice. A late event (up to 3 days, Proposed cut-off) is added to the row of the hour it occurred in while that month is open, so a day or month total always equals the sum of its events.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | |
+c branch_id | uuid | Y | | the facility; NULL for events without one
+c feature_code | text | N | | a meter code
+c hour_start | timestamptz | N | | start of an hour on the IST clock (stored as a UTC instant, so at half past a UTC hour): IST is UTC+5:30 without daylight saving, so an IST day is exactly 24 rows and a day total never splits an hour
+c quantity | bigint | N | |
+c cost_micros | bigint | Y | |
+c event_count | integer | N | |
+c last_event_recorded_at | timestamptz | N | | the newest {{recorded_at}} included; the job resumes after it
+c computed_at | timestamptz | N | now() |
+pk pk_usage_rollups (id)
+uq uq_usage_rollups_cell UNIQUE NULLS NOT DISTINCT (tenant_id, feature_code, branch_id, hour_start)
+ck ck_usage_rollups_hour CHECK (date_trunc('hour', hour_start AT TIME ZONE 'Asia/Kolkata') = hour_start AT TIME ZONE 'Asia/Kolkata')
+ix ix_usage_rollups_tenant_hour (tenant_id, hour_start)
+fk tenant_id -> platform.tenants(id) restrict
+n Created in {{p003}}. Canary tenants are skipped (E05-S07-AC6). The task names "daily totals" (E05-S07-T01) are a {{GROUP BY}} over these rows, not a table.
+
+T usage_aggregates | platform | X | T2 tenant_read + ops_all | RC-FIN | none | New
+d Monthly totals per tenant, facility and meter, derived from [[usage_rollups]] and frozen when the invoice is issued. The usage view compares them with the allowances of the contracted price book and alerts at 80% and 100% (E05-S08).
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | |
+c branch_id | uuid | Y | | the facility; NULL for the tenant total
+c feature_code | text | N | |
+c period_month | date | N | | first day of the month, CHECK {{extract(day from period_month) = 1}}
+c quantity | bigint | N | |
+c cost_micros | bigint | Y | |
+c status | text | N | 'open' | {{open}}, {{closed}}
+c alerted_80_at | timestamptz | Y | | set once, so each alert is sent once per period
+c alerted_100_at | timestamptz | Y | |
+c invoice_id | uuid | Y | |
+c computed_at | timestamptz | N | now() |
+pk pk_usage_aggregates (id)
+uq uq_usage_aggregates_cell UNIQUE NULLS NOT DISTINCT (tenant_id, feature_code, period_month, branch_id)
+fk tenant_id -> platform.tenants(id) restrict
+fk invoice_id -> platform.invoices(id) restrict
+
+T invoices | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d Our GST invoices to tenants, mirrored from the invoicing engine (ADR-219), so the console and reports never depend on the provider being up.
+c tenant_id | uuid | N | |
+c billing_entity_id | uuid | N | |
+c number | text | Y | | assigned on issue; at most 16 characters <span class="pill unverified">Not verified</span>
+c provider | text | N | | {{zoho_billing}}, {{manual}}
+c provider_invoice_id | text | Y | |
+c status | text | N | 'draft' | {{draft}}, {{pending_irn}}, {{issued}}, {{partially_paid}}, {{paid}}, {{void}} ({{pending_irn}}: waiting for the IRP, retried with backoff, alert after 24 hours, E05-S09-AC4)
+c series | text | N | | invoice series; numbers are consecutive per series and financial year (format Proposed)
+c financial_year | text | N | | for example {{2027-28}}
+c period_start | date | N | |
+c period_end | date | N | |
+c issue_date | date | Y | |
+c due_date | date | Y | |
+c subtotal_paise | bigint | N | 0 |
+c cgst_paise | bigint | N | 0 |
+c sgst_paise | bigint | N | 0 |
+c igst_paise | bigint | N | 0 |
+c total_paise | bigint | N | 0 |
+c currency | char(3) | N | 'INR' |
+c place_of_supply | char(2) | N | | state code
+c irn | text | Y | | e-invoice reference when turnover requires it
+c pdf_object_key | text | Y | | S3 key in {{ap-south-1}}
+c dunning_stage | smallint | N | 0 | reminders at 1, 7, 15, 30 and 45 days past due (Proposed, E05-S10-AC3)
+c disputed_at | timestamptz | Y | | a dispute pauses dunning (E05-S10-AC5)
+c dispute_note | text | Y | |
+uq ux_invoices_number (number) WHERE number IS NOT NULL
+ck ck_invoices_total CHECK (total_paise = subtotal_paise + cgst_paise + sgst_paise + igst_paise)
+ck ck_invoices_gst_split CHECK (igst_paise = 0 OR (cgst_paise = 0 AND sgst_paise = 0))
+ix ix_invoices_tenant_id_period_start (tenant_id, period_start DESC)
+ix ix_invoices_dunning (due_date) WHERE status IN ('issued', 'partially_paid') AND disputed_at IS NULL
+fk tenant_id -> platform.tenants(id) restrict
+fk tenant_id, billing_entity_id -> platform.billing_entities(tenant_id, id) restrict
+n Issued invoices are never edited; a correction is a [[credit_notes]] row (E05-S09-AC5). The number is taken from [[invoice_series]] in the issue transaction.
+
+T invoice_series | platform | X | ops_all | RC-FIN | none | New
+d Gap-free invoice and credit-note numbering per series and financial year (E05-S09-AC7).
+c series | text | N | |
+c financial_year | text | N | |
+c prefix | text | N | | at most 16 characters including the number <span class="pill unverified">Not verified</span>
+c next_value | bigint | N | 1 |
+pk pk_invoice_series (series, financial_year)
+n Taken with {{UPDATE ... SET next_value = next_value + 1 ... RETURNING next_value - 1}} inside the issue transaction, like [[tenant_counters]].
+
+T invoice_lines | platform | X | T2 tenant_read + ops_all | RC-FIN | none | New
+d Lines of an invoice: plan fee, overage per meter, add-ons, adjustments.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | |
+c invoice_id | uuid | N | |
+c line_no | smallint | N | |
+c kind | text | N | | {{plan}}, {{overage}}, {{addon}}, {{adjustment}}
+c feature_code | text | Y | |
+c description | text | N | |
+c sac_code | text | Y | |
+c quantity | numeric(14,3) | N | 1 |
+c unit_price_paise | bigint | N | |
+c amount_paise | bigint | N | | rounded half up per line
+c tax_rate_bp | smallint | N | |
+c fx_rate_micros | bigint | Y | | USD to INR rate used, when a cost was in USD
+c facility_id | uuid | Y | | the [[facilities]] row a per-facility line is for (E05-S09-AC1)
+pk pk_invoice_lines (id)
+uq uq_invoice_lines_invoice_id_line_no (invoice_id, line_no)
+fk invoice_id -> platform.invoices(id) cascade
+fk facility_id -> platform.facilities(id) restrict
+
+T credit_notes | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d GST credit notes against an issued invoice.
+c tenant_id | uuid | N | |
+c invoice_id | uuid | N | |
+c number | text | N | |
+c reason | text | N | |
+c amount_paise | bigint | N | |
+c tax_paise | bigint | N | |
+c issued_at | timestamptz | N | |
+c provider_credit_note_id | text | Y | |
+uq uq_credit_notes_number (number)
+fk invoice_id -> platform.invoices(id) restrict
+
+T invoice_payments | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d Money received for our invoices: mandate charges, payment-link payments and imported bank-statement lines. A line that matches no invoice waits in the review queue with {{invoice_id}} NULL (E05-S10-AC1).
+c tenant_id | uuid | Y | | NULL until the line is matched
+c invoice_id | uuid | Y | |
+c amount_paise | bigint | N | | CHECK {{> 0}}
+c method | text | N | | {{upi}}, {{card}}, {{netbanking}}, {{bank_transfer}}, {{other}}
+c source | text | N | | {{mandate}}, {{payment_link}}, {{bank_statement}}
+c provider_payment_id | text | Y | |
+c bank_reference | text | Y | | UTR or statement reference
+c status | text | N | | {{succeeded}}, {{failed}}, {{refunded}}; a failed mandate charge joins dunning (E05-S10-AC4)
+c match_status | text | N | 'unmatched' | {{unmatched}}, {{matched}}, {{short_paid}}, {{review}}
+c received_at | timestamptz | N | |
+c matched_by_operator_id | uuid | Y | |
+c write_off_paise | bigint | N | 0 | above ₹10,000 needs the finance lead's approval (Proposed, E05-S10-AC6)
+uq ux_invoice_payments_provider (provider_payment_id) WHERE provider_payment_id IS NOT NULL
+uq ux_invoice_payments_bank (bank_reference, amount_paise, received_at) WHERE bank_reference IS NOT NULL -- a re-imported statement line is ignored
+ck ck_invoice_payments_matched CHECK (match_status = 'unmatched' OR (tenant_id IS NOT NULL AND invoice_id IS NOT NULL))
+ix ix_invoice_payments_queue (received_at) WHERE match_status IN ('unmatched', 'review')
+fk invoice_id -> platform.invoices(id) restrict
+fk tenant_id -> platform.tenants(id) restrict
+fk matched_by_operator_id -> platform.operators(id) restrict
+
+T tds_receivables | platform | P | T2 tenant_read + ops_all | RC-FIN | none | New
+d Tax deducted at source by a customer from our invoice, tracked until the credit shows in Form 26AS (E05-S10-AC2).
+c tenant_id | uuid | N | |
+c invoice_id | uuid | N | |
+c invoice_payment_id | uuid | Y | |
+c amount_paise | bigint | N | | CHECK {{> 0}}
+c status | text | N | 'expected' | {{expected}}, {{matched_26as}}, {{finance_review}}, {{written_off}}
+c certificate_ref | text | Y | | TDS certificate reference
+c review_due_on | date | N | | 90 days after the payment (Proposed)
+c matched_at | timestamptz | Y | |
+ix ix_tds_receivables_open (review_due_on) WHERE status = 'expected'
+fk tenant_id -> platform.tenants(id) restrict
+fk invoice_id -> platform.invoices(id) restrict
+fk invoice_payment_id -> platform.invoice_payments(id) restrict
+n The table stores amounts only. <span class="pill unverified">Not verified</span>: the TDS rate, the section mapping and whether TDS applies to the GST component (backlog E05-S10 notes).
+
+T support_tickets | platform | P | T2 tenant_read + ops_all; tenant staff create through a definer function | RC-SEC | personal | New
+d Support tickets with severity clocks (E05-S11). Ticket text should hold no patient data: the form warns when text looks like personal data, and attachments are malware-scanned (E05-S11-AC5). The body is still encrypted because staff may paste it anyway.
+c tenant_id | uuid | N | |
+c reference | text | N | | for example {{SUP-2027-000123}}
+c severity | smallint | N | | 1 to 4; targets per severity are configuration (E05-S11-AC1)
+c subject | text | N | | at most 200 characters
+c body_ct | bytea | N | | encrypted with the platform key
+c enc_key_version | smallint | N | |
+c raised_by_kind | text | N | | {{staff}}, {{operator}}
+c raised_by_id | uuid | N | | staff user ID in the tenant, or operator ID
+c status | text | N | 'open' | {{open}}, {{acknowledged}}, {{in_progress}}, {{waiting_customer}}, {{resolved}}, {{closed}}
+c assignee_operator_id | uuid | Y | |
+c respond_by | timestamptz | N | |
+c resolve_by | timestamptz | Y | | NULL when the target is "next release"
+c responded_at | timestamptz | Y | |
+c resolved_at | timestamptz | Y | |
+c security_incident_id | uuid | Y | | when patient channels are affected (E05-S11-AC2)
+uq uq_support_tickets_reference (reference)
+ck ck_support_tickets_severity CHECK (severity BETWEEN 1 AND 4)
+ix ix_support_tickets_tenant (tenant_id, status, respond_by)
+ix ix_support_tickets_breach (respond_by) WHERE responded_at IS NULL
+fk tenant_id -> platform.tenants(id) restrict
+fk assignee_operator_id -> platform.operators(id) restrict
+fk security_incident_id -> platform.security_incidents(id) restrict
+n Staff raise tickets through {{platform.raise_support_ticket(...)}}, a definer function that takes the tenant from the context; T2 shows them only their tenant's tickets (E05-S11-AC6). Looking inside the tenant needs an [[operator_access_grants]] row linked to the ticket (E05-S11-AC4).
+
+T support_ticket_events | platform | PA | T2 tenant_read + ops_all, T5 | RC-SEC | personal | New
+d Comments, status changes and attachments on a ticket.
+c tenant_id | uuid | N | |
+c support_ticket_id | uuid | N | |
+c actor_kind | text | N | | {{staff}}, {{operator}}, {{system}}
+c actor_id | uuid | Y | |
+c event | text | N | | {{comment}}, {{status_change}}, {{attachment}}, {{breach}}
+c body_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+c attachment_object_key | text | Y | | S3 key, written only after the malware scan passes
+ix ix_support_ticket_events_ticket (support_ticket_id, created_at)
+fk support_ticket_id -> platform.support_tickets(id) restrict
+
+T cost_allocations | platform | P | ops_all only | RC-FIN | none | New
+d Monthly costs allocated to each tenant for gross-margin reporting: hosting share, LLM, voice, messaging and SMS (P1 metered row, E05-S12). Not shown to tenants.
+c tenant_id | uuid | N | |
+c period_month | date | N | | first day of the month
+c cost_category | text | N | | {{hosting}}, {{llm}}, {{voice}}, {{messaging}}, {{sms}}, {{other}}
+c amount_micros | bigint | N | |
+c cost_currency | char(3) | N | 'INR' | {{INR}}, {{USD}}
+c basis | text | N | | how it was allocated, for example {{usage_share}}
+uq uq_cost_allocations_tenant_id_period_month_cost_category (tenant_id, period_month, cost_category)
+fk tenant_id -> platform.tenants(id) restrict
+
+T provider_rate_cards | platform | P | T3 | RC-FIN | none | New
+d Versioned unit costs we pay our providers, per meter and rate dimension: Meta per message category, SMS per segment, telephony per minute, Vertex AI per token by model and region, LiveKit and storage. The metering consumer prices each [[usage_events]] row from the version in force at {{occurred_at}} and stores the row it used (E05-S07-AC1). The backlog's "price table version" for AI (P6-S07) and the task name {{ai_price_versions}} are this table: one rate card per provider covers AI and messaging alike, so cost has one source (E05-S07-AC5 reconciliation, E05-S12 margin).
+c provider | text | N | | {{meta_whatsapp_cloud}}, {{sms_gateway}}, {{exotel}}, {{tata_tele}}, {{plivo}}, {{vobiz}}, {{vertex_ai}}, {{livekit}}, {{aws_s3}}; open list (no CHECK) until the telephony and SMS providers are chosen (HLD OD-5)
+c feature_code | text | N | | the meter priced, a [[features]] code
+c rate_key | text | N | '' | the sub-dimension the provider prices by: a WhatsApp category ({{utility}}, {{marketing}}, {{authentication}}, {{service}}), a token direction ({{input}}, {{output}}), or {{''}}
+c model | text | Y | | AI model ID, for {{vertex_ai}} only
+c region | text | Y | | the provider region the price applies to, for example {{asia-south1}}
+c version_label | text | N | | for example {{2027-01.1}}; copied to [[ai_usage]] {{price_table_version}}
+c unit_cost_micros | bigint | N | | cost of one unit in micros of {{currency}} (section <a href="#s1-4">1.4</a>), CHECK {{>= 0}}
+c currency | char(3) | N | 'INR' | {{INR}}, {{USD}}
+c fx_rate_micros | bigint | Y | | USD to INR rate fixed for the version, required when {{currency = 'USD'}}; the conversion rule is part of the version (backend LLD 9.10)
+c free_units_per_month | bigint | Y | | a provider's free tier, for example Meta's 1,000 service messages per number (E05-S07 notes); applied by rating, not by metering
+c effective_from | timestamptz | N | |
+c effective_to | timestamptz | Y | |
+c status | text | N | 'draft' | {{draft}}, {{active}}, {{retired}}
+c source_ref | text | N | | the provider's price page, contract or billing export the figure came from
+c approved_by_operator_id | uuid | Y | | required for {{active}}
+uq uq_provider_rate_cards_version UNIQUE NULLS NOT DISTINCT (provider, feature_code, rate_key, model, region, version_label)
+ex ex_provider_rate_cards_no_overlap EXCLUDE USING gist (provider WITH =, feature_code WITH =, rate_key WITH =, coalesce(model, '') WITH =, coalesce(region, '') WITH =, tstzrange(effective_from, effective_to) WITH &&) WHERE (status = 'active') -- one active price per dimension at any instant; needs {{btree_gist}}, installed
+ck ck_provider_rate_cards_cost CHECK (unit_cost_micros >= 0 AND (currency = 'INR' OR fx_rate_micros IS NOT NULL))
+ck ck_provider_rate_cards_active CHECK (status <> 'active' OR approved_by_operator_id IS NOT NULL)
+fk approved_by_operator_id -> platform.operators(id) restrict
+n Runtime roles read it under T3 to price usage; it holds our costs, no tenant data. Not verified: current Vertex AI prices at {{asia-south1}} (backend LLD 9.10), so the first AI rows come from the spike's GCP billing export.
+
+T mrr_snapshots | platform | X | ops_all only | RC-FIN | none | New
+d Month-end recurring-revenue snapshot per tenant for the SaaS metrics of E05-S12: MRR excluding taxes, free plans and usage (AC1), and the movements behind cohort retention. Written by the month-close job from [[subscriptions]] and [[price_books]]; never shown to tenants.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | |
+c period_month | date | N | | first day of the month, CHECK {{extract(day from period_month) = 1}}
+c plan_id | uuid | N | |
+c subscription_status | text | N | | the status at month end
+c mrr_paise | bigint | N | | CHECK {{>= 0}}
+c new_paise | bigint | N | 0 |
+c expansion_paise | bigint | N | 0 |
+c contraction_paise | bigint | N | 0 | stored as a positive amount
+c churn_paise | bigint | N | 0 | stored as a positive amount
+c usage_revenue_paise | bigint | N | 0 | shown separately, never in MRR (E05-S12-AC1)
+c computed_at | timestamptz | N | now() |
+pk pk_mrr_snapshots (id)
+uq uq_mrr_snapshots_tenant_id_period_month (tenant_id, period_month)
+ck ck_mrr_snapshots_amounts CHECK (new_paise >= 0 AND expansion_paise >= 0 AND contraction_paise >= 0 AND churn_paise >= 0 AND usage_revenue_paise >= 0)
+fk tenant_id -> platform.tenants(id) restrict
+fk plan_id -> platform.plans(id) restrict
+
+T operators | platform | P | ops_all only | RC-ID | personal | New | identity
+d Our own staff who use the operations console ({{apps/ops}}), signed in through the separate operator Cognito pool (ADR-206).
+c cognito_sub | text | N | |
+c email | text | N | | lower case
+c display_name | text | N | |
+c role | text | N | | {{support}}, {{engineer}}, {{billing}}, {{compliance}}, {{admin}}
+c status | text | N | 'active' | {{active}}, {{disabled}}
+c last_login_at | timestamptz | Y | |
+uq uq_operators_cognito_sub (cognito_sub)
+uq ux_operators_email (lower(email))
+
+T operator_access_grants | platform | P | T2 tenant_read + ops_all | RC-AUDIT | personal | New | identity
+d Just-in-time access by an operator to one tenant: requested with a reason, approved by a second operator, read-only by default, at most 2 hours, and visible to the tenant (P3-S08-AC2, ADR-225). Write scope also needs the tenant's chain admin to approve it in the staff console (P3-S08-AC5); a read-only grant needs that only when the tenant's contract says so.
+c tenant_id | uuid | N | |
+c operator_id | uuid | N | |
+c reason | text | N | | 20-500 characters, no patient data
+c ticket_ref | text | N | |
+c support_ticket_id | uuid | Y | | the [[support_tickets]] row when the request comes from a ticket
+c scope | text | N | | {{read_only}}, {{support_write}}
+c status | text | N | 'requested' | {{requested}}, {{approved}}, {{rejected}}, {{active}}, {{expired}}, {{revoked}}
+c approved_by_operator_id | uuid | Y | |
+c tenant_approval_required | boolean | N | false |
+c tenant_approved_by | uuid | Y | | staff user ID in the tenant
+c starts_at | timestamptz | Y | |
+c expires_at | timestamptz | Y | |
+c revoked_at | timestamptz | Y | |
+c revoke_reason | text | Y | |
+ck ck_operator_access_grants_two_person CHECK (approved_by_operator_id IS NULL OR approved_by_operator_id <> operator_id)
+ck ck_operator_access_grants_window CHECK (expires_at IS NULL OR expires_at <= starts_at + interval '2 hours') -- the 2-hour ceiling of P3-S08-AC2 (Proposed there); extending needs a new request
+ck ck_operator_access_grants_active CHECK (status NOT IN ('approved', 'active') OR approved_by_operator_id IS NOT NULL)
+ck ck_operator_access_grants_tenant CHECK (status <> 'active' OR tenant_approved_by IS NOT NULL OR (scope = 'read_only' AND NOT tenant_approval_required)) -- write scope always needs the tenant's approval (P3-S08-AC5)
+ix ix_operator_access_grants_tenant_id_status (tenant_id, status)
+fk tenant_id -> platform.tenants(id) restrict
+fk operator_id -> platform.operators(id) restrict
+fk approved_by_operator_id -> platform.operators(id) restrict
+fk support_ticket_id -> platform.support_tickets(id) restrict
+
+T operator_sessions | platform | X | ops_all only | RC-TMP | personal | New | identity
+d Server-side sessions for the operations console, same model as [[staff_sessions]].
+c id | uuid | N | gen_random_uuid() |
+c operator_id | uuid | N | |
+c token_hash | bytea | N | | SHA-256 of the cookie token
+c created_at | timestamptz | N | now() |
+c expires_at | timestamptz | N | |
+c idle_expires_at | timestamptz | N | |
+c last_seen_at | timestamptz | N | now() |
+c mfa_at | timestamptz | N | | operators always use MFA
+c created_ip | inet | Y | |
+c user_agent | text | Y | | at most 300 characters
+c revoked_at | timestamptz | Y | |
+pk pk_operator_sessions (id)
+uq uq_operator_sessions_token_hash (token_hash)
+fk operator_id -> platform.operators(id) cascade
+n Deleted 30 days after expiry; sign-in and sign-out events stay in [[platform_audit_log]].
+
+T tenant_assignments | platform | P | ops_all only | RC-AUDIT | none | New | identity
+d Which operators work on a tenant outside an access grant: the implementation engineer who onboards it (E05-S01-AC5). An engineer opening a tenant without an active assignment gets 404. The ops lead makes and ends assignments, and each change is in [[platform_audit_log]]. An assignment gives no access to the tenant's data plane; that still needs an [[operator_access_grants]] row.
+c tenant_id | uuid | N | |
+c operator_id | uuid | N | |
+c role | text | N | 'implementation_engineer' | {{implementation_engineer}}, {{account_manager}}, {{support_lead}}
+c assigned_by_operator_id | uuid | N | |
+c starts_at | timestamptz | N | now() |
+c ends_at | timestamptz | Y | |
+uq ux_tenant_assignments_active (tenant_id, operator_id, role) WHERE ends_at IS NULL
+ck ck_tenant_assignments_window CHECK (ends_at IS NULL OR ends_at >= starts_at)
+ix ix_tenant_assignments_operator (operator_id) WHERE ends_at IS NULL
+fk tenant_id -> platform.tenants(id) restrict
+fk operator_id -> platform.operators(id) restrict
+fk assigned_by_operator_id -> platform.operators(id) restrict
+
+T platform_audit_log | platform | X | ops_all (INSERT, SELECT), T5 | RC-AUDIT | personal | New | compliance
+d Audit of platform actions: plan and entitlement changes, tenant suspension, grant approvals, key rotation, sub-processor changes. Actions inside a tenant go to that tenant's [[audit_log]] instead.
+c id | bigint | N | nextval('platform.platform_audit_log_id_seq') | append order for the chain
+c occurred_at | timestamptz | N | now() |
+c actor_type | text | N | | {{operator}}, {{system}}
+c actor_id | text | Y | |
+c tenant_id | uuid | Y | | the tenant affected, if any
+c action | text | N | | for example {{tenant.suspend}}
+c target_type | text | N | |
+c target_id | text | Y | |
+c before_hash | bytea | Y | | SHA-256 of the canonical before-image
+c after_hash | bytea | Y | |
+c request_id | text | Y | |
+c ip | inet | Y | |
+c user_agent | text | Y | |
+c result | text | N | | {{ok}}, {{denied}}, {{error}}
+pk pk_platform_audit_log (id)
+ix ix_platform_audit_log_tenant_id_occurred_at (tenant_id, occurred_at DESC)
+
+T platform_audit_chain | platform | X | ops_all (SELECT), sealer INSERT, T5 | RC-AUDIT | none | New | compliance
+d Hash-chain entries for [[platform_audit_log]], written by the sealer job with the algorithm of section <a href="#s5-7">5.7</a> (scope {{platform}}).
+c platform_audit_log_id | bigint | N | |
+c chain_seq | bigint | N | |
+c prev_hash | bytea | N | |
+c row_hash | bytea | N | |
+c sealed_at | timestamptz | N | now() |
+pk pk_platform_audit_chain (platform_audit_log_id)
+uq uq_platform_audit_chain_chain_seq (chain_seq)
+fk platform_audit_log_id -> platform.platform_audit_log(id) restrict
+
+T audit_anchors | platform | X | T2 tenant_read + ops_all; INSERT by clinic_maintenance; T5 | RC-AUDIT | none | New | compliance
+d One row per day and chain: the last sealed hash and where its anchor object sits in S3 Object Lock (section <a href="#s5-7">5.7</a>). Tenants can read their own anchors to verify their chain.
+c id | uuid | N | gen_random_uuid() |
+c db_cluster_id | uuid | N | |
+c scope | text | N | | {{tenant}}, {{platform}}
+c tenant_id | uuid | Y | | NULL for scope {{platform}}
+c anchor_date | date | N | | UTC day
+c last_chain_seq | bigint | N | |
+c last_row_hash | bytea | N | |
+c rows_sealed | bigint | N | |
+c s3_bucket | text | N | |
+c s3_key | text | N | |
+c s3_version_id | text | N | |
+c retain_until | timestamptz | N | |
+c created_at | timestamptz | N | now() |
+pk pk_audit_anchors (id)
+uq uq_audit_anchors_scope_tenant_id_anchor_date UNIQUE NULLS NOT DISTINCT (scope, tenant_id, anchor_date)
+ck ck_audit_anchors_scope CHECK ((scope = 'tenant') = (tenant_id IS NOT NULL))
+
+T security_incidents | platform | P | ops_all only | RC-AUDIT | none | New | compliance
+d Our security incidents, with the CERT-In reporting clock (report within 6 hours, brief section 11). A personal-data breach for a tenant also gets a [[breach_incidents]] row in that tenant.
+c reference | text | N | | {{SEC-2027-001}}
+c detected_at | timestamptz | N | |
+c category | text | N | | CERT-In category code from the incident runbook
+c severity | text | N | | {{low}}, {{medium}}, {{high}}, {{critical}}
+c status | text | N | 'open' | {{open}}, {{contained}}, {{resolved}}, {{closed}}
+c certin_reported_at | timestamptz | Y | |
+c certin_reference | text | Y | |
+c summary | text | N | | no personal data
+c affected_tenant_ids | uuid[] | N | '{}' |
+c owner_operator_id | uuid | N | |
+uq uq_security_incidents_reference (reference)
+fk owner_operator_id -> platform.operators(id) restrict
+
+T sub_processors | platform | P | T3 | RC-CFG | none | New | compliance
+d The sub-processor register shown to tenants in the compliance centre (F2). It includes the residency entry for Supabase platform logs stored in the EU (section <a href="#s5-8">5.8</a>).
+c name | text | N | |
+c service | text | N | |
+c data_categories | text[] | N | |
+c processing_region | text | N | |
+c transfer_note | text | Y | | the basis and safeguards for any processing outside India
+c dpa_signed_on | date | Y | |
+c status | text | N | 'proposed' | {{proposed}}, {{active}}, {{retired}}
+c effective_from | date | Y | |
+c retired_on | date | Y | |
+uq uq_sub_processors_name_service (name, service)
+
+T sub_processor_tenant_notices | platform | P | T2 tenant_read + tenant acknowledge (UPDATE) + ops_all | RC-AUDIT | none | New | compliance
+d Evidence that each tenant was told about a sub-processor change and whether it objected.
+c tenant_id | uuid | N | |
+c sub_processor_id | uuid | N | |
+c notified_at | timestamptz | N | |
+c objection_deadline | date | N | |
+c acknowledged_by | uuid | Y | | staff user ID in the tenant
+c acknowledged_at | timestamptz | Y | |
+c objected_at | timestamptz | Y | |
+c objection_note | text | Y | |
+uq uq_sub_processor_tenant_notices_tenant_id_sub_processor_id (tenant_id, sub_processor_id)
+fk sub_processor_id -> platform.sub_processors(id) restrict
+fk tenant_id -> platform.tenants(id) restrict
+
+T dpa_acceptances | platform | PA | T2 tenant_read + ops_all; tenant admins insert through a definer function; T5 | RC-AUDIT | personal | New | compliance
+d Evidence that a tenant accepted a version of our standard data processing agreement (E02-S10, E05-S01 checklist).
+c tenant_id | uuid | N | |
+c dpa_version | text | N | |
+c document_sha256 | bytea | N | | hash of the exact text accepted
+c accepted_by | uuid | N | | staff user ID in the tenant
+c accepted_by_name | text | N | | as shown at acceptance
+c ip | inet | Y | |
+uq uq_dpa_acceptances_tenant_id_dpa_version (tenant_id, dpa_version)
+fk tenant_id -> platform.tenants(id) restrict
+
+T status_page_subscribers | platform | P | ops_all only | RC-CFG | personal | New
+d Hospital contacts subscribed to status-page emails (P5 settings row). The public status page itself carries no personal data (ADR-228).
+c tenant_id | uuid | Y | |
+c email | text | N | | lower case
+c token_hash | bytea | N | | for the unsubscribe link
+c confirmed_at | timestamptz | Y | |
+c unsubscribed_at | timestamptz | Y | |
+uq ux_status_page_subscribers_email (lower(email)) WHERE unsubscribed_at IS NULL
+uq uq_status_page_subscribers_token_hash (token_hash)
+
+T retention_classes | platform | X | T3 | RC-CFG | none | New | compliance
+d The retention classes of section <a href="#s5-1">5.1</a> as data, so jobs and the compliance centre read one source. Per-tenant choices within the allowed range live in [[retention_policies]].
+c code | text | N | | {{RC-AUDIT}}, {{RC-SEC}}, ...
+c description | text | N | |
+c min_days | integer | N | |
+c default_days | integer | Y | | NULL means "per tenant policy"
+c max_days | integer | Y | |
+c basis | text | N | | legal or contractual basis, with its verification status
+c archive_to_object_lock | boolean | N | false |
+pk pk_retention_classes (code)
+ck ck_retention_classes_range CHECK (default_days IS NULL OR (default_days >= min_days AND (max_days IS NULL OR default_days <= max_days)))
+
+T specialties | platform | X | T3 | RC-CFG | none | New | org
+d The platform specialty list used to tag doctors and departments consistently across tenants (F9, F22).
+c code | text | N | | {{cardiology}}
+c name | text | N | |
+c parent_code | text | Y | |
+pk pk_specialties (code)
+fk parent_code -> platform.specialties(code) restrict
+
+T role_templates | platform | P | T3 | RC-CFG | none | New | identity
+d Default roles and permission sets copied into a tenant's [[roles]] at onboarding (receptionist, admin, doctor, nurse, cashier, quality coordinator, contact-centre agent, compliance officer).
+c code | text | N | |
+c name | text | N | |
+c description | text | N | '' |
+c permissions | text[] | N | | permission codes from the code catalogue
+c is_system | boolean | N | true |
+uq uq_role_templates_code (code)
+
+T prompt_versions | platform | P | T3 | RC-CFG | none | New | assistant
+d The prompt registry: each prompt version is stored in the repository and registered here with its hash and evaluation result (ADR-216).
+c prompt_key | text | N | | for example {{booking.supervisor}}
+c version | integer | N | |
+c content_sha256 | bytea | N | |
+c source_ref | text | N | | repository path and commit
+c status | text | N | 'draft' | {{draft}}, {{evaluated}}, {{approved}}, {{retired}}
+c eval_report_ref | text | Y | |
+c approved_by_operator_id | uuid | Y | |
+c approved_at | timestamptz | Y | |
+uq uq_prompt_versions_prompt_key_version (prompt_key, version)
+
+T prompt_rollouts | platform | P | T3 | RC-CFG | none | New | assistant
+d Gradual rollout of a prompt version to all tenants or one tenant.
+c prompt_version_id | uuid | N | |
+c tenant_id | uuid | Y | | NULL means every tenant
+c percent | smallint | N | | CHECK {{percent BETWEEN 0 AND 100}}
+c status | text | N | 'planned' | {{planned}}, {{active}}, {{paused}}, {{completed}}, {{rolled_back}}
+c started_at | timestamptz | Y | |
+c ended_at | timestamptz | Y | |
+fk prompt_version_id -> platform.prompt_versions(id) restrict
+ix ix_prompt_rollouts_status (status) WHERE status = 'active'
+
+T unrouted_webhooks | platform | X | INSERT by clinic_gateway; ops_all | RC-TMP | none | New | shared
+d A record that a signed webhook arrived for one of our provider accounts with no active [[channel_routes]] row, so operations can find a misconfigured route. The backlog requires that nothing about the sender is stored (P2-S03-AC2): no payload, no sender number and no message ID; the gateway answers 200, increments the {{unrouted_messages}} metric and alerts above 10 in 5 minutes.
+c id | uuid | N | gen_random_uuid() |
+c provider | text | N | | {{whatsapp}}, {{telegram}}, {{razorpay}}, ...
+c external_key | text | Y | | our own account's identity (for example the WhatsApp phone number ID), never the sender's
+c event_type | text | Y | | the provider's event type only
+c signature_valid | boolean | N | |
+c received_at | timestamptz | N | now() |
+pk pk_unrouted_webhooks (id)
+ix ix_unrouted_webhooks_received_at (received_at)
+n Deleted after 7 days.
+
+T platform_outbox_events | platform | X | ops_all; INSERT by clinic_platform_ops and clinic_maintenance | RC-TMP | none | New | shared
+d Transactional outbox for platform events (tenant created, plan changed, entitlement changed, invoice issued), published to SQS by the worker (ADR-208).
+c id | uuid | N | gen_random_uuid() |
+c event_type | text | N | |
+c aggregate_type | text | N | |
+c aggregate_id | uuid | N | |
+c tenant_id | uuid | Y | |
+c payload | jsonb | N | | no personal data
+c occurred_at | timestamptz | N | now() |
+c published_at | timestamptz | Y | |
+c attempts | smallint | N | 0 |
+c next_attempt_at | timestamptz | N | now() |
+c last_error | text | Y | |
+pk pk_platform_outbox_events (id)
+ix ix_platform_outbox_events_unpublished (next_attempt_at) WHERE published_at IS NULL
+
+T job_runs | platform | X | ops_all; INSERT and UPDATE by clinic_maintenance | RC-SEC | none | New | shared
+d One row per run of a recurring job and window (the 43 jobs of backend LLD 8.5): retention, erasure, partition upkeep, audit sealing, KPI roll-ups, reconciliation and the rest. The leader inserts the row with {{ON CONFLICT DO NOTHING}} before enqueuing, so each window runs once even after a failover. It is also the evidence that retention and erasure actually ran.
+c id | uuid | N | gen_random_uuid() |
+c job_name | text | N | |
+c db_cluster_id | uuid | Y | |
+c tenant_id | uuid | Y | | NULL for platform and per-cluster jobs
+c scope_key | text | N | '' | the sub-scope of a job that runs per gateway account, per connector or per cluster (its ID); {{''}} for per-tenant and platform jobs
+c window_start | timestamptz | N | | start of the window the run covers, for example the tenant-local day in UTC
+c started_at | timestamptz | N | now() |
+c finished_at | timestamptz | Y | |
+c status | text | N | 'running' | {{running}}, {{succeeded}}, {{failed}}, {{skipped}}
+c rows_affected | bigint | Y | |
+c error_code | text | Y | |
+c error_detail | text | Y | | no SQL text and no personal data
+c lease_owner | text | N | | task ID of the scheduler leader
+pk pk_job_runs (id)
+uq uq_job_runs_window UNIQUE NULLS NOT DISTINCT (job_name, tenant_id, scope_key, window_start) -- backend LLD 8.5's key (job_name, tenant_id, window_start), plus {{scope_key}} so per-account, per-connector and per-cluster jobs also run once per window
+ix ix_job_runs_job_name_started_at (job_name, started_at DESC)

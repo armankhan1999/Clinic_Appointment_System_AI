@@ -1,0 +1,87 @@
+
+<h3 id="s9-10">9.10 Model access, routing and fallbacks, the latency budget that gets p95 under 5 s, and token metering per tenant</h3>
+
+<h4 id="s9-10-access">Vertex AI from AWS without a stored key</h4>
+<p>Phase 1 calls the Gemini Developer API with an API key (<code>agent/llm.py:130-133</code>). Phase 2 calls Vertex AI at the <code>asia-south1</code> regional endpoint with short-lived credentials from GCP workload identity federation, trusting only our production AWS account and the task roles of <code>api</code>, <code>worker</code> and <code>voice-agent</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S01">P6-S01</a>). On Fargate the stock AWS credential configuration looks for EC2 instance metadata, which Fargate tasks do not use, so the client needs a custom AWS credentials supplier (google-auth 1.27.0 or later) that hands the task role's credentials from botocore to google-auth (<code>research/cloud-aws-vertex.md</code> Q6; brief section 11).</p>
+<pre><code>import boto3
+from google import genai
+from google.auth import aws
+
+class TaskRoleSupplier(aws.AwsSecurityCredentialsSupplier):
+    def __init__(self, region: str) -&gt; None:
+        self._session, self._region = boto3.Session(region_name=region), region
+
+    def get_aws_security_credentials(self, context, request):
+        c = self._session.get_credentials().get_frozen_credentials()   # botocore refreshes the task role
+        return aws.AwsSecurityCredentials(c.access_key, c.secret_key, c.token)
+
+    def get_aws_region(self, context, request) -&gt; str:
+        return self._region
+
+credentials = aws.Credentials(
+    settings.gcp_wif_audience,                       # //iam.googleapis.com/projects/N/locations/global/...
+    "urn:ietf:params:aws:token-type:aws4_request",
+    aws_security_credentials_supplier=TaskRoleSupplier("ap-south-1"),
+    scopes=["https://www.googleapis.com/auth/cloud-platform"],
+)
+client = genai.Client(vertexai=True, project=settings.gcp_project, location="asia-south1",
+                      credentials=credentials)</code></pre>
+<p><span class="pill unverified">Not verified</span> The supplier's method names and the <code>AwsSecurityCredentials</code> constructor (the research note read the google-auth user guide, but no code was run); and the client flag: the current google-genai documentation calls <code>vertexai=True</code> a legacy flag beside <code>enterprise=True</code> (research note Q6). The P6-S01 spike runs one real call from a Fargate task before this snippet is copied. Only <code>assistant/infra/vertex.py</code> contains it.</p>
+<ul>
+<li><strong>Start-up checks that fail closed</strong> (P6-S01): the process refuses to start if the location is not <code>asia-south1</code>, if any patient-flow configuration enables Search grounding, or if an API-key variable such as <code>GEMINI_API_KEY</code> is set; the global endpoint and the Developer API are never configured (ADR-213, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S03">E10-S03</a>).</li>
+<li><strong>Zero data retention.</strong> Implicit caching is on by default for the project; it is turned off once with the project-wide <code>cacheConfig</code> PATCH (<code>disableCache: true</code>), and the daily <code>vertex.cache_config_check</code> job (8.5) alerts if it is ever on. Request-response logging stays off. Abuse-monitoring prompt logging is waived by default only under a Google Cloud Master Agreement: a procurement item (<code>research/cloud-aws-vertex.md</code> Q7).</li>
+<li><strong>Use only capabilities with in-region processing.</strong> On regional endpoints outside the US and EU, function calling, structured output, system instructions and the thinking budget are on the guaranteed list; count-tokens, thought summaries and Search grounding are not (same note, Q7). So the code never calls the count-tokens API on patient text and never requests thought summaries; token counts come from each response.</li>
+<li><strong>Guarantee of processing in India.</strong> Only Single Zone Provisioned Throughput guarantees in-region processing for <code>gemini-3.5-flash-lite</code> and <code>gemini-3.5-flash</code>; pay-as-you-go traffic at the regional endpoint carries no guarantee. Production tenants whose contracts require the guarantee run on SZPT, bought through Google sales, with no latency SLO (brief section 11; ADR-213). This is a cost and procurement item, not a code switch.</li>
+<li><strong>Model lifecycle.</strong> <code>gemini-3.5-flash-lite</code> retires on 21 Jul 2027 or later and <code>gemini-3.5-flash</code> on 19 May 2027 or later (research note Q7). A model change is a new <code>routing.models</code> version that must pass the gate (9.12) before rollout.</li>
+</ul>
+
+<h4 id="s9-10-routing">Routing table and fallbacks</h4>
+<div class="table-wrap"><table class="data"><caption>Model routing (<code>routing.models</code>, versioned like a prompt) <span class="pill">Proposed</span> values</caption>
+<thead><tr><th scope="col">Task</th><th scope="col">Default</th><th scope="col">Upgrade</th><th scope="col">Timeout per call</th><th scope="col">Retries</th><th scope="col">Max output tokens</th></tr></thead>
+<tbody>
+<tr><td class="id">Router</td><td>flash-lite</td><td>None</td><td>1.5 s</td><td>None; on failure route to <code>booking</code></td><td>16</td></tr>
+<tr><td class="id">Patient subgraph turn</td><td>flash-lite</td><td>flash for a hard turn</td><td>8 s (Phase 1)</td><td>One after a timeout, one quick retry on 5xx (<code>agent/llm.py:27-35</code>, D-54); 429 is not retried</td><td>1,024 (Phase 1, <code>agent/llm.py:163</code>)</td></tr>
+<tr><td class="id">Staff knowledge answer</td><td>flash-lite</td><td>None</td><td>8 s for the whole answer</td><td>None; on timeout the top 5 current documents are returned as links (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S07">E21-S07</a>)</td><td>768</td></tr>
+<tr><td class="id">Drafts, tags, summaries, translations</td><td>flash-lite</td><td>None</td><td>8 s, or 15 s for summaries and translations (9.3)</td><td>None</td><td>512</td></tr>
+<tr><td class="id">Dictation, policy-card extraction</td><td>flash</td><td>None</td><td>8 s and 15 s</td><td>None</td><td>1,024</td></tr>
+<tr><td class="id">Voice turn</td><td>flash-lite</td><td>None</td><td>3 s, then warm transfer (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S02">E11-S02</a>)</td><td>None</td><td>256</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>A hard turn</strong> is one after two failed tool calls in the conversation (the <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S02">P6-S02</a> example), after the router answered <code>unsure</code> twice in a row, or the one regeneration after an output-guard failure. The chosen model is on the run record and the trace. Other signals are added only when an evaluation shows they help.</li>
+<li><strong>Thinking.</strong> Patient turns use the smallest thinking budget the model accepts, because thinking tokens add latency and are billed as output (research note <code>ai_features_and_stack.md</code> Q4 pricing table). <span class="pill unverified">Not verified</span> The 3.5-series parameter name and minimum value; set in the P6 spike.</li>
+<li><strong>Fallbacks</strong> (P6-S02): flash unavailable (circuit open) falls back to flash-lite; flash-lite unavailable falls back to the deterministic reply with the hospital's phone number and menu mode. There is no other provider and no other region, because no foreign processor may receive patient data (ADR-228). Circuit breakers are per model (6.7: 5 consecutive failures or 50% of 20 calls, probe after 30 s).</li>
+</ul>
+
+<h4 id="s9-10-latency">Latency budget for a patient chat reply</h4>
+<p>NFR-PERF-3 measures from the gateway's receipt of the inbound message to the outbound send request. The budget below is a design target to be confirmed by the three-run evaluation and by production metrics; none of these numbers is a measurement yet <span class="pill unverified">Not verified</span>.</p>
+<div class="table-wrap"><table class="data"><caption>p95 budget for a free-text turn that needs one model call after the router</caption>
+<thead><tr><th scope="col">Step</th><th scope="col">Budget (ms)</th><th scope="col">How it is kept</th></tr></thead>
+<tbody>
+<tr><td class="id">Gateway: verify, inbox insert, try-send</td><td>150</td><td>7.6; no parsing on the request path</td></tr>
+<tr><td class="id">inbox-messaging: parse, Aadhaar scrub, message row, outbox, try-send to agent-turns</td><td>300</td><td>Long-poll consumer; fast path instead of waiting for the relay (8.3)</td></tr>
+<tr><td class="id">agent-turns receive, lock, runtime config, checkpoint load</td><td>150</td><td>Config cached 30 s; window bounded to 10 exchanges keeps the checkpoint small</td></tr>
+<tr><td class="id">Input guard including redaction</td><td>250</td><td>Hard cap 300 ms (9.8)</td></tr>
+<tr><td class="id">Router</td><td>700</td><td>Skipped for buttons, keywords and answers to the last question (9.2 rules 1-5)</td></tr>
+<tr><td class="id">Subgraph: one model call plus tools</td><td>2,000</td><td>Lists and staged writes rendered by code, so the second model call Phase 1 needed is skipped (9.3); independent reads run in parallel</td></tr>
+<tr><td class="id">Output guard</td><td>50</td><td>Regular expressions and the analyzer on a short text</td></tr>
+<tr><td class="id">Checkpoint write, reply row, try-send to the channel adapter</td><td>300</td><td><code>exit</code> durability: one checkpoint per run (9.7); fast path (8.3)</td></tr>
+<tr><td class="id">Provider send request</td><td>Included above</td><td>The clock stops at the send request</td></tr>
+<tr><td class="id">Total</td><td>3,900</td><td>About 1.1 s of headroom under 5 s for a second model call when the model words a reply itself</td></tr>
+</tbody></table></div>
+<ul>
+<li>Button taps and Flow steps skip the router and the model: target under 1.5 s at p95 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S03">E10-S03</a>).</li>
+<li>Phase 1's measured 20.3 s was dominated by the free-tier model (6-7 s per call) and a database in another region (README; <code>docs/architecture/hld-lld.md:252-254</code>). The Mumbai database (ADR-203) and the paid regional endpoint address both; how fast flash-lite answers at <code>asia-south1</code> under SZPT or pay-as-you-go is <span class="pill unverified">Not verified</span> and is the first number the P6 spike measures.</li>
+<li>The 8 s per-call timeout and 25 s turn cap stay as hard limits for the fallback (E10-S02); they are not the target.</li>
+<li>p50, p95 and p99 per tenant and per subgraph are computed from <a href="#tbl-agent_runs">agent_runs</a> and the OpenTelemetry spans; p95 above 5 s for 15 minutes pages on-call, and a release is blocked if the three-run evaluation p95 is 5 s or more (E10-S03, NFR-AI-1).</li>
+</ul>
+
+<h4 id="s9-10-metering">Token and cost metering, AI limits and the kill switch</h4>
+<ol>
+<li><strong>Per call.</strong> Each completed call writes one <a href="#tbl-ai_usage">ai_usage</a> row in the caller's unit of work, with purpose, model, region, input and output tokens as the response reports them (thinking tokens counted as output), latency and status, plus <a href="#evt-ai_usage_recorded">ai.usage_recorded</a>. The metering consumer copies it to <a href="#tbl-usage_events">usage_events</a> with the <code>ai_usage</code> id as idempotency key, the price table version and the cost in integer paise (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S07">P6-S07</a>). A failed or timed-out call that the provider still bills is recorded with status <code>failed</code>; one that reports no tokens writes nothing. <span class="pill unverified">Not verified</span> The exact field names of the response's usage metadata in google-genai 3.9.0.</li>
+<li><strong>Units sold to hospitals.</strong> One <code>meter.ai_conversation</code> unit for a thread's first model call in a rolling 24-hour window, keyed by thread id and window start (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S11">E10-S11</a>); voice minutes from <code>call.ended</code> (<code>meter.voice_ai_minute</code>, 9.13). Cost is recorded once per model call as <code>meter.ai_token</code>, one meter with a <code>purpose</code> attribute, the same one-meter-plus-purpose rule as messages: the backlog's <code>ai.staff_answer</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S11">E21-S11</a>) and <code>ai.document_read</code> (billed only if the plan says so, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E20-S10">E20-S10</a>) are this meter with purpose <code>staff_answer</code> or <code>document_read</code>, so no call is counted twice (11.3).</li>
+<li><strong>Prices.</strong> A versioned price table per model and region converts tokens to paise; the conversion rule and exchange rate are part of the version. <span class="pill unverified">Not verified</span> Current Vertex AI prices for the 3.5 models at <code>asia-south1</code>: published snapshots conflict (research note Q4), so the first table is filled from the GCP billing export of the spike.</li>
+<li><strong>Reconciliation.</strong> <code>usage.reconcile_providers</code> compares the ledger with the monthly Vertex AI billing export; a difference above 2% opens a reconciliation task (P6-S07, 8.5).</li>
+<li><strong>Allowances.</strong> <a href="#evt-usage_recorded">usage.recorded</a> drives the 80% and 100% notices once per threshold per month. Beyond 100% usage is billed as overage, unless the tenant set a hard cap, in which case the assistant switches to menu mode with <code>Talk to staff</code> and the emergency filter still runs (E10-S11).</li>
+<li><strong>Limits.</strong> Per conversation, Phase 1's 20 messages per 60 s. Per tenant, model calls per minute (default 60 <span class="pill">Proposed</span>) and a daily token budget from the plan, as Valkey buckets; a turn over the limit waits up to 10 s, then gets the button menu and <code>Talk to staff</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S08">P6-S08</a>).</li>
+<li><strong>Kill switch.</strong> <code>tenant_controls.ai_enabled</code> is set by the chain admin (<code>POST /assistant/kill-switch</code>, re-auth) or a platform operator (<code>POST /api/ops/v1/tenants/{tenant_id}/ai/kill-switch</code>), audited, and read through the runtime configuration cached for at most 30 s, so it takes effect within 60 s (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-4">NFR-AI-4</a>). With AI off: no model call, button booking, Flows, handoff and the emergency filter keep working; Suggest reply, bio drafts and dictation are hidden. An operator's switch tells the tenant's admins the reason; other tenants are unaffected. Switching back on resumes conversations from their checkpoints. A quarterly drill proves the 60 s (NFR-AI-4 verification).</li>
+</ol>

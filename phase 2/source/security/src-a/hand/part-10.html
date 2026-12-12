@@ -1,0 +1,36 @@
+<h3 id="s3-6">3.6 Data flow (e): platform operations, delivery, AWS accounts and Supabase</h3>
+<p>This diagram shows how SlotSense people and pipelines reach production. The design principle is that no person has standing access to tenant data, and that any access a person does get is approved, time-boxed and visible to the tenant ({{ADR-225}}).</p>
+<figure><pre class="diagram">
+ Developers ──► GitHub: branch, pull request, CODEOWNERS review ──► GitHub Actions: lint, tests, SAST, SCA,
+                (dependencies from locked lockfiles)                 secrets, IaC and image scans, SBOM, sign
+ ═══════════════════════════════════════ TB-14 ════════════════════════════════╪════ OIDC role (no AWS keys)
+                                                                               ▼
+ AWS Organizations ┌────────────┬──────────┬─────────────┬─────────────────┬───────┬─────────┬──────────────┐
+ (SCPs: Mumbai and │ management │ security │ log archive │ shared services │ dev   │ staging │ prod         │
+ Hyderabad only)   │ billing,   │ Guard-   │ CloudTrail, │ ECR (signed),   │ synth │ synth   │ pooled       │
+                   │ SCPs       │ Duty     │ Object Lock │ Terraform state │ data  │ data    │ tenants      │
+                   └────────────┴────▲─────┴──────▲──────┴────────┬────────┴───────┴─────────┴──▲───┬───────┘
+                                     │ findings    │ logs, anchors  │ deploy by digest            │   │
+                                     └─────────────┴────────────────┴─────────────────────────────┘   │
+ ═════════════════════════════════════════ TB-13 ══════════════════════════════════════════════╪═══╪═══════
+ SlotSense operators ──► ops.* (IP allowlist, separate Cognito pool, MFA) ──► tenant grant: reason, ticket,
+                         second approver, at most 2 h, read-only by default, shown to the tenant ───┘   │
+ Engineers ──► IAM Identity Center (MFA) ──► just-in-time permission set, logged ──► prod (no standing access)
+ ═════════════════════════════════════════ TB-08 ══════════════════════════════════════════════════╪═══════
+ prod ──PrivateLink (Postgres only)──► Supabase project, ap-south-1 (PITR, SSL enforced, network restrictions)
+                                         └──► Supabase platform: logs and pgaudit output stored in EU data
+                                              centres; support staff may access data when asked for help
+</pre><figcaption>Platform operations. People and pipelines reach production only through approved, logged paths; Supabase's platform is a separate party beyond TB-08.</figcaption></figure>
+<div class="table-wrap"><table class="data"><caption>Operations flows and their checks</caption>
+<thead><tr><th scope="col">Flow</th><th scope="col">What moves</th><th scope="col">Boundaries</th><th scope="col">Check</th><th scope="col">Controls</th></tr></thead>
+<tbody>
+<tr><td class="id">e1</td><td>Code and dependencies into the build</td><td>[[TB-14]]</td><td>Locked installs (<code>.github/workflows/ci.yml:56</code>, <code>:84</code>); actions pinned by commit SHA (<code>ci.yml:48-49</code>, <code>:77-78</code>); workflow token read-only by default (<code>ci.yml:8-9</code>); Phase 2 adds SAST, secret, container and IaC scans ({{P7-S01}})</td><td>[[CTL-61]], [[CTL-63]], [[CTL-65]]</td></tr>
+<tr><td class="id">e2</td><td>Deploys and infrastructure changes</td><td>[[TB-14]]</td><td>GitHub Actions to AWS through OIDC roles scoped to repository, branch and environment; protected production environment; signed images deployed by digest; Terraform plans reviewed; migrations as a gated pre-deploy job ({{ADR-224}})</td><td>[[CTL-62]], [[CTL-64]]</td></tr>
+<tr><td class="id">e3</td><td>Operator access to a tenant</td><td>[[TB-13]]</td><td>Separate Cognito pool with MFA; WAF IP allowlist on the ops host; grant with reason, ticket, second approver, at most 2 hours (Proposed), read-only by default, every action in the tenant's activity log ({{P3-S08}})</td><td>[[CTL-14]], [[CTL-57]]</td></tr>
+<tr><td class="id">e4</td><td>Engineer access to AWS and the database</td><td>[[TB-13]]</td><td>IAM Identity Center with MFA; just-in-time elevation; nobody signs in with application database credentials (HLD 7.4); break-glass only during a declared Sev 1 incident</td><td>[[CTL-66]], [[CTL-67]]</td></tr>
+<tr><td class="id">e5</td><td>Logs, findings and audit anchors</td><td>[[TB-13]]</td><td>Organization CloudTrail to the log-archive account with S3 Object Lock in compliance mode for 365 days; a delete by any principal, including the root user, is refused and alerted within 15 minutes ({{P1-S01}})</td><td>[[CTL-57]], [[CTL-58]], [[CTL-59]]</td></tr>
+<tr><td class="id">e6</td><td>Database traffic and Supabase's platform</td><td>[[TB-08]]</td><td>PrivateLink carries only Postgres (5432 direct, 6543 dedicated pooler) and needs a VPC in the same Region (<a href="https://supabase.com/docs/guides/platform/privatelink">Supabase</a>); platform logs are "ingested and stored at EU-based data centers" and support staff may access data when asked (<a href="https://supabase.com/legal/privacy-resources/data-residency-and-transfers-faq">Supabase</a>), so no personal data may appear in SQL text or metadata</td><td>[[CTL-23]], [[CTL-71]], [[CTL-72]]</td></tr>
+<tr><td class="id">e7</td><td>Backups and disaster recovery copies</td><td>[[TB-08]], [[TB-13]]</td><td>Supabase PITR (backups stay in the project's Region); our encrypted logical dumps in S3 Mumbai, copied to Hyderabad; read replicas pinned to <code>ap-south-1</code>, because the API can place them in another Region (<a href="https://supabase.com/docs/guides/platform/read-replicas/getting-started">Supabase</a>)</td><td>[[CTL-68]], [[CTL-42]]</td></tr>
+</tbody></table></div>
+<div class="callout risk"><span class="label">Residual: Supabase platform logs leave India</span><p>Even with parameterised SQL and <code>log_statement</code> off, connection metadata and error text pass through Supabase's EU-hosted logging, and our customers are promised India-only processing ({{ADR-228}}). The mitigations are [[CTL-23]] and [[CTL-42]]; the decision whether to stay on Supabase or move production to Amazon RDS or Aurora in Mumbai is open ({{ADR-203}} re-check; [[TH-78]]; section 14).</p></div>
+</section>

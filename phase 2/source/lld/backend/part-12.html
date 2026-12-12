@@ -1,0 +1,166 @@
+
+<section id="s9" aria-labelledby="s9-h">
+<h2 id="s9-h">9. AI agent design: one LangGraph supervisor, deterministic guards around every model call, people approving what matters</h2>
+<p class="section-sub">This section fixes the <code>assistant</code> package: the graph state, the supervisor and its six subgraphs, the guard nodes, the tool contracts, interrupts and how staff resume them, checkpoints and memory, redaction, the prompt registry, model access and routing with the latency and cost budget, the retrieval pipeline, the evaluation gates, and the voice agent. It grows Phase 1's plain tool-calling loop (<code>apps/backend/src/clinic/agent/loop.py:1</code>), its eight tools (<code>agent/tools.py:573-585</code>) and its 38-scenario evaluation suite (<code>apps/backend/tests/integration/eval_scenarios.py</code>), and implements ADR-213 to ADR-217 and backlog epics <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6">P6</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10">E10</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11">E11</a> and <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21">E21</a>.</p>
+
+<div class="callout rule"><span class="label">Rules that hold for every AI feature</span>
+<ul>
+<li>AI drafts, suggests and finds answers; people approve. AI never decides money, identity, slots, tax or clinical matters (brief section 7). Nothing reaches a patient from an AI draft without a recorded staff approval, except the database-grounded booking flow with its Confirm gate (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-3">NFR-AI-3</a>).</li>
+<li>A deterministic emergency filter runs before, and a grounding check after, every model call whose output can reach a person. Both are code, not prompt text (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-2">NFR-AI-2</a>, ADR-214).</li>
+<li>The model never supplies the tenant, account holder, person or any id a write uses. Those come from the session and the channel identity, as Phase 1's <code>ToolContext</code> does (<code>agent/tools.py:42-59</code>); a model-supplied id is ignored and logged (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S01">E10-S01</a>).</li>
+<li>Prompts carry tenant configuration, never patient data (<code>agent/prompt.py:1</code>, rule D-16). Everything sent to a model or a trace passes Presidio first (9.8).</li>
+<li>Every model call goes to Vertex AI <code>asia-south1</code> through workload identity federation, with no API key, implicit caching disabled and no Google Search grounding (ADR-213, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-5">NFR-AI-5</a>).</li>
+<li>Prices, fees, slots and times come only from SQL tools, never from documents or model text (ADR-215).</li>
+</ul></div>
+
+<h3 id="s9-1">9.1 Where AI runs, who approves its output, and the Phase 1 baseline</h3>
+<p>Every AI use in the product is listed here with its process, default model, output and the person who approves it. A feature not in this table needs a design change before it ships.</p>
+<div class="table-wrap"><table class="data"><caption>AI uses and their approval gates</caption>
+<thead><tr><th scope="col">Use</th><th scope="col">Runs in</th><th scope="col">Default model</th><th scope="col">Output</th><th scope="col">Approved by, before it has effect</th><th scope="col">Backlog</th></tr></thead>
+<tbody>
+<tr><td class="id">Patient chat turn (WhatsApp, Telegram, web chat)</td><td><code>worker</code> (agent group), <a href="#q-agent-turns">agent-turns</a></td><td><code>gemini-3.5-flash-lite</code>; <code>gemini-3.5-flash</code> for hard turns (9.10)</td><td>Reply text; staged writes</td><td>The patient taps Confirm on a summary rendered by code, which shows full name and date of birth (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E07-S01">E07-S01</a>); staff decide identity reviews and booking exceptions (9.6)</td><td>E10-S01 to S03</td></tr>
+<tr><td class="id">Voice call turn</td><td><code>voice-agent</code></td><td><code>gemini-3.5-flash-lite</code></td><td>Spoken reply; staged writes</td><td>The caller says yes or presses 1 after a read-back (9.13)</td><td>E11-S02</td></tr>
+<tr><td class="id">Staff knowledge question</td><td><code>api</code>, stateless, 8 s</td><td>flash-lite</td><td>Answer that quotes passages, with citations</td><td>The staff member reads it; it never reaches a patient</td><td>E21-S07</td></tr>
+<tr><td class="id">Reply draft in the inbox ("Suggest reply")</td><td><code>api</code>, stateless, 8 s</td><td>flash-lite</td><td>Draft labelled <code>AI draft</code></td><td>The staff member edits and sends it through the normal reply endpoint; no endpoint sends a draft by itself</td><td>E10-S09</td></tr>
+<tr><td class="id">Doctor bio draft</td><td><code>api</code>, stateless, 8 s</td><td>flash-lite</td><td>Draft of at most 120 words, English and Hindi</td><td>A second staff member publishes it; patient pages label it <code>AI-assisted</code></td><td>E09-S05</td></tr>
+<tr><td class="id">Conversation and call summary, intent tags, quality score</td><td><code>worker</code>, <a href="#q-ai-batch">ai-batch</a></td><td>flash-lite</td><td>Draft in <a href="#tbl-interaction_summaries">interaction_summaries</a></td><td>A supervisor confirms or edits; only confirmed values reach reports</td><td>E11-S08, E12-S09</td></tr>
+<tr><td class="id">Complaint topics, acknowledgement draft, survey themes</td><td>ai-batch</td><td>flash-lite</td><td>Suggestions labelled <code>Suggested</code></td><td>Staff confirm topics and tap Send; severity and harm stay empty until a person sets them</td><td>E18-S03</td></tr>
+<tr><td class="id">Prescription dictation</td><td>ai-batch (202)</td><td>flash <span class="pill">Proposed</span></td><td>Draft lines, each unticked</td><td>The doctor ticks, edits or deletes every line, then signs; unsigned drafts are never shown to patients</td><td>E15-S09</td></tr>
+<tr><td class="id">Policy-card extraction, document completeness</td><td>ai-batch (202)</td><td>flash <span class="pill">Proposed</span></td><td>Fields with confidence and source crop</td><td>The TPA desk confirms each field; nothing goes to the patient or insurer from AI output</td><td>E20-S04</td></tr>
+<tr><td class="id">Translation drafts of fixed texts and journey steps</td><td>ai-batch, 15 s</td><td>flash-lite</td><td>Draft marked <code>pending approval</code></td><td>A translation reviewer approves; until then the English text is used</td><td>E10-S05, E17-S01</td></tr>
+<tr><td class="id">Department suggestion from symptoms</td><td>Inside the booking subgraph</td><td>flash-lite</td><td>One department from the branch's active list</td><td>The patient chooses; the AI books nothing by itself</td><td>E01-S10</td></tr>
+<tr><td class="id">Warning-sign classifier on journey free text</td><td>worker, events</td><td>flash-lite</td><td>Amber or red flag beside the rule flags</td><td>A nurse acts on it; it can add a flag but never remove or downgrade a rule flag</td><td>E17-S06</td></tr>
+</tbody></table></div>
+<p>Not AI, by design: duplicate-person matching (classical scorer, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E07-S05">E07-S05</a>), wait-time and no-show models (tabular, no LLM: E13-S07, E14-S05), reminders, fees, refunds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S07">E19-S07</a>: AI never initiates or approves refunds), identity-field edits (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S04">E02-S04</a>), medicine questions after discharge (a nurse task with an approved text, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E17-S05">E17-S05</a>).</p>
+
+<div class="table-wrap"><table class="data"><caption>Phase 1 baseline that Phase 2 must not regress</caption>
+<thead><tr><th scope="col">Item</th><th scope="col">Phase 1 as built</th><th scope="col">Source</th></tr></thead>
+<tbody>
+<tr><td class="id">Loop</td><td>The model chooses a tool; code validates arguments with Pydantic, executes, audits each call; at most 5 tool calls per reply</td><td><code>agent/loop.py:1</code>, <code>:59</code>, <code>:104-106</code></td></tr>
+<tr><td class="id">Time limits</td><td>8 s per model call, one retry after a timeout, one quick retry on 5xx; 25 s per reply in production</td><td><code>config.py:45-47</code>, <code>agent/llm.py:29-35</code>, <code>docs/architecture/hld-lld.md:249-250</code></td></tr>
+<tr><td class="id">Guards</td><td>Emergency phrases checked first on every message with no model call; grounding blocks any clock time or rupee amount that no trusted tool result contains</td><td><code>conversation/service.py:131</code>, <code>agent/guardrails.py:26</code>, <code>agent/grounding.py:70</code></td></tr>
+<tr><td class="id">State</td><td>Conversation memory (10 exchanges, 2 h idle), pending confirmations (10 min, single use) and the 20-per-60-s rate limiter live in process memory, which blocks running more than one worker</td><td><code>agent/memory.py:13</code>, <code>:25</code>; <code>agent/pending.py:15</code>; <code>agent/rate_limit.py:17-19</code></td></tr>
+<tr><td class="id">Quality</td><td>31 of 38 scenarios at production settings (AEV-PROD-06); every safety category 100%; all 7 failures were one model call over the 8 s timeout. A later run on 10 Nov 2026 passed 33 of 38</td><td><code>docs/architecture/agent-design.md:144</code>; <code>apps/backend/reports/eval-20261110T165727Z.md</code></td></tr>
+<tr><td class="id">Latency</td><td>p95 20.34 s per reply in AEV-PROD-06 (free tier, database in another region); 26.59 s in the 10 Nov run. Target is under 5 s (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-3">NFR-PERF-3</a>)</td><td><code>docs/architecture/hld-lld.md:252-254</code>; the same report file</td></tr>
+</tbody></table></div>
+
+<h3 id="s9-2">9.2 One graph run per inbound event: state schema, supervisor routing and the turn runner</h3>
+<p>The supervisor is written in core LangGraph with conditional edges, not with the <code>langgraph-supervisor</code> add-on, which has had no release for about a year (<code>research_notes/Hospital chain SaaS phase 2 features/ai_features_and_stack.md</code> Q2). Pinned versions: <code>langgraph</code> 1.3.0 and <code>langgraph-checkpoint-postgres</code> 3.2.1 (same note, read from PyPI on 10 Dec 2026). Both are new dependencies <span class="pill">Proposed</span> that need approval.</p>
+<figure><pre class="diagram">apps/backend/src/clinic/assistant/
+├── api/          staff.py (interrupts, settings, kill switch, feedback, usage), internal_voice.py (7.7)
+├── app/          turn_runner.py, interrupts.py, ai_tasks.py (guard wrapper for non-chat AI), metering.py
+├── graph/
+│   ├── state.py      AssistantState and reducers
+│   ├── spec.py       declarative topology: nodes, edges, which nodes call a model (topology test, 9.4)
+│   ├── supervisor.py builds and compiles the graph from spec.py
+│   ├── nodes/        input_guard, deterministic, router, output_guard, reply, compact
+│   └── subgraphs/    booking, knowledge, family_identity, payments_estimates, care_followup, handoff
+├── tools/        registry.py, ToolContext, one module per owning context; call other contexts' contracts only
+├── guards/       emergency.py (Phase 1 guardrails), grounding.py (Phase 1 grounding), redaction.py, injection.py
+├── prompts/      &lt;prompt_key&gt;/&lt;version&gt;.md plus manifest.toml (9.9)
+├── infra/        vertex.py (the only module that imports google-genai), checkpointer.py, langfuse.py
+└── contracts.py  Assistant, Interrupts, AiTasks, ModelGateway</pre>
+<figcaption>Assistant package. Other contexts that need a model (knowledge, care, estimates, engagement) call <code>assistant.contracts.AiTasks</code>; an Import Linter contract fails CI if anything outside <code>assistant.infra</code> imports the Google SDK (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S02">P6-S02</a>).</figcaption></figure>
+
+<h4 id="s9-2-state">State schema</h4>
+<p>One state type for the supervisor and its subgraphs. Fields above the line are written only by code from the queue envelope and the verified channel identity; the model has no tool that writes them. Free text in state is the redacted form (9.8).</p>
+<pre><code>from typing import Annotated, Literal, NotRequired, TypedDict
+
+type Route = Literal["booking", "knowledge", "family_identity", "payments_estimates",
+                     "care_followup", "handoff"]
+
+class TurnInput(TypedDict):
+    kind: Literal["text", "button", "flow", "resume", "system"]
+    message_id: str            # messages.id; also the agent_runs dedupe key
+    text: str | None           # Presidio-redacted, placeholders such as &lt;PHONE_1&gt;
+    action: str | None         # parsed button or Flow action, e.g. "confirm:&lt;token&gt;"
+    received_at: str           # gateway receipt time, UTC; the latency clock starts here
+
+class Pending(TypedDict):      # replaces Phase 1's PendingStore (agent/pending.py:26)
+    token: str                 # secrets.token_urlsafe, single use, compared in constant time
+    kind: Literal["book", "reschedule", "cancel", "join_waitlist"]
+    params: dict[str, str]     # ids and ISO times only
+    expires_at: str            # 10 minutes, as DEFAULT_TTL (agent/pending.py:15)
+
+class AssistantState(TypedDict):
+    tenant_id: str
+    conversation_id: str
+    channel: Literal["whatsapp", "telegram", "webchat"]
+    locale: str
+    branch_id: str | None
+    account_holder_id: str | None
+    person_id: str | None      # set only by a picker tap or a staff decision
+    # ---- this run --------------------------------------------------------------------
+    turn: TurnInput
+    guard: NotRequired[str | None]          # e.g. "emergency", "muted", "ai_off"
+    route: NotRequired[Route | None]
+    model_tier: NotRequired[Literal["default", "hard"]]
+    evidence: NotRequired[list[dict]]       # trusted tool payloads this turn (grounding input)
+    reply: NotRequired[dict | None]         # code-rendered or guarded model text, buttons
+    # ---- carried between runs ----------------------------------------------------------
+    window: Annotated[list[list[dict]], keep_last_exchanges]  # whole exchanges, at most 10
+    summary: NotRequired[str | None]        # redacted digest of older exchanges, 120 words max
+    pending: NotRequired[Pending | None]
+    awaiting: NotRequired[str | None]       # what the last reply asked for: "slot_choice", ...
+    failures: NotRequired[dict[str, int]]   # consecutive failures per tool (service.py:41-50)
+    open_interrupt_id: NotRequired[str | None]
+    vault_ct: NotRequired[bytes | None]     # placeholder map, AES-GCM under the tenant key (9.8)</code></pre>
+<p><code>keep_last_exchanges</code> is our reducer: it appends the run's exchange and drops the oldest whole exchange beyond 10, so a function call is never separated from its result, as Phase 1 keeps whole exchanges (<code>agent/memory.py:17-25</code>).</p>
+
+<h4 id="s9-2-graph">Supervisor graph</h4>
+<figure><pre class="diagram"> agent-turns message ─► TurnRunner: lock thread, build TenantContext and ToolContext, start agent_runs row
+        │  graph.ainvoke(input, {"configurable": {"thread_id": "&lt;tenant_id&gt;:&lt;conversation_id&gt;"}})
+        ▼
+ START ─► input_guard ──┬── emergency ──────────────────────────────────────────────► reply ─► END
+   (9.4, no model)      ├── staff owns chat, muted, too long, interrupt open ───────► reply ─► END
+                        └── pass ─► deterministic ──┬── button, Flow step, menu mode ─► reply ─► END
+                                                     └── free text ─► router (rules, then classifier)
+                                                                            │
+        ┌─────────────┬──────────────┬─────────────────┬────────────────────┼───────────────┬─────────┐
+     booking      knowledge    family_identity   payments_estimates   care_followup     handoff
+        └─────────────┴──────────────┴──── every model output ─► output_guard (9.4) ─► reply ─► END</pre>
+<figcaption>Supervisor topology. Only the router and the six subgraphs call a model. Every path from a model call to <code>reply</code> passes <code>output_guard</code>; every path from <code>START</code> to a model call passes <code>input_guard</code>.</figcaption></figure>
+<pre><code>from langgraph.graph import END, START, StateGraph
+
+def build_supervisor(d: GraphDeps):
+    g = StateGraph(AssistantState)
+    g.add_node("input_guard", input_guard)
+    g.add_node("deterministic", deterministic)
+    g.add_node("router", router)
+    for name, compiled_subgraph in d.subgraphs.items():
+        g.add_node(name, compiled_subgraph)
+    g.add_node("output_guard", output_guard)
+    g.add_node("reply", reply)
+    g.add_edge(START, "input_guard")
+    g.add_conditional_edges("input_guard", lambda s: "reply" if s.get("guard") else "deterministic")
+    g.add_conditional_edges("deterministic", lambda s: "reply" if s.get("reply") else "router")
+    g.add_conditional_edges("router", lambda s: s["route"])
+    for name in d.subgraphs:
+        g.add_edge(name, "output_guard")
+    g.add_edge("output_guard", "reply")
+    g.add_edge("reply", END)
+    return g.compile(checkpointer=d.checkpointer)</code></pre>
+<p><span class="pill unverified">Not verified</span> The code uses LangGraph's documented <code>StateGraph</code> builder; the exact form of <code>add_conditional_edges</code> without a path map, and adding a compiled subgraph as a node that shares the parent's state keys, must be confirmed against 1.3.0 in the P6 spike before the pattern is copied.</p>
+
+<h4 id="s9-2-routing">Routing: deterministic first, one small classifier call only when needed</h4>
+<div class="table-wrap"><table class="data"><caption>Supervisor routing order</caption>
+<thead><tr><th scope="col">Order</th><th scope="col">Signal</th><th scope="col">Goes to</th><th scope="col">Model call</th></tr></thead>
+<tbody>
+<tr><td class="id">1</td><td>Input guard outcome: emergency phrase, staff owns the conversation, rate limit, message over 1,000 characters, open interrupt (9.6)</td><td><code>reply</code> with a fixed text</td><td>None</td></tr>
+<tr><td class="id">2</td><td>AI switched off for the tenant, hard cap reached, or the tenant's per-minute AI limit still exceeded after a 10 s wait (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S08">P6-S08</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S11">E10-S11</a>)</td><td><code>deterministic</code> in menu mode: button booking, Flows and <code>Talk to staff</code></td><td>None</td></tr>
+<tr><td class="id">3</td><td>Button tap or Flow step: Confirm, Change, Keep it, slot pick, person pick, reminder buttons, waitlist Accept (places the confirm-window hold and shows the two-identifier Confirm, 9.5)</td><td><code>deterministic</code></td><td>None; reply in under 1.5 s at p95 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S03">E10-S03</a>)</td></tr>
+<tr><td class="id">4</td><td>Keyword rules in every enabled language: <code>staff</code>, <code>human</code>, <code>insaan</code>, <code>staff se baat</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S05">E03-S05</a>); the tenant's stop word (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S03">E02-S03</a>); a data request such as "send me my data" (E02-S04); a complaint phrase (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E18-S02">E18-S02</a>)</td><td><code>handoff</code>, or the compliance service directly for stop words and data requests</td><td>None</td></tr>
+<tr><td class="id">5</td><td><code>awaiting</code> is set and the text answers it (a date, time, number, yes or no, a relationship word)</td><td>The subgraph that asked</td><td>No router call</td></tr>
+<tr><td class="id">6</td><td>Anything else</td><td>Classifier: flash-lite with structured output limited to the six routes plus <code>unsure</code>, at most 16 output tokens, 1.5 s timeout. On <code>unsure</code> or timeout: <code>booking</code>, which keeps <code>get_clinic_info</code> and <code>handoff_to_staff</code> so a misroute still answers as Phase 1 did</td><td>One small call</td></tr>
+</tbody></table></div>
+<p>A conversation that moves from booking to parking to a cancellation is routed per turn (rule 6, then rule 5 inside each flow), while all turns share one thread (E10-S01). A route is never chosen by tool output or by text inside a retrieved document.</p>
+
+<h4 id="s9-2-runner">Turn runner</h4>
+<ol>
+<li><strong>Receive.</strong> A worker in the agent group receives from <a href="#q-agent-turns">agent-turns</a> (FIFO, group <code>tenant_id:conversation_id</code>), builds the <code>TenantContext</code> from the envelope (6.3) and inserts an <a href="#tbl-agent_runs">agent_runs</a> row keyed by the input message id. A row that already completed means a duplicate delivery: acknowledge and stop. A row still <code>running</code> past the turn budget means a crashed worker: run again, which is safe because every write goes through a single-use pending token or an idempotency key.</li>
+<li><strong>Lock.</strong> Take the Valkey lock <code>lock:thread:&lt;tenant_id&gt;:&lt;conversation_id&gt;</code> (TTL 30 s, renewed while running) so two workers never write one thread's checkpoint at once (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S08">E10-S08</a>). FIFO grouping already serialises one conversation; the lock also covers staff resumes and voice-to-chat follow-ups that arrive by other paths. If the lock is busy for 2 s, the message goes back with a 1 s visibility delay.</li>
+<li><strong>Load.</strong> Read the tenant runtime configuration (AI switch and limits from <a href="#tbl-tenant_controls">tenant_controls</a>, entitlements, assistant settings, effective prompt and routing versions), cached in process for at most 30 s. Build the <code>ToolContext</code> (9.5).</li>
+<li><strong>Run.</strong> <code>await graph.ainvoke(turn_input, config)</code> inside <code>asyncio.timeout(25)</code>, keeping Phase 1's 25 s hard cap (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S02">E10-S02</a>). The <code>reply</code> node stores the outbound message, writes its outbox row and tries the send at once (8.3 fast path).</li>
+<li><strong>Fail safe.</strong> On timeout, provider failure or any exception, send Phase 1's fallback text with the hospital's phone number and a <code>Talk to staff</code> button through the same reply path (<code>conversation/service.py:455-470</code>), mark the run <code>failed</code> with an error class, and count the failure per tenant. On the last allowed receive a handoff ticket is also opened (8.4).</li>
+<li><strong>Finish.</strong> Write <code>agent.turn_completed</code> and the usage events (9.10), release the lock, delete the SQS message. After the reply has been handed to the sender, the runner may invoke the <code>compact</code> node on the same thread to fold old exchanges into the summary, off the patient's latency path (9.7).</li>
+</ol>

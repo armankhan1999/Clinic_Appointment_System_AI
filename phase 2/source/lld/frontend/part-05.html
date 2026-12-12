@@ -1,0 +1,110 @@
+
+<h3 id="s12-10">12.10 Server components render the shell; the browser owns live tenant data</h3>
+<p>Phase 1 renders staff content in the browser after <code>GET /auth/me</code> confirms the session, and marks the staff layout <code>instant = false</code> so no prerendered shell can contain staff data (<code>apps/web/app/(staff)/layout.tsx:3-6</code>). With Cache Components on, reading the session cookie on the server must sit behind a <code>&lt;Suspense&gt;</code> boundary (<code>docs/app/guides/authentication-with-cache-components.md:117</code>), and only <code>use cache: private</code> may read cookies, keeping the result in the browser (<code>:58</code>).</p>
+<div class="table-wrap"><table class="data"><caption>Rendering and caching rules per kind of data</caption>
+<thead><tr><th scope="col">Data</th><th scope="col">Where it is fetched</th><th scope="col">Server cache</th><th scope="col">Example</th></tr></thead>
+<tbody>
+<tr><td>Layout, navigation chrome, i18n messages, static help text</td><td>Server components</td><td>Prerendered or <code>use cache</code></td><td>Staff shell, patient footer</td></tr>
+<tr><td>Public tenant data (branding, branches, doctor directory, OPD hours)</td><td>Server components in <code>apps/patient</code></td><td><code>use cache</code> keyed by host, short <code>cacheLife</code>, <code>cacheTag</code> per tenant so a branding or roster change expires it</td><td><code>/</code>, <code>/doctors</code></td></tr>
+<tr><td>Live operational data (schedule, queue, inbox, payments)</td><td>Browser, TanStack Query through <code>packages/api-client</code></td><td>None</td><td><code>/queue</code>, <code>/inbox</code></td></tr>
+<tr><td>Personal or clinical data on a server-rendered page</td><td>Server component calling the internal API with the forwarded cookie, behind Suspense</td><td>None: never <code>use cache</code> or <code>use cache: remote</code></td><td><code>/d/[token]</code> metadata after OTP</td></tr>
+</tbody></table></div>
+<div class="callout rule"><span class="label">Rule</span><p>No patient, staff or tenant-private data is ever stored in a Next.js server cache. Dynamic pages already send <code>Cache-Control: private, no-cache, no-store</code> (<code>docs/app/guides/self-hosting.md:105</code>), and CloudFront behaviours for app pages do not cache. The TanStack cache lives in memory only; no query persistence to <code>localStorage</code> or IndexedDB.</p></div>
+<p>The patient app keeps JavaScript small: server-rendered pages, plain form posts to the API through a small client island, and TanStack Query only in islands that poll (payment status, queue position, chat).</p>
+<div class="callout decision"><span class="label">Proposed decision FE-05: every business write goes to FastAPI, not to Next.js Server Actions</span><p>Authorization, CSRF, idempotency, audit and rate limits live in the backend. A second write path through Server Actions would duplicate them and would need a shared <code>NEXT_SERVER_ACTIONS_ENCRYPTION_KEY</code> across instances (<code>docs/app/guides/self-hosting.md:163-171</code>). Server Actions stay unused unless a later case needs them.</p></div>
+<h4>Query keys</h4>
+<p>Phase 1 keys are not tenant-scoped (<code>apps/web/lib/query.ts:8</code>). Phase 2 keys always start with the tenant, then the branch where data is branch-scoped, then the context and entity. A tenant switch clears the cache anyway; the prefix is a second lock against a stale screen showing another tenant's rows.</p>
+<pre><code>qk.schedule.day(t, branch, date)        ["t", t, "b", branch, "scheduling", "day", date]
+qk.queue.room(t, branch, room)          ["t", t, "b", branch, "queue", room]
+qk.inbox.list(t, filters)               ["t", t, "channels", "inbox", filters]
+qk.inbox.thread(t, conversationId)      ["t", t, "channels", "thread", conversationId]
+qk.patients.person(t, personId)         ["t", t, "patients", personId]
+qk.payments.intent(t, intentId)         ["t", t, "payments", intentId]
+qk.session                              ["session"]          (cleared on every tenant switch)</code></pre>
+<div class="table-wrap"><table class="data"><caption>What invalidates what (events come from the stream in 12.12)</caption>
+<thead><tr><th scope="col">Trigger</th><th scope="col">Invalidated keys</th></tr></thead>
+<tbody>
+<tr><td>Booking, cancel, reschedule, attendance (own mutation or event <code>appointment.changed</code>)</td><td><code>schedule.day</code> for that branch and date, <code>queue.room</code>, availability for that doctor and date, the person's appointments</td></tr>
+<tr><td><code>queue.token_changed</code></td><td><code>queue.room</code> for that branch and room</td></tr>
+<tr><td><code>handoff.created</code>, <code>message.received</code>, <code>conversation.assigned</code></td><td><code>inbox.list</code>; <code>inbox.thread</code> for that conversation</td></tr>
+<tr><td><code>payment.status_changed</code></td><td><code>payments.intent</code>; schedule for the linked appointment</td></tr>
+<tr><td><code>waitlist.offer_changed</code></td><td>waitlist list; schedule for the slot's date</td></tr>
+<tr><td>Settings edit (own mutation)</td><td>That settings key and <code>session</code> when entitlements or context changed</td></tr>
+<tr><td><code>resync</code> (stream gap)</td><td>Every key under <code>["t", t]</code> that is on screen</td></tr>
+</tbody></table></div>
+<p>Defaults stay as Phase 1: 15-second stale time, refetch on focus, no retry for 4xx or contract mismatches (<code>apps/web/lib/query.ts:35</code>). Lists move from <code>page</code>/<code>page_size</code> (<code>docs/api/staff-api.md:13</code>) to cursor pagination with <code>useInfiniteQuery</code> as each endpoint adopts ADR-222.</p>
+
+<h3 id="s12-11">12.11 Writes are idempotent, and nothing about money or bookings is optimistic</h3>
+<ul>
+<li><strong>Idempotency.</strong> Every create, booking and money POST sends <code>Idempotency-Key</code> (ADR-222). The key is generated when the user starts the intent (dialog opens, form mounts) and reused for every retry of that intent; a changed input gets a new key. This turns Phase 1's "outcome unknown, check before retrying" message (<code>apps/web/components/states.tsx:28-74</code>) into a safe "Try again": the backend returns the first result for a repeated key.</li>
+<li><strong>Concurrent edits.</strong> Settings, doctor profiles, templates and documents are read with an <code>ETag</code> and saved with <code>If-Match</code>; <code>412</code> shows "Someone else changed this. Reload to see their version" and keeps the user's input on screen to copy.</li>
+<li><strong>After success.</strong> Invalidate the keys in 12.10, then toast with the same verb as the button ("Appointment booked").</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>Optimistic-update policy</caption>
+<thead><tr><th scope="col">Optimistic (UI updates before the server answers)</th><th scope="col">Never optimistic (UI waits for the server and shows "Saving...")</th></tr></thead>
+<tbody>
+<tr><td>Marking a conversation read; collapsing panels; filters and sort; personal view preferences; "I have read this document" acknowledgement (reverted with a notice if it fails)</td><td>Bookings, cancellations, reschedules, attendance, queue "call next", waitlist offers, payments, refunds, estimates, prescriptions and signing, report release, merges, consent changes, rights requests and erasure, role and SSO changes, emergency-alert acknowledgement</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-12">12.12 Live updates use one Server-Sent Events stream per tab</h3>
+<p>The queue, inbox, handoffs, warm transfers and nurse flags must update within seconds. Phase 1 polls every 30 seconds (<code>apps/web/lib/query.ts:6</code>), which is too slow for a "call next" screen or a waiting transfer.</p>
+<div class="table-wrap"><table class="data"><caption>Options for live updates</caption>
+<thead><tr><th scope="col">Option</th><th scope="col">For</th><th scope="col">Against</th></tr></thead>
+<tbody>
+<tr><td>Server-Sent Events (chosen, <span class="pill">Proposed</span>)</td><td>Plain HTTP GET on the same origin, so the session cookie and the CloudFront/ALB path work unchanged; built-in reconnect with <code>Last-Event-ID</code>; server-to-browser is all we need because every staff action is already a REST call with CSRF and idempotency</td><td>One long-lived connection per tab; needs heartbeats; buffering proxies must be avoided</td></tr>
+<tr><td>WebSocket</td><td>Two-way, low overhead</td><td>A second protocol and authentication handshake to secure (cookie on upgrade, origin checks, CSRF equivalent); two-way traffic is not needed</td></tr>
+<tr><td>Polling only</td><td>Simplest, works everywhere</td><td>30-second delay or heavy load at shorter intervals</td></tr>
+</tbody></table></div>
+<figure><pre class="diagram">
+ Browser tab          CloudFront /api/*        ALB             api task (FastAPI)          Valkey pub/sub     worker (outbox relay)
+   │ EventSource("/api/v1/events?topics=queue:B12,inbox")                                     │                  │
+   │──────────────────────►│──────────────────►│──────────────►│ authenticate cookie         │                  │
+   │                       │                   │               │ (touch=False), check each   │                  │
+   │                       │                   │               │ topic against tenant, role, │                  │
+   │                       │                   │               │ branch scope                │                  │
+   │                       │                   │               │── SUBSCRIBE t:T1:queue:B12 ─►│                  │
+   │◄── 200 text/event-stream; ": ping" every 15 s ─────────────│                             │                  │
+   │                       │                   │               │                             │◄─ PUBLISH after ─│
+   │                       │                   │               │◄──── message ───────────────│   commit         │
+   │◄── id: 8812  event: queue.token_changed  data: {"branch":"B12","room":"4","v":57} ──────│                  │
+   │ invalidate qk.queue.room(T1,B12,4) ─► GET /api/v1/queue?... (normal REST, normal checks)                   │
+</pre><figcaption>The stream carries only ids and change types; the browser refetches through REST, so no personal data travels in events and every read is authorized as usual.</figcaption></figure>
+<ol>
+<li><strong>Endpoint.</strong> <code>GET /api/v1/events?topics=...</code> (placement in the API catalogue is section 7's choice; listed under <a href="#api-platform">api-platform</a> here). Topics: <code>queue:&lt;branch&gt;</code>, <code>inbox</code>, <code>calls</code>, <code>flags:&lt;branch&gt;</code>, <code>alerts:&lt;branch&gt;</code>, <code>payments</code>, <code>session</code>. Unauthorized topics are refused with 403 before the stream opens.</li>
+<li><strong>No activity credit.</strong> <code>EventSource</code> cannot set headers, so the endpoint itself authenticates with <code>touch=False</code>; an open stream never keeps an idle session alive (Phase 1 rule D-29, <code>deps.py:55-57</code>). When the session expires or is revoked, the server sends <code>event: session.ended</code> and closes; the console runs its normal 401 path.</li>
+<li><strong>Fan-out.</strong> The outbox relay publishes to Valkey channel <code>t:&lt;tenant&gt;:&lt;topic&gt;</code> only after the business transaction commits (ADR-208, ADR-210). Each api task subscribes once per channel it serves, not once per browser.</li>
+<li><strong>Heartbeat and recycling.</strong> A comment line every 15 seconds keeps the connection inside the ALB's default 60-second idle timeout (ALB attributes page). The server closes each stream after 30 minutes so load rebalances across tasks after deploys; the browser reconnects with <code>Last-Event-ID</code>. A 5-minute replay buffer covers short gaps; a longer gap gets <code>event: resync</code>.</li>
+<li><strong>Fallback.</strong> After three failed reconnects in two minutes the tab drops to 30-second polling and says so in text ("Live updates paused, refreshing every 30 seconds"). Polls send <code>X-Background-Refresh</code> as today (<code>apps/web/lib/api/client.ts:161-163</code>).</li>
+<li><strong>One stream per tab.</strong> HTTP/2 between the browser and CloudFront multiplexes it with normal requests; ALB HTTP/2 is on by default (ALB attributes page).</li>
+</ol>
+<div class="callout warn"><span class="label">Not verified</span><p>That CloudFront and the ALB pass <code>text/event-stream</code> without buffering, and how CloudFront's origin read timeout interacts with a 15-second heartbeat; Next.js notes that some load-balancer setups buffer streamed responses (<code>docs/app/guides/self-hosting.md:241-245</code>). Also not verified: that the Next.js development rewrite streams SSE. Test all three in staging with a 2,000-stream load test per api task before R1 <span class="pill">Proposed target</span>. <span class="pill unverified">Not verified</span></p></div>
+<p>The patient web chat has its own stream per conversation, read with <code>fetch</code> streaming and the <code>X-Chat-Token</code> header (FE-06 in 12.9), with the same event ids and 5-minute replay. Video visits and dictation use LiveKit (WebRTC) directly and are not part of this stream. Waiting-hall displays do not use this endpoint: each reads its own display feed and event stream, authenticated only by the device's display token, which no other route accepts, and limited to the device's rooms (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E13-S04">E13-S04</a> AC4); unlike the staff stream, which carries only ids, it carries the token numbers and rooms themselves, which identify no one.</p>
+
+<h3 id="s12-13">12.13 Forms validate twice, and every problem code has a plain message</h3>
+<ul>
+<li>Forms use react-hook-form with the zod resolver, as today (<code>apps/web/package.json</code>: <code>react-hook-form</code> 7.91.0, <code>@hookform/resolvers</code> 7.0.1, <code>zod</code> 4.6.7). Schemas come from <code>packages/schemas</code>, so the browser checks the same shapes the API declares.</li>
+<li>The server is authoritative. A <code>422</code> marks the named fields and moves focus to the first one; Phase 1 does this with <code>applyApiFieldErrors</code> (<code>apps/web/lib/api/field-errors.ts:25</code>), which changes from <code>details.fields</code> paths to RFC 9457 <code>errors[].pointer</code> values (JSON Pointer, for example <code>/patient/dob</code>).</li>
+<li>Labels sit above fields, help text below, errors under the field with an icon (<code>.claude/skills/slotsense-design/references/components.md:110-111</code>).</li>
+</ul>
+<p><strong>Error format change.</strong> Phase 1 returns <code>{"error": {"code", "message", "request_id", "details"}}</code> (<code>docs/api/staff-api.md:18-22</code>, parsed at <code>apps/web/lib/api/client.ts:91</code>). ADR-222 moves to RFC 9457 <code>application/problem+json</code> with <code>type</code>, <code>title</code>, <code>status</code>, <code>detail</code>, <code>instance</code> and the extensions <code>code</code>, <code>request_id</code> and <code>errors</code>. The shared client parses both shapes during the move, so the backend can switch endpoint by endpoint. The user sees a message chosen by <code>code</code> from the catalogue in their language; the server's <code>detail</code> is used only for codes the catalogue does not know, and never for 5xx. The request id is always shown as "Support reference".</p>
+<div class="table-wrap"><table class="data"><caption>Problem codes and what the UI does (codes owned by section 11; new names are Proposed until section 11 confirms them)</caption>
+<thead><tr><th scope="col">Code</th><th scope="col">HTTP</th><th scope="col">Message (English)</th><th scope="col">UI behaviour</th></tr></thead>
+<tbody>
+<tr><td><code>VALIDATION_ERROR</code></td><td>422</td><td>Some details weren't accepted. Check the marked fields.</td><td>Mark fields, focus the first</td></tr>
+<tr><td><code>UNAUTHENTICATED</code></td><td>401</td><td>Your session has ended. Please sign in again.</td><td>Clear cache, go to sign-in with <code>next</code></td></tr>
+<tr><td><code>STEP_UP_REQUIRED</code></td><td>401</td><td>Confirm it's you to continue.</td><td>Step-up redirect (12.8); nothing was changed; the form stays as it was (backlog <code>step_up_required</code>, P3-S09-AC1)</td></tr>
+<tr><td><code>FORBIDDEN</code></td><td>403</td><td>Your account isn't allowed to do this.</td><td>No-access state; CSRF reason retried once as today (<code>client.ts:219-237</code>)</td></tr>
+<tr><td><code>FEATURE_NOT_IN_PLAN</code></td><td>403</td><td>This isn't included in your hospital's plan.</td><td>Plan state naming the plan that has it, with admin contact; the menu was already hidden from the entitlements in <code>/auth/me</code> (backlog <code>feature_not_in_plan</code>, P2-S07-AC1)</td></tr>
+<tr><td><code>PLAN_LIMIT_REACHED</code></td><td>409</td><td>Your hospital's plan allows N of these.</td><td>Show the limit and the upgrade-request link from the body (backlog <code>plan_limit_reached</code>, P2-S07-AC4)</td></tr>
+<tr><td><code>ORIGIN_NOT_ALLOWED</code></td><td>403</td><td>(widget does not load)</td><td>The embedded widget or chat shows nothing on an unregistered site; the event is logged (P8-S04-AC2)</td></tr>
+<tr><td><code>TENANT_SUSPENDED</code></td><td>403</td><td>This hospital's account is paused. Contact your administrator.</td><td>Full-page state</td></tr>
+<tr><td><code>NOT_FOUND</code></td><td>404</td><td>We couldn't find that. It may have been removed.</td><td>Also returned for other tenants' ids and for records outside the user's branch or department scope, so ids cannot be probed (backlog <code>not_found</code>; 403 is only for a missing permission on something the user may see)</td></tr>
+<tr><td><code>SLOT_TAKEN</code> / <code>SLOT_UNAVAILABLE</code></td><td>409</td><td>That time was just booked. Pick another time.</td><td>Show <code>alternatives</code>, keep the form</td></tr>
+<tr><td><code>HOLD_EXPIRED</code></td><td>409</td><td>The time we held has run out. Pick a time again.</td><td>Back to slot step, patient details kept</td></tr>
+<tr><td><code>PRECONDITION_FAILED</code></td><td>412</td><td>Someone else changed this. Reload to see their version.</td><td>Keep input, offer reload</td></tr>
+<tr><td><code>IDEMPOTENCY_CONFLICT</code></td><td>409</td><td>This request is already being processed.</td><td>Wait, then refetch</td></tr>
+<tr><td><code>OTP_INVALID</code> / <code>OTP_EXPIRED</code> / <code>OTP_LOCKED</code></td><td>400 / 400 / 429</td><td>That code isn't right. / That code has expired. / Too many tries; wait N minutes.</td><td>Attempts left shown; after the third wrong code new codes are blocked for 15 minutes (30 for ABHA OTPs, which ABDM sets), shown from <code>Retry-After</code></td></tr>
+<tr><td><code>HIS_UNAVAILABLE</code></td><td>503</td><td>The hospital system isn't answering. Try again in a few minutes.</td><td>Retry with the same idempotency key</td></tr>
+<tr><td><code>QUOTA_EXCEEDED</code> / <code>RATE_LIMITED</code></td><td>429</td><td>Too many requests. Wait a minute, then try again.</td><td>Respect <code>Retry-After</code></td></tr>
+<tr><td><code>TIMEOUT</code> / <code>NETWORK_ERROR</code> (client)</td><td>none</td><td>We couldn't confirm whether this was saved.</td><td>Unknown-outcome state; retry reuses the idempotency key</td></tr>
+</tbody></table></div>

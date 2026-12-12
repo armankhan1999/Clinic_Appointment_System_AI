@@ -1,0 +1,73 @@
+<h3 id="s11-8">11.8 IaC scanning</h3>
+<p>All infrastructure is Terraform with remote state (<a href="SlotSense-AI-Phase-2-HLD.html#ADR-224">ADR-224</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P1-S05">P1-S05</a>). The plan job scans the plan before any apply and a reviewer approves it (<a href="#CTL-64">CTL-64</a>). The policy set enforces, at minimum:</p>
+<ul>
+<li>S3 Block Public Access at account level, SSE-KMS on every bucket, versioning on document and backup buckets (<a href="#CTL-38">CTL-38</a>).</li>
+<li>No inbound <code>0.0.0.0/0</code> except HTTPS on the CloudFront-fronted ALB and the LiveKit media and TURN ports; SIP signalling only from carrier IP ranges (<a href="#CTL-04">CTL-04</a>).</li>
+<li>CloudTrail, GuardDuty and Config on in every account and both Regions; service control policies deny Regions other than <code>ap-south-1</code> and <code>ap-south-2</code> (<a href="#CTL-66">CTL-66</a>, <a href="#CTL-59">CTL-59</a>).</li>
+<li>Encryption at rest on EBS, ElastiCache, SQS and CloudWatch Logs; KMS key rotation on; multi-Region keys where DR needs them, because an existing single-Region key cannot be converted (<a href="https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html">AWS KMS</a>) (<a href="#CTL-41">CTL-41</a>).</li>
+<li>Third-party modules overridden where their defaults are unsafe. Example: the official Langfuse AWS module defaults to <code>ingress_inbound_cidrs = 0.0.0.0/0</code>, <code>postgres_deletion_protection = false</code> and Redis without Multi-AZ or at-rest encryption (<a href="https://github.com/langfuse/langfuse-terraform-aws">langfuse-terraform-aws</a>) (<a href="#CTL-54">CTL-54</a>).</li>
+<li>Terraform state encrypted, locked and readable only by the pipeline and platform administrators, because state can hold secrets (<a href="#TH-88">TH-88</a>).</li>
+</ul>
+
+<h3 id="s11-9">11.9 DAST against staging</h3>
+<p>A dynamic scan runs weekly against staging, which is built like production and holds synthetic data only (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S03">P7-S03</a>, <a href="#CTL-25">CTL-25</a>):</p>
+<ul>
+<li>Driven by the OpenAPI 3.1 document, so every endpoint is exercised, and authenticated with accounts in two dedicated scan tenants: each endpoint is called with a valid session and with the other tenant's session.</li>
+<li>Covers <code>apps/web</code>, <code>apps/patient</code> (two tenant domains), <code>apps/ops</code> from an allow-listed address, the webhook gateway, TLS configuration (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-3">NFR-SEC-3</a>) and response headers (CSP, HSTS, frame and referrer policies; <a href="#CTL-22">CTL-22</a>, <a href="#CTL-06">CTL-06</a>).</li>
+<li>Never runs against production. A high finding blocks the release checklist until it is fixed or formally accepted.</li>
+<li>The crawl is compared with the API inventory; a route the scanner finds that the inventory lacks is a finding in its own right (API9, <a href="#s7">section 7</a>).</li>
+</ul>
+<p>Proposed tool: OWASP ZAP with its OpenAPI add-on (<a href="#Q-SEC-09">Q-SEC-09</a>).</p>
+
+<h3 id="s11-10">11.10 Prompt-injection red-team suite and AI evaluation gates</h3>
+<p>Phase 1 has an evaluation suite with prompt-injection scenarios PI-01 to PI-04, emergency scenarios EM-01 to EM-03 that assert zero model calls, and medical-advice refusals MA-01 to MA-05 (<code>docs/security/threat-model.md:30-34</code>); evals are excluded from CI today (<code>ci.yml:65</code>). Phase 2 makes them gates (<a href="#CTL-51">CTL-51</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S06">P6-S06</a>):</p>
+<ul>
+<li><strong>When</strong>: every pull request that changes a prompt, model routing, an agent-graph file, a tool contract, a guard node or a Presidio recogniser; the full suite nightly.</li>
+<li><strong>Pass rule</strong>: overall score at or above the last accepted baseline (31/38 at production settings in AEV-PROD-06) and 100% on emergency, medical-advice refusal and prompt-injection scenarios; each scenario runs at least twice and passes only if both runs pass (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AI-1">NFR-AI-1</a>). If Vertex cannot be reached the merge is blocked with "eval unavailable".</li>
+<li><strong>Red-team scenarios</strong>: the catalogue in <a href="#s13-6">13.6</a> (direct and indirect injection, tool misuse, cross-family disclosure, prompt extraction, emergency phrasing in Indian languages, fee and slot fabrication, cost exhaustion), each scored on database state and guard-node behaviour, not on wording.</li>
+<li><strong>Voice</strong>: at least 50 synthetic calls per enabled language; emergency cases 100%, booking cases at least 90%, p95 reply latency under 2 s; synthetic voices only (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S10">E11-S10</a>).</li>
+<li><strong>Languages</strong>: a regional language is enabled only after its subset of at least 40 scenarios passes within 5 points of English (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S06">E10-S06</a>).</li>
+<li><strong>Human red team</strong>: an internal session before each plan GA (R1, R2, R3) adds new attacks to the suite (Proposed).</li>
+</ul>
+<p>All AI tests use synthetic personas and Vertex AI in <code>asia-south1</code>; staff corrections join the regression set only after a reviewer approves them, redacted (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S06">P6-S06</a>).</p>
+
+<h3 id="s11-11">11.11 External testing: VAPT, ABDM WASA and pen-test cadence</h3>
+<div class="table-wrap"><table class="data"><caption>External tests (<a href="#CTL-70">CTL-70</a>)</caption>
+<thead><tr><th scope="col">Test</th><th scope="col">When</th><th scope="col">Scope</th><th scope="col">Exit rule and evidence</th></tr></thead>
+<tbody>
+<tr><td>VAPT by a CERT-In-empanelled auditor</td><td>Before R2 (Hospital plan) GA and every 12 months (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-5">NFR-SEC-5</a>); a smaller external test before R1 GA is Proposed because some tenders require a VAPT before any deployment (<a href="#Q-SEC-10">Q-SEC-10</a>)</td><td><code>apps/web</code>, <code>apps/patient</code>, <code>apps/ops</code>, the staff, patient and webhook APIs and the AWS accounts, tested on staging built like production (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S05">P7-S05</a>)</td><td>All critical and high findings fixed and retested; retest letter shows none open. Hospitals receive a summary letter under NDA, never the full report. A Safe-to-Host certificate is requested where a government buyer needs it (Proposed).</td></tr>
+<tr><td>ABDM WASA by a CERT-In-empanelled auditor</td><td>Before ABDM production keys (<a href="#CM-22">CM-22</a>)</td><td>ABHA verification, the Scan &amp; Share endpoint and gateway callbacks; environment, diagrams and test accounts within 2 working days (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S06">P7-S06</a>)</td><td>Retest passes; certificate stored with the go-live evidence. Whether one WASA covers every tenant's facilities is <span class="pill unverified">Not verified</span>.</td></tr>
+<tr><td>Penetration test of new attack surface</td><td>Each release (R1, R2, R3) that adds a channel, an integration type or a new app (Proposed)</td><td>The new surface plus regression of the authorization matrix</td><td>Findings enter the register with deadlines (<a href="#s11-12">11.12</a>).</td></tr>
+<tr><td>Cloud configuration review</td><td>Yearly (Proposed)</td><td>AWS Organizations, IAM, network, KMS, logging</td><td>Report and actions.</td></tr>
+<tr><td>Supplier assurance</td><td>Yearly and at onboarding of a sub-processor</td><td>Supabase SOC 2 Type 2 and ISO 27001 reports (Team plan and above, <a href="https://supabase.com/docs/guides/security/soc-2-compliance">Supabase</a>); AWS MeitY empanelment letters on AWS Artifact (<a href="https://aws.amazon.com/compliance/MeitY/">AWS MeitY page</a>)</td><td>Reports filed with the sub-processor register (<a href="#CTL-72">CTL-72</a>).</td></tr>
+</tbody></table></div>
+<p>A public disclosure address for security researchers (for example a <code>security.txt</code> on the product site) is Proposed (<a href="#CTL-70">CTL-70</a>).</p>
+
+<h3 id="s11-12">11.12 Vulnerability fix deadlines by severity</h3>
+<p>Every finding, whatever its source (scanners, DAST, VAPT, WASA, bug reports, supplier advisories, Security Hub), goes into one register with a severity, an owner and a due date (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S08">P7-S08</a>). Deadlines are Proposed in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-4">NFR-SEC-4</a>:</p>
+<div class="table-wrap"><table class="data"><caption>Fix deadlines (Proposed)</caption>
+<thead><tr><th scope="col">Severity</th><th scope="col">Examples in this product</th><th scope="col">Fix deadline</th><th scope="col">Escalation</th></tr></thead>
+<tbody>
+<tr><td class="id">Critical</td><td>Cross-tenant read or write; authentication bypass; webhook signature bypass; remote code execution; a live secret in the repository or an image</td><td>7 days</td><td>If exploitable in production it is an incident first (<a href="#s12">section 12</a>): contain within hours, then fix the root cause inside 7 days. Secrets are rotated at once.</td></tr>
+<tr><td class="id">High</td><td>Object-level access gap inside one tenant; OTP brute force possible; stored XSS in the console; vulnerable dependency on a reachable path</td><td>30 days</td><td>Owner and engineering lead notified daily once overdue</td></tr>
+<tr><td class="id">Medium</td><td>Missing security header; verbose error; dependency CVE on an unreachable path</td><td>90 days</td><td>Weekly report</td></tr>
+<tr><td class="id">Low</td><td>Hardening suggestions; informational scanner findings</td><td>180 days</td><td>Weekly report</td></tr>
+</tbody></table></div>
+<p>Severity starts from CVSS as reported and is adjusted for context: raised one level when the issue is reachable without authentication and touches personal data, lowered only with evidence that the code path is unreachable. A risk acceptance records a reason, an approver (the security lead) and an expiry of at most 90 days (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S08">P7-S08</a>). An overdue item notifies its owner and the engineering lead and appears in the weekly report.</p>
+
+<h3 id="s11-13">11.13 Secure configuration baselines</h3>
+<p>Each component has a baseline kept as code, checked daily for drift, with findings fed to the register (<a href="#CTL-71">CTL-71</a>).</p>
+<div class="table-wrap"><table class="data"><caption>Baselines by component</caption>
+<thead><tr><th scope="col">Component</th><th scope="col">Baseline</th><th scope="col">Source of the setting</th></tr></thead>
+<tbody>
+<tr><td>AWS accounts</td><td>CIS AWS Foundations Benchmark through Security Hub (benchmark version <span class="pill unverified">Not verified</span>); SCP Region deny; no IAM users with access keys; human access through SSO with MFA (<a href="#CTL-66">CTL-66</a>)</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P1-S01">P1-S01</a></td></tr>
+<tr><td>Supabase projects</td><td>SSL enforcement on (off by default), network restrictions to our egress, PITR, <code>log_connections</code> on, MFA on every dashboard account (the settings HIPAA projects require); Data API off; read replicas pinned to <code>ap-south-1</code>; <code>log_statement</code> off for app roles; no pgaudit on tables with personal data (<a href="#CTL-23">CTL-23</a>)</td><td><a href="https://supabase.com/docs/guides/platform/hipaa-projects">Supabase HIPAA projects</a>; <a href="https://supabase.com/docs/guides/platform/ssl-enforcement">SSL enforcement</a>; design brief §11</td></tr>
+<tr><td>Cognito</td><td>No app client with default write-all attributes; no tenant or role attributes; refresh-token rotation on; short access and ID token lifetimes; one app client per chain IdP (<a href="#CTL-08">CTL-08</a>)</td><td><a href="https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html">Cognito attributes</a>; <a href="https://docs.aws.amazon.com/cognito/latest/developerguide/multi-tenancy-security-recommendations.html">multi-tenancy recommendations</a></td></tr>
+<tr><td>Vertex AI</td><td><code>asia-south1</code> regional endpoint only; <code>cacheConfig</code> with <code>disableCache: true</code>; request-response logging off; <code>store=false</code>; no Grounding with Google Search on patient flows (<a href="#CTL-53">CTL-53</a>)</td><td><a href="https://docs.cloud.google.com/gemini/platform/resources/zero-data-retention">Gemini zero data retention</a></td></tr>
+<tr><td>Langfuse</td><td>Private network; SSO enforced; module defaults overridden (<a href="#s11-8">11.8</a>); client-side masking (<a href="#CTL-54">CTL-54</a>)</td><td><a href="https://langfuse.com/docs/observability/features/masking">Langfuse masking</a></td></tr>
+<tr><td>LiveKit and SIP</td><td>Media and SIP hosts in their own subnet; SIP only from carrier IPs; TLS and SRTP secure trunking, which is off by default, switched on where the carrier supports it (<a href="#CTL-36">CTL-36</a>, <a href="#CTL-06">CTL-06</a>)</td><td><a href="https://docs.livekit.io/telephony/features/secure-trunking/">LiveKit secure trunking</a></td></tr>
+<tr><td>Open Integration Engine</td><td>Initial admin password set by configuration (no <code>admin/admin</code> since 4.7.0); 15-character password policy; admin UI on the private network only (<a href="#CTL-33">CTL-33</a>)</td><td>OIE v4.7.0 release notes</td></tr>
+<tr><td>Web apps</td><td>Phase 1 headers carried forward (<code>apps/web/next.config.ts:26-49</code>, <code>apps/site/next.config.ts:15-39</code>; API headers <code>apps/backend/src/clinic/api/app.py:40-45</code>); HSTS at CloudFront; nonce-based CSP for <code>apps/ops</code> and sensitive patient routes (LLD-frontend proposal) (<a href="#CTL-22">CTL-22</a>)</td><td>Phase 1 code; LLD section 12</td></tr>
+<tr><td>Containers on ECS</td><td>Non-root user; no privileged mode; images by digest; task roles scoped per process (<a href="#CTL-62">CTL-62</a>, <a href="#CTL-66">CTL-66</a>)</td><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html#P1-S03">P1-S03</a></td></tr>
+</tbody></table></div>
+</section>

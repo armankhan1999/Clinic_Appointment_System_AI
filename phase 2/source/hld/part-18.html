@@ -1,0 +1,79 @@
+<section id="s12" aria-labelledby="s12-h">
+<h2 id="s12-h">12. Every request can be traced across processes in Mumbai, and every alert has an owner and a runbook</h2>
+<p class="section-sub">Telemetry pipeline, log schema, SLOs and error budgets, alerting, status page, runbooks, and the audit and incident duties India's rules add.</p>
+
+<h3 id="s12-1">12.1 OpenTelemetry flows through an ADOT collector to CloudWatch</h3>
+<figure><pre class="diagram">
+ api · gateway · worker · scheduler · voice-agent · Next.js apps
+   │ OpenTelemetry SDK: traces, metrics, logs; trace context also carried inside SQS message attributes
+   ▼
+ ADOT collector (sidecar per task) ──► CloudWatch Logs (Mumbai, 400 days)
+                                    ├─► CloudWatch metrics and alarms
+                                    ├─► X-Ray backend for traces via OTLP (no X-Ray SDK or daemon)
+                                    └─► Langfuse (LLM spans only, after masking; 10.6)
+ dashboards: CloudWatch; self-hosted Grafana in Mumbai only if CloudWatch proves insufficient
+</pre><figcaption>Telemetry pipeline (<a href="#ADR-223">ADR-223</a>).</figcaption></figure>
+<ul>
+<li>The X-Ray SDKs and daemon have been in maintenance mode since 25 Feb 2026, and AWS points to OpenTelemetry (<a href="https://docs.aws.amazon.com/xray/latest/devguide/xray-instrumenting-your-app.html">X-Ray instrumentation</a>). Amazon Managed Grafana is not offered in Mumbai or Hyderabad (<a href="https://docs.aws.amazon.com/general/latest/gr/grafana-service.html">Grafana endpoints</a>); Amazon Managed Service for Prometheus is offered in both (<a href="https://docs.aws.amazon.com/general/latest/gr/prometheus-service.html">Prometheus endpoints</a>) and is the option if metric volume or cost outgrows CloudWatch.</li>
+<li>One trace spans the whole patient turn: webhook in the gateway, SQS, the worker, the model calls, the outbound send. The request ID that Phase 1 already puts in logs and error responses stays (<code>clinic/api/errors.py:33-39</code>) and is the trace ID's companion for support.</li>
+<li>No telemetry goes to a SaaS outside India; the browser apps send only web-vitals and errors to our own API.</li>
+</ul>
+
+<h3 id="s12-2">12.2 Logs are structured, pseudonymous and kept 400 days</h3>
+<div class="table-wrap"><table class="data"><caption>Log record fields (JSON lines)</caption>
+<thead><tr><th scope="col">Field</th><th scope="col">Notes</th></tr></thead>
+<tbody>
+<tr><td><code>ts</code>, <code>level</code>, <code>service</code>, <code>version</code>, <code>env</code></td><td>UTC with the zone recorded, as CERT-In's FAQ allows</td></tr>
+<tr><td><code>trace_id</code>, <code>span_id</code>, <code>request_id</code></td><td>Correlation across processes</td></tr>
+<tr><td><code>tenant_id</code>, <code>facility_id</code>, <code>actor_type</code>, <code>actor_id</code></td><td>UUIDs only; never names</td></tr>
+<tr><td><code>event</code>, <code>outcome</code>, <code>error_code</code>, <code>duration_ms</code></td><td>Stable event names; problem codes from <a href="#ADR-222">ADR-222</a></td></tr>
+<tr><td><code>channel</code>, <code>provider</code>, <code>provider_event_id</code></td><td>For webhook and send tracing</td></tr>
+</tbody></table></div>
+<p>Phase 1's redaction stays and grows: its structlog processor replaces <code>phone</code>, <code>full_name</code>, <code>name</code>, <code>text</code>, <code>message</code>, <code>token</code>, <code>password</code>, <code>api_key</code>, <code>authorization</code> and <code>cookie</code> values with <code>[redacted]</code> (<code>clinic/observability.py:23</code>; <code>docs/architecture/system-architecture.md:133</code>). Phase 2 adds ABHA, UHID, email, address, OTP and IP-address handling (IPs kept only in security logs). A unit test feeds known personal values through every logger and fails on any match. Log groups get 400-day retention from Terraform (8.5).</p>
+
+<h3 id="s12-3">12.3 SLOs are set per user journey, and the database's own SLA bounds them</h3>
+<div class="table-wrap"><table class="data"><caption>Service level objectives (targets from the brief; measurement Proposed)</caption>
+<thead><tr><th scope="col">Journey</th><th scope="col">SLI</th><th scope="col">Objective (30 days)</th></tr></thead>
+<tbody>
+<tr><td>Patient channels</td><td>Share of inbound messages answered (reply or explicit fallback) within 30 s</td><td>99.9%</td></tr>
+<tr><td>Patient reply time</td><td>Turn time from webhook received to reply sent</td><td>p95 under 5 s</td></tr>
+<tr><td>Staff console</td><td>Share of API requests without a 5xx; read p95 under 300 ms, write p95 under 600 ms (excluding external calls)</td><td>99.9%</td></tr>
+<tr><td>Webhook intake</td><td>Share of provider webhooks acknowledged with 2xx within 2 s</td><td>99.95% (Proposed: intake must be better than the journeys it feeds)</td></tr>
+<tr><td>Reminders</td><td>Share of reminders sent within 5 minutes of their due time</td><td>99.5% (Proposed)</td></tr>
+<tr><td>Voice</td><td>Share of calls answered by the agent or transferred, not dropped</td><td>99.5% (Proposed)</td></tr>
+</tbody></table></div>
+<div class="callout risk"><span class="label">The 99.9% target depends on Supabase Enterprise</span><p>99.9% over a 30-day month allows 43.2 minutes of failure. Supabase's 99.9% uptime SLA exists only on Enterprise; Team has no SLA and a 24-hour urgent support target (<a href="https://supabase.com/sla">Supabase SLA</a>). Even on Enterprise, a database at exactly 99.9% leaves no budget for anything else, because our availability is at most the product of our dependencies' (two components at 99.9% give about 99.8%). Production therefore needs Supabase Enterprise (OD-2), and contracts should promise 99.9% only once a quarter of measurements supports it (risk RK-2).</p></div>
+<p>Error budgets are tracked per SLO. When a budget is spent, feature releases to that journey stop until reliability work brings it back, and the reason is recorded.</p>
+
+<h3 id="s12-4">12.4 Alerts page a person only when a patient or a tenant is affected</h3>
+<div class="table-wrap"><table class="data"><caption>Severity levels (Proposed)</caption>
+<thead><tr><th scope="col">Severity</th><th scope="col">Example</th><th scope="col">Response</th></tr></thead>
+<tbody>
+<tr><td>P1</td><td>Patient channels down for a tenant; suspected cross-tenant exposure; suspected breach; database unavailable</td><td>Page on-call at once, 24×7; incident commander; status page; CERT-In and DPDP clocks start (12.7)</td></tr>
+<tr><td>P2</td><td>SLO burn rate high; DLQ growing; a connector or gateway failing; voice degraded</td><td>Page during extended hours; next-morning review otherwise</td></tr>
+<tr><td>P3</td><td>Single failed job; quota at 80%; certificate or token expiring within 14 days</td><td>Ticket</td></tr>
+</tbody></table></div>
+<p>Alerts use multi-window burn rates on the SLOs, plus direct alarms for: no scheduler heartbeat for 3 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S03-AC5">P4-S03-AC5</a>), any message held in a DLQ for more than 5 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S02-AC3">P4-S02-AC3</a>), any webhook answered with 503 because the database is unreachable, a Razorpay webhook disabled by Razorpay, cross-tenant suite failure in production canaries, Presidio leak-check hits, and KMS or Cognito error spikes. On-call needs at least two trained engineers before the first paying hospital (staffing item in 16.3).</p>
+
+<h3 id="s12-5">12.5 The status page lives outside our platform and carries no personal data</h3>
+<p>A hosted status page on a different provider and domain shows per-component status (patient channels, staff console, voice, integrations, payments) and incident notes written by people. It never shows tenant names, patient data or internal hostnames (<a href="#ADR-228">ADR-228</a>). <span class="pill unverified">Not verified</span>: which status-page service; it holds no personal data, so its hosting location is not a residency issue, but its subscriber list (hospital staff emails) is, so subscriptions stay off or the service must offer India hosting.</p>
+
+<h3 id="s12-6">12.6 Runbooks exist before the alert does</h3>
+<p>Each alert links to a runbook in the repository. The first set: database unavailable (buffer path, failover decision), Region failover to Hyderabad (5.9-5.11), PITR restore and single-tenant restore (8.6), DLQ triage and redrive, webhook disabled by a provider, Vertex AI degraded (fallback mode), KMS key misuse or deletion request, suspected cross-tenant exposure, suspected breach (12.7), Cognito or IdP outage (break-glass admin), voice trunk failure, certificate and token rotation, tenant suspension and offboarding.</p>
+
+<h3 id="s12-7">12.7 Incident duties and a tamper-evident audit trail</h3>
+<ul>
+<li><b>Clocks that start at detection.</b> CERT-In: report listed incidents within 6 hours of noticing them (<a href="https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf">CERT-In Directions</a>). DPDP: the fiduciary (the hospital, for patient data) informs the Board and each affected person without delay, with a detailed report within 72 hours (Rule 7); as processor we must give the hospital the facts fast enough for that. The breach console (compliance context) pre-fills the Rule 7 fields and the CERT-In form, records the timeline, and notifies each affected tenant's DPO.</li>
+<li><b>Logs in India.</b> CloudWatch and S3 in Mumbai hold the 180 days CERT-In asks for and the one year DPDP asks for (8.5). Clocks use the Amazon Time Sync Service, which CERT-In's FAQ Q42 allows as the cloud's native time service.</li>
+<li><b>Audit trail.</b> Phase 1's <code>audit_log</code> is append-only through a trigger and revoked UPDATE and DELETE (<code>docs/security/threat-model.md:43</code>; <code>clinic/db/models.py:302-319</code>). Phase 2 adds tenant, before and after hashes, request ID, IP and user agent (brief section 7), and a per-tenant hash chain (<a href="#ADR-225">ADR-225</a>):</li>
+</ul>
+<figure><pre class="diagram">
+ writer (any process): INSERT audit row (no hash yet) in the same transaction as the business change
+ sealer (scheduler, each minute, per tenant): take unsealed rows in commit order
+     seq = last_seq + 1 ;  hash = SHA-256(prev_hash ‖ canonical(row)) ;  UPDATE only the seal columns
+ anchor (daily, per tenant): {tenant_id, date, last_seq, last_hash} ─► S3 Object Lock, compliance mode,
+     log-archive account (no one, including the root user, can delete it early)
+ verifier (daily): recompute the chain, compare with the anchors, alert P1 on any mismatch
+</pre><figcaption>Hash-chained audit. Sealing in a single job avoids lock contention on every insert; only the sealer's role may set the seal columns.</figcaption></figure>
+<p>S3 Object Lock in compliance mode prevents any user, including the root user, from deleting or shortening a locked version before it expires (<a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html">Object Lock</a>). <span class="pill unverified">Not verified</span>: the maximum retention period and turning Object Lock on for an existing bucket; the anchor bucket is created with Object Lock from the start. Operator access under a grant (7.4) is audited in the same chain and shown to the tenant.</p>
+</section>

@@ -1,0 +1,113 @@
+<section id="s1" aria-labelledby="s1-h">
+  <h2 id="s1-h">1. Conventions: every table follows one set of rules for names, keys, time, money and change</h2>
+  <p class="section-sub">These rules apply to every Phase 2 table and migration. They extend what Phase 1 already does, cited by file and line, so existing tables need few changes.</p>
+
+  <h3 id="s1-1">1.1 Names follow the Phase 1 naming convention</h3>
+  <ul>
+    <li><b>Tables</b> are snake_case plural nouns, as in Phase 1 (<code>appointments</code>, <code>doctor_schedules</code>). Table names are unique across all schemas, so the anchor <code>tbl-&lt;table_name&gt;</code> and log fields need no schema prefix.</li>
+    <li><b>Columns</b> are snake_case. Foreign keys are <code>&lt;entity&gt;_id</code>. Instants end in <code>_at</code> and are <code>timestamptz</code>. Calendar dates end in <code>_date</code>, as Phase 1's <code>leave_date</code> does. Validity ranges use <code>effective_from</code> and <code>effective_to</code>. Durations carry their unit: <code>duration_seconds</code>, <code>offset_minutes</code>. Phase 1 boolean names stay as they are (<code>active</code>); new booleans read as a predicate (<code>is_overbook</code>, <code>has_guardian</code>).</li>
+    <li><b>Constraint and index names</b> come from the SQLAlchemy naming convention in <code>apps/backend/src/clinic/db/models.py:36-42</code>: <code>pk_&lt;table&gt;</code>, <code>uq_&lt;table&gt;_&lt;columns&gt;</code>, <code>fk_&lt;table&gt;_&lt;first column&gt;</code>, <code>ck_&lt;table&gt;_&lt;name&gt;</code>, <code>ix_&lt;table&gt;_&lt;columns&gt;</code>. Partial or expression unique indexes use <code>ux_&lt;table&gt;_&lt;purpose&gt;</code> and exclusion constraints <code>ex_&lt;table&gt;_&lt;purpose&gt;</code>, as Phase 1 does (<code>0001_baseline.py:66</code>, <code>:221</code>). For a composite tenant foreign key, the name uses the non-tenant column: <code>fk_appointments_patient_id</code> covers <code>(tenant_id, patient_id)</code>.</li>
+    <li><b>Policies</b> are named after their template: <code>tenant_isolation</code>, <code>tenant_read</code>, <code>tenant_insert</code>, <code>ops_all</code>, <code>runtime_read</code>, <code>thread_tenant</code> (section <a href="#s2-5">2.5</a>). <b>Triggers</b> are <code>&lt;table&gt;_&lt;purpose&gt;</code>, as in <code>audit_log_append_only</code> (<code>0001_baseline.py:348</code>).</li>
+    <li><b>Identifiers</b> stay within 63 characters and match <code>^[a-z_][a-z0-9_]{0,62}$</code>, the check Phase 1 migrations already apply (<code>0001_baseline.py:27</code>).</li>
+    <li><b>No personal data in names.</b> No patient, phone or tenant name ever appears in an identifier, a comment, a prepared-statement name or <code>application_name</code>. Phase 1 already sets <code>application_name = clinic-&lt;role&gt;</code> (<code>apps/backend/src/clinic/db/session.py:49</code>). The reason is in section <a href="#s5-8">5.8</a>: Supabase stores its platform logs in EU data centres.</li>
+    <li><b>Models and schemas.</b> Tables in the default data schema carry no schema name in the ORM, and the engine maps them with <code>schema_translate_map</code> (<code>session.py:59</code>). Tables in <code>platform</code>, <code>agent_state</code> and <code>analytics</code> declare their schema, and the same map translates them to the <code>_test</code> twins during tests (section <a href="#s2-2">2.2</a>).</li>
+  </ul>
+
+  <h3 id="s1-2">1.2 Keys: UUIDv7 for new rows, composite tenant keys for every reference</h3>
+  <div class="callout warn"><span class="label">Correction to the brief (ADR-229 wording)</span>
+    <p>The brief says to keep Phase 1's integer keys. Phase 1 has almost none. Twelve of its fifteen tables already use <code>uuid</code> primary keys: the ORM generates <code>uuid.uuid7()</code> and the database default is <code>gen_random_uuid()</code> (<code>models.py:57-58</code>, <code>0001_baseline.py:49</code>). The only integer keys are <code>audit_log.id</code> (<code>bigint GENERATED ALWAYS AS IDENTITY</code>, <code>0001_baseline.py:329</code>) and <code>clinic_settings.id</code> (<code>smallint</code>, always 1, <code>0001_baseline.py:84</code>, <code>:101</code>). <code>login_failures</code> is keyed by an HMAC (<code>0003_login_failures.py:67-72</code>). The rule below keeps the audit identity key and replaces the single-row settings key with <code>tenant_id</code>.</p>
+  </div>
+  <ul>
+    <li><b>New tables</b> use <code>id uuid PRIMARY KEY</code>. The application generates the value with Python 3.14 <code>uuid.uuid7()</code>, as <code>models.py:58</code> already does, so new rows arrive in roughly time order and B-tree inserts stay at the right edge of the index. The server default <code>gen_random_uuid()</code> (a version 4 UUID) stays only as a safety net for rows inserted by SQL. If the database runs Postgres 18, the default can become a native UUIDv7 function <span class="pill unverified">Not verified</span>: new Supabase projects run Postgres 17 (research <code>data-ai-infra.md:14</code>).</li>
+    <li><b>Kept integer keys:</b> <code>audit_log.id</code> stays a <code>bigint</code> identity because the audit hash chain needs a stable append order (section <a href="#s5-7">5.7</a>). <code>usage_events</code> and <code>queue_events</code> use UUIDv7 because their order comes from <code>occurred_at</code>.</li>
+    <li><b>Tenant foreign keys.</b> Every tenant table has <code>UNIQUE (tenant_id, id)</code> as the target for references. Every foreign key to a tenant-scoped parent is composite: <code>FOREIGN KEY (tenant_id, patient_id) REFERENCES patients (tenant_id, id)</code>. A row can therefore never point at another tenant's row, even when a writer, a migration or a bug sets the wrong ID. The primary key stays the single <code>id</code> column so that existing code that loads rows by ID keeps working. The cost is one extra unique index per table, which also serves as the index that leads with <code>tenant_id</code>.</li>
+    <li><b>Root tables</b> (tables with no tenant-scoped parent, such as <code>branches</code> and <code>patients</code>) reference <code>organisations (tenant_id)</code>, the tenant's root row in its data plane. They never reference <code>platform.tenants</code>, because a dedicated tenant database has no <code>platform</code> schema (section <a href="#s2-7">2.7</a>).</li>
+    <li><b>Natural keys are unique per tenant, never globally:</b> phone numbers, Telegram user IDs, staff user names and emails, FAQ topics, reference numbers, HFR IDs and codes. Phase 1 makes <code>patients.phone</code>, <code>patients.telegram_user_id</code> (<code>0001_baseline.py:168-169</code>), <code>lower(username)</code> (<code>:66</code>), <code>clinic_info.topic</code> (<code>:322</code>) and <code>appointments.ref</code> (<code>:203</code>) globally unique; migration <code>0005</code> moves each to <code>(tenant_id, ...)</code>.</li>
+    <li><b>Keys built on a globally unique parent ID need no <code>tenant_id</code>.</b> <code>reminders (appointment_id, type)</code> stays unchanged because <code>services/reminders.py:186</code> uses exactly those columns as its <code>ON CONFLICT</code> target.</li>
+    <li><b>Human-readable references</b> (<code>APT-000123</code>, <code>CMP-000045</code>, <code>EST-000012</code>) come from per-tenant counters in <a href="#tbl-tenant_counters"><code>tenant_counters</code></a>. Phase 1 uses one global sequence (<code>0001_baseline.py:42-46</code>, <code>:183</code>), which would let one tenant infer another's booking volume. Tenant 1 keeps its existing numbers and continues from the highest one. Patients never see UUIDs.</li>
+  </ul>
+  <figure><pre><code>-- Every tenant table: the composite target and a composite reference.
+ALTER TABLE appointments ADD CONSTRAINT uq_appointments_tenant_id_id UNIQUE (tenant_id, id);
+ALTER TABLE reminders
+  ADD CONSTRAINT fk_reminders_appointment_id
+  FOREIGN KEY (tenant_id, appointment_id) REFERENCES appointments (tenant_id, id) ON DELETE RESTRICT;</code></pre><figcaption>The composite key pattern. Migrations add both in the zero-downtime order of section 4.1.</figcaption></figure>
+
+  <h3 id="s1-3">1.3 Time: UTC instants, local dates and local wall-clock times</h3>
+  <ul>
+    <li>Every instant is <code>timestamptz</code> stored in UTC, as in Phase 1 (<code>docs/architecture/database-design.md:3</code>). <code>timestamp without time zone</code> is not used.</li>
+    <li><code>DEFAULT now()</code> records the start of the transaction. Times reported by an external system (a gateway capture time, an HIS event time, an IRDAI clock event) go into a domain column such as <code>captured_at</code> or <code>occurred_at</code>. Our own receipt time goes into <code>received_at</code> or <code>recorded_at</code>. Both are kept because the difference is evidence (for example the 3-hour cashless clock in F20).</li>
+    <li>Business dates (<code>service_date</code>, <code>business_date</code>, <code>leave_date</code>) are <code>date</code> values in the branch's time zone. The time zone comes from <code>branches.timezone</code>, then <code>clinic_settings.timezone</code> (an IANA name, default <code>Asia/Kolkata</code>).</li>
+    <li>Rosters keep Phase 1's model: a <code>weekday</code> plus local <code>time</code> values (<code>0001_baseline.py:124-139</code>). The slot engine turns them into UTC instants in the branch time zone.</li>
+    <li>Server clocks follow the CERT-In time-source rule (NTP to NIC or NPL servers; research <code>security-compliance-integrations.md</code>, CERT-In section). The database uses its own <code>now()</code>; the application never sends client clock values as event times.</li>
+  </ul>
+
+  <h3 id="s1-4">1.4 Money is integer paise; provider unit costs are integer micros</h3>
+  <ul>
+    <li>Money that a patient, hospital or SlotSense AI pays or receives is <code>bigint</code> paise in a column ending <code>_paise</code>, with <code>currency char(3) NOT NULL DEFAULT 'INR'</code> and <code>CHECK (currency = 'INR')</code> until another currency is needed. <code>numeric</code> and floating point are never used for money.</li>
+    <li>Provider costs below one paisa (LLM tokens, per-second voice, per-message fees in US dollars) are <code>bigint</code> micro-units in a column ending <code>_micros</code>, with an explicit <code>cost_currency</code> (<code>INR</code> or <code>USD</code>). Converting them to rupees for an invoice uses a rate recorded on the invoice line.</li>
+    <li>Tax rates are basis points in a <code>smallint</code> (<code>tax_rate_bp = 1800</code> means 18%). Tax is computed per line and rounded half up to the paisa, then split into CGST and SGST, or IGST, by place of supply.</li>
+    <li>Metered quantities are <code>bigint</code> in the meter's smallest unit (messages, seconds, tokens). <code>numeric(12,3)</code> is used only where a quantity is truly fractional, such as an estimate line.</li>
+  </ul>
+
+  <h3 id="s1-5">1.5 Enumerations are text with a CHECK constraint, not Postgres enum types</h3>
+  <p>Phase 1 stores every enumeration as <code>text</code> with a <code>CHECK</code> list, for example <code>ck_staff_users_role</code> (<code>0001_baseline.py:62</code>), and gives the reason as easier reversible migrations (<code>database-design.md:158</code>). Phase 2 keeps the rule for these reasons:</p>
+  <ul>
+    <li><code>ALTER TYPE ... ADD VALUE</code> cannot be undone, so a migration that adds an enum value has no working <code>downgrade()</code>. A CHECK list can be widened and narrowed in both directions.</li>
+    <li>A CHECK can be replaced without a long lock: add the new constraint <code>NOT VALID</code>, run <code>VALIDATE CONSTRAINT</code> (which takes only a <code>SHARE UPDATE EXCLUSIVE</code> lock), then drop the old one (section <a href="#s4-1">4.1</a>).</li>
+    <li>The same DDL runs on Supabase and on Amazon RDS or Aurora, which the dedicated option needs (section <a href="#s2-1">2.1</a>).</li>
+  </ul>
+  <p>Values are lower-case ASCII snake_case and never change once stored; display labels live in the i18n catalogue. Lists that each hospital configures (relationships, complaint categories, enquiry sources) are rows in a table or are checked in the service against the tenant's setting, with a database CHECK on the full superset.</p>
+
+  <h3 id="s1-6">1.6 Deletion: anonymise people, keep business records, delete only transient rows</h3>
+  <div class="table-wrap"><table class="data"><caption>Deletion policy by kind of data</caption>
+    <thead><tr><th scope="col">Kind of data</th><th scope="col">What users can do</th><th scope="col">What removes it</th><th scope="col">Examples</th></tr></thead>
+    <tbody>
+      <tr><td>People (patients, account holders)</td><td>Request erasure; staff deactivate</td><td>Anonymise in place at once, as Phase 1 does (<code>services/patients.py:169-198</code>, <code>0002_patients_deleted_anonymised.py:22-25</code>); purge by the retention job</td><td><a href="#tbl-patients"><code>patients</code></a>, <a href="#tbl-account_holders"><code>account_holders</code></a></td></tr>
+      <tr><td>Business records</td><td>Change status only (cancel, void, amend, supersede)</td><td>Retention job, never a user</td><td><code>appointments</code>, <code>payments</code>, <code>prescriptions</code>, <code>estimates</code></td></tr>
+      <tr><td>Configuration</td><td>Deactivate with <code>status</code> or <code>active</code></td><td>Tenant offboarding</td><td><code>branches</code>, <code>doctors</code>, <code>message_templates</code></td></tr>
+      <tr><td>Append-only ledgers</td><td>Nothing: no UPDATE or DELETE for runtime roles</td><td>Partition drop or a maintenance function after retention</td><td><code>audit_log</code>, <code>consent_records</code>, <code>usage_events</code>, <code>queue_events</code></td></tr>
+      <tr><td>Child rows owned by one parent</td><td>Edited with the parent</td><td><code>ON DELETE CASCADE</code> from the parent</td><td><code>prescription_lines</code>, <code>estimate_lines</code>, <code>role_permissions</code></td></tr>
+      <tr><td>Transient rows</td><td>Nothing</td><td>Time-to-live job (hard delete)</td><td><code>idempotency_keys</code>, webhook payloads, published outbox rows, expired sessions</td></tr>
+    </tbody></table></div>
+  <p>Foreign keys default to <code>ON DELETE RESTRICT</code>, as in Phase 1 (<code>docs/architecture/hld-lld.md:313-315</code>). <code>CASCADE</code> is allowed only for the child rows listed above. A <code>deleted_at</code> column exists only where a "deleted but kept" state means something (<code>patients</code>, <code>documents</code>); partial unique indexes exclude deleted rows.</p>
+
+  <h3 id="s1-7">1.7 Row versions give optimistic concurrency and ETags</h3>
+  <ul>
+    <li>Every mutable table has <code>version integer NOT NULL DEFAULT 1</code>. Phase 1's mutable tables gain it in migration <code>0004</code>; because the default is a constant, Postgres adds it without rewriting the table.</li>
+    <li>Every update is conditional and bumps the version in the same statement. Zero rows updated means the caller's copy is stale, and the API answers <code>412 Precondition Failed</code> (ADR-222).</li>
+    <li>The ETag is the version in quotes (<code>"7"</code>); <code>If-Match</code> carries it back. Collections have no ETag.</li>
+    <li>Counters and limits (for example a patient's upcoming-booking limit) keep Phase 1's row lock, <code>SELECT ... FOR UPDATE</code> (<code>services/booking.py:216-220</code>), because a version check cannot protect a rule that spans rows.</li>
+    <li><code>created_by</code> and <code>updated_by</code> hold the acting staff user's ID, or NULL for the system and the agent. They have no foreign key, because the actor can also be a platform operator or a job; the audit log records the actor's kind. Phase 1's provenance columns with foreign keys (<code>created_by_staff_id</code>, <code>attendance_marked_by</code> and others) keep them.</li>
+  </ul>
+  <figure><pre><code>UPDATE doctors
+   SET bio = $1, version = version + 1, updated_at = now(), updated_by = $2
+ WHERE tenant_id = $3 AND id = $4 AND version = $5
+RETURNING version;           -- no row: 412 Precondition Failed</code></pre><figcaption>The update pattern. All values are bound parameters; none appear in the SQL text.</figcaption></figure>
+
+  <h3 id="s1-8">1.8 JSONB holds documents read whole, never data queried by key</h3>
+  <p><b>Allowed:</b> configuration documents that the service reads and writes as a whole and validates with a Pydantic model, each carrying a <code>schema_version</code> key (journey steps, survey questions, connector settings, branch working hours); non-personal evidence snapshots (a gateway's status payload with personal fields removed); feature vectors and score breakdowns from classical models.</p>
+  <p><b>Not allowed:</b> anything used in a <code>WHERE</code>, <code>JOIN</code> or foreign key (make it a column); money; personal or health data in plain text (use an encrypted column, section <a href="#s5-5">5.5</a>); lists that grow without bound. Every JSONB column has a size check, <code>CHECK (octet_length(col::text) &lt;= 65536)</code>. The audit log keeps Phase 1's rule that <code>args_json</code> never holds free text, names or phone numbers (<code>services/audit.py:15</code>).</p>
+
+  <h3 id="s1-9">1.9 Text, formats and encrypted columns</h3>
+  <ul>
+    <li><code>text</code> with a length CHECK, never <code>varchar(n)</code>, as Phase 1 does (<code>0001_baseline.py:63</code>, <code>:119-120</code>).</li>
+    <li>Phone numbers are E.164 with Phase 1's CHECK <code>^\+[1-9][0-9]{6,14}$</code> (<code>0001_baseline.py:176</code>). Emails are stored lower-case and are unique through an index on <code>lower(email)</code>. Codes match <code>^[a-z0-9_]{1,40}$</code> (<code>0001_baseline.py:323</code>).</li>
+    <li><b>Encrypted columns</b> end in <code>_ct</code> and are <code>bytea</code> holding an AES-256-GCM envelope (section <a href="#s5-5">5.5</a>). A table with encrypted columns has one <code>enc_key_version smallint</code> column so the re-encryption job can find rows still on an old key.</li>
+    <li><b>Blind indexes</b> end in <code>_bidx</code>: a 32-byte HMAC-SHA256 used only for exact-match lookup and uniqueness of an encrypted value (section <a href="#s5-6">5.6</a>). A masked display value ends in <code>_last4</code>.</li>
+    <li><b>Token hashes</b> end in <code>_hash</code>: SHA-256 of a random token, as Phase 1's <code>staff_sessions.token_hash</code> (<code>0001_baseline.py:71</code>, <code>:77</code>). Raw tokens and secrets are never stored or logged.</li>
+  </ul>
+
+  <h3 id="s1-10">1.10 Standard column sets keep the table specs short</h3>
+  <p>Section 3 lists only each table's own columns plus one of these standard sets. A spec that says "profile M" has every column below.</p>
+  <div class="table-wrap"><table class="data"><caption>Standard column profiles</caption>
+    <thead><tr><th scope="col">Profile</th><th scope="col">Used for</th><th scope="col">Columns added to the spec</th><th scope="col">Also implied</th></tr></thead>
+    <tbody>
+      <tr><td class="id">M</td><td>Mutable tenant entity</td><td><code>id uuid NOT NULL DEFAULT gen_random_uuid()</code> (app sends UUIDv7); <code>tenant_id uuid NOT NULL DEFAULT clinic.current_tenant_id()</code>; <code>created_at timestamptz NOT NULL DEFAULT now()</code>; <code>updated_at timestamptz NOT NULL DEFAULT now()</code>; <code>created_by uuid NULL</code>; <code>updated_by uuid NULL</code>; <code>version integer NOT NULL DEFAULT 1</code> with <code>CHECK (version &gt;= 1)</code></td><td><code>pk_&lt;t&gt; (id)</code>; <code>uq_&lt;t&gt;_tenant_id_id (tenant_id, id)</code>; RLS template T1 with FORCE</td></tr>
+      <tr><td class="id">A</td><td>Append-only tenant record</td><td><code>id uuid</code> (UUIDv7); <code>tenant_id uuid NOT NULL DEFAULT clinic.current_tenant_id()</code>; <code>created_at timestamptz NOT NULL DEFAULT now()</code></td><td>PK, <code>(tenant_id, id)</code> unique, T1 and T5 (no UPDATE or DELETE)</td></tr>
+      <tr><td class="id">P</td><td>Platform entity</td><td><code>id uuid</code> (UUIDv7); <code>created_at</code>; <code>updated_at</code>; <code>version</code></td><td>RLS template named in the spec (T2, T3 or T6)</td></tr>
+      <tr><td class="id">PA</td><td>Platform append-only record</td><td><code>id uuid</code> (UUIDv7); <code>created_at</code></td><td>T5 plus the template named in the spec</td></tr>
+      <tr><td class="id">X</td><td>Existing or special table</td><td>None: the spec lists every column</td><td>As stated in the spec</td></tr>
+      <tr><td class="id">V</td><td>View over tenant tables (only <a href="#tbl-inbox_items"><code>inbox_items</code></a> today)</td><td>None: the spec lists the view's columns</td><td>Created <code>WITH (security_invoker = true)</code>, so each base table's T1 policy applies to the reading role; no key, index or policy of its own; never a materialized view (section <a href="#s3-16">3.16</a>)</td></tr>
+    </tbody></table></div>
+  <p>The default <code>clinic.current_tenant_id()</code> on <code>tenant_id</code> means an insert inside a tenant transaction fills the column itself, and an insert outside one fails (section <a href="#s2-4">2.4</a>). The RLS <code>WITH CHECK</code> clause rejects a row whose explicit <code>tenant_id</code> differs from the context.</p>
+</section>

@@ -1,0 +1,95 @@
+<h3 id="s15-4">15.4 Asynchronous work, integrations, payments, billing, frontends and APIs</h3>
+
+<div class="card" id="ADR-208">
+<h4>ADR-208 Transactional outbox, Amazon SQS and dead-letter queues; scheduler leader by advisory lock</h4>
+<div class="facts"><span class="pill review">Proposed (changes BRD)</span><span class="pill">Backlog: P4-S01 to P4-S03, P4-S06</span></div>
+<p><b>Context.</b> The features file names procrastinate, a Postgres-backed job queue. Phase 1 already runs a transactional outbox for clinic notices (<code>clinic/services/notifications.py:4-7</code>). The backlog's async epic already specifies SQS queues, DLQs and a single-leader scheduler (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S02">P4-S02</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S03">P4-S03</a>), so the backlog and this ADR agree. SQS facts: design for 256 KB messages (AWS pages disagree on 1 MiB), DLQ of the same type and Region, redrive at most 500 messages per second, FIFO high throughput 9,000 transactions per second in Mumbai and 2,400 in Hyderabad (9.2).</p>
+<p><b>Options considered.</b></p>
+<ul>
+<li>procrastinate on Postgres: one fewer service, but job polling load on the database every tenant shares, and DLQs, redrive and per-queue scaling to build ourselves.</li>
+<li>Outbox plus SQS (chosen).</li>
+<li>EventBridge buses in front of SQS: routing we do not need yet.</li>
+<li>Kafka on Amazon MSK: ordering and replay beyond our needs, at much higher operating cost.</li>
+<li>EventBridge Scheduler for per-appointment timers: rejected, because timers belong next to the data they depend on, and Hyderabad's Scheduler quotas are lower.</li>
+</ul>
+<p><b>Decision.</b> Business rows and an outbox row commit together; a relay pool moves outbox rows to SQS with <code>FOR UPDATE SKIP LOCKED</code>; FIFO queues with message group <code>tenant_id:entity_id</code> where order per entity matters, standard queues elsewhere; every queue has a DLQ with <code>maxReceiveCount</code> 5 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S02-AC1">P4-S02-AC1</a>); payloads over 256 KB go to S3 under the tenant's prefix with a pointer in the message; messages carry a schema version and the tenant ID; the scheduler leader holds <code>pg_try_advisory_lock</code> on a direct connection and only enqueues work.</p>
+<p><b>Consequences.</b> Delivery is at least once, so every handler records a processed key in the same transaction as its effect. One more managed service to monitor. Messages in flight in Mumbai are lost in a Region loss and recovered by replaying inbox rows and reconciliation (5.10).</p>
+</div>
+
+<div class="card" id="ADR-209">
+<h4>ADR-209 Webhooks are verified, stored once in an inbox, acknowledged fast and processed asynchronously</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P4-S04; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-5">NFR-PERF-5</a></span></div>
+<p><b>Context.</b> Meta retries WhatsApp webhooks for up to 7 days and may send duplicates, with payloads up to 3 MB; Razorpay expects an answer within 5 seconds, retries for 24 hours, then disables the webhook; AWS WAF inspects only 8 KB of an ALB request body (9.3, 5.3).</p>
+<p><b>Options considered.</b> Processing in the request (timeouts and double processing of duplicates); verify, store, acknowledge, then process (chosen); acknowledging into an SQS buffer while the database is down (considered in an earlier draft of this document and dropped, because the backlog asks for a 503 and a second intake path is one more place to lose or replay events).</p>
+<p><b>Decision.</b> The <code>gateway</code> on its own <code>hooks.*</code> host verifies the provider signature over the raw body before parsing, resolves the tenant from the verified identity (6.3), inserts <code>webhook_inbox</code> with a unique provider event ID and the payload encrypted under the tenant's key, sends a small SQS message, and returns 200 within 2 seconds at p99. Duplicates return 200 without a new job; bad signatures return 401 with a security event; if the database is down the gateway returns 503 and stores nothing (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04-AC5">P4-S04-AC5</a>). Deduplication keys outlive Meta's retry window: the backlog asks for at least 8 days, and inbox rows with their event IDs are kept 90 days (RET-HOOK, 8.5; LLD 5.1).</p>
+<p><b>Consequences.</b> A database outage longer than a day can make Razorpay disable a webhook, so the outage runbook re-enables it and reconciles by polling. Handlers must be idempotent and must tolerate out-of-order events (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S03-AC6">E19-S03-AC6</a>).</p>
+</div>
+
+<div class="card" id="ADR-218">
+<h4>ADR-218 Payments through each hospital's own gateway account, confirmed only by verified webhook, reconciled daily; no funds held</h4>
+<div class="facts"><span class="pill review">Proposed (BRD-aligned)</span><span class="pill">Backlog: E19</span></div>
+<p><b>Context.</b> A payment aggregator needs RBI authorization and ₹15 crore net worth at application, ₹25 crore by the third year; a gateway that only provides technology is outside the direction (<a href="https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12896">RBI PA Master Direction</a>). Razorpay's Technology Partner model lets us act for a merchant with OAuth tokens instead of its API keys (<a href="https://razorpay.com/docs/partners/technology-partners/onboard-businesses/integrate-oauth/">Razorpay OAuth</a>).</p>
+<p><b>Options considered.</b> Collecting into our account and settling to hospitals (aggregator licence; rejected); Razorpay Route split settlements (eligibility rules; not needed); each hospital's own merchant account reached through partner OAuth (chosen), with the hospital's own API keys stored envelope-encrypted only until our Technology Partner approval arrives (OD-7).</p>
+<p><b>Decision.</b> As 9.6: payment links or the gateway's hosted page (frontend LLD FE-02); confirmation only from a verified webhook or our reconciliation poll; a late capture confirms the booking if the slot is still free, otherwise a full refund starts automatically (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S03-AC4">E19-S03-AC4</a>); refunds only to the original payment, out-of-rule refunds approved by a finance manager, never by AI (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S07-AC2">E19-S07-AC2</a>); daily reconciliation; Razorpay first, Cashfree and PayU as adapters behind one payment-intent interface.</p>
+<p><b>Consequences.</b> Technology Partner approval is a business dependency before R2. Access tokens are refreshed at least 7 days before expiry (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S01-AC4">E19-S01-AC4</a>); a revoked authorization moves the tenant to pay-at-counter until reconnected.</p>
+</div>
+
+<div class="card" id="ADR-219">
+<h4>ADR-219 SaaS billing: in-house metering and rating; invoicing engine build or buy</h4>
+<div class="facts"><span class="pill doing">Open (OD-8)</span><span class="pill">Backlog: E05-S04 to E05-S10</span></div>
+<p><b>Context.</b> We invoice each facility GSTIN monthly with usage, allowances and overages; e-invoicing with an IRN applies above a turnover threshold (vendor pages say ₹5 crore; <span class="pill unverified">Not verified</span> against a CBIC or GSTN notification); larger customers pay by transfer, smaller ones by card or UPI AutoPay. Zoho Billing has an India data centre (Mumbai primary, Chennai secondary), issues IRNs as a GST Suvidha Provider and supports Razorpay with UPI AutoPay and usage add-ons; Chargebee hosts only in the US, EU or Australia and does not add the IRN and QR code to its invoices automatically (9.7).</p>
+<p><b>Options considered.</b> Build invoicing in-house (full control; GST, IRN, credit notes and dunning to build and keep current); Zoho Billing behind an interface (recommended); Chargebee (rejected on residency and IRN).</p>
+<p><b>Decision so far.</b> The metering ledger and rating are ours in every option: usage events are appended in the same transaction as the work and rated daily (principle P-8, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S07">E05-S07</a>). The invoicing engine is decided after a two-week spike that tests Zoho Billing's usage API, IRN flow and price (<span class="pill unverified">Not verified</span>: all three).</p>
+<p><b>Consequences.</b> If Zoho is chosen, our customers' billing data (not patient data) sits in Zoho's India data centre and is listed in the sub-processor register. The ledger must reconcile with provider records within 0.5% a month (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-COST-1">NFR-COST-1</a>).</p>
+</div>
+
+<div class="card" id="ADR-220">
+<h4>ADR-220 Integration hub: per-tenant connectors, FHIR R4 NRCeS profiles, HL7 v2 through Open Integration Engine; HIS is master for slots and bills</h4>
+<div class="facts"><span class="pill review">Proposed (BRD-aligned)</span><span class="pill">Backlog: E04</span></div>
+<p><b>Context.</b> Each hospital runs a different HIS, LIS or PACS; newer ones speak FHIR R4, older ones HL7 v2 over MLLP, some only CSV. Open Integration Engine 4.7.0 is the open fork of Mirth Connect, MPL-2.0, Java 17, with no published image after 4.5.2 (<a href="https://github.com/OpenIntegrationEngine/engine/releases/tag/v4.7.0">OIE 4.7.0</a>).</p>
+<p><b>Options considered.</b> Custom code per hospital (breaks principle P-1); a commercial integration engine (licence cost; not evaluated); one connector framework with Open Integration Engine for HL7 v2 (chosen).</p>
+<p><b>Decision.</b> As 9.4: connector types FHIR R4, HL7 v2 through our own OIE image, vendor REST adapters written once per HIS product, batch files, and signed outbound webhooks; ownership declared per entity, the HIS being master for slots, UHIDs and bills by default; slot hold-and-confirm with 8 seconds per call and 2 attempts before <code>pending_his</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S04-AC3">E04-S04-AC3</a>); idempotency keys, a DLQ with replay, nightly reconciliation; versioned mappings tested in staging.</p>
+<p><b>Consequences.</b> We build, scan and patch the OIE image ourselves. MLLP needs a site-to-site VPN or TLS through an NLB per hospital. HIS data is untrusted input (OWASP API10).</p>
+</div>
+
+<div class="card" id="ADR-221">
+<h4>ADR-221 Four Next.js apps on one design system, same-origin BFF, strict CSP, no third-party runtime requests</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P8, E05</span></div>
+<p><b>Context.</b> Phase 1's <code>apps/web</code> forwards <code>/api/v1/*</code> so the browser sees one origin (<code>docs/architecture/system-architecture.md:23</code>). Phase 2 adds a white-label patient app on hospital domains and an internal operations console with different session, CSP and network rules.</p>
+<p><b>Options considered.</b> One app with role-based areas (mixes patient, staff and operator sessions and CSPs on one origin); separate apps that share packages (chosen); a single-page app calling the API across origins (third-party cookies and CORS; rejected).</p>
+<p><b>Decision.</b> <code>apps/web</code>, <code>apps/patient</code>, <code>apps/ops</code> and <code>apps/site</code>, sharing workspace packages for UI, API client, schemas, i18n and configuration (frontend LLD FE-03). CloudFront routes <code>/api/*</code> straight to the API on the same origin (FE-01); the browser holds only our session cookie (FE-04); no Server Actions for business writes (FE-05); payments on the gateway's hosted page (FE-02); nonce-based CSP for the operations console and sensitive patient routes; no third-party scripts, fonts, analytics or error tracking.</p>
+<p><b>Consequences.</b> Four deploy targets. Hospital domains need certificates on a multi-tenant distribution; <span class="pill unverified">Not verified</span>: CloudFront's quotas for that.</p>
+</div>
+
+<div class="card" id="ADR-222">
+<h4>ADR-222 REST under /v1 with OpenAPI 3.1, RFC 9457 errors, cursor pagination, idempotency keys, ETags and rate-limit headers</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P2-S08</span></div>
+<p><b>Context.</b> Phase 1 returns <code>{"error": {code, message, request_id, details}}</code> (<code>clinic/api/errors.py:33-39</code>). Phase 2 adds patient, operations and partner-facing APIs, money and booking writes that must not run twice, and per-tenant limits.</p>
+<p><b>Options considered.</b> GraphQL (per-object authorization and rate limits get harder to reason about); gRPC (no direct browser use behind the BFF); REST (chosen). For errors, keeping Phase 1's envelope or moving to RFC 9457 problem details with the same stable codes (chosen). Offset or cursor pagination (cursor chosen).</p>
+<p><b>Decision.</b> REST under <code>/v1</code>; OpenAPI 3.1 generated from FastAPI; <code>application/problem+json</code> with a stable <code>code</code> and no internals (codes are upper snake case on the wire, as in Phase 1, each the backlog's lower-case code letter for letter, for example <code>feature_not_in_plan</code> becomes <code>FEATURE_NOT_IN_PLAN</code>, one code per condition: LLD 11.1, decision BE-32); another tenant's object, or one outside the caller's scope, returns 404, never 403; cursor pagination; <code>Idempotency-Key</code> on creating, money and booking POSTs; <code>ETag</code> and <code>If-Match</code> for optimistic concurrency; rate-limit headers per tenant.</p>
+<p><b>Consequences.</b> <code>apps/web</code> changes its error parsing in one release. Idempotency records need a table and a retention class.</p>
+</div>
+
+<div class="card" id="ADR-231">
+<h4>ADR-231 WhatsApp as a Meta Tech Provider through Embedded Signup v4; each hospital's own account and number, billed in INR</h4>
+<div class="facts"><span class="pill review">Proposed (new)</span><span class="pill">Backlog: E03, E05-S01</span></div>
+<p><b>Context.</b> The BRD has each hospital set "its own INR-billed WhatsApp number and templates". Embedded Signup v2 and v3 were deprecated on 15 October 2026, so new work uses v4, which returns <code>waba_id</code>, <code>phone_number_id</code> and a code exchanged server to server for a business token (<a href="https://developers.facebook.com/docs/whatsapp/embedded-signup">Embedded Signup</a>). Tech Providers have no credit line, so each customer pays Meta; Solution Partners can extend credit (<a href="https://developers.facebook.com/docs/whatsapp/solution-providers">solution providers</a>). Messaging accounts of eligible customers must be in INR by 31 December 2026; Meta stops delivering from non-INR accounts on 1 January 2027 (<a href="https://developers.facebook.com/docs/whatsapp/pricing">pricing</a>). Messaging limits apply per business portfolio and throughput per number.</p>
+<p><b>Options considered.</b></p>
+<ul>
+<li>One SlotSense account and number for every hospital: one shared quality rating and messaging limit, and patients see our name instead of their hospital's.</li>
+<li>Tech Provider, with each hospital connecting its own account through Embedded Signup v4 (chosen).</li>
+<li>Solution Partner with a credit line: lets us resell Meta messaging with a markup, as the BRD's pricing assumes, at the cost of carrying Meta charges and a heavier partner commitment.</li>
+<li>Working through a third-party business solution provider: one more processor in the message path.</li>
+</ul>
+<p><b>Decision.</b> Tech Provider: each tenant's business token envelope-encrypted (<a href="#ADR-212">ADR-212</a>); our app subscribed to each account's webhooks; <code>X-Hub-Signature-256</code> verification; a 2048-bit RSA key pair per number for Flows; templates managed per tenant; the onboarding checklist checks the account's currency and blocks go-live on a non-INR account (6.8).</p>
+<p><b>Consequences.</b> Meta bills each hospital directly, so WhatsApp charges pass through by construction (14.5); the BRD's markup becomes a platform fee or a move to Solution Partner (OD-15). Business verification, App Review and Advanced access to the messaging permissions are lead-time items before R1. The INR deadline falls 19 days after this document's date, so every pilot hospital's existing account must be checked now (RK-7).</p>
+</div>
+
+<div class="card" id="ADR-232">
+<h4>ADR-232 ABDM: one SlotSense AI client serving many facilities, linked by Bridge ID and routed by X-HIP-ID</h4>
+<div class="facts"><span class="pill review">Proposed (new)</span><span class="pill">Backlog: E08, P7-S06</span></div>
+<p><b>Context.</b> ABDM's guidelines define a Health Repository Provider as software that lets providers become HIPs; the NMC circular has the vendor provide a Bridge ID that each facility links in the registry; NHA's own wrapper routes every gateway callback by the <code>X-HIP-ID</code> header (9.5). <span class="pill unverified">Not verified</span>: an official statement that one client may serve many facilities in production, and whether an older NHA deck's "one facility, one HRP" limit still applies. Go-live needs milestones M1-M4, third-party functional testing, a CERT-In-empanelled WASA, an NHA demo, the Health Tech Committee certificate and final approval.</p>
+<p><b>Options considered.</b> One SlotSense client for all facilities (chosen); each hospital registering its own client with us holding its credentials (certification per tenant and many more secrets); using ABDM only through each hospital's existing HMIS (no ABDM features of our own; kept as the per-facility fallback).</p>
+<p><b>Decision.</b> One client and one callback URL on the gateway host; each facility linked through our Bridge ID; callbacks routed by <code>X-HIP-ID</code> to facility and tenant; the client-credentials session token cached and refreshed at 15 of its roughly 20 minutes; Fidelius encryption with fresh keys per transfer and nothing logged; Scan &amp; Share tokens valid about 30 minutes; where a facility is already linked to another HRP, its ABDM features go through that HMIS.</p>
+<p><b>Consequences.</b> Certification takes months, so sandbox work starts in R1 for go-live in R2. The one-HRP limit, if current, can block ABDM features for hospitals that already have an HMIS link (RK-8). The WASA must be booked with an empanelled auditor early (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S06">P7-S06</a>).</p>
+</div>

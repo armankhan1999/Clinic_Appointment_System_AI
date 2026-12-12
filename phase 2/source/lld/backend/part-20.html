@@ -1,0 +1,149 @@
+
+<section id="s10" aria-labelledby="s10-h">
+<h2 id="s10-h">10. Channel and integration adapters: one message model inside, one adapter per provider at the edge</h2>
+<p class="section-sub">This section fixes the transport-neutral message model and the adapter interface every channel implements, then each adapter: WhatsApp Cloud API (onboarding, templates, Flows, the 24-hour window, metering), Telegram in webhook mode, SMS and email, web chat, voice and video on LiveKit, ABDM V3, the integration hub (connector interface, FHIR R4, HL7 v2 through Open Integration Engine, batch), payment gateways, credentials, signed outbound webhooks, and one table of timeouts, retries, circuit breakers, idempotency and error mapping for all of them.</p>
+
+<div class="callout rule"><span class="label">Rules every adapter follows</span>
+<ul>
+<li>Adapters live in <code>&lt;context&gt;/infra/</code> and implement a port declared in <code>&lt;context&gt;/app/</code> (6.2). Business code never sees a provider payload, a provider error body or a provider SDK type.</li>
+<li>Signature checks run in the <code>gateway</code> (7.6) with secrets only the gateway's task role can decrypt (10.10). Parsing and business work run in the <code>worker</code> from the stored inbox row (8.4). An adapter never trusts a field inside a payload to choose a tenant (6.3).</li>
+<li>Every outbound call goes through <code>shared.http</code> with the per-provider timeout, retry, circuit-breaker and idempotency settings in 10.12. Every failure is mapped to a problem code from 11.1 or a stored delivery status; nothing raises a raw provider exception past the adapter.</li>
+<li>Payloads leave our system with ids, codes, times and the text a patient must read, and nothing else. Logs and traces carry the provider, operation, status, latency, provider request id and a hashed recipient; never message text, phone numbers, OTPs, tokens or clinical content (brief section 7; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S02">E03-S02</a> AC6).</li>
+<li>The backlog's acceptance criteria win on behaviour. Where this section sets a value that differs from an earlier section, 10.12 lists the change.</li>
+</ul></div>
+
+<h3 id="s10-1">10.1 One transport-neutral message model and one adapter interface</h3>
+<p>Phase 1 already separates conversation logic from Telegram: <code>domain/messages.py</code> declares a transport-agnostic <code>Reply</code> with text, inline buttons, a contact button and a keyboard-removal flag (<code>apps/backend/src/clinic/domain/messages.py:26-31</code>), buttons carry a <code>v1:&lt;kind&gt;:&lt;value&gt;</code> callback string (<code>:6</code>, <code>:34-35</code>), and only the Telegram adapter turns them into Bot API markup (<code>bot/telegram_app.py:54-67</code>). Two Telegram details leaked into the shared model: <code>IncomingUser.telegram_user_id</code> (<code>messages.py:10-12</code>) and the 64-byte callback limit enforced in <code>Button.__post_init__</code> (<code>messages.py:7</code>, <code>:21-23</code>). Workers send through a one-method port, <code>MessageSender.send(chat_id: int, reply: Reply)</code>, and report failure as <code>DeliveryError</code> (<code>services/reminders.py:41-46</code>). Phase 2 keeps that shape and generalises it.</p>
+
+<h4 id="s10-1-model">The model</h4>
+<pre><code># clinic/channels/domain/messages.py  (pure: no I/O, no provider types)
+type ChannelKind = Literal["whatsapp", "telegram", "sms", "email", "webchat", "voice"]
+type Purpose = Literal["reply", "confirmation", "reminder", "otp", "waitlist_offer", "queue_update",
+                       "document_link", "payment_link", "receipt", "survey", "journey_step", "alert",
+                       "staff_reply"]
+# The usage event's purpose attribute (11.3) uses the backlog's names: document_link is reported as
+# document_delivery (E15-S12) and journey_step as journey (E17-S09); the others are unchanged.
+
+ACTION_PREFIX = "v1"            # Phase 1 grammar kept: v1:&lt;kind&gt;:&lt;value&gt;
+MAX_ACTION_PAYLOAD_BYTES = 64   # the smallest channel limit (Telegram callback_data) applies everywhere
+
+@dataclass(frozen=True, slots=True)
+class Address:
+    channel_account_id: UUID
+    kind: ChannelKind
+    external_user_key: str      # wa_id, Telegram chat id, E.164 number, email, web-chat id; encrypted at rest
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    label: str                  # already localised by shared.i18n
+    payload: str                # validated against MAX_ACTION_PAYLOAD_BYTES; ids only, never personal data
+
+@dataclass(frozen=True, slots=True)
+class OutboundMessage:
+    message_id: UUID            # uuid7; also the provider-side idempotency or client reference
+    conversation_id: UUID | None
+    to: Address
+    purpose: Purpose
+    text: str
+    actions: tuple[tuple[Action, ...], ...] = ()
+    picker: Picker | None = None          # list of up to N choices with one action each
+    template: TemplateRef | None = None   # name, locale, positional params; required outside a service window
+    flow: FlowRef | None = None           # WhatsApp Flow id + flow token (10.2)
+    document: DocumentRef | None = None   # S3 key of a rendered PDF; sent as a link + OTP by default
+    ask_for_contact: bool = False
+    urgent: bool = False                  # bypasses quiet hours (P4-S07 AC3)
+
+@dataclass(frozen=True, slots=True)
+class InboundMessage:
+    address: Address
+    provider_message_id: str
+    received_at: datetime                 # provider timestamp, UTC
+    text: str | None = None
+    action_payload: str | None = None     # button, list or DTMF choice mapped back to the payload
+    contact_phone: str | None = None      # shared contact (Telegram) or verified sender number
+    media: InboundMedia | None = None     # provider media id, mime type, size; never downloaded here
+    flow_reply: Mapping[str, object] | None = None
+
+@dataclass(frozen=True, slots=True)
+class StatusUpdate:
+    provider_message_id: str
+    status: Literal["sent", "delivered", "read", "failed"]
+    at: datetime
+    error_class: str | None = None        # normalised (10.12), never the provider's text
+    billing: BillingHint | None = None    # category and billable flag when the provider reports them</code></pre>
+<ul>
+<li><code>IncomingUser</code> becomes <code>Address</code>. The conversation service resolves the account holder from it (the blind index <a href="#tbl-conversations">conversations</a>.<code>external_thread_key_bidx</code>, then <a href="#tbl-account_holders">account_holders</a>.<code>whatsapp_wa_id_bidx</code> or <code>phone_bidx</code>; the address itself is stored only encrypted, data LLD 5.5-5.6), so the handlers that Phase 1 keys on a Telegram id (<code>conversation/service.py:96-105</code>) take an <code>Address</code> instead.</li>
+<li><code>Action.payload</code> keeps the Phase 1 grammar so every existing callback route (<code>conversation/service.py:251-271</code>) works unchanged on every channel. The 64-byte check moves from the domain type into the validator that builds actions, and each adapter re-checks its own limit when rendering.</li>
+<li>Free text a patient types is never echoed into an action payload, a template parameter that Meta stores, or a log line.</li>
+</ul>
+
+<h4 id="s10-1-port">The adapter port</h4>
+<pre><code># clinic/channels/app/ports.py
+class ChannelAdapter(Protocol):
+    kind: ClassVar[ChannelKind]
+    capabilities: ClassVar[Capabilities]
+
+    def parse(self, body: bytes, meta: InboxMeta) -&gt; Sequence[InboundEvent]:
+        """InboundMessage | StatusUpdate | AccountEvent. Pure; runs in the worker on a stored inbox row."""
+
+    def render(self, message: OutboundMessage, account: AccountView) -&gt; ProviderRequest:
+        """Pure; unit-tested with golden payloads per channel."""
+
+    async def send(self, request: ProviderRequest, creds: DecryptedCredentials) -&gt; SendResult:
+        """One provider call through shared.http. Returns provider_message_id or raises DeliveryFailed
+        with a normalised error class and retryable flag (10.12)."""
+
+@dataclass(frozen=True, slots=True)
+class Capabilities:
+    max_text_chars: int | None
+    max_buttons: int                 # reply buttons in one message; 0 = render as numbered options
+    max_picker_rows: int
+    templates: bool                  # provider-approved templates exist
+    service_window: timedelta | None # WhatsApp: 24 hours
+    delivery_receipts: bool
+    documents: bool</code></pre>
+<p>The signature verifier is a separate gateway component per provider (7.6), not part of the adapter, because the worker's task role must not be able to read webhook secrets (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P1-S07">P1-S07</a> AC2). Phase 1's <code>MessageSender</code> becomes a thin wrapper over <code>ChannelAdapter.send</code> during the move, so the Phase 1 reminder and outbox tests keep running unchanged until <code>services/notifications.py</code> moves (6.10).</p>
+
+<div class="table-wrap"><table class="data"><caption>Capabilities per channel and how the same message degrades</caption>
+<thead><tr><th scope="col">Channel</th><th scope="col">Text limit</th><th scope="col">Buttons and pickers</th><th scope="col">Templates and window</th><th scope="col">Receipts</th><th scope="col">When an action cannot be rendered</th></tr></thead>
+<tbody>
+<tr><td class="id">WhatsApp</td><td>Split by the adapter <span class="pill unverified">Not verified</span> (body limit; read the current Cloud API message reference)</td><td>Reply buttons and list messages; Flows for multi-step booking <span class="pill unverified">Not verified</span> (exact button and row limits)</td><td>Free text only inside the 24-hour customer service window; outside it, approved templates only (<code>research/security-compliance-integrations.md</code> section 9)</td><td>sent, delivered, read, failed</td><td>List message instead of buttons; template with quick replies outside the window</td></tr>
+<tr><td class="id">Telegram</td><td>4,096, split on line breaks (<code>bot/telegram_app.py:70-91</code>)</td><td>Inline keyboards; contact button (<code>:54-67</code>)</td><td>None</td><td>None (send result only)</td><td>Not needed</td></tr>
+<tr><td class="id">SMS</td><td>Per DLT template; segments metered (10.4)</td><td>None</td><td>DLT-registered templates only (10.4)</td><td>Delivery reports from the provider</td><td>Numbered options ("Reply 1, 2 or 3") mapped back to payloads for 24 hours <span class="pill">Proposed</span>, or a link to the patient app</td></tr>
+<tr><td class="id">Email</td><td>None in practice</td><td>Links only</td><td>Tenant-branded layouts with a plain-text part (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S06">E03-S06</a> AC3)</td><td>Bounce and complaint events (10.4)</td><td>Link to the patient app</td></tr>
+<tr><td class="id">Web chat</td><td>None in practice</td><td>Buttons and pickers rendered by <code>apps/patient</code></td><td>None</td><td>Stream acknowledgement</td><td>Not needed</td></tr>
+<tr><td class="id">Voice</td><td>Spoken; at most 3 slots offered at a time (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S02">E11-S02</a> AC2)</td><td>Speech or DTMF digits</td><td>Fixed approved phrases for greeting, disclosure and emergency advice (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S06">E11-S06</a> AC3)</td><td>Call events</td><td>"Press 1 for yes" or spoken yes, then read-back (E11-S02 AC3)</td></tr>
+</tbody></table></div>
+
+<h4 id="s10-1-inbound">Inbound path</h4>
+<ol>
+<li><strong>Gateway</strong>: raw body, signature, routing key to tenant, one <a href="#tbl-webhook_inbox">webhook_inbox</a> row per provider event, answer (7.6). Unrouted events: answer 200, record only the provider, the routing key (our customer's number id, never a patient's) and the provider event id, keep no body and nothing about the sender, count <code>unrouted_messages</code> and alert above 10 in 5 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S03">P2-S03</a> AC2; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S02">E03-S02</a> AC4).</li>
+<li><strong>Worker</strong> on <a href="#q-inbox-messaging">inbox-messaging</a>: opens the tenant's unit of work, unseals the row, calls <code>adapter.parse</code>, and for each event:
+<ul>
+<li><code>InboundMessage</code>: find or open the conversation (unique open conversation per account and thread key), insert the <a href="#tbl-messages">messages</a> row (unique on <code>(tenant_id, provider_message_id)</code>, so a redelivery is a no-op), set <code>last_inbound_at</code> and, for WhatsApp, <code>service_window_ends_at = received_at + 24 h</code>.</li>
+<li>Run the deterministic emergency filter on the text first, before rate limiting, the opt-out check or the assistant, as Phase 1 does (<code>conversation/service.py:126-176</code>, check at <code>:131</code>). A match writes <code>emergency.detected</code> even if staff own the conversation or the tenant's AI is switched off.</li>
+<li>Handle channel keywords (<code>STOP</code> and the tenant's opt-out words, "staff" and its translations for handoff: <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S05">E03-S05</a> AC1), then emit <code>message.received</code> (8.2). The assistant consumer skips conversations whose <code>ai_active</code> is false.</li>
+<li><code>StatusUpdate</code>: move the status forward only (10.2), record the billing hint, emit <code>message.status_changed</code>.</li>
+<li>Mark the inbox row processed and purge its sealed body once the business rows exist (retention class in LLD section 5).</li>
+</ul></li>
+</ol>
+
+<h4 id="s10-1-outbound">Outbound path</h4>
+<p>All patient-facing sends go through <code>channels.Outbound.send(message)</code> (6.9). It runs these checks in order inside the caller's unit of work and records the outcome on the <a href="#tbl-messages">messages</a> row:</p>
+<div class="table-wrap"><table class="data"><caption>Outbound policy checks</caption>
+<thead><tr><th scope="col">Step</th><th scope="col">Rule</th><th scope="col">If it fails</th></tr></thead>
+<tbody>
+<tr><td class="id">1 Tenant and channel</td><td>Tenant active; channel enabled for the branch after overrides (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S10">E03-S10</a> AC1); channel account <code>active</code></td><td>Next channel in the fallback order, or <code>CHANNEL_DISABLED</code></td></tr>
+<tr><td class="id">2 Consent</td><td>Purpose covered by a live consent in the ledger (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S07">P4-S07</a> AC2); marketing only with purpose-level consent and never to a person under 18 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S04">E03-S04</a> AC4)</td><td>Not sent; skip reason <code>consent_withdrawn</code></td></tr>
+<tr><td class="id">3 Opt-out</td><td>The person has not opted out of this channel (E03-S06 AC6)</td><td>Next channel; skip reason <code>opted_out</code></td></tr>
+<tr><td class="id">4 Quiet hours</td><td>Non-urgent messages wait for the branch's window (default 21:00-08:00 local, <span class="pill">Proposed</span> in P4-S07 AC3); emergency replies and same-day changes go at once</td><td>Held with <code>not_before</code>; skip reason <code>quiet_hours</code> until then</td></tr>
+<tr><td class="id">5 Window and template</td><td>WhatsApp free text only while <code>service_window_ends_at &gt; now</code>; otherwise the approved template mapped to the purpose and locale (10.2)</td><td><code>OUTSIDE_SERVICE_WINDOW</code> for staff replies; fallback channel for notifications; <code>TEMPLATE_NOT_APPROVED</code> if the template is paused or rejected</td></tr>
+<tr><td class="id">6 Render</td><td>Every template variable present; text within limits</td><td>Not sent; <code>TEMPLATE_RENDER_FAILED</code> naming the template and variable (P4-S07 AC5)</td></tr>
+<tr><td class="id">7 Queue</td><td>Insert the message row as <code>queued</code> and an outbox row in the same transaction</td><td>Rolled back with the business write</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Replies inside a conversation</strong> are sent by the <a href="#q-agent-turns">agent-turns</a> worker right after the turn's transaction commits, not through the notifications queue, because the reply is on the patient's critical path (p95 under 5 s, brief section 7). If that send fails the row stays <code>queued</code> and the relay and <a href="#q-notifications">notifications</a> deliver it (the fast path, BE-09 in 8.3).</li>
+<li><strong>Everything else</strong> (confirmations, reminders, offers, links, receipts) is sent by the <a href="#q-notifications">notifications</a> consumer, which takes a token from the channel account's Valkey bucket first (8.4 pacing) and writes <code>sent</code> plus the provider message id.</li>
+<li><strong>Fallback</strong>: a <code>failed</code> status, or no <code>delivered</code> status 30 minutes after a time-critical send, triggers the same content once on the next channel (SMS through the tenant's DLT template, then email); a late <code>delivered</code> on the first attempt sends nothing more (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S06">E03-S06</a> AC1-AC2, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S07">P4-S07</a> AC1). The fallback row links to the first attempt through <code>fallback_of_message_id</code>, a column this section asks LLD section 3 to add to <a href="#tbl-messages">messages</a>.</li>
+<li><strong>Idempotency</strong>: the message id is the send's idempotency key. A redelivered SQS message finds the row already <code>sent</code> and stops; where the provider accepts a client reference (SMS, Razorpay links) it is the message id (10.12).</li>
+</ul>

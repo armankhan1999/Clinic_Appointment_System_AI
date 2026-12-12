@@ -1,0 +1,45 @@
+<section id="s5" aria-labelledby="s5-h">
+<h2 id="s5-h">5. Production runs in AWS Mumbai across three zones, with a pilot-light copy in Hyderabad</h2>
+<p class="section-sub">Accounts, network, edge, compute, managed services, environments and disaster recovery, with the recovery targets we can honestly promise.</p>
+
+<h3 id="s5-1">5.1 Seven AWS accounts separate billing, security, logs, shared tooling and each environment</h3>
+<div class="table-wrap"><table class="data"><caption>AWS Organizations layout (<a href="#ADR-202">ADR-202</a>; Terraform in <a href="#ADR-224">ADR-224</a>)</caption>
+<thead><tr><th scope="col">Account</th><th scope="col">Holds</th><th scope="col">Who can sign in</th></tr></thead>
+<tbody>
+<tr><td>Management</td><td>Organizations, consolidated billing, service control policies, IAM Identity Center. No workloads</td><td>Two named owners, hardware MFA</td></tr>
+<tr><td>Security</td><td>Delegated administrator for GuardDuty and security tooling; incident-response roles</td><td>Security on-call</td></tr>
+<tr><td>Log archive</td><td>Organization CloudTrail, archived security logs, audit-chain anchors in S3 Object Lock (compliance mode)</td><td>Read-only roles; nobody can delete</td></tr>
+<tr><td>Shared services</td><td>ECR (images, scanned and signed), Terraform state (S3 with locking), Route 53 public zones, GitHub Actions OIDC trust</td><td>Platform engineers</td></tr>
+<tr><td>Dev</td><td>Development environment; synthetic data only</td><td>All engineers</td></tr>
+<tr><td>Staging</td><td>Production-like environment for release candidates, load tests and DR drills; synthetic data only</td><td>Engineers; deploys only from CI</td></tr>
+<tr><td>Prod</td><td>Production for all pooled tenants and dedicated databases that do not need their own account</td><td>No standing human access; just-in-time roles (7.4)</td></tr>
+</tbody></table></div>
+<p>Service control policies deny every Region except <code>ap-south-1</code> and <code>ap-south-2</code>, deny turning off CloudTrail and GuardDuty, and deny leaving the organization. Global services and the resources CloudFront needs outside Mumbai are exempted. <span class="pill unverified">Not verified</span> the exact exemption list (CloudFront certificates and its web ACL are created outside Mumbai); take it from AWS's region-deny SCP example before applying it. A chain that buys account-level isolation gets its own workload account under the same organization (priced as the dedicated option, 6.4).</p>
+
+<h3 id="s5-2">5.2 Each environment has one VPC with public, private-app and private-data subnets in three zones</h3>
+<div class="table-wrap"><table class="data"><caption>Subnet tiers per Availability Zone (CIDR sizes are Proposed: a /16 per environment, /20 per subnet)</caption>
+<thead><tr><th scope="col">Tier</th><th scope="col">Contents</th><th scope="col">Routes</th></tr></thead>
+<tbody>
+<tr><td>Public</td><td>Application Load Balancer nodes, NAT gateways (one per zone), LiveKit EC2 hosts with Elastic IPs</td><td>Internet gateway</td></tr>
+<tr><td>Private-app</td><td>ECS Fargate tasks (all backend processes, Next.js apps, Langfuse web and worker, Open Integration Engine), interface VPC endpoints</td><td>NAT gateway for allowlisted egress only; VPC endpoints for AWS APIs</td></tr>
+<tr><td>Private-data</td><td>ElastiCache Valkey, the PrivateLink endpoint to Supabase, RDS for dedicated tenants and Langfuse, ClickHouse hosts</td><td>No route to the internet</td></tr>
+</tbody></table></div>
+<p>Security groups allow only the flows in the container diagram: ALB to app tasks; app tasks to the Supabase endpoint on 5432 and 6543, to Valkey and to VPC endpoints; LiveKit hosts to the internet on their media ports. <span class="pill unverified">Not verified</span> that <code>ap-south-1</code> offers three Availability Zones to every account; confirm with <code>aws ec2 describe-availability-zones --region ap-south-1</code> in each account.</p>
+
+<h3 id="s5-3">5.3 CloudFront, WAF and the ALB form the only HTTP entry</h3>
+<ul>
+<li><b>Hosts.</b> <code>app.*</code> (staff), <code>care.*</code> plus each hospital's own domain on a multi-tenant distribution (patients), <code>ops.*</code> on a separate registrable domain (SlotSense staff), the product site, and <code>hooks.*</code> for webhooks only. Domain names are not decided yet (LLD section 12.1).</li>
+<li><b>WAF.</b> AWS managed rule groups, rate-based rules per client IP, stricter rules on sign-in, OTP and payment-link paths, a geo or IP allowlist on <code>ops.*</code>. AWS WAF can also be attached to the Cognito user pools (up to 100 pools per web ACL), which matters because Cognito threat protection applies no rate limiting of its own (<a href="https://docs.aws.amazon.com/general/latest/gr/waf.html">WAF endpoints and quotas</a>; <a href="https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-threat-protection.html">Cognito threat protection</a>).</li>
+<li><b>Body inspection limit.</b> WAF inspects 8 KB of the body on an ALB (same source). WhatsApp webhook payloads can reach 3 MB, so for webhooks the signature check in the <code>gateway</code> is the control that matters, not body rules.</li>
+<li><b>Origin lock.</b> The ALB accepts traffic only from CloudFront's origin-facing prefix list and only with a secret origin header that a listener rule checks (rotated through Secrets Manager).</li>
+<li><b>Caching.</b> Only static assets are cached. Every API response and every page that can show personal data carries <code>Cache-Control: no-store</code>.</li>
+</ul>
+<div class="callout warn"><span class="label">Residency note for reviewers</span><p>CloudFront terminates TLS at the edge location that serves the user, then forwards to Mumbai. Indian users are normally served from Indian edge locations, but this design does not rely on that. Nothing personal is cached at the edge. <span class="pill unverified">Not verified</span> whether CloudFront can be restricted to Indian edge locations only. If a tenant's contract requires TLS to end inside an Indian Region, that tenant's hosts can bypass CloudFront and use a regional WAF on the ALB instead (open decision OD-6 in 16.5).</p></div>
+
+<h3 id="s5-4">5.4 ECS Fargate runs the application; EC2 runs only what needs host networking</h3>
+<ul>
+<li><b>ECS Fargate</b> (Linux, available in both Mumbai and Hyderabad: <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate-Regions.html">Fargate Regions</a>) runs the five backend services, the three Next.js apps, Langfuse web and worker, and Open Integration Engine. Each service has its own task IAM role. Tasks get AWS credentials from the container credential provider, not EC2 instance metadata (<a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">ECS task roles</a>), which matters for Google workload identity federation (7.6).</li>
+<li><b>EC2</b> runs the LiveKit server, SIP service and Egress (host networking, compute-optimised instances with 10 Gbps or faster networking as LiveKit recommends: <a href="https://docs.livekit.io/transport/self-hosting/deployment/">LiveKit deployment</a>) and the ClickHouse cluster for Langfuse (3 replicas and 3 Keeper nodes in production: <a href="https://langfuse.com/self-hosting/deployment/infrastructure/clickhouse">Langfuse ClickHouse</a>). Instance types are chosen after the voice load test.</li>
+<li><b>Images.</b> One backend image and one image per Next.js app, built in CI, scanned, given an SBOM, signed, and pushed to ECR in the shared-services account. Deploys reference images by digest.</li>
+<li><b>Deploys.</b> ECS rolling deployments with the deployment circuit breaker and automatic rollback; blue/green for <code>api</code> and <code>gateway</code> once traffic justifies it. Database migrations run first as a separate gated task, expand-and-contract only (<a href="#ADR-224">ADR-224</a>).</li>
+</ul>

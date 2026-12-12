@@ -1,0 +1,64 @@
+<section id="s6" aria-labelledby="s6-h">
+<h2 id="s6-h">6. Tenants share one application and one database by default, and the database enforces the boundary</h2>
+<p class="section-sub">The tenant model, row-level isolation, how each entry point finds its tenant, the dedicated option, noisy-neighbour limits, configuration, onboarding and rollout.</p>
+
+<h3 id="s6-1">6.1 A tenant is the contracting hospital or chain; facilities sit under it</h3>
+<p>A <b>tenant</b> is the customer who signs the contract: one hospital, one clinic or one chain. It owns its data, settings, staff, branding and usage. Under it sit <b>facilities</b> (branches, each with its HFR ID, GSTIN, address and time zone), then departments, doctors (with HPR ID) and rosters. Subscriptions are priced per facility. A chain is one tenant, so a patient has one record across the chain's branches (F1). A person who works for two tenants holds two memberships and picks one per session; a session never spans tenants.</p>
+<figure><pre class="diagram">
+ platform schema (no patient data)                 tenant-scoped tables (tenant_id + forced RLS)
+ ┌──────────────────────────────────┐              ┌────────────────────────────────────────────────┐
+ │ tenants (catalog, status, plan,  │──1 : n──────►│ facilities (branches) ─► departments ─► doctors │
+ │   database route, key ARN, ring) │              │   rosters · slots · appointments · queue        │
+ │ plans · entitlements · limits    │              │ account holders ─► persons · family links ·     │
+ │ tenant_domains · channel_accounts│              │   identifiers · consent ledger                  │
+ │   (lookup only, via functions)   │              │ conversations · messages · checkpoints          │
+ │ usage roll-ups (counts only)     │              │ usage_events · audit_log · documents · vectors  │
+ └──────────────────────────────────┘              └────────────────────────────────────────────────┘
+</pre><figcaption>Tenant model. Table names are illustrative; the LLD (<a href="SlotSense-AI-Phase-2-LLD.html#s3">section 3</a>) defines them.</figcaption></figure>
+
+<h3 id="s6-2">6.2 Pooled tenancy relies on forced row-level security and a role that owns nothing</h3>
+<p>This is the BRD's model, made concrete (<a href="#ADR-204">ADR-204</a>):</p>
+<ol>
+<li><b>Every tenant table</b> has <code>tenant_id uuid not null</code>, row-level security <b>enabled and forced</b>, one policy for reads and writes (<code>USING</code> and <code>WITH CHECK</code>) that compares <code>tenant_id</code> with the transaction's tenant setting, and indexes that lead with <code>tenant_id</code>. Table owners and roles with <code>BYPASSRLS</code> skip policies unless RLS is forced (PostgreSQL row security docs, <a href="https://www.postgresql.org/docs/current/ddl-rowsecurity.html">ddl-rowsecurity</a>, as cited in the BRD).</li>
+<li><b>The application role owns no table and has no <code>BYPASSRLS</code></b>. Phase 1 already separates <code>clinic_migrator</code> (owner) from <code>clinic_app</code> (DML only) (<code>clinic/config.py:91-102</code>); Phase 2 keeps that split and adds tenant policies.</li>
+<li><b>Tenant context per transaction.</b> The unit of work starts every transaction with <code>select set_config('app.tenant_id', :tenant_id, true)</code>. The third argument makes it transaction-local, like <code>SET LOCAL</code>, so it is safe behind a transaction-mode pooler and cannot leak to the next client; the bind parameter keeps the value out of SQL text. The policy reads <code>nullif(current_setting('app.tenant_id', true), '')::uuid</code>, so a missing or empty setting (a pooled connection can return an empty string after an earlier transaction set the value) matches no row: the default is to see nothing. The isolation suite proves this on a pooled connection.</li>
+<li><b>Policy performance.</b> The policy reads the setting through a sub-select so Postgres evaluates it once per statement, every policy column is indexed, and queries also filter on <code>tenant_id</code> explicitly, as Supabase's RLS guidance recommends (<a href="https://supabase.com/docs/guides/database/postgres/row-level-security-performance">RLS performance</a>).</li>
+<li><b>Lookups before the tenant is known</b> (host name, WhatsApp number, ABDM facility) go through <code>security definer</code> functions in the <code>platform</code> schema that take one key and return one tenant ID. They cannot list tenants.</li>
+<li><b>Work across tenants</b> (reminder sweeps, retention jobs) loops over the catalog and runs each tenant's work in its own transaction with that tenant's context. No application path uses a role that bypasses RLS. Data migrations that must touch every tenant do the same.</li>
+<li><b>Proof.</b> A cross-tenant suite runs in CI on every change: for each tenant table it asserts RLS is enabled and forced and a tenant policy exists; for each API route it creates objects in tenant A and asserts that a tenant B session gets <code>404</code> on read and write (OWASP API1:2023 Broken Object Level Authorization).</li>
+</ol>
+<div class="callout decision"><span class="label">Decision ADR-204 (Proposed)</span><p>Isolation is enforced twice: the service layer always scopes by the session's tenant, and Postgres refuses rows of any other tenant even if the application forgets. Either alone is not enough for hospital data.</p></div>
+
+<h3 id="s6-3">6.3 Each entry point resolves the tenant from something the caller cannot choose</h3>
+<div class="table-wrap"><table class="data"><caption>Tenant resolution. The tenant never comes from message text, a request body, a query string or model output</caption>
+<thead><tr><th scope="col">Entry point</th><th scope="col">Tenant comes from</th><th scope="col">Checked by</th></tr></thead>
+<tbody>
+<tr><td>Staff console and staff API</td><td>The server-side session, which stores the membership chosen at sign-in</td><td>Session lookup; membership still active; a tenant-specific host name only pre-selects the SSO provider and is never authority</td></tr>
+<tr><td>Patient web app and patient API</td><td>The request's host name, matched against verified rows in <code>tenant_domains</code>; the OTP session is bound to that tenant</td><td>Unknown or unverified host returns a 404 that names no tenant (LLD 12.2)</td></tr>
+<tr><td>WhatsApp webhooks and Flows</td><td>The business phone number identifier in the event, matched to <code>channel_accounts</code>, after the <code>X-Hub-Signature-256</code> check. <span class="pill unverified">Not verified</span> the exact payload field path; the LLD confirms it against Meta's webhook reference</td><td>Signature first, then lookup; unknown numbers are dropped and alarmed</td></tr>
+<tr><td>Telegram webhooks</td><td>A per-bot webhook path segment plus that bot's secret</td><td>Secret compared in constant time</td></tr>
+<tr><td>Payment webhooks</td><td>The merchant account in the event, matched to the tenant's payment account</td><td><code>X-Razorpay-Signature</code> with that account's webhook secret; duplicate events dropped by <code>x-razorpay-event-id</code></td></tr>
+<tr><td>ABDM callbacks</td><td>The <code>X-HIP-ID</code> header (facility HFR ID) mapped to a facility and tenant, as NHA's own wrapper does (<a href="https://github.com/NHA-ABDM/ABDM-wrapper">ABDM wrapper</a>)</td><td>Gateway authentication plus the facility mapping</td></tr>
+<tr><td>HIS webhooks and HL7 v2</td><td>The connector endpoint and the connector's own credential (HMAC key or mutual TLS); in OIE, one channel per connector</td><td>Credential check per connector</td></tr>
+<tr><td>Voice calls</td><td>The dialled number on the SIP trunk, mapped by a LiveKit dispatch rule to <code>channel_accounts</code></td><td>Trunk restricted to the carrier's addresses</td></tr>
+<tr><td>Queue jobs</td><td>The <code>tenant_id</code> field written by the producer inside a tenant-scoped transaction (the outbox row carries it)</td><td>The worker sets the transaction context from it; jobs without a tenant go to the DLQ</td></tr>
+<tr><td>Operations console</td><td>An active, time-boxed access grant for one tenant (7.4)</td><td>Grant checked on every request and audited</td></tr>
+</tbody></table></div>
+
+<h3 id="s6-4">6.4 The dedicated option buys isolation; a customer-managed key needs RDS or Aurora</h3>
+<div class="table-wrap"><table class="data"><caption>Tenancy options (<a href="#ADR-205">ADR-205</a>)</caption>
+<thead><tr><th scope="col">Option</th><th scope="col">Isolation</th><th scope="col">Encryption keys</th><th scope="col">For</th><th scope="col">Cost and effort</th></tr></thead>
+<tbody>
+<tr><td>Pooled (default)</td><td>Forced RLS in a shared Supabase project</td><td>Supabase-managed AES-256 at rest (<a href="https://supabase.com/security">Supabase security</a>); our per-tenant KMS keys for field-level encryption</td><td>Clinic and Hospital plans; most chains</td><td>Lowest</td></tr>
+<tr><td>Dedicated Supabase project</td><td>Own database, own compute, own backups and PITR; same code and migrations; RLS still on</td><td>As pooled: Supabase documents no customer-managed key option (<a href="https://supabase.com/docs/guides/database/vault">Vault</a>, <a href="https://supabase.com/security">security</a>). <span class="pill unverified">Not verified</span> under an Enterprise or BYOC contract; ask Supabase in writing</td><td>Chains that want their data physically apart or need their own maintenance window</td><td>Another Team-plan project or more; priced into the dedicated option</td></tr>
+<tr><td>Dedicated Amazon RDS for PostgreSQL or Aurora</td><td>As above, inside our prod account (or the chain's own workload account)</td><td>Storage encrypted with a KMS customer-managed key whose key policy the chain can audit. <span class="pill unverified">Not verified</span> in this design session; confirm engine-version support in Mumbai during the spike</td><td>A contract that demands a customer-managed key</td><td>Highest: we operate backups, upgrades and HA ourselves</td></tr>
+</tbody></table></div>
+<p>All three run the same image, the same Alembic migrations and the same RLS policies. That only holds if the application uses plain Postgres (principle P-6): no Supabase Auth, Storage, Realtime, Data API or Edge Functions, and only extensions both platforms ship.</p>
+
+<h3 id="s6-5">6.5 The tenant catalog routes each request to its database without code changes</h3>
+<ul>
+<li><code>platform.tenants</code> holds status (<code>onboarding</code>, <code>active</code>, <code>suspended</code>, <code>offboarding</code>, <code>deleted</code>), plan, the database route (a pooled target such as <code>pooled-1</code>, or a dedicated target ID), the tenant's KMS key ARN, the rollout ring and the assistant version.</li>
+<li>A connection router in <code>shared</code> maps the tenant to an engine: one shared engine per pooled target; dedicated engines created on first use with small pools and credentials from Secrets Manager. The catalog is cached in memory for 60 seconds and refreshed at once by a catalog-changed event.</li>
+<li>The deploy pipeline runs migrations against every target (pooled and each dedicated database) before code that needs them. Expand-and-contract migrations keep the old and new code working against every target during the rollout (<a href="#ADR-224">ADR-224</a>).</li>
+<li>When one pooled database nears its limits, new tenants are placed on <code>pooled-2</code>; moving an existing tenant is a planned export and import with a short write freeze (13.3).</li>
+</ul>

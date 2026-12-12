@@ -1,0 +1,128 @@
+
+<h3 id="s10-2">10.2 WhatsApp Cloud API: each hospital's own number, our app, Meta's rules enforced in code</h3>
+<div class="callout decision"><span class="label">Decision BE-20 <span class="pill">Proposed</span></span><p>SlotSense AI is a Meta <strong>Tech Provider</strong> calling the Cloud API directly, with no business solution provider in between. Each hospital connects its own WhatsApp Business account through <strong>Embedded Signup v4</strong> and pays Meta with its own payment method, so each account can move to INR billing before 31 December 2026. Tech Providers "do not have credit lines" and their clients "must provide their own payment method"; Embedded Signup v2 and v3 were deprecated on 15 October 2026 (<code>research/security-compliance-integrations.md</code> section 9, Meta pages fetched 12 Dec 2026). This follows the backlog's proposal in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S01">E03-S01</a>. <span class="pill unverified">Not verified</span> Onboarding volume caps for a Tech Provider serving many businesses.</p></div>
+
+<h4 id="s10-2-onboard">Onboarding a number</h4>
+<figure><pre class="diagram">apps/web (CA or IT, re-auth)      api: channels                                   Meta Graph API
+──────────────────────────────    ──────────────────────────────────────────────  ─────────────────────────
+Embedded Signup v4 popup  ──────► POST /channel-accounts/whatsapp
+ returns waba_id,                  {waba_id, phone_number_id, code}, Idempotency-Key
+ phone_number_id, code             1 idempotency row "in_progress" (External mode, 6.6)
+                                   2 channel_routes: phone_number_id already active? ── 409 WHATSAPP_NUMBER_IN_USE
+                                   3 exchange code for a business token ───────────► server-to-server (10 s budget)
+                                   4 register the number for Cloud API ────────────►
+                                   5 subscribe our app to the account's webhooks ──►
+                                   6 read the account's billing currency ──────────► not INR: status stays "setup",
+                                                                                       409 WHATSAPP_CURRENCY_NOT_INR
+                                   7 create a 2048-bit RSA key, upload the public ─► POST /PHONE_NUMBER_ID/
+                                     key for Flows, expect status VALID               whatsapp_business_encryption
+                                   8 store token and Flows key envelope-encrypted,
+                                     insert channel_routes, status "active", audit
+                                     channel.whatsapp.connected</pre>
+<figcaption>WhatsApp onboarding. Steps 3-7 each retry twice with jittered backoff inside a 10-second budget; on failure the account stays in <code>setup</code> and the admin sees a retryable error with the request id, never a half-connected number (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S01">E03-S01</a> AC4).</figcaption></figure>
+<ul>
+<li>Verified: Embedded Signup returns <code>waba_id</code>, <code>phone_number_id</code> and a code that "you must exchange ... for a business token using a server-to-server call"; next steps are registering the number for Cloud API and subscribing the app to webhooks on the customer's account; the Flows public key is uploaded with <code>POST /PHONE_NUMBER_ID/whatsapp_business_encryption</code> and reports <code>VALID</code> or <code>MISMATCH</code> (<code>research/security-compliance-integrations.md</code> section 9). Meta now calls existing <code>waba_id</code> values Messaging account ids; the column keeps the name <code>external_account_id</code> on <a href="#tbl-channel_accounts">channel_accounts</a>.</li>
+<li><span class="pill unverified">Not verified</span> The exact Graph paths and parameters for the code exchange, number registration (including the two-step verification PIN) and app subscription, the field that reports an account's billing currency (a Currency Migration API exists), and the Graph API version to pin. Read them from Meta's current reference during E03-S01 and record them in the adapter's certification checklist; the version is pinned in <code>META_GRAPH_API_VERSION</code> (11.2), never "latest".</li>
+<li>The business token is stored in <code>channel_accounts.credentials_ct</code> under the tenant's key and returned by no API (E03-S01 AC1). It is checked daily with a read-only call; a failure marks the account <code>degraded</code> and alerts the tenant's admins (10.10).</li>
+<li>Disconnecting deletes the route, unsubscribes the app <span class="pill unverified">Not verified</span> (endpoint), keeps message history under its retention class, and audits <code>channel.whatsapp.disconnected</code>.</li>
+</ul>
+
+<h4 id="s10-2-webhooks">Webhooks and status ordering</h4>
+<ul>
+<li>Verification, handshake, size cap and dedupe are in 7.6. The routing key is <code>metadata.phone_number_id</code> (6.3). Dedupe keys: the message id (<code>wamid</code>) for inbound messages, <code>wamid:status</code> for statuses, the event's own id for template and account events. Dedupe rows are kept at least 8 days because Meta retries for up to 7 days (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04">P4-S04</a> AC3).</li>
+<li>Statuses can arrive out of order. The status only moves forward, <code>failed</code> is terminal, and each transition keeps its UTC time (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S02">E03-S02</a> AC5):</li>
+</ul>
+<pre><code>UPDATE messages
+   SET status = :new_status,
+       delivered_at = CASE WHEN :new_status = 'delivered' THEN :at ELSE delivered_at END,
+       read_at      = CASE WHEN :new_status = 'read'      THEN :at ELSE read_at END,
+       error_code   = CASE WHEN :new_status = 'failed'    THEN :error_class ELSE error_code END
+ WHERE tenant_id = :tenant_id
+   AND provider_message_id = :wamid
+   AND status &lt;&gt; 'failed'
+   AND array_position(ARRAY['queued','sent','delivered','read'], status)
+       &lt; coalesce(array_position(ARRAY['queued','sent','delivered','read'], :new_status), 99);</code></pre>
+<ul>
+<li>Template status changes (approved, rejected, paused) update <a href="#tbl-message_templates">message_templates</a>.<code>approval_status</code> with Meta's reason; quality-rating and messaging-limit changes update <code>channel_accounts.quality_rating</code> and <code>messaging_tier</code>. A drop to low quality alerts the tenant's admins and SlotSense operations within 5 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S11">E03-S11</a> AC1). <span class="pill unverified">Not verified</span> The webhook field names for template, quality and account events; the parser keeps unknown fields out of the business rows and counts them.</li>
+<li>Inbound media (referral letters, reports, insurance cards) is fetched with the business token by a worker, size and type checked (10 MB, PDF, JPEG, PNG: <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E08-S05">E08-S05</a> AC2), written to S3 under the tenant prefix, malware-scanned, and never passed to a model. <span class="pill unverified">Not verified</span> Cloud API media size limits and how long media ids stay downloadable.</li>
+</ul>
+
+<h4 id="s10-2-window">The 24-hour customer service window and templates</h4>
+<ul>
+<li>The window is 24 hours from the patient's last message; outside it only templates can be sent (<code>research/security-compliance-integrations.md</code> section 9). The worker sets <code>conversations.service_window_ends_at</code> on every inbound message; <code>Outbound.send</code> checks it (10.1 step 5). A staff reply outside the window gets 409 <code>OUTSIDE_SERVICE_WINDOW</code> with the approved templates that fit (7.3). Free entry-point windows of up to 7 days from click-to-WhatsApp ads are ignored: we treat every window as 24 hours <span class="pill">Proposed</span>.</li>
+<li>Templates are submitted per tenant, category and language from <code>POST /message-templates</code> (7.3) <span class="pill unverified">Not verified</span> (Graph path). Each purpose maps to one template per locale in tenant settings; a missing mapping is caught when the tenant enables the purpose, not at send time.</li>
+<li>Categories: utility for confirmations, reminders, offers, links and receipts; authentication for patient OTPs (7.4); marketing only where <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S04">E03-S04</a> AC4 allows it (purpose-level consent, never minors). LLD section 3's <a href="#tbl-message_templates">message_templates</a> check allows only utility and authentication; that constraint must widen if a tenant enables marketing, or the backlog criterion must be dropped (listed in 10.12).</li>
+<li>A paused or rejected template is never sent: the send falls back to SMS if enabled, and the templates page shows an alert (E03-S04 AC3). Error 132015 (template paused) and 132016 (template disabled) from a send flip the template's state immediately, before Meta's status webhook arrives.</li>
+</ul>
+
+<h4 id="s10-2-flows">Flows data endpoint (booking and family picker)</h4>
+<div class="callout decision"><span class="label">Decision BE-21 <span class="pill done">Decided</span></span><p><code>POST /v1/whatsapp/flows/{channel_account_id}</code> stays on the hooks host (7.6) but the ALB routes that one path to the <code>api</code> service, not the <code>gateway</code>. The endpoint must read doctors, slots and family members and place holds synchronously in under a second, which needs the <code>clinic_app</code> role; the gateway's role may only insert inbox rows (7.6). Approved by the coordinator in the consistency review (12 Dec 2026); 6.8 and 7.6 now say the same.</p></div>
+<pre><code>from base64 import b64decode, b64encode
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+OAEP_SHA256 = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+
+def open_flow_request(body: FlowEnvelope, private_key: RSAPrivateKey) -&gt; tuple[dict, bytes, bytes]:
+    aes_key = private_key.decrypt(b64decode(body.encrypted_aes_key), OAEP_SHA256)   # 128-bit key
+    iv = b64decode(body.initial_vector)                                            # 128-bit IV
+    clear = AESGCM(aes_key).decrypt(iv, b64decode(body.encrypted_flow_data), None)  # tag appended
+    return json.loads(clear), aes_key, iv
+
+def seal_flow_response(payload: dict, aes_key: bytes, iv: bytes) -&gt; str:
+    inverted_iv = bytes(b ^ 0xFF for b in iv)                                      # Meta: IV with all bits inverted
+    return b64encode(AESGCM(aes_key).encrypt(inverted_iv, json.dumps(payload).encode(), None)).decode()
+
+@router.post("/v1/whatsapp/flows/{channel_account_id}")
+async def flows_endpoint(channel_account_id: UUID, request: Request) -&gt; Response:
+    raw = await read_capped(request, MAX_FLOWS_BYTES)
+    if not meta_signature_valid(raw, request.headers.get("x-hub-signature-256"), settings.meta_app_secrets):
+        return Response(status_code=401)
+    route = await routes.resolve_channel_account("whatsapp", channel_account_id)   # ids only
+    if route is None:
+        return Response(status_code=404)
+    try:
+        data, key, iv = open_flow_request(FlowEnvelope.model_validate_json(raw),
+                                          await flows_keys.private_key(route))      # decrypted per call (10.10)
+    except (ValueError, InvalidTag):
+        return Response(status_code=421)                                            # Meta: re-fetch our public key
+    token = flow_tokens.verify(data.get("flow_token"), channel_account_id)          # HMAC, expiry, same account
+    async with UnitOfWork(router, ctx_for_flow(route, token)) as uow:
+        screen = await flows.handle(uow, token, data)                               # SQL only, no LLM
+    return PlainTextResponse(seal_flow_response(screen, key, iv))</code></pre>
+<ul>
+<li>Verified (<code>research/security-compliance-integrations.md</code> section 9): a 2048-bit RSA key per phone number; the AES key wrapped with RSA-OAEP SHA-256; AES-GCM with a 128-bit tag appended; the response encrypted with the same key and the inverted IV, Base64-encoded; requests signed with <code>X-Hub-Signature-256</code>; HTTP 421 when decryption fails; aim for under 1 second or Meta may throttle the Flow to 10 messages per hour or block it. <span class="pill unverified">Not verified</span> The MGF1 hash inside OAEP (Java's "OAEPWithSHA-256AndMGF1Padding" defaults MGF1 to SHA-1 in some providers) and the response content type: test both against Meta's sample request before E03-S03 is done. AES-GCM needs the <code>cryptography</code> package (6.7).</li>
+<li>The <strong>flow token</strong> is ours: an HMAC-signed, 30-minute value naming the channel account and conversation, issued when the Flow message is sent. A token for another channel account or tenant is refused, nothing is returned, and <code>security.cross_tenant_denied</code> is audited (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S03">E03-S03</a> AC6).</li>
+<li>Screens get departments, doctors and at most 5 slots from SQL (Phase 1 <code>MAX_SLOTS_SHOWN</code>, E03-S03 AC1). Choosing a slot places a hold. Nothing is booked before Confirm; Confirm calls the same <code>scheduling.Booking.book</code> as chat, and the unique slot index settles races (E03-S03 AC2-AC3). When the HIS is master and hold-and-confirm cannot finish in time (p95 3 s, 10.8), the Flow answers "The hospital is confirming your booking" and the confirmation template follows.</li>
+<li>OTPs typed into a Flow (ABHA verification) exist only in this request's memory: Flows data never passes through <a href="#tbl-webhook_inbox">webhook_inbox</a>, queues, logs or traces.</li>
+<li>Three Flow endpoint failures in a conversation, or a client that cannot render Flows, switch the assistant to list and button messages with the same Confirm gate (E03-S03 AC4).</li>
+<li><span class="pill unverified">Not verified</span> The current Flow JSON version, the names of the endpoint actions (initial request, data exchange, back, health check) and the client support matrix.</li>
+</ul>
+
+<h4 id="s10-2-meter">Throughput, metering and outages</h4>
+<ul>
+<li>Pacing: up to 80 messages per second per business number by default, a pair rate limit per recipient, and messaging-limit tiers per business portfolio (250, 2,000, 10,000, 100,000, unlimited unique users outside the window per rolling 24 hours) (<code>research/security-compliance-integrations.md</code> section 9). The notifications consumer's token bucket starts at 60 per second per number <span class="pill">Proposed</span>; a send that would exceed the stored tier for marketing-class traffic waits for the next day rather than fail.</li>
+<li>Metering: each status webhook with pricing information writes one usage event (<code>meter.whatsapp_message</code>, 11.3) through <code>message.status_changed</code> with tenant, facility, category (utility, marketing, authentication, service), billable flag, pricing type and the purpose recorded on the send as a reporting attribute, keyed by the <code>wamid</code>; a queue update, reminder, waitlist offer, journey step, survey or document link is never metered a second time under its own meter (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S09">E03-S09</a> AC1-AC3). The meter trusts Meta's billable flag rather than recounting the 1,000 free service messages per number per month (in force since 1 October 2026). The monthly <a href="#job-usage-reconcile">usage.reconcile_providers</a> job compares counts per category with Meta's analytics and opens a task above 1% difference (E03-S09 AC5). <span class="pill unverified">Not verified</span> The pricing field names in current status payloads and the analytics endpoint.</li>
+<li>Circuit breaker per number: open when 50% of calls return 5xx over 60 seconds, stay open 60 seconds, then one half-open probe; while open, time-critical messages go by SMS and others wait in the queue; on recovery they drain at no more than the messaging limit and none is sent twice (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S11">E03-S11</a> AC3-AC4). More than 5% failed sends in a rolling hour alerts the tenant with the top three error codes and no patient data (E03-S11 AC2).</li>
+<li>Optional mTLS for webhooks with Meta's CA <code>meta-outbound-api-ca-2025-12.pem</code> and CN <code>client.webhooks.fbclientcerts.com</code> (verified in the research file). <span class="pill unverified">Not verified</span> Whether the ALB's mutual-TLS verify mode can apply it to the WhatsApp path only; until checked, signature verification is the control and mTLS is off.</li>
+<li>Native payment cards (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S04">E19-S04</a>) are a capability flag per tenant gateway. <span class="pill unverified">Not verified</span> The Cloud API message type and the gateway allowlisting it needs; until verified, payments use a payment-link message.</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>Cloud API errors and what the adapter does (codes and meanings from Meta's error-code page, fetched 12 Dec 2026)</caption>
+<thead><tr><th scope="col">Meta code</th><th scope="col">Meaning</th><th scope="col">Class</th><th scope="col">Action</th></tr></thead>
+<tbody>
+<tr><td class="id">131047</td><td>More than 24 hours since the recipient last replied</td><td>Permanent</td><td>Close the window locally; resend as the purpose's template; staff reply gets <code>OUTSIDE_SERVICE_WINDOW</code></td></tr>
+<tr><td class="id">131026</td><td>Message undeliverable (not on WhatsApp, terms not accepted, old client)</td><td>Permanent</td><td>Mark failed; SMS fallback (E03-S06); flag the address as not on WhatsApp for 30 days <span class="pill">Proposed</span></td></tr>
+<tr><td class="id">130429, 131056</td><td>Throughput limit; too many messages to one recipient</td><td>Retryable</td><td>Back off with jitter; shrink the number's bucket for 60 s</td></tr>
+<tr><td class="id">131000, 135000, HTTP 5xx</td><td>Unknown error</td><td>Retryable</td><td>Retry per 10.12; count toward the breaker</td></tr>
+<tr><td class="id">131057</td><td>Business account in maintenance mode</td><td>Retryable</td><td>Pause sends for the number; alert operations</td></tr>
+<tr><td class="id">132000, 132001, 132005, 132007, 132012</td><td>Template parameters or language wrong, template missing or not approved, policy violation</td><td>Permanent</td><td><code>TEMPLATE_RENDER_FAILED</code> or <code>TEMPLATE_NOT_APPROVED</code>; alert the templates page</td></tr>
+<tr><td class="id">132015, 132016</td><td>Template paused or permanently disabled</td><td>Permanent</td><td>Mark the template; SMS fallback; alert</td></tr>
+<tr><td class="id">0, 190</td><td>Authentication failed; access token expired</td><td>Permanent</td><td>Account <code>degraded</code>; alert the tenant's admins; sends wait, then fall back</td></tr>
+<tr><td class="id">3, 10, 200-299, 131005</td><td>Missing capability or permission</td><td>Permanent</td><td>As above; reconnect needed</td></tr>
+<tr><td class="id">131042</td><td>Payment method problem on the business account</td><td>Permanent</td><td>Account <code>degraded</code>; alert finance and chain admins (INR billing checklist)</td></tr>
+<tr><td class="id">368, 131031, 131048</td><td>Account restricted or sending restricted for policy or spam</td><td>Permanent</td><td>Pause the number; page SlotSense operations; SMS fallback</td></tr>
+<tr><td class="id">133010</td><td>Number not registered on the platform</td><td>Permanent</td><td>Account back to <code>setup</code>; re-run registration</td></tr>
+<tr><td class="id">131051, 131052, 131053</td><td>Unsupported message type; media download or upload failed</td><td>Permanent</td><td>Ask the patient to resend (inbound) or send a link (outbound)</td></tr>
+</tbody></table></div>

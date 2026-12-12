@@ -1,0 +1,531 @@
+ 
+ SlotSense AI | Phase 2 BRD 
+ SlotSense AI Business requirements, Phase 2 
+ From clinic receptionist to hospital-chain platform
+ Twenty-two features for multispecialty hospitals and pan-India hospital chains, sold as a multi-tenant subscription SaaS. Each one fixes a pain point hospitals have today, builds on the working Phase 1 system, and states which plan includes it, what is metered and what each hospital configures.
+ Status Draft version 3, for approval 
+ Date 12 December 2026 
+ Buyers Multispecialty hospitals and chains 
+ Delivery Subscription SaaS, data hosted in India 
+ Design rule: AI drafts, suggests and finds answers, and people approve. Money, identity, slots, tax and clinical decisions stay with rules and clinicians.
+ New in version 3: SlotSense AI is sold to many hospitals on subscription. Every feature now has a SaaS row (plan, meter, hospital settings), and a new section, How SlotSense AI is sold , covers plans, the pricing model, usage costs, billing and tax, and the changes that make today's system multi-tenant. Version 2 added the AI voice receptionist, contact-centre desk, smart OPD queue, e-prescription with reports, video follow-ups, follow-up journeys, verified ratings with complaints, and the SaaS operations console; they are marked "New".
+ The twenty-two features at a glance
+ SaaS platform foundations
+ What every hospital or chain needs before go-live.
+ F1 Multi-hospital, branch and department platform 
+ F2 Privacy, security and compliance centre 
+ F3 Omnichannel front door, WhatsApp first 
+ F4 Integration hub for HIS and data sources 
+ F5 SaaS operations console New 
+ Patient identity
+ Who the patient is, checked the way Indian hospitals do it.
+ F6 Family booking: one phone, many patients 
+ F7 Identity check 1: two identifiers and duplicate guard 
+ F8 Identity check 2: ABHA, pre-registration and Scan & Share 
+ Access and front office
+ How patients reach the right doctor, by chat, phone or in person.
+ F9 Doctor profiles for patients 
+ F10 Multilingual AI chat assistant 
+ F11 AI voice receptionist New 
+ F12 Contact centre and enquiry desk New 
+ F13 Smart OPD queue and live wait time New 
+ F14 No-show prevention and smart waitlist 
+ Care after the consultation
+ Prescriptions, reports, follow-ups and the patient's voice.
+ F15 E-prescription and reports on WhatsApp New 
+ F16 Video teleconsultation for follow‑ups New 
+ F17 Follow-up and discharge journeys New 
+ F18 Feedback, complaints and verified ratings New 
+ Money, knowledge and insight
+ Faster payments, clear costs, current SOPs and numbers leaders trust.
+ F19 Billing and payments, UPI-first 
+ F20 Cost estimates and cashless-insurance companion 
+ F21 Staff knowledge hub for SOPs and policies 
+ F22 Chain analytics and NABH quality KPIs 
+ How it is sold
+ Plans, pricing, costs, tax and the move to many tenants.
+ Three plans, priced per facility 
+ Pricing model and usage costs 
+ Billing, GST and TDS 
+ Today's system, made multi-tenant 
+ Numbers we run the business on 
+ Decisions needed before the first quote 
+ SaaS platform foundations
+ What every hospital or chain needs before go-live.
+ F1
+ Multi-hospital, branch and department platform
+ For patients, the call centre, branch and chain admins
+ Pain 
+ Patients and call-centre agents can't see doctors and slots across a chain's branches, so they phone or visit each one. Chains keep growing: 18 large chains plan 34,000+ new beds by FY2030. ICRA 
+ What it does 
+ Organisation, branch, department, doctor and roster structure. Each hospital or chain is isolated, with one patient record across a chain's branches.
+ Central service and price lists, with branch-level overrides.
+ Earliest slot for a department across all branches; staff roles scoped to a branch or department, with single sign-on.
+ AI 
+ Department guide Suggests the right department after the emergency check. It never names a condition and always offers the front desk. 
+ SaaS 
+ Plan Departments in Hospital; many hospitals and branches, cross-branch search and single sign-on in Hospital chain.
+ Metered Facilities: the unit each subscription is priced on.
+ Each hospital sets Branches, departments, rosters, staff roles and price lists, all by configuration, never custom code.
+ F2
+ Privacy, security and compliance centre
+ For the hospital's data protection officer, IT security, admins and patients
+ Pain 
+ Hospitals stay liable for their software vendors. DPDP penalties reach ₹250 crore and the core duties apply from 13 May 2027 ; CERT-In already demands incident reports within 6 hours. PIB, Nov 2025 
+ What it does 
+ Consent ledger with one-tap withdrawal; rights desk with a 90-day timer; retention and erasure rules per hospital.
+ Breach console with 6-hour (CERT-In) and 72-hour (Data Protection Board) clocks.
+ Multi-factor login for staff, a tamper-evident audit log, and all data and logs kept in India.
+ A standard data processing agreement and sub-processor register for every hospital.
+ AI 
+ Privacy shield Personal identifiers are removed before every AI call, and erasure also wipes AI memory and traces. 
+ SaaS 
+ Plan Every plan; compliance is never an upsell. A dedicated database and customer-managed keys are a Hospital chain option.
+ Metered Nothing.
+ Each hospital sets Retention periods, consent wording, and data protection officer and breach contacts.
+ F3
+ Omnichannel front door, WhatsApp first
+ For patients
+ Pain 
+ Indian patients live on WhatsApp: Apollo 24|7 saw 49% more bookings with WhatsApp Flows than with its usual chatbot (2023, vendor case study). Not every patient uses WhatsApp, and hospital tenders also ask for SMS and email. Infobip case study Odisha RFP 2026 
+ What it does 
+ Each hospital's own branded, rupee-billed WhatsApp number, with booking and family selection as tap-through forms.
+ SMS and email as fallbacks, plus a booking widget and web chat for the hospital's website. Telegram stays.
+ Staff can take over any chat. Bot replies beyond 1,000 free service messages a month are billable, so message cost is metered per hospital.
+ AI 
+ Shared agent brain The same agents serve every channel, tuned to finish in fewer messages. 
+ SaaS 
+ Plan Every plan.
+ Metered WhatsApp messages by Meta category, at Meta's rate plus a published markup; SMS.
+ Each hospital sets Its own INR-billed WhatsApp number and templates, channel switches and branding.
+ F4
+ Integration hub for HIS and data sources
+ For hospital IT and our implementation team
+ Pain 
+ 40% of Indian hospital CIOs say new apps are hard to integrate with legacy systems, and double entry kills adoption. EY, Sep 2025 
+ What it does 
+ Configurable connectors per hospital: FHIR R4 (India profiles), vendor APIs, HL7 v2, database or CSV batch, signed webhooks.
+ Slots held and confirmed against the HIS, which stays the master for slots and bills. Target: live sync where the HIS has APIs, and within 15 minutes for batch sources.
+ Retries, replay and a connector-health page.
+ AI 
+ Rule-based No AI by design: data mappings stay predictable and auditable. 
+ SaaS 
+ Plan One standard HIS connector in Hospital; more and custom connectors in Hospital chain.
+ Metered Connectors, each with a one-time setup fee.
+ Each hospital sets Connector type, field mappings and sync schedule. A connector built for one HIS vendor is reused by every hospital on that HIS.
+ F5
+ SaaS operations console
+ For hospital admins and finance, and our operations and support team
+ New 
+ Pain 
+ Hospitals buy on service levels and predictable cost. A 2026 Odisha health-IT tender demands at least 99% uptime , a 4-hour fix for critical incidents, and payment penalties below target. Odisha RFP 2026 
+ What it does 
+ Guided onboarding: import branches, departments, doctors and schedules from the HIS or a spreadsheet, and go live branch by branch.
+ Plans and feature switches per hospital; usage metering for messages, AI and call minutes; a monthly GST invoice to each hospital.
+ White-label branding, a public status page with uptime against the SLA, and a support desk with response targets.
+ AI 
+ Rule-based Usage and AI cost per hospital are counted, not estimated. 
+ SaaS 
+ Plan Every plan: each hospital sees its plan, usage, invoices and the status page.
+ Metered This is where every meter in this document is counted, per hospital and per facility.
+ Each hospital sets Feature switches within its plan, billing contacts, the GSTIN for each facility, and white-label branding.
+ Patient identity
+ Who the patient is, checked the way Indian hospitals do it.
+ F6
+ Family booking: one phone, many patients
+ For caregivers and the front desk
+ Pain 
+ One phone books for the whole family, and ABDM itself allows up to 6 ABHA numbers per mobile . Today our system allows only one patient per phone number. ABDM docs 
+ What it does 
+ One account holder (the phone number) with linked family members: name, full date of birth, sex, relationship and consent.
+ A "Who is this for?" picker; book several family members in one conversation.
+ Reminders go to the account holder; adult members can later take over their own profile.
+ AI 
+ Identity agent Runs the picker and never guesses the patient from free text. 
+ SaaS 
+ Plan Every plan.
+ Metered Nothing.
+ Each hospital sets The relationship list and how many members one phone can hold, up to ABDM's six.
+ F7
+ Identity check 1: two identifiers and duplicate-record guard
+ For the front desk and medical records
+ Required identity feature 
+ Pain 
+ Mixed-up patients and duplicate hospital IDs. NABH requires at least two identifiers , and a phone number alone is not identity: the CAG found 7.5 lakh PM-JAY beneficiaries linked to one number, 9999999999. NABH 6th ed. CAG report 
+ What it does 
+ Full name and full date of birth confirmed at every booking, call and check-in, and printed on the token.
+ Matching on ABHA and hospital ID (UHID) first, then name sound-alike, date of birth, sex, mobile and PIN code.
+ Likely duplicates go to a review queue. Nothing merges automatically.
+ AI 
+ ML match score Human approval Staff approve every merge, and their decisions tune the thresholds. 
+ SaaS 
+ Plan Every plan; a safety feature, never an upsell.
+ Metered Nothing.
+ Each hospital sets Match thresholds and which identifiers print on the token.
+ F8
+ Identity check 2: ABHA verification, pre-registration and Scan & Share
+ For patients and the registration desk
+ Required identity feature 
+ Pain 
+ Registration queues. In a peer-reviewed study of 1,565 patients, ABDM's Scan & Share cut the mean registration wait from 7.2 to 1.2 minutes . BMC HSR 2026 
+ What it does 
+ Verifies the patient's ABHA by OTP during booking, or creates one through ABDM. NHA performs the Aadhaar check; we never see or store an Aadhaar number.
+ Pre-registration before the visit: patients upload referral letters, old reports and insurance cards on WhatsApp.
+ On arrival the patient scans the counter QR and gets a token pre-filled from the booking.
+ AI 
+ Rule-based Government APIs only, no AI. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Nothing billed; verifications are counted for reports.
+ Each hospital sets Its facility's HFR ID and counter QR codes.
+ Access and front office
+ How patients reach the right doctor, by chat, phone or in person.
+ F9
+ Doctor profiles for patients
+ For patients; admins edit
+ Pain 
+ Patients choose a doctor by department, language, timing and fee. NMC's October 2026 guidelines ban testimonials, fake or paid reviews, "best doctor" claims and paid ranking. NMC guidelines 
+ What it does 
+ Photo, qualifications, registration number, department, languages, branches, OPD hours, fee and next free slot.
+ Browse by department, ranked neutrally by availability, distance and language.
+ A verified-visit rating summary from F18, shown only if the hospital switches it on, plus a profile card patients can share on WhatsApp.
+ AI 
+ Human approval Optional bio drafts, labelled as AI-written and published only after staff approve them. 
+ SaaS 
+ Plan Every plan.
+ Metered Nothing.
+ Each hospital sets Which profile fields show, and whether rating summaries appear (off by default).
+ F10
+ Multilingual AI chat assistant
+ For patients; the contact centre takes handoffs
+ Pain 
+ Front desks can't keep up across languages and hours. Narayana Health's bots already handle 35,000+ patient interactions a day . Our own replies must get faster: today the slowest 5% take over 20 seconds, against a 5-second target. Narayana annual report 
+ What it does 
+ Books, reschedules and cancels OPD visits, health-check packages and diagnostic tests, with preparation instructions.
+ Family booking, fees and estimates, and FAQs with cited answers, in English, Hindi and the hospital's regional language.
+ Hands off to the contact centre with a response-time target, and resumes interrupted chats.
+ AI 
+ Multi-agent RAG Human approval A LangGraph supervisor routes each turn to specialist agents, with safety checks before and after every model call. 
+ SaaS 
+ Plan English and Hindi in Clinic; regional languages in Hospital and Hospital chain.
+ Metered AI conversations, against a monthly allowance. AI cost is counted per hospital.
+ Each hospital sets Languages, approved answers, handoff hours, and the emergency number and phrases (already a per-clinic setting today).
+ F11
+ AI voice receptionist
+ For patients who phone; the contact centre takes transfers
+ New 
+ Pain 
+ Many patients still book by phone, and calls go unanswered at peak hours. No peer-reviewed or audited Indian figures exist, so the pilot measures answer rates first. Language decides access: a US secret-shopper study booked 61% of English callers but only 19% of Mandarin callers . TechTarget, on a JAMA Netw Open study 
+ What it does 
+ Answers the hospital's existing number around the clock (by call forwarding) in English, Hindi and regional languages; books, reschedules, cancels and answers FAQs.
+ Warm transfer to a person with a summary. Emergency words go straight to the casualty desk, and the caller is told to dial 108 or 112.
+ Identity by caller number plus name and date of birth, and an OTP for sensitive changes; never by voice alone.
+ Outbound reminder calls only from each hospital's own registered numbers. Since 27 November 2026, TRAI requires hospital companies with ₹500 crore or more turnover to use the 1601 series. TRAI direction 
+ AI 
+ Real-time voice agent Human handoff A real-time speech model uses the same booking tools. The target is about 1.5 seconds per reply as the caller hears it, measured in the pilot. The agent graph writes the call summary afterwards. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered AI voice minutes, against a monthly allowance per facility, then a per-minute rate. Voice is the largest usage cost.
+ Each hospital sets Its numbers and call forwarding, the casualty-desk number, call hours, languages and outbound caller ID.
+ F12
+ Contact centre and enquiry desk
+ For call-centre agents, supervisors, and marketing and referral teams
+ New 
+ Pain 
+ Enquiries arrive from Google, ads, walk-ins and referring doctors, and replies are slow. CK Birla Hospital reported 6 to 8 hour response times before it tracked enquiries centrally (vendor case study). LeadSquared case study 
+ What it does 
+ One inbox for calls, WhatsApp, web chat and email, with call recording, callbacks and supervisor monitoring.
+ Every enquiry tracked from source to booking and revenue, including OPD visits, surgeries and health-check packages.
+ Referral intake from partner doctors and between branches, tracked by source with no referral commissions.
+ AI 
+ Summaries Human review Summarises calls and chats, tags enquiry intent, and drafts quality scores that a supervisor confirms. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Call minutes on the hospital's phone lines. Staff seats are included.
+ Each hospital sets Queues, working hours, response targets, enquiry sources and referral partners.
+ F13
+ Smart OPD queue and live wait time
+ For patients, doctors, the front desk and the quality team
+ New 
+ Pain 
+ In a 2026 Jharkhand study, 58.3% of OPD patients waited over 3 hours in total, and longer waits sharply cut satisfaction and willingness to return. Cureus 2026 
+ What it does 
+ One token sequence for booked and walk-in patients, a doctor "call next" button and waiting-hall display screens.
+ WhatsApp updates such as "You are 3rd for room 12, about 15 minutes", and doctor delay or leave alerts with one-tap rebooking.
+ Measures NABH KPI 22 exactly: from the scheduled time (or arrival, for walk-ins) to the consultant starting.
+ AI 
+ ML wait estimate Predicts each patient's wait from the doctor's live pace. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Queue updates, as WhatsApp messages.
+ Each hospital sets Token format, waiting-hall screens and delay-alert thresholds.
+ F14
+ No-show prevention and smart waitlist
+ For patients, the front desk and the contact centre
+ Pain 
+ In an Indian hospital study, the top reasons for missed appointments were forgetting and getting no reminder . In a randomised trial, risk-targeted phone calls cut the odds of a no-show by 31%. IJCMPH 2026 UMC Utrecht trial 
+ What it does 
+ Staged WhatsApp reminders with one-tap reschedule.
+ A waitlist that offers cancelled slots; the first patient to accept gets it.
+ A daily call list of high-risk bookings for the voice agent or staff, and overbooking suggestions that staff must approve.
+ AI 
+ ML risk score Human approval Starts with rules, then moves to a model trained for each chain as data builds up. 
+ SaaS 
+ Plan Reminders and waitlist in every plan; risk scores in Hospital and Hospital chain.
+ Metered Reminder messages.
+ Each hospital sets The reminder schedule (today 24 hours and 2 hours before), waitlist rules and overbooking limits. Risk models learn only from that hospital's or chain's own data.
+ Care after the consultation
+ Prescriptions, reports, follow-ups and the patient's voice.
+ F15
+ E-prescription and reports on WhatsApp
+ For doctors, patients and families, and the lab and radiology teams
+ New 
+ Pain 
+ Patients can't follow their prescriptions: in a 2025 Kolkata study 96% were legible, yet 36.8% of patients understood them poorly . The Punjab & Haryana High Court (August 2025) made legible prescriptions part of the right to health. Kolkata study High Court ruling 
+ What it does 
+ A fast prescription pad for doctors (templates, favourites, generic names, registration number, e-signature), written back to the HIS. Used where the HIS has none.
+ Prescription PDF on WhatsApp with a verification QR and a medicine schedule in the patient's language; sent to the patient's chosen pharmacy with consent.
+ Lab and radiology "report ready" alerts with OTP-protected delivery, a hold on sensitive results, and family access only when the patient approves. Records link to the patient's ABHA through the HIS, or through SlotSense where the HIS can't.
+ AI 
+ Dictation draft Doctor signs Drafts the prescription from the doctor's dictation, and the doctor checks and signs every line. AI never prescribes, as the Telemedicine Practice Guidelines require. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Documents delivered, and storage.
+ Each hospital sets Prescription templates and letterhead, rules for holding sensitive results, and partner pharmacies.
+ F16
+ Video teleconsultation for follow-ups
+ For patients far from the hospital, and doctors
+ New 
+ Pain 
+ Follow-ups cost patients a day of travel. An eastern-India rheumatology tele-clinic saved patients a median 7 hours and about ₹6,700 per visit , and India's eSanjeevani passed 50 crore teleconsultations in 2026. NMJI study DD News 
+ What it does 
+ Book, pay and join from a WhatsApp link in the browser, with no app to install.
+ Built-in Telemedicine Practice Guidelines checks: follow-up rules, medicines allowed by consult type, recorded consent, and an adult present for minors.
+ E-prescription straight after the call, with video hosted in India.
+ AI 
+ Rule-based Compliance checks are fixed rules, not AI. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Video minutes.
+ Each hospital sets Which doctors and departments offer video, their fees and follow-up rules.
+ F17
+ Follow-up and discharge journeys
+ For patients and caregivers, nurses and doctors
+ New 
+ Pain 
+ Only 31% of discharge notes in three Indian hospitals had all the key information, and poor discharge communication was linked to death. An Indian trial found WhatsApp reminders alone did not raise follow-up attendance (21.8% vs 19.6%). PLoS ONE 2020 BMC Public Health 2024 
+ What it does 
+ Discharge and visit instructions in the patient's language, from templates the hospital's doctors approve.
+ One-tap follow-up booking and medicine reminders taken from the e-prescription, not just reminder texts.
+ Symptom check-ins after discharge: warning signs go to a nurse queue with a response target.
+ AI 
+ Red-flag check Nurse review Fixed warning-sign rules always escalate; AI can add flags but never remove them, and never gives clinical advice. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Journey messages.
+ Each hospital sets Journey templates approved by its own doctors, warning-sign rules and nurse response targets.
+ F18
+ Feedback, complaints and verified doctor ratings
+ For patients, the quality team, branch heads and doctors
+ New 
+ Pain 
+ 36% of urban Indians regularly use reviews to choose healthcare, the highest of the markets YouGov surveyed (2022). NABH makes complaint redressal a core standard (PRE.7), while NMC bans paid ranking and fake or paid reviews. YouGov NABH 6th ed. 
+ What it does 
+ A short WhatsApp survey after every completed visit: one verified rating per appointment, the same invitation for every patient.
+ Complaint tickets with the hospital's own deadline, escalation and corrective-action tracking.
+ Doctor and branch scorecards for management. Public rating summaries are off by default: no incentives, no hiding of negatives, method shown, no published testimonials, never paid placement.
+ AI 
+ Theme tagging Human review Tags each comment's topic, such as billing, waiting or staff. Staff decide severity and closure. 
+ SaaS 
+ Plan Surveys and complaints in every plan; doctor and branch scorecards in Hospital and Hospital chain.
+ Metered Survey messages.
+ Each hospital sets Survey questions, complaint deadlines and escalation, and whether public summaries appear (off by default).
+ Money, knowledge and insight
+ Faster payments, clear costs, current SOPs and numbers leaders trust.
+ F19
+ Billing and payments, UPI-first
+ For patients, cashiers and finance
+ Pain 
+ Billing counters add 30 to 45 minutes for some patients, and online collections don't match the hospital's books. BVMJ 2023 
+ What it does 
+ Pay-to-confirm OPD slots and teleconsults (optional per department) by UPI link, WhatsApp payment card or counter QR.
+ Digital bill and receipt on WhatsApp, posted to the HIS, which stays the GST bill of record.
+ Refunds to the original payment method, and a daily match of payment, appointment and HIS receipt.
+ Money settles straight into the hospital's own account; SlotSense never holds funds.
+ AI 
+ Rule-based No AI anywhere in the money path. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Nothing: patient money settles in the hospital's own gateway account, and SlotSense AI takes no share.
+ Each hospital sets Its own gateway account (credentials encrypted per hospital), pay-to-confirm by department, and refund rules.
+ F20
+ Cost estimates and cashless-insurance companion
+ For patients and families, the TPA desk and billing
+ Pain 
+ Surprise bills and slow cashless discharge. Insurers give final approval within 3 hours 96.7% of the time , yet only 8% of surveyed patients had an instant discharge, so the delay sits in hospital paperwork. Lok Sabha reply LocalCircles survey 
+ What it does 
+ An itemised estimate from the hospital's tariff (package, room, payer, likely non-payables, patient share) as a dated PDF.
+ Collects the policy card and e-card before admission.
+ Live WhatsApp updates on pre-authorisation, queries and final approval, with timestamps that show when the IRDAI 3-hour clock started.
+ AI 
+ Document AI Human approval Reads policy-card fields and checks that documents are complete. The TPA desk confirms every result. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Documents read by AI, counted as cost.
+ Each hospital sets Tariffs, packages, the payer list and TPA desk contacts.
+ F21
+ Staff knowledge hub for SOPs, policies and rules
+ For all staff, and the quality and NABH team
+ Pain 
+ NABH requires document control : only the current approved version at the point of use, with obsolete copies withdrawn. Staff still work from old SOPs. NABH 6th ed. 
+ What it does 
+ Document register with version, approver and review dates; approval workflow and review reminders.
+ Old versions archived automatically; read-and-acknowledge tracking by branch and department.
+ Staff ask in plain language and get answers that quote the current approved document and its version.
+ AI 
+ RAG Feedback loop Combines keyword and meaning search with re-ranking, and cites every answer. When unsure it declines and sends the question to the document owner. 
+ SaaS 
+ Plan Hospital and Hospital chain.
+ Metered Document storage and AI answers, counted as cost.
+ Each hospital sets The document register, approvers and review cycles. Its documents are searchable only by its own staff.
+ F22
+ Chain analytics and NABH quality KPIs
+ For the COO, CFO, quality team and branch heads
+ Pain 
+ Chain leaders can't compare branches. Boards track digital revenue (about 29% at Max Healthcare ), and NABH KPI 22 needs exact OPD waiting times. Max investor deck 
+ What it does 
+ Patient funnel per branch, department and doctor: enquiry, booking, arrival, no-show, follow-up.
+ Waiting times and NABH KPIs, slot use, call answer rates, revenue by channel and source, AI containment and cost per booking.
+ Complaint closure times and ratings; branch league tables and scheduled exports.
+ AI 
+ Rule-based No AI for the numbers. AI quality is reported from agent traces. 
+ SaaS 
+ Plan Hospital chain, with embedded BI (Superset or Metabase) as a paid add-on.
+ Metered Nothing.
+ Each hospital sets KPI targets, branch groupings and scheduled export recipients.
+ How SlotSense AI is sold
+ One platform, sold to many hospitals on a yearly subscription. Each hospital or chain is a tenant: its data, settings, staff, branding and usage are its own, and a new hospital goes live by configuration, never by custom code. This section sets the commercial rules every feature above follows.
+ Three plans, priced per facility
+ Plan For Includes Usage 
+ Clinic A single clinic or day-care centre Chat booking with reminders, waitlist and emergency alerts; WhatsApp, Telegram and website chat; family booking; two-identifier checks; doctor profiles; English and Hindi; surveys and complaints; privacy centre; staff dashboard (F2, F3, F5, F6, F7, F9, F10, F14, F18). Phase 1 already runs the core of this plan on Telegram. Monthly allowance of WhatsApp conversations per facility 
+ Hospital A multispecialty hospital Everything in Clinic, plus departments, one standard HIS connector, ABHA and Scan & Share, regional languages, the AI voice receptionist, contact centre, OPD queue, no-show risk scores, e-prescription and reports, video follow-ups, follow-up journeys, billing and payments, cost estimates and the knowledge hub (F1, F4, F8, F11 to F13, F15 to F17, F19 to F21) Monthly allowance of WhatsApp conversations and AI voice minutes per facility 
+ Hospital chain Groups running many hospitals or branches Everything in Hospital, plus multi-hospital and branch administration with single sign-on, the full integration hub and chain analytics (F1, F4, F22). Option: a dedicated database and customer-managed keys, priced higher. Allowances pooled across the chain's facilities 
+ Add-ons on any plan where the base feature exists: extra voice minutes and WhatsApp conversations, extra HIS connectors, extra languages, embedded BI and faster support targets. The same plan names and contents appear on the product website.
+ Pricing model
+ Priced per facility per year, billed annually in advance. Not per bed and not per staff seat: front-desk work follows appointments and calls, not beds, and Indian hospitals already buy software per care centre or per hospital. Bed or OPD bands only place a hospital in a size band, and staff seats are included. Healthray MocDoc 
+ A one-time onboarding fee per facility covers the HIS connector, WhatsApp number and templates, voice-flow tuning and data import. MocDoc charges ₹50,000 to ₹1.5 lakh by hospital size. Onboarding is kept out of recurring revenue.
+ Included usage, then published overage rates. Each facility gets a monthly allowance of WhatsApp conversations and AI voice minutes, with a per-conversation and per-minute rate above it. WhatsApp messages pass through at Meta's rate plus a published markup; Indian providers charge ₹0.128 to ₹0.150 per service or utility message against Meta's ₹0.115. Interakt 
+ Monthly billing is available at a premium; Indian SaaS sellers give 10 to 20% off for yearly billing. Contracts carry an annual price-revision clause.
+ Chains sign one master agreement, usually for three years, with usage pooled across branches. Government buyers pay against milestones (the 2026 Odisha tender pays 20% on passing the security audit and 25% at go-live) and expect a 3 + 2 year term. Odisha RFP 2026 
+ Patient payments never pass through SlotSense AI. They settle into each hospital's own gateway account, and the hospital pays its gateway's fee. Taking a share of patient payments is not part of Phase 2.
+ Market reference, not our price: MocDoc HMS lists ₹3 to 15 lakh a year (up to 20 to 100 beds), Healthray's healthcare CRM ₹96,000 to ₹1.8 lakh per care centre a year, and Eka Clinic Pro ₹1 lakh a year after discount, all before GST. Eka Care 
+ What each unit of usage costs us
+ Estimates from list prices in December 2026; the pilot measures the real figures. These set the allowances and overage rates, and the operations console (F5) compares them with what each hospital pays.
+ Unit Cost to us Basis 
+ WhatsApp booking chat About ₹1.3 to 1.8 for six bot replies, a confirmation and two reminders, including AI tokens Meta ₹0.115 per service or utility message; since 1 October 2026 bot replies are charged after 1,000 free a month per number Meta 
+ One WhatsApp reminder ₹0.115 Meta utility rate 
+ Three-minute AI phone call About ₹5 to 7.5 ₹0.38 a minute for the phone line plus ₹1.30 to 2.13 a minute for the real-time speech model Plivo Gemini pricing 
+ Patient payment Paid by the hospital, not us: 2.36% of the amount Razorpay 2% plus 18% GST on the fee Razorpay 
+ Voice is the largest usage cost, so voice minutes get their own allowance and rate. Every hospital's WhatsApp account must be billed in rupees by 31 December 2026 : Meta stops delivering messages from non-INR accounts on 1 January 2027.
+ Billing, GST and TDS
+ Prices are quoted plus 18% GST . The GST exemption covers health care given by hospitals, not software sold to them. Notification 11/2017 Notification 12/2017 
+ Hospitals mostly make exempt supplies, so they probably cannot claim this GST back and will treat it as a real cost. Not verified: a chartered accountant must confirm.
+ Hospitals deduct TDS from payments above ₹50,000 a year , so finance reconciles each invoice against the tax credit statement. The rate depends on how the fee is classified: a chartered accountant must confirm. Budget 2025 memo 
+ E-invoices (IRN) become mandatory once our turnover passes ₹5 crore , and must be reported within 30 days once it passes ₹10 crore. GST Council 
+ Each invoice goes to the GSTIN the customer names for that facility, with a usage breakdown per facility. Chains pay by bank transfer against invoice; smaller customers by card or UPI Autopay mandate.
+ Today's system, made multi-tenant
+ Phase 1 runs one clinic per installation: no table has a tenant column (checked in apps/backend/src/clinic/db/models.py on 12 December 2026). Every existing feature stays and gains a tenant boundary:
+ Existing capability Today As a SaaS 
+ Booking assistant on Telegram One bot per installation, from TELEGRAM_BOT_TOKEN in the environment Each hospital's own channels, with credentials encrypted per tenant. Every incoming message is matched to a tenant before any data is read. 
+ Patients and consent Phone number and Telegram ID are unique across the whole database Unique within a tenant, with one record per patient across a chain's branches (F1) and linked family members (F6) 
+ Clinic settings One row ( clinic_settings.id = 1 ): hours, emergency number and phrases, cut-off, booking window and limits One settings row per tenant with branch overrides; limits from the tenant's plan are enforced in code 
+ Doctors, hours, leave and slots A unique index stops two bookings of one doctor at one time A tenant column on every table. The index still holds because each doctor belongs to one tenant; slot search is scoped to the tenant and branch. 
+ Reminders and clinic notices One job for the installation: 24 hours before (Confirm, Reschedule, Cancel) and 2 hours before (with the address) The same jobs serve every tenant, in each tenant's time zone and channel, and count each message against that tenant's usage 
+ Emergency alerts and handoff tickets One queue A queue per tenant and branch; alerts reach only that hospital's staff 
+ Clinic answers One clinic's approved answers Per tenant, later inside the knowledge hub (F21) with tenant-isolated search 
+ Staff accounts and sign-in All staff belong to the one clinic Staff belong to a tenant, with branch or department roles, multi-factor login and single sign-on for chains 
+ Activity log and weekly numbers One log and one report for the installation Per tenant; the log is tamper-evident and exportable for the hospital's audits, and our own staff's access to a tenant is logged too 
+ AI model access One GEMINI_API_KEY Vertex AI in Mumbai on our account, with tokens counted per tenant and per-tenant rate limits so one hospital cannot slow the others 
+ Pooled by default. Tenants share the application and database, with a tenant ID on every row and Postgres row-level security as a second lock behind the application's checks. Table owners and roles with BYPASSRLS skip those policies, so tables force row-level security and the application connects with a role that owns nothing. PostgreSQL docs 
+ The tenant is set for each transaction from the signed-in staff member or the channel number a message arrived on, never from anything a patient types.
+ Dedicated option for chains: their own database or deployment and customer-managed keys, sold at a higher price. AWS SaaS Lens Azure 
+ Usage is recorded in the database as it happens , never estimated from sampled monitoring data, because invoices depend on it. Azure 
+ Reversible migrations. The existing clinic becomes the first tenant, every row is backfilled with its tenant ID, and no data is deleted. Prompt and model changes roll out tenant by tenant.
+ Numbers we run the business on
+ Shown in the operations console (F5), per tenant and per plan:
+ Monthly recurring revenue without usage, with usage revenue shown separately; annual recurring revenue without onboarding fees. Stripe definitions 
+ Facility churn, and net and gross revenue retention by customer cohort.
+ Gross margin after each tenant's metered costs: WhatsApp, phone minutes, AI tokens and minutes, and hosting.
+ Months to recover the cost of winning a customer, on margin-adjusted revenue, with a target under 18 months for mid-size hospitals. Bessemer, 2021 
+ What hospitals ask for before they sign
+ ISO 27001, a security test (VAPT) by a CERT-In-empanelled auditor before go-live, AES-256 encryption, role-based access and multi-factor login. Government buyers also ask for a MeitY-empanelled cloud. ICMR RFP 2026 
+ 99.9% uptime, with penalties typically capped at 10% of the contract value (Odisha RFP 2026).
+ A data processing agreement under the DPDP Rules: the hospital is the data fiduciary and SlotSense AI the processor, with logs kept for a year and breach details to the Data Protection Board within 72 hours. CERT-In already requires incident reports within 6 hours and 180 days of logs kept in India. CERT-In 
+ SOC 2 and customer-managed keys did not appear in the two 2026 government tenders we read. Ask the first target chains' security teams.
+ Decisions needed before the first quote
+ Price per facility for each plan, onboarding fees, included allowances and overage rates, set from the unit costs above and competitor quotes.
+ A chartered accountant's opinion on hospitals' GST credit, TDS classification and the service code for our invoices.
+ Whether a dedicated deployment is offered from day one or built for the first chain that needs it.
+ The ISO 27001 timeline and the first CERT-In-empanelled security test.
+ How the AI layer works
+ One supervised multi-agent system serves every channel. Facts such as slots, fees and prices come from the database, never from the model. Phone calls use a fast real-time speech model with the same booking tools, and the agent graph handles summaries and follow-ups after the call. Each hospital's approved answers, settings and trained models stay inside its own tenant.
+ Patient message or call WhatsApp, SMS, web chat, phone or staff console 
+ →
+ Safety guard Emergency check and personal-data removal 
+ →
+ Supervisor agent LangGraph picks a specialist for each turn 
+ ↓ 
+ Specialist agents
+ Booking OPD, tests, packages, queue 
+ Knowledge RAG over approved FAQs and SOPs 
+ Identity and family Who is this for, ABHA 
+ Payments and estimates Links, status, costs 
+ Care follow-up Reminders; warning signs go to a nurse 
+ Handoff Contact centre with targets 
+ ↓ 
+ Tools Database queries for facts, vector search, ABDM, Razorpay, HIS connectors 
+ →
+ Grounding check Every claim must match a tool result 
+ →
+ Reply Or a handoff to staff 
+ Human in the loop
+ Doctors sign every e-prescription line
+ Warning signs in follow-ups go to a nurse
+ Duplicate-record merges and insurance document checks
+ Overbooking, refund exceptions and complaint severity
+ Low-confidence answers and emergencies
+ Feedback loop
+ Staff rate and correct answers
+ Corrections become nightly regression tests
+ Prompt and model changes ship only if the tests pass, then roll out tenant by tenant
+ Patient ratings and complaint themes reach branch heads
+ Tech stack, tools and services
+ Keeps the Phase 1 core (FastAPI, Next.js, Supabase) and adds the layers below. Versions were checked on PyPI and npm on 10 and 11 December 2026.
+ Layer Tools and services Used for 
+ Patient channels WhatsApp Business Platform (Cloud API, Flows, utility templates); SMS on DLT-registered templates; transactional email; website booking widget and web chat; Telegram Booking, reminders, payments, check-in, reports 
+ Voice and video Gemini Live API (real-time speech) on Vertex AI, if a test call confirms it runs in Mumbai, otherwise Sarvam speech recognition and voice with Gemini Flash-Lite; LiveKit Agents 1.9 for phone calls and warm transfer, and LiveKit for video, self-hosted in Mumbai; Exotel or Tata Tele Smartflo phone lines, with Plivo as an option Voice receptionist, contact centre, teleconsults 
+ Backend Python 3.14 , FastAPI , Pydantic, SQLAlchemy with asyncpg, Alembic; procrastinate 3.12 (Postgres job queue) APIs, migrations, reminders, journeys, connector syncs 
+ Staff web app Next.js 16 , React 19, TypeScript, Tailwind CSS, TanStack Query; Vitest and Playwright Dashboards, contact centre, queue screens, admin 
+ Data and multi-tenancy Supabase Postgres in Mumbai, forced row-level security per organisation with an application role that owns no tables, SAML single sign-on, multi-factor login, materialised views; usage events recorded per tenant Tenant isolation, usage metering, analytics 
+ AI models Gemini 3.5 Flash-Lite (default) and Gemini 3.5 Flash (hard cases) on Vertex AI, Mumbai region ; google-genai SDK 3.9 Agent reasoning, dictation drafts, document reading 
+ Agents LangGraph 1.3 (supervisor with specialist agents, human-approval pauses) with the Postgres checkpointer 3.2 Multi-agent assistant, resumable chats, journeys 
+ RAG and vector search pgvector with Postgres full-text search (hybrid); Gemini Embedding 2 for documents with no patient data; Cohere Rerank 4 or bge-reranker-v2-m3; Docling 2.157 for document parsing Knowledge hub, cited answers 
+ AI quality and safety Langfuse 5.3, self-hosted (tracing and feedback); Ragas or DeepEval and promptfoo (evaluations); Microsoft Presidio 2.2 (Aadhaar, PAN, UHID and ABHA redaction) Evaluations, feedback loop, privacy 
+ National health stack and records ABDM V3 APIs (ABHA, Scan & Share, registries, record linking); FHIR R4 (NRCeS India guide v6.5.0) with PrescriptionRecord and DiagnosticReportRecord; CDCI drug codes and SNOMED CT; HL7 v2 through Open Integration Engine; Aadhaar eSign or DSC signatures Identity, check-in, e-prescriptions, reports, HIS connectors 
+ Payments and SaaS billing Razorpay (payment links, UPI, WhatsApp payments) with Cashfree and PayU adapters; subscription plans, usage-based invoices with GST and e-invoicing, TDS reconciliation; Razorpay Subscriptions for card and UPI Autopay mandates Patient collections, refunds, reconciliation, SaaS invoicing 
+ Security and operations Per-organisation encryption keys held in India, hash-chained audit log, 365 days of logs in India, clocks synced to NIC or NPL time servers; OpenTelemetry monitoring with a public status page DPDP, CERT-In, uptime SLA 
+ Analytics Built-in dashboards; embedded Apache Superset or Metabase for a premium tier Chain reporting 
+ Kept out of Phase 2
+ Ten features we are deliberately not building now 
+ Full EMR and ambient AI scribe Left to HIS vendors and scribe partners; we add only the prescription pad (F15). 
+ GST tax invoices for patient bills The HIS stays the bill of record; we post receipts into it. 
+ NHCX claim submission and denial management HIS or claims vendor; the data model is ready for a later phase. 
+ Drug-interaction and allergy alerts On hold until a regulatory opinion: likely medical-device software under CDSCO's 2026 guidance. 
+ AI symptom triage or diagnosis Not planned: accuracy is too low and it risks medical-device rules. 
+ Aadhaar e-KYC or storing Aadhaar numbers Never: barred by the Aadhaar Act. 
+ Paid doctor ranking, sponsored listings and published testimonials Never: banned by NMC's October 2026 guidelines (clauses 9.4 and 6.2). 
+ Fetching a patient's records from other providers through ABDM (M3) Later phase: it depends on deeper HIS integration and clinical review screens. 
+ Online medicine home delivery Later: India's e-pharmacy rules are still not notified. 
+ International patient desk Phase 3: the evidence is still thin. 
+ Evidence: every number above links to its source. The full research is in Hospital chain SaaS phase 2 features.md in this folder, and the version 2 and 3 additions are in research_notes\Hospital SaaS phase 2 additions (the commercial model is in saas_commercial_model.md ).
+ Most outcome numbers in this market come from vendors, so the first pilot hospital measures its own baseline (no-shows, OPD waiting time, call answer rate, registration time) before features go live.

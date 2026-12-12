@@ -1,0 +1,75 @@
+<h3 id="s1-3">1.3 Risk rating: likelihood times impact, each from 1 to 5</h3>
+<p>Each threat gets a likelihood (L) and an impact (I) from 1 to 5. The score is L &times; I, from 1 to 25. We rate twice: <strong>inherent</strong> (before Phase 2 controls) and <strong>residual</strong> (with the listed controls built and tested). Ratings are the security architect's judgement on the scales below; they are not measured frequencies, and the first VAPT and the first year of incident data will recalibrate them.</p>
+<div class="table-wrap"><table class="data"><caption>Likelihood scale</caption>
+<thead><tr><th scope="col">L</th><th scope="col">Meaning</th><th scope="col">Typical signs</th></tr></thead>
+<tbody>
+<tr><td class="id">1</td><td>Rare</td><td>Needs insider access plus several independent failures; no known public technique against this design.</td></tr>
+<tr><td class="id">2</td><td>Unlikely</td><td>Needs a skilled, targeted attacker or a privileged insider, or one specific configuration mistake.</td></tr>
+<tr><td class="id">3</td><td>Possible</td><td>A known technique works if one control is missing or misconfigured; attackers look for it routinely.</td></tr>
+<tr><td class="id">4</td><td>Likely</td><td>Automated tools, bots or ordinary users trigger it; it happens to comparable products every year.</td></tr>
+<tr><td class="id">5</td><td>Almost certain</td><td>Happens in normal use without intent (for example patients typing instructions into a chat) or is attempted daily.</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table class="data"><caption>Impact scale (worst credible outcome for one event)</caption>
+<thead><tr><th scope="col">I</th><th scope="col">Meaning</th><th scope="col">Examples in this product</th></tr></thead>
+<tbody>
+<tr><td class="id">1</td><td>Negligible</td><td>Internal configuration text revealed; a minor feature degraded for one tenant for minutes.</td></tr>
+<tr><td class="id">2</td><td>Minor</td><td>One tenant's non-sensitive metadata exposed; extra cost within the tenant's allowance; a few patients inconvenienced.</td></tr>
+<tr><td class="id">3</td><td>Moderate</td><td>Personal data (C2) of a few patients disclosed within one tenant; one hospital's patient channel down for hours; a wrong booking that staff catch.</td></tr>
+<tr><td class="id">4</td><td>Major</td><td>Health data (C3) of patients disclosed, or many patients' C2 data; money lost by a hospital; an outage across tenants; a reportable incident (CERT-In 6 hours, DPDP Board 72 hours).</td></tr>
+<tr><td class="id">5</td><td>Severe</td><td>Cross-tenant disclosure of health data, patient harm (a missed emergency, clinical advice reaching a patient), takeover of the platform, or loss of the ability to operate in India (regulator order, ABDM de-listing).</td></tr>
+</tbody></table></div>
+<div class="table-wrap"><table class="data"><caption>Risk bands and the treatment each one requires</caption>
+<thead><tr><th scope="col">Score</th><th scope="col">Band</th><th scope="col">Treatment</th></tr></thead>
+<tbody>
+<tr><td>20 to 25</td><td><span class="pill blocked">Critical</span></td><td>Must be reduced below 10 before the release that introduces the feature ships. No acceptance possible.</td></tr>
+<tr><td>10 to 19</td><td><span class="pill doing">High</span></td><td>Reduce before release, or the security lead accepts it in writing with an owner and an expiry date (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S04">P7-S04</a>); it is then listed in section 14.</td></tr>
+<tr><td>5 to 9</td><td><span class="pill">Medium</span></td><td>Controls planned in the owning epic; residual scores of 9 are also reviewed in section 14.</td></tr>
+<tr><td>1 to 4</td><td><span class="pill done">Low</span></td><td>Accept and monitor through detective controls.</td></tr>
+</tbody></table></div>
+
+<h3 id="s1-4">1.4 Traceability: threat to control to story to test to evidence</h3>
+<figure><pre class="diagram">
+  TH-nn threat          CTL-nn control            Epic / story               Test                      Evidence
+  (section 4)  ──────►  (section 5)  ──────────►  (backlog: E07, P2,  ────►  (section 13: suite,  ───►  CI artefact, report,
+  attacker + path       type, layer, test         E07-S01, NFR-SEC-6)        cadence, owner)            audit record, drill log
+       │                     │
+       │                     ├──► OWASP Top 10:2025, API 2023, LLM 2025, Agentic 2026 (sections 6-8)
+       │                     ├──► ASVS 5.0.0 chapter (section 9)
+       │                     └──► India rule: DPDP, CERT-In, ABDM, NABH, RBI, TRAI ... (section 10)
+       └──► residual risk and owner (section 14) when the residual score is 9 or more, or a control is a gap
+</pre><figcaption>Every threat reaches evidence through a control, a story and a test. Other documents link to the same ids.</figcaption></figure>
+<ul>
+<li><strong>Ids.</strong> Threats are <code>TH-nn</code>, controls <code>CTL-nn</code>, trust boundaries <code>TB-nn</code>. Ids are stable and append-only: a retired item keeps its id and is marked retired; nothing is renumbered. Each table row carries its id as an anchor, so other documents link to <code>SlotSense-AI-Phase-2-Security-Architecture.html#CTL-16</code>.</li>
+<li><strong>Machine-readable list.</strong> The control ids, names, types, layers and epics are also published as <code>controls.json</code> next to this document's sources, for the HLD, the LLD and the task tracker.</li>
+<li><strong>Backlog links.</strong> Epics link as <code>SlotSense-AI-Phase-2-Product-Backlog.html#E07</code>, stories as <code>#E07-S01</code> and NFRs as <code>#NFR-SEC-6</code>. Where a control's behaviour is set by a story's acceptance criteria, the story wins and the control text quotes it.</li>
+<li><strong>Tasks.</strong> Each control becomes <code>SEC</code> and <code>QA</code> tasks on the stories listed in its "Built by" cell (task tracker).</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>How each reader uses this document</caption>
+<thead><tr><th scope="col">Reader</th><th scope="col">Start with</th><th scope="col">Then</th></tr></thead>
+<tbody>
+<tr><td>Engineer starting an epic</td><td>5.12 (controls and threats per epic)</td><td>The threat rows and control rows linked from it; the tests in section 13.</td></tr>
+<tr><td>Security reviewer of a pull request</td><td>The control rows for the code touched (identity, payments, compliance, tenant context, agent tools)</td><td>The review gate in <a href="#CTL-65">CTL-65</a> and section 11.</td></tr>
+<tr><td>VAPT, WASA or ISO 27001 auditor</td><td>Sections 3 and 5</td><td>Sections 6 to 10 for the standard being assessed; evidence named in section 13.</td></tr>
+<tr><td>Hospital security team or DPO</td><td>Sections 2 and 3</td><td>Section 10 (who does what: fiduciary or processor) and section 12 (incident clocks).</td></tr>
+<tr><td>Product owner</td><td>Section 4 summary and section 14</td><td>The "Built by" cell of each control: a control without a story is a gap that blocks R0 (none at present).</td></tr>
+</tbody></table></div>
+
+<h3 id="s1-5">1.5 Owners and review triggers</h3>
+<p>The team size is not decided (design brief section 4), so owners are roles. One person may hold several.</p>
+<div class="table-wrap"><table class="data"><caption>Who owns what</caption>
+<thead><tr><th scope="col">Area</th><th scope="col">Owner (role)</th><th scope="col">Duties</th></tr></thead>
+<tbody>
+<tr><td>This document, risk acceptance, release security sign-off</td><td>Security lead (SlotSense)</td><td>Keeps the catalogue current; accepts High residual risk with an expiry; signs the release checklist (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S04">P7-S04</a>).</td></tr>
+<tr><td>Edge, network, AWS accounts, IaC, backups and DR (5.1, 5.11)</td><td>Platform engineering lead</td><td>Builds and evidences <a href="#CTL-01">CTL-01</a> to <a href="#CTL-06">CTL-06</a>, <a href="#CTL-38">CTL-38</a>, <a href="#CTL-41">CTL-41</a>, <a href="#CTL-64">CTL-64</a>, <a href="#CTL-66">CTL-66</a>, <a href="#CTL-68">CTL-68</a>, <a href="#CTL-71">CTL-71</a>.</td></tr>
+<tr><td>Identity, sessions, authorization and tenant isolation (5.2, 5.3)</td><td>Backend lead with the security lead as second reviewer</td><td><a href="#CTL-07">CTL-07</a> to <a href="#CTL-20">CTL-20</a>, <a href="#CTL-75">CTL-75</a>; owns the cross-tenant isolation suite (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S10">P2-S10</a>).</td></tr>
+<tr><td>APIs, channels, webhooks, integrations, payments, voice and video (5.4, 5.5)</td><td>Backend lead per context (channels, integration, payments)</td><td><a href="#CTL-21">CTL-21</a> to <a href="#CTL-37">CTL-37</a>, <a href="#CTL-74">CTL-74</a>.</td></tr>
+<tr><td>Data protection and privacy (5.6)</td><td>Compliance product owner, with the SlotSense DPO for our own fiduciary data</td><td><a href="#CTL-39">CTL-39</a> to <a href="#CTL-45">CTL-45</a>; erasure and consent stories in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02">E02</a>.</td></tr>
+<tr><td>AI and agents (5.7)</td><td>AI engineering lead</td><td><a href="#CTL-46">CTL-46</a> to <a href="#CTL-54">CTL-54</a>; the evaluation and red-team gates.</td></tr>
+<tr><td>Files and documents (5.8)</td><td>Backend lead (care and knowledge contexts)</td><td><a href="#CTL-55">CTL-55</a>, <a href="#CTL-56">CTL-56</a>.</td></tr>
+<tr><td>Logging, detection, incident response (5.9, 5.11)</td><td>SRE lead and the on-call rota</td><td><a href="#CTL-57">CTL-57</a> to <a href="#CTL-60">CTL-60</a>, <a href="#CTL-69">CTL-69</a>.</td></tr>
+<tr><td>Supply chain and delivery (5.10)</td><td>Platform engineering lead</td><td><a href="#CTL-61">CTL-61</a> to <a href="#CTL-65">CTL-65</a>.</td></tr>
+<tr><td>Vendors, people, external testing</td><td>Security lead with operations</td><td><a href="#CTL-70">CTL-70</a>, <a href="#CTL-72">CTL-72</a>, <a href="#CTL-73">CTL-73</a>.</td></tr>
+<tr><td>Each hospital's own duties as Data Fiduciary</td><td>The hospital's DPO and Hospital IT and integration admin</td><td>Notices, consent wording, IdP MFA, breach filings to the Board, its own staff's devices (section 10).</td></tr>
+</tbody></table></div>
+<p><strong>Review triggers.</strong> The owning epic's tech lead and the security lead update sections 3 to 5 when an epic enters Ready (new flows, stores or external parties), before each release (R0 to R3), after every security incident or VAPT finding, when a provider changes a security-relevant fact (for example Meta's webhook certificate or a Vertex residency table), and at least once a quarter.</p>
+</section>

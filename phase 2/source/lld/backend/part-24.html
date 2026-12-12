@@ -1,0 +1,118 @@
+
+<h3 id="s10-8">10.8 The integration hub: one connector interface, capability flags, and the HIS as master by default</h3>
+<p>Each tenant has zero or more connector instances in <a href="#tbl-connectors">connectors</a>, each pointing at a published adapter version from the connector catalogue (7.5). Two tenants on the same HIS vendor share the adapter code and keep their own mappings, credentials and schedules (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S01">E04-S01</a> AC3). The HIS is master for slots and bills by default (ADR-220). No model runs anywhere in the sync path: mappings stay deterministic and auditable (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S12">E04-S12</a> notes).</p>
+
+<h4 id="s10-8-port">Connector port</h4>
+<pre><code># clinic/integration/app/ports.py
+class Capability(StrEnum):
+    PRACTITIONERS = "practitioners"      # read doctors and roles
+    SLOTS = "slots"                      # read free slots
+    HOLD_CONFIRM = "hold_confirm"        # place, confirm and release holds in the HIS
+    APPOINTMENTS = "appointments"        # read and write appointments
+    PATIENTS = "patients"                # find and upsert patients
+    BILLS = "bills"                      # post receipts, read bills and tariffs
+    DOCUMENTS = "documents"              # write back prescriptions and reports
+    PUSH = "push"                        # the HIS sends events (webhook, FHIR subscription, HL7 feed)
+
+class HisConnector(Protocol):
+    capabilities: ClassVar[frozenset[Capability]]
+    async def test_connection(self) -&gt; ConnectionReport: ...                          # round trip, HIS version
+    async def list_practitioners(self, since: datetime | None) -&gt; Page[HisPractitioner]: ...
+    async def list_slots(self, practitioner_ref: str, window: TimeWindow) -&gt; list[HisSlot]: ...
+    async def hold_slot(self, slot_ref: str, patient_ref: str | None, *, idempotency_key: str) -&gt; HisHold: ...
+    async def confirm_slot(self, hold_ref: str, *, idempotency_key: str) -&gt; HisAppointment: ...
+    async def cancel_appointment(self, appointment_ref: str, *, idempotency_key: str) -&gt; None: ...
+    async def find_patient(self, *, uhid: str | None = None, abha: str | None = None) -&gt; HisPatient | None: ...
+    async def upsert_patient(self, person: PersonExport, *, idempotency_key: str) -&gt; HisPatientRef: ...
+    async def post_receipt(self, receipt: ReceiptExport, *, idempotency_key: str) -&gt; HisReceiptRef: ...
+
+# Every method raises only these (10.12 maps them):
+class ConnectorError(Exception): ...
+class ConnectorRetryable(ConnectorError): ...      # timeout, 5xx, 429 (with retry_after)
+class SlotTakenAtSource(ConnectorError): ...       # HIS refused the hold
+class NotFoundAtSource(ConnectorError): ...
+class SchemaRejected(ConnectorError): ...          # unexpected field or type: DLQ, no partial write
+class ConnectorAuthFailed(ConnectorError): ...     # credentials wrong or expired: alert, no retry</code></pre>
+<ul>
+<li>The first seven methods are the interface named in <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S05">E04-S05</a> AC1; <code>post_receipt</code> serves <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S06">E19-S06</a>. An adapter declares the capabilities it implements; the services check the flag before calling, so a connector without <code>HOLD_CONFIRM</code> makes the booking service use the tenant's fallback mode instead.</li>
+<li>Implementations: a generic FHIR R4 adapter, vendor REST adapters, the HL7 v2 adapter through Open Integration Engine, a CSV batch adapter and a read-only database-view adapter. Each new adapter passes the shared contract suite against the vendor sandbox (timeouts, 4xx, 5xx) and a certification checklist (endpoints, auth method, rate limits, field coverage, evidence) before it can be published; a tenant stays on its pinned version until its admin upgrades after a passing test (E04-S05 AC1-AC3).</li>
+<li>A <code>sandbox</code> connector can reach only the vendor's sandbox host; the adapter's allowed hosts come from the catalogue entry per environment, and anything else is refused before a socket opens (E04-S05 AC5).</li>
+<li>Master-of rules per entity (<code>HIS master</code> or <code>SlotSense master</code> for slots, patients, bills) are stored on the connector; with <code>HIS master</code> SlotSense never writes that entity without hold-and-confirm or an HIS call (E04-S12 AC2).</li>
+</ul>
+
+<h4 id="s10-8-hold">Hold-and-confirm with the HIS</h4>
+<p>The booking is a short saga across two systems, run by the integration worker from the request events in 8.2 (<code>his.hold.requested</code>, <code>his.confirm.requested</code>, <code>his.release.requested</code> on <a href="#q-connector-sync">connector-sync</a>) and drawn end to end in sequence 13.9. Our rows are written before every HIS call, so a crash never leaves an HIS booking we do not know about. This adapter section adds the backlog's timers and the call contract.</p>
+<figure><pre class="diagram">patient or desk picks a slot
+ 1 api: appointments row in pending_his (his_sync_status hold_requested) + his.hold.requested,
+        one transaction; the unique slot index settles local races
+ 2 worker: hold_slot(slot, patient, idempotency_key = hold id)          8 s per attempt, 2 attempts
+      held ─► his_sync_status held
+      SlotTakenAtSource ─► status his_rejected (frees the slot); SLOT_TAKEN with up to 5 fresh
+                           slots; that doctor's slots re-pulled
+ 3 patient sees the two-identifier summary and taps Confirm ─► his_sync_status confirm_requested
+                                                              + his.confirm.requested
+ 4 worker: confirm_slot(hold, idempotency_key = appointment id)         8 s per attempt, 2 attempts
+      ─► booked, his_appointment_id stored, his_sync_status confirmed ─► confirmation sent
+      confirm fails after a good hold ─► his_sync_status release_pending; cancel_appointment(hold,
+                                          same hold key) ─► released, status his_rejected;
+                                          the patient is never told "confirmed"
+ timeout at 2 or 4 ─► stays pending_his with hold_requested or confirm_requested (never booked);
+                      patient told the hospital will confirm and given its phone number; front-desk
+                      work item; his.reconcile_pending asks the HIS by our key, then completes or
+                      compensates for up to 15 min; success sends the confirmation template; if it
+                      still cannot tell, his_sync_status failed and the case stays with staff</pre>
+<figcaption>Hold-and-confirm (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S04">E04-S04</a>). Hold, confirm and the confirmation together stay under 3 s at p95 on the HIS sandbox (AC1); the replies the patient sees go out on the fast path (BE-09). Status names are LLD section 3's: <code>appointments.status</code> <code>pending_his</code>, <code>booked</code> or <code>his_rejected</code>, and <code>his_sync_status</code> <code>hold_requested</code>, <code>held</code>, <code>confirm_requested</code>, <code>confirmed</code>, <code>release_pending</code>, <code>released</code>, <code>failed</code> (<a href="#tbl-appointments">appointments</a>). Frontend 13.9's <code>confirming</code> is <code>pending_his</code> with <code>confirm_requested</code>, and its <code>failed</code> is <code>his_rejected</code> (<code>KNOWN-CONFLICTS.md</code> item 10).</figcaption></figure>
+<ul>
+<li>A double tap or a client retry yields one HIS appointment, because the hold and confirm keys come from our hold and appointment ids, and the booking request itself carries an <code>Idempotency-Key</code> (AC5). After a timeout the worker asks the HIS by our key before any retry and never sends a second blind call; where a vendor offers no lookup by reference, the adapter's certification checklist says so and the timeout goes straight to staff. <span class="pill unverified">Not verified</span> Hold support, idempotency and lookup by reference in the pilot HIS products.</li>
+<li>The 8-second timeout per attempt, two attempts, and <code>pending_his</code> are the backlog's values (E04-S04 AC3 and notes); frontend 13.9 uses the same values. The HIS hold is kept for the payment window when the department uses pay-to-confirm (13.3).</li>
+<li>Pulls and pushes that no patient waits for run on the same FIFO queue, in order per resource (group <code>connector_id:resource_type:resource_id</code>, 8.4).</li>
+</ul>
+
+<h4 id="s10-8-fhir">FHIR R4 against the NRCeS implementation guide</h4>
+<p>The generic adapter speaks FHIR R4 (4.0.1). Patient, Practitioner, PractitionerRole, Organization, Encounter, Appointment, ServiceRequest, DocumentReference, ChargeItem and Invoice are profiled in the NRCeS "FHIR Implementation Guide for ABDM" v6.5.0; Schedule and Slot are not profiled and use base R4 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S03">E04-S03</a> notes; IG version from <code>research_notes/Clinic platform feature roadmap/compliance_interop.md:203</code>, nrces.in). Resources are upserted by HIS resource id with a content hash, so unchanged rows are not rewritten (E04-S03 AC1).</p>
+<div class="table-wrap"><table class="data"><caption>SlotSense entity to FHIR R4 resource mapping</caption>
+<thead><tr><th scope="col">SlotSense table</th><th scope="col">FHIR resource</th><th scope="col">Profile</th><th scope="col">Keys and mapped fields</th><th scope="col">Direction (default)</th></tr></thead>
+<tbody>
+<tr><td class="id"><a href="#tbl-branches">branches</a></td><td>Organization</td><td>NRCeS Organization</td><td>Identifier: HFR ID; name, address, telecom</td><td>Read from HIS; HFR ID set by us</td></tr>
+<tr><td class="id"><a href="#tbl-departments">departments</a></td><td>HealthcareService (or Organization with a department type)</td><td>Base R4 <span class="pill">Proposed</span></td><td>Mapped through department codes per connector (E04-S12 AC1)</td><td>Read</td></tr>
+<tr><td class="id"><a href="#tbl-doctors">doctors</a></td><td>Practitioner</td><td>NRCeS Practitioner</td><td>Identifiers: HIS id, medical council registration number, HPR id where present; name, qualification</td><td>Read</td></tr>
+<tr><td class="id"><a href="#tbl-doctor_departments">doctor_departments</a></td><td>PractitionerRole</td><td>NRCeS PractitionerRole</td><td>Practitioner, Organization (branch), specialty, availableTime</td><td>Read</td></tr>
+<tr><td class="id"><a href="#tbl-doctor_schedules">doctor_schedules</a></td><td>Schedule</td><td>Base R4</td><td>actor = PractitionerRole; planningHorizon</td><td>Read</td></tr>
+<tr><td class="id">slots (derived, not stored)</td><td>Slot</td><td>Base R4</td><td>status <code>free</code>, <code>busy</code>, <code>busy-tentative</code> (our hold); start, end; schedule</td><td>Read; hold through the vendor API or Slot status</td></tr>
+<tr><td class="id"><a href="#tbl-appointments">appointments</a></td><td>Appointment</td><td>NRCeS Appointment</td><td>Our id as an identifier; status <code>booked</code> = booked, <code>pending</code> = <code>pending_his</code> or <code>pending_payment</code>, <code>cancelled</code>, <code>fulfilled</code> = completed, <code>noshow</code> = no_show; participant Patient and Practitioner</td><td>Both, under hold-and-confirm when the HIS is master</td></tr>
+<tr><td class="id"><a href="#tbl-patients">patients</a>, <a href="#tbl-person_identifiers">person_identifiers</a></td><td>Patient</td><td>NRCeS Patient</td><td>Identifiers: UHID (exact match only, E04-S03 AC5), ABHA number, ABHA address; name, gender, birthDate, telecom. Demographics never overwritten without the E07 review rules</td><td>Read; write only when we are master</td></tr>
+<tr><td class="id">arrivals (<a href="#tbl-queue_tokens">queue_tokens</a>)</td><td>Encounter</td><td>NRCeS Encounter</td><td>Arrival and consultant-start times (KPI 22)</td><td>Read</td></tr>
+<tr><td class="id"><a href="#tbl-prescriptions">prescriptions</a>, <a href="#tbl-reports">reports</a></td><td>DocumentReference (PDF) and the record bundles</td><td>NRCeS DocumentReference; Prescription and DiagnosticReport records</td><td>Signed PDF, verification code, author, date</td><td>Write-back to HIS (prescriptions); read (reports)</td></tr>
+<tr><td class="id"><a href="#tbl-fee_schedules">fee_schedules</a>, <a href="#tbl-tariffs">tariffs</a></td><td>ChargeItemDefinition</td><td>Base R4 <span class="pill">Proposed</span></td><td>Code, price in paise, effective period</td><td>Read (HIS master)</td></tr>
+<tr><td class="id"><a href="#tbl-payments">payments</a> (receipts)</td><td>ChargeItem, Invoice</td><td>NRCeS ChargeItem and Invoice</td><td>Gateway payment id as identifier; amount; tax tags exactly as the HIS supplies them (E19-S06 AC1)</td><td>Write receipt; read bill</td></tr>
+</tbody></table></div>
+<ul>
+<li>A resource that fails profile validation is skipped with its <code>OperationOutcome</code> stored on the sync run, the batch continues, and the health page counts it (E04-S03 AC2). Codes that need SNOMED CT, ICD-10 or LOINC are validated against the loaded code-system version (E04-S12 AC5).</li>
+<li>Changes are visible within 5 minutes by polling, or within 1 minute where the HIS supports FHIR subscriptions, which post to <code>/v1/his/{connector_id}</code> (E04-S03 AC4). <span class="pill unverified">Not verified</span> Which Indian HIS products support FHIR subscriptions; identifier system URIs for HFR, HPR, ABHA and UHID in the IG; whether the profile list above is complete for v6.5.0 (a 7.0.0 build exists).</li>
+<li>Authentication per vendor: OAuth 2.0 client credentials, SMART backend services, mutual TLS or an API key, chosen in the adapter's checklist; credentials as in 10.10.</li>
+</ul>
+<div class="callout decision"><span class="label">Decision BE-28 <span class="pill">Proposed</span></span><p>Profile validation uses the HL7 FHIR Validator (Java) loaded with the NRCeS IG v6.5.0 package, run as a private sidecar service the worker calls, rather than a Python reimplementation. Parsing in Python uses Pydantic models generated for the resources we use. <span class="pill unverified">Not verified</span> Validator throughput for a 5-minute sync of a large hospital; measure in the E04-S03 spike.</p></div>
+
+<h4 id="s10-8-hl7">HL7 v2 through Open Integration Engine</h4>
+<div class="callout decision"><span class="label">Decision BE-29 <span class="pill">Proposed</span></span><p>Open Integration Engine 4.7.0 runs as its own ECS service in private subnets with no public port (the backlog's "sidecar"), built from source on Java 17 or 21 and scanned, because Docker Hub images stop at 4.5.2 and lack 4.7.0's fixes; the initial admin password is set by configuration because 4.7.0 has no default <code>admin/admin</code> (<code>research/data-ai-infra.md</code> section 5; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S06">E04-S06</a> AC5). One OIE channel per connector listens over MLLP on a dedicated port reachable only through the hospital's private link or VPN. Channel definitions are exported to the repository and deployed by the pipeline, never edited only in the OIE console.</p></div>
+<ul>
+<li>Inbound: OIE validates and transforms ADT^A04 and A08 (register, update) and SIU^S12, S13, S14 and S15 (new, reschedule, modify, cancel) into JSON and posts each to <code>/v1/his/{connector_id}</code> (7.6) with the HMAC signature and the message control id (MSH-10) as provider event id (E04-S06 AC1-AC2). The gateway's answer drives the ACK: stored, <code>AA</code>; OIE validation failure, <code>AE</code> with the error segment and nothing written; a facility code belonging to another tenant, <code>AR</code> and <code>security.cross_tenant_denied</code> (AC3, AC6).</li>
+<li>ADT^A40 (merge) never merges persons: it opens a merge-review item with the HIS merge as evidence (AC4).</li>
+<li>Outbound, when SlotSense is master for appointments: the connector-sync worker posts JSON to an OIE HTTP listener on the private network, which emits SIU messages to the HIS <span class="pill">Proposed</span>. Patients are told only about changes the tenant marks as patient-facing (AC2).</li>
+<li><span class="pill unverified">Not verified</span> HL7 v2 SIU field usage in pilot HIS products; the OIE HTTP sender's retry and HMAC options (we may sign in a channel script).</li>
+</ul>
+
+<h4 id="s10-8-batch">Batch files and database views</h4>
+<ul>
+<li>CSV files land under <code>s3://&lt;env&gt;-imports/&lt;tenant_id&gt;/&lt;connector_id&gt;/inbox/</code> (or an SFTP front end writing there <span class="pill unverified">Not verified</span>: AWS Transfer Family in Mumbai); the 15-minute <code>connector.pull</code> job picks them up. Rows are validated against the mapped template and upserted by source key and content hash, so the same file twice changes nothing; bad rows go to an error report with row, column and reason and no patient names; files over 50 MB or not UTF-8 are refused with an alert (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S07">E04-S07</a> AC1-AC3, AC5).</li>
+<li>Database-view connectors use a read-only account over TLS or a private link and run only the saved, parameterised <code>SELECT</code>; a mapping containing DML or DDL is refused when saved with <code>UNSAFE_SQL</code> (AC4). The check parses the statement and requires exactly one <code>SELECT</code> with no data-modifying clauses; the SQL parser is a new dependency that needs approval <span class="pill">Proposed</span>.</li>
+<li>Staff onboarding imports (<code>POST /imports</code>, 7.3) use the same validator and error report and never import patients (frontend 13.7).</li>
+</ul>
+
+<h4 id="s10-8-health">Health, dead letters and replay</h4>
+<ul>
+<li>Sync retries: up to 5 with jittered exponential backoff honouring <code>Retry-After</code>, then the run is <code>failed</code>, a dead letter is written and the tenant admin alerted (E04-S03 AC3; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S09">E04-S09</a> AC1). A non-retryable 4xx goes straight to the dead letters (E04-S09 AC3).</li>
+<li>Dead letters live in <a href="#tbl-dead_letters">dead_letters</a> with error class, attempt count, correlation id and an encrypted payload pointer; the list shows entity type, id, error and age only; payloads need <code>integration.payload.read</code> and every view is audited; replays reuse the original idempotency key; rows older than 30 days are purged by <a href="#job-dead-letters-purge">dead_letters.purge</a> unless held (E04-S09 AC2, AC4-AC5).</li>
+<li>Health per connector: <code>healthy</code>, <code>degraded</code> or <code>down</code> from last successful sync, lag, 1-hour and 24-hour error rates, dead-letter count and breaker state; lag over 15 minutes or a breaker open for 5 minutes alerts the tenant admin and SlotSense operations (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S10">E04-S10</a> AC1-AC2).</li>
+<li>Breakers are keyed by connector, so tenant A's failing HIS never slows tenant B (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S05">P4-S05</a> AC3).</li>
+</ul>

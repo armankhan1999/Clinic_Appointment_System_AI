@@ -1,0 +1,90 @@
+
+<h3 id="s12-14">12.14 English and Hindi ship first; regional languages follow with staff-approved text</h3>
+<p>Release plan: English and Hindi in R1 (E10), regional languages in R2. Which regional languages each tenant enables is a tenant setting; the first set is not decided in any file read for this design.</p>
+<div class="table-wrap"><table class="data"><caption>Three kinds of text, three owners</caption>
+<thead><tr><th scope="col">Text</th><th scope="col">Owner and approval</th><th scope="col">Stored in</th></tr></thead>
+<tbody>
+<tr><td>Product UI strings (buttons, labels, errors)</td><td>SlotSense; professional translation, reviewed by a native speaker before release</td><td>Repo, <code>packages/i18n/messages/&lt;locale&gt;.json</code>, versioned with the code</td></tr>
+<tr><td>Tenant content (approved answers, message templates, journey instructions, consent notices, doctor bios)</td><td>The hospital: staff approve each language in <code>/settings/translations</code> or <code>/settings/answers</code>; machine translation is allowed only as a draft</td><td><a href="#tbl-translation_strings"><code>translation_strings</code></a>, <a href="#tbl-notice_versions"><code>notice_versions</code></a></td></tr>
+<tr><td>Conversation text (chat, calls)</td><td>The patient and staff; never rewritten in place; the assistant answers from approved text in the patient's language</td><td><a href="#tbl-messages"><code>messages</code></a></td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Mechanism.</strong> Locale dictionaries loaded by server components, as in the Next.js guide (<code>docs/app/guides/internationalization.md:98-151</code>), plus the browser's <code>Intl</code> APIs. No i18n library is added at first <span class="pill">Proposed</span>.</li>
+<li><strong>Patient app routing.</strong> A <code>[lang]</code> segment (<code>internationalization.md:74</code>). Choice order: language in the path; then the <code>ss_lang</code> cookie; then the conversation language carried in a WhatsApp link; then the tenant default; then <code>Accept-Language</code> (<code>internationalization.md:21</code>), always limited to the tenant's enabled languages.</li>
+<li><strong>Staff console.</strong> English UI in R1; Hindi UI in R2 <span class="pill">Proposed</span>; the choice is stored on the staff profile. <code>&lt;html lang&gt;</code> follows the locale (today it is fixed to <code>en</code>: <code>apps/web/app/layout.tsx:41</code>), and mixed-language content carries its own <code>lang</code>.</li>
+<li><strong>Fonts.</strong> Stack Sans Text offers only <code>latin</code> and <code>latin-ext</code> subsets in <code>next/font</code> (<code>apps/web/node_modules/next/dist/compiled/@next/font/dist/google/index.d.ts:17501</code>), so it cannot render Devanagari. Hindi pages add Noto Sans Devanagari, which offers a <code>devanagari</code> subset (<code>same file:11007</code>); each regional script adds its Noto family. Fonts are self-hosted and loaded only on that locale's pages.</li>
+<li><strong>Formatting.</strong> Times and dates come from the API as labels in the tenant's time zone, as Phase 1 does (<code>docs/api/staff-api.md:8</code>); the UI never converts zones. Phase 1 labels use a 12-hour form ("9:30 AM", same line), which differs from the design rule below; Phase 2 labels follow the viewer's locale and the 24-hour rule for staff. Money arrives as integer paise (ADR-229) and is formatted with <code>Intl.NumberFormat</code> using Indian digit grouping; staff copy follows "Rs 1,25,000", 24-hour times and "Fri 12 Dec" (<code>.claude/skills/slotsense-design/references/components.md:42-43</code>). Token numbers, phone numbers and amounts use Latin digits in every locale so the desk and the patient read the same characters.</li>
+</ul>
+<div class="callout warn"><span class="label">Not verified</span><p>Whether Stack Sans includes the rupee sign (U+20B9); the default numbering system that <code>Intl</code> uses for <code>hi-IN</code> in current Chrome on Android; font file sizes for each Noto subset. Check each with a rendering test before R1. Cognito's managed login pages are not available in Hindi (verified, 12.8), so the hosted sign-in step stays English for staff. <span class="pill unverified">Not verified</span></p></div>
+
+<h3 id="s12-15">12.15 Every app meets WCAG 2.2 AA, with keyboard-first front-desk flows</h3>
+<p>WCAG 2.2 added six A and AA criteria that matter here (<a href="https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/">W3C, What's new in WCAG 2.2</a>). The design system already requires 4.5:1 text contrast, visible focus, text plus icon for status, 44 px touch targets and reduced motion (<code>.claude/skills/slotsense-design/SKILL.md:38-40</code>).</p>
+<div class="table-wrap"><table class="data"><caption>WCAG 2.2 criteria and where they bite</caption>
+<thead><tr><th scope="col">Criterion</th><th scope="col">Where</th><th scope="col">Design response</th></tr></thead>
+<tbody>
+<tr><td>2.4.11 Focus Not Obscured (Minimum), AA</td><td>Sticky headers, queue footers, chat composer</td><td><code>scroll-padding</code> equal to sticky bars; focused rows scroll into view</td></tr>
+<tr><td>2.5.7 Dragging Movements, AA</td><td><code>/schedule</code> reschedule</td><td>Every drag has a "Move" button and dialog</td></tr>
+<tr><td>2.5.8 Target Size (Minimum), AA</td><td>Dense tables, slot grids</td><td>At least 24 by 24 px everywhere; 44 px on touch (design system)</td></tr>
+<tr><td>3.2.6 Consistent Help, A</td><td>Patient app</td><td>Hospital phone number and "Chat with us" in the same place on every page</td></tr>
+<tr><td>3.3.7 Redundant Entry, A</td><td><code>/book</code>, family booking, OTP after slot choice</td><td>Details entered once carry through; family members are picked, not re-typed</td></tr>
+<tr><td>3.3.8 Accessible Authentication (Minimum), AA</td><td>Patient OTP, staff sign-in</td><td>OTP paste allowed with <code>autocomplete="one-time-code"</code>; no puzzles; passkeys allowed in Cognito managed login</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Front-desk keyboard flow.</strong> <code>/</code> focuses patient search, <code>b</code> starts a booking, <code>q</code> opens the queue, <code>?</code> lists shortcuts. Single-key shortcuts work only when focus is outside a text field and can be turned off in <code>/account</code> (WCAG 2.1.4). The full booking (search, pick person, confirm name and DOB, pick slot, book) works with keyboard only and is covered by an e2e test.</li>
+<li><strong>Announcements.</strong> One polite live region per screen summarises queue changes at most every 5 seconds ("Token A-012 called to room 4"), never the whole list. Emergency alerts and warm-transfer offers use <code>role="alert"</code>. Loss and return of live updates is announced politely.</li>
+<li><strong>Focus.</strong> After navigation focus moves to the page <code>h1</code>; dialogs trap focus and return it to the trigger; toasts never take focus.</li>
+<li><strong>Waiting-hall display.</strong> Large token numbers, room text and an optional chime; nothing conveyed by colour or sound alone.</li>
+<li><strong>Manual checks each release.</strong> NVDA with Chrome on Windows (front-desk PCs) and TalkBack with Chrome on Android (patients), plus 200% zoom and 360 px width without horizontal scroll.</li>
+</ul>
+
+<h3 id="s12-16">12.16 Performance budgets are targets until the pilot measures them</h3>
+<p>Google's "good" thresholds are LCP 2.5 s or less, INP 200 ms or less and CLS 0.1 or less at the 75th percentile (<a href="https://web.dev/articles/vitals">web.dev, Web Vitals</a>). The budgets below are <span class="pill">Proposed targets</span>, not measurements.</p>
+<div class="table-wrap"><table class="data"><caption>Budgets per app</caption>
+<thead><tr><th scope="col">Metric</th><th scope="col">Staff console on a mid-range PC (4-core, 8 GB, Chrome, branch broadband)</th><th scope="col">Patient app on a low-end Android phone over a 3G-class network</th></tr></thead>
+<tbody>
+<tr><td>LCP, field p75</td><td>2.0 s or less</td><td>2.5 s or less</td></tr>
+<tr><td>LCP, lab</td><td>1.5 s or less on a cold load</td><td>3.5 s or less with 1.6 Mbps down, 750 kbps up, 150 ms RTT and 4x CPU slowdown</td></tr>
+<tr><td>INP, field p75</td><td>200 ms or less, including "call next" and slot selection</td><td>200 ms or less</td></tr>
+<tr><td>CLS, field p75</td><td>0.1 or less</td><td>0.1 or less</td></tr>
+<tr><td>JavaScript, first load (compressed)</td><td>250 KB or less per route</td><td>100 KB or less on <code>/book</code> and <code>/d/[token]</code></td></tr>
+<tr><td>Other</td><td>Schedule board for 40 doctors renders in 100 ms or less; lists over 200 rows are virtualised; API reads p95 under 300 ms (brief section 7)</td><td>HTML, CSS and fonts 150 KB or less for the first page; tenant logo at most 200 KB as rendered after optimisation (the backlog ceiling, E03-S10-AC2 and E05-S06-AC4; a logo near the ceiling counts against the LCP target); Indic fonts only on that locale</td></tr>
+</tbody></table></div>
+<p>Field data comes from <code>useReportWebVitals</code> (documented in <code>docs/app/api-reference/functions/use-report-web-vitals.md</code>) posting to our own <code>/api/v1/rum</code> endpoint, sampled, with route templates instead of real paths (so no link tokens are recorded) and no personal data. No third-party analytics.</p>
+
+<h3 id="s12-17">12.17 White-label theming can change the logo, one colour and the name, never accessibility</h3>
+<div class="table-wrap"><table class="data"><caption>What a hospital may brand (all values Proposed)</caption>
+<thead><tr><th scope="col">Item</th><th scope="col">Limit</th><th scope="col">Check</th></tr></thead>
+<tbody>
+<tr><td>Display name</td><td>Plain text, 40 characters or fewer, per language</td><td>No HTML; shown as text only</td></tr>
+<tr><td>Logo</td><td>PNG or SVG, 512 KB or less uploaded; optimised so the rendered file is 200 KB or less (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S10">E03-S10</a> AC2, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S06">E05-S06</a> AC4)</td><td>Over 512 KB: 413 <code>payload_too_large</code>; any other type: 415 <code>unsupported_media_type</code>; flagged by the malware scan: 422; the field shows the error and nothing is stored. Metadata stripped; SVG sanitised (scripts and external references removed). Served from our origin in <a href="#tbl-tenant_branding"><code>tenant_branding</code></a></td></tr>
+<tr><td>Brand colour</td><td>One hex value, used for the header band and primary button fill</td><td>White text on it must reach 4.5:1, else navy text (<code>#11183D</code>) must; else the colour is refused with the measured ratio. Button edge against the page must reach 3:1 (WCAG 1.4.11). As link colour it must reach 4.5:1 on white, else the default link blue <code>#0F59EB</code> is used (<code>tokens.md:49</code>)</td></tr>
+<tr><td>Patient-app domain</td><td>Hostnames the hospital controls</td><td>CNAME verification before activation (<a href="#s13-7">13.7</a>)</td></tr>
+</tbody></table></div>
+<p>Not themeable: fonts, focus ring (SlotSense violet <code>#693CF4</code>, 5.9:1 on white, <code>tokens.md:45</code>), status, error, emergency and destructive colours, spacing, radius, motion, the order of steps, and legal text. The theming guard in <code>packages/ui</code> repeats the backend's contrast check at render time and falls back to SlotSense defaults if a stored value fails, for example after a rule change. The patient footer carries "Powered by SlotSense AI" and the privacy link; whether a plan may remove that line is a commercial decision, not settled here.</p>
+
+<h3 id="s12-18">12.18 Each app is tested at four levels, against the real stack</h3>
+<div class="table-wrap"><table class="data"><caption>Test levels</caption>
+<thead><tr><th scope="col">Level</th><th scope="col">Tool</th><th scope="col">Scope and gate</th></tr></thead>
+<tbody>
+<tr><td>Unit and component</td><td>Vitest + Testing Library (in use: <code>apps/web/package.json</code>)</td><td>Every package and app; API client (problem parsing, idempotency key reuse, CSRF retry), query-key factories, theming guard, formatters per locale, SSE reconnect logic</td></tr>
+<tr><td>End to end</td><td>Playwright 1.64.1</td><td><code>apps/web</code> against the real API and dev database with nothing mocked, desktop and tablet projects as today (<code>apps/web/playwright.config.ts:1-29</code>); <code>apps/patient</code> with desktop and phone projects as in <code>apps/site/playwright.config.ts:26-29</code>, plus a throttled phone project for budgets; <code>apps/ops</code> desktop only. Two seeded tenants in every run: cross-tenant URL and id probing must return 404</td></tr>
+<tr><td>Accessibility and visual</td><td><code>@axe-core/playwright</code> (new dev dependency, needs approval); Playwright <code>toHaveScreenshot</code> (built in)</td><td>Axe on every route in every project with zero serious or critical findings; screenshots of key screens in two sample themes (lightest and darkest allowed colour) on the Linux CI runner</td></tr>
+<tr><td>Contract</td><td>Generated client diff; zod parsing in e2e</td><td>CI fails when the backend's OpenAPI changes and the committed client was not regenerated; any "[api] response did not match the contract" log (<code>apps/web/lib/api/client.ts:248-256</code>) fails the e2e run</td></tr>
+</tbody></table></div>
+<p>Security checks inside e2e: CSP and Permissions-Policy headers asserted per route; cookie attributes (<code>HttpOnly</code>, <code>Secure</code>, <code>SameSite</code>, <code>__Host-</code> prefix); a scan of recorded request URLs for phone-number and ABHA patterns; frame tests showing only <code>/embed/*</code> can be framed and only by registered origins. Real-time checks: an event updates the screen within 2 seconds; a blocked stream falls back to polling with the visible notice.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>How the CI runner will route two tenant hostnames to the local patient app (hosts-file entries on the runner were assumed, not tried). <span class="pill unverified">Not verified</span></p></div>
+
+<h3 id="s12-19">12.19 Phase 1 code that changes, and how compatibility is kept</h3>
+<div class="table-wrap"><table class="data"><caption>Impact on existing frontend and auth code</caption>
+<thead><tr><th scope="col">Existing</th><th scope="col">Change</th><th scope="col">Compatibility</th></tr></thead>
+<tbody>
+<tr><td><code>apps/web/lib/api/client.ts</code>, <code>errors.ts</code>, <code>field-errors.ts</code></td><td>Move to <code>packages/api-client</code>; parse RFC 9457; add <code>Idempotency-Key</code></td><td>Old error envelope still parsed until every endpoint moves</td></tr>
+<tr><td><code>apps/web/lib/query.ts</code> keys</td><td>Tenant and branch prefixes</td><td>Internal only</td></tr>
+<tr><td><code>apps/web/components/gates.tsx</code> (<code>role === "admin"</code>), <code>app-shell.tsx:91</code></td><td>Permission and entitlement gates; navigation built from permissions; tenant and branch switcher</td><td>Phase 1 roles map to FD (receptionist) and BA (admin) for tenant 1</td></tr>
+<tr><td><code>/admin/*</code> routes</td><td>Move to <code>/settings/*</code>, <code>/compliance/audit</code>, <code>/analytics</code></td><td>Redirects for one release; e2e specs for doctors, FAQ, metrics, settings, staff accounts, audit and schedule updated in the same change</td></tr>
+<tr><td><code>/login</code> username and password (<code>routes_auth.py:42-65</code>)</td><td>Cognito through the backend</td><td>Old form behind a flag until tenant 1 staff accept their Cognito invitations</td></tr>
+<tr><td><code>apps/web/next.config.ts</code> rewrite and CSP</td><td>Rewrite used in development only; CSP from the shared builder; per-route Permissions-Policy</td><td>Policy equal or stricter on every existing route</td></tr>
+<tr><td><code>apps/backend/src/clinic/api/deps.py:38-48</code></td><td>Trust the ALB's <code>X-Forwarded-For</code> entry instead of a loopback peer</td><td>Loopback rule kept for local runs</td></tr>
+<tr><td><code>apps/web/app/layout.tsx:41</code> fixed <code>lang="en"</code></td><td>Locale-driven</td><td>English stays the default</td></tr>
+</tbody></table></div>
+</section>

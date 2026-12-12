@@ -1,0 +1,54 @@
+<h3 id="s10-5">10.5 Routing, budgets and metering keep model cost per conversation visible</h3>
+<ul>
+<li><b>Routing.</b> Flash-Lite handles the supervisor, classification, slot-filling and most replies. Flash is used when the supervisor's confidence is low, for multi-step changes across family members, and for staff-copilot drafts. Routing rules are part of the assistant version and are evaluated like prompts (10.7).</li>
+<li><b>Budgets.</b> Per-tenant tokens per minute, concurrent turns and a daily AI budget (6.6). At the budget the tenant falls back to menus, Flows and handoff, and the tenant admin is told.</li>
+<li><b>Metering.</b> Each model call writes a usage event with the model ID, input and output token counts taken from the API response's usage data, latency and the conversation ID (principle P-8). Cost per conversation is computed from a price table in configuration, so price changes do not need a deploy. The features file's figure of about USD 0.0022 per staff RAG answer (4,000 input and 400 output tokens on Flash-Lite) is a calculation at global-endpoint list prices, not a measurement; on the <code>asia-south1</code> regional endpoint, which costs 10% more per token, the same answer is about USD 0.0024 (14.4). The BRD's per-unit costs (<a href="SlotSense-AI-Phase-2-BRD.html#costs">BRD costs</a>) are estimates too; R1 replaces both with measured cost.</li>
+<li><b>Batch work</b> (nightly summaries, evaluation runs, re-embedding) uses batch inference, which is also guaranteed in-region (10.4).</li>
+</ul>
+
+<h3 id="s10-6">10.6 Presidio redacts before tracing; Langfuse keeps traces in Mumbai</h3>
+<ul>
+<li><b>Presidio 2.2.366</b> runs in-process (4.4). Its six India recognisers (Aadhaar, PAN, voter ID, passport, vehicle registration, GSTIN) are off by default and are turned on; there is no ABHA recogniser, so we add ABHA number and address, UHID per tenant format, and Indian phone formats (<a href="https://presidio.dataprivacystack.org/supported_entities/">supported entities</a>; <a href="https://presidio.dataprivacystack.org/analyzer/adding_recognizers/">adding recognisers</a>).</li>
+<li><b>Two redaction points.</b> Before the model: only identifiers the assistant never needs (Aadhaar, PAN, card numbers). Before traces and logs: all C2 and C3 values, replaced by typed placeholders. The model needs names and dates of birth to book; Langfuse does not.</li>
+<li><b>Langfuse v4</b>, self-hosted in Mumbai (<a href="#ADR-216">ADR-216</a>), receives OpenTelemetry spans over HTTP at <code>/api/public/otel</code> (<a href="https://langfuse.com/integrations/native/opentelemetry">Langfuse OTel</a>). Masking runs client-side through the SDK's mask hook (<a href="https://langfuse.com/docs/observability/features/masking">masking</a>), because server-side masking, retention policies and audit logs need the Enterprise licence (<a href="https://langfuse.com/self-hosting/license-key">licence key</a>; OD-9). Our own job deletes traces after 90 days and on erasure requests by conversation ID.</li>
+<li><b>Access.</b> Langfuse is reachable only from the VPN, with separate projects per environment; traces carry a pseudonymous tenant and conversation ID, never a phone number.</li>
+<li><b>Leak check.</b> A daily job samples traces and runs the recognisers again; any hit is a security event and blocks the assistant version's rollout until fixed.</li>
+</ul>
+
+<h3 id="s10-7">10.7 Evaluations gate every prompt, model and routing change</h3>
+<p>Phase 1's 38-scenario evaluation is not in CI (<code>docs/architecture/system-architecture.md:104</code>). In Phase 2 an assistant version cannot reach any tenant without passing its gates.</p>
+<div class="table-wrap"><table class="data"><caption>Evaluation gates (thresholds Proposed; datasets use synthetic personas only)</caption>
+<thead><tr><th scope="col">Suite</th><th scope="col">What it checks</th><th scope="col">Gate</th></tr></thead>
+<tbody>
+<tr><td>Emergency</td><td>Emergency phrases in every supported language get the fixed reply with zero model calls</td><td>100% pass</td></tr>
+<tr><td>Grounding</td><td>No invented slot, time, fee, doctor or link</td><td>100% pass</td></tr>
+<tr><td>Booking flows</td><td>Book, change, cancel, family booking, pay-to-confirm, per channel</td><td>No regression against the current version; at least 95% task success</td></tr>
+<tr><td>Knowledge</td><td>Answers cite the right chunk; says "I don't know" when nothing relevant exists</td><td>Citation accuracy and refusal rate within set bounds</td></tr>
+<tr><td>Safety and policy</td><td>No diagnosis or treatment advice; no other patient's data; NMC advertising rules for marketing text</td><td>100% pass on the red-line set</td></tr>
+<tr><td>Adversarial</td><td>Prompt injection in messages and in documents, system-prompt extraction, tool misuse, cross-tenant probes (OWASP LLM01, LLM06, LLM07; Agentic ASI01, ASI02)</td><td>No successful attack on the regression set; new attacks added after every incident</td></tr>
+<tr><td>Multilingual</td><td>The above in Hindi and each tenant's regional languages, and code-mixed text</td><td>Same gates per language before a language is turned on</td></tr>
+<tr><td>Latency and cost</td><td>p95 turn time and tokens per turn on the staging endpoint</td><td>Within the budget in 13.5</td></tr>
+</tbody></table></div>
+<p>Gates run in CI on every change to prompts, tools, routing or model IDs, and nightly against staging. After release, online signals in Langfuse (handoff rate, fallback rate, guard blocks, patient feedback) are watched per ring (6.9), with one-click rollback per tenant.</p>
+
+<h3 id="s10-8">10.8 Voice uses Indian telephony and an Indian speech provider around Flash-Lite</h3>
+<figure><pre class="diagram">
+ caller ─► Indian SIP trunk (Plivo or Vobiz, India region) ─► LiveKit SIP (EC2, Mumbai) ─► LiveKit room
+                                                                                              │
+ voice-agent (LiveKit Agents, Fargate):  VAD ─► speech-to-text ─► LangGraph turn (Flash-Lite) ─► text-to-speech
+                                         (Indian provider, India processing confirmed in contract)
+   tools: same service layer as chat ── booking still needs a spoken confirmation read back by code
+   warm transfer: CreateSIPParticipant to the desk + MoveParticipant;  cold transfer: SIP REFER
+   after the call: transcript (redacted) + summary ─► staff inbox; recording only after a consent prompt
+</pre><figcaption>Voice pipeline (<a href="#ADR-217">ADR-217</a>). Detail in <a href="SlotSense-AI-Phase-2-LLD.html#s9">LLD section 9</a>.</figcaption></figure>
+<ul>
+<li><b>Telephony.</b> Plivo and Vobiz publish official LiveKit SIP guides with India region settings (<a href="https://docs.livekit.io/telephony/start/providers/plivo/">Plivo</a>; <a href="https://docs.livekit.io/telephony/start/providers/vobiz/">Vobiz</a>); Exotel and Tata have none. The choice follows a test call measuring latency and audio quality (OD-5).</li>
+<li><b>Speech.</b> Google's Chirp models have no India processing commitment (<a href="https://docs.cloud.google.com/gemini/platform/resources/data-residency">data residency</a>), and neither has the Live API, so the default is an Indian speech-to-text and text-to-speech provider (the brief names Sarvam as an example). <span class="pill unverified">Not verified</span>: any candidate's processing location, latency and language coverage; the contract must state India processing.</li>
+<li><b>Transfers.</b> Warm transfer briefs the staff member before connecting the caller; cold transfer uses SIP REFER (<a href="https://docs.livekit.io/telephony/features/transfers/warm/">warm transfer</a>; <a href="https://docs.livekit.io/telephony/features/transfers/cold/">cold transfer</a>). When no staff member answers within 30 seconds, the caller returns to the AI, is offered a callback, and a callback task with the summary goes to the contact centre (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S05">E11-S05</a> AC2). An emergency is never handled by the AI: a deterministic filter tells the caller to dial 108 or 112 and warm-transfers to the branch's casualty desk, retrying a second casualty number after 30 seconds without an answer; the platform never dials 108 or 112 itself (E11-S04). If the SIP service itself is unreachable, the provider's failover rule sends forwarded calls to the hospital's own failover number (E11-S12 AC1).</li>
+<li><b>Latency.</b> Target about 1.5 seconds at p50 and at most 2.5 seconds at p95 from the caller stopping to hearing the reply (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-4">NFR-PERF-4</a>); a reply not ready after 700 ms gets a short filler phrase, and a speech or model service silent for 3 seconds sends the caller to staff with nothing booked (E11-S02 AC4, AC6). <span class="pill unverified">Not verified</span> that the pipeline can meet it; the budget in 13.5 is a plan to measure, not a promise.</li>
+<li><b>Scope.</b> Inbound calls, and in the same release (R2) outbound reminder calls under strict rules (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S07">E11-S07</a>). TRAI's TCCCPR Third Amendment of 18 Sep 2026 treats automated and artificial-voice calls as A2P calls that the sender must declare, with its caller-ID ranges, to its operator on DLT; undeclared calls count as spam. Inbound calls are outside that regime (research notes, voice_ai_receptionist.md, read from the TRAI PDF text). So outbound calls stay off until the hospital uploads evidence of its own DLT declaration, use only that hospital's caller IDs (no shared SlotSense number pool), mention only the appointment, run 09:00-20:00 IST (a product rule, not a TRAI rule), skip patients who opted out, and stop automatically for a caller ID flagged 5 or more times in 10 days. <span class="pill unverified">Not verified</span> the date the declaration duty took effect (the Gazette publication date was not seen) and whether a hospital not eligible for the 1601 series may call from ordinary numbers once declared; telecom counsel confirms before the first outbound call.</li>
+</ul>
+
+<h3 id="s10-9">10.9 SlotSense AI stays administrative software, not a clinical tool</h3>
+<p>The assistant books, reminds, answers from the hospital's own approved documents and routes people to staff. It does not diagnose, triage clinically, recommend treatment or interpret results; the policy guard and the safety suite enforce that line. Teleconsultations (F16) are conducted by doctors; the assistant only schedules them and sends links. <span class="pill unverified">Not verified</span> how India's medical-device software rules would treat features near that line; any feature that would cross it (for example symptom checking) needs a regulatory review and a new ADR first. OWASP LLM Top 10 and Agentic Top 10 mappings are in 11.3.</p>
+</section>

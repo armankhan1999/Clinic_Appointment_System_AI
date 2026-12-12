@@ -1,0 +1,49 @@
+<section id="s1" aria-labelledby="s1-h">
+<h2 id="s1-h">1. This document names each threat to a tenant's patients and the control that answers it</h2>
+<p class="section-sub">Scope, method, risk rating, traceability and owners. Read this section first: every table that follows uses its scales and id rules.</p>
+
+<h3 id="s1-1">1.1 Scope: the whole Phase 2 product, every tenant, every process and every external party</h3>
+<p>This threat model covers SlotSense AI Phase 2 as designed on 12 December 2026: the 22 feature epics ({{E01}} to {{E22}}) and the eight platform epics ({{P1}} to {{P8}}) of the product backlog, the architecture in the HLD and the implementation detail in the LLD. It replaces the Phase 1 threat model for everything Phase 2 changes and keeps Phase 1's controls where they carry forward; each such control cites the Phase 1 file and line it extends.</p>
+<div class="table-wrap"><table class="data"><caption>What is in and out of scope</caption>
+<thead><tr><th scope="col">In scope</th><th scope="col">Out of scope (and who covers it)</th></tr></thead>
+<tbody>
+<tr><td>The backend image and its five process types (<code>api</code>, <code>gateway</code>, <code>worker</code>, <code>scheduler</code>, <code>voice-agent</code>) ({{ADR-201}})</td><td>The internals of each hospital's HIS, LIS, PACS and identity provider. We model them as external entities and control what crosses the boundary ([[TB-05]], [[TB-11]]).</td></tr>
+<tr><td>The four web apps: <code>apps/web</code> (staff console), <code>apps/patient</code>, <code>apps/ops</code>, <code>apps/site</code> ({{ADR-221}})</td><td>Patients' phones and staff PCs. We assume they may be shared or infected and design for it ([[TH-12]], [[TH-15]]), but do not manage them. Hospital-owned PCs are the hospital's responsibility.</td></tr>
+<tr><td>AWS accounts in Mumbai (<code>ap-south-1</code>) and the Hyderabad (<code>ap-south-2</code>) DR copy; Supabase Postgres in Mumbai; S3, SQS, ElastiCache (Valkey), KMS, Secrets Manager, Cognito, CloudWatch</td><td>Physical and hypervisor security of AWS, Supabase and Google data centres: covered by each provider's shared-responsibility terms and attestations (for example AWS's MeitY empanelment for both Indian Regions, <a href="https://aws.amazon.com/compliance/MeitY/">AWS</a>).</td></tr>
+<tr><td>Supporting systems we run: LiveKit (EC2), Open Integration Engine, Langfuse; libraries we embed: Presidio, LangGraph</td><td>Meta's, Telegram's, the SMS providers' and the telcos' own platforms. We treat them as external entities reached under contract and verify everything they send ([[TB-03]], [[TB-04]]).</td></tr>
+<tr><td>External services we call: Vertex AI (<code>asia-south1</code>), Meta WhatsApp Cloud API, Telegram, SMS and email providers, Indian SIP trunks, ABDM, Razorpay (and later Cashfree, PayU), HIS vendors</td><td>Clinical decisions. SlotSense AI is administrative software; it never decides money, identity, slots, tax or clinical matters (design brief section 7).</td></tr>
+<tr><td>People: patients and caregivers, the hospital personas, SlotSense operations, implementation engineers and platform operators</td><td>Legal advice. The compliance rows in section 10 state what the product does; counsel confirms what each hospital must do.</td></tr>
+</tbody></table></div>
+<div class="callout decision"><span class="label">Roles under the DPDP Act</span><p>For patient data the hospital is the Data Fiduciary and SlotSense AI is its Data Processor; for our own customer, staff-account and SaaS-billing data, SlotSense AI is a Data Fiduciary. This split is an inference from Act s.8 recorded in the research notes (<code>research/security-compliance-integrations.md</code>, section 6), not quoted text. The Act places duties on processors through the contract (Rule 6(1)(f)), so the data processing agreement ([[CTL-72]]) carries them.</p></div>
+<p><strong>Phase 1 baseline.</strong> Phase 1 recorded 23 threats (T-01 to T-23) with STRIDE and LLM categories per trust boundary (<code>docs/security/threat-model.md:3</code>, <code>:28-52</code>) and mapped its controls to the OWASP Top 10 2021 (<code>docs/security/security-review.md:3</code>). Its residual risks that Phase 2 must close are listed at <code>docs/security/threat-model.md:54-70</code>; the most important for a multi-tenant product are the permissive RLS policy (<code>:66</code>), the in-memory login limiter (<code>:68</code>), no secret scanning in CI (<code>:70</code>) and no privacy assessment (<code>:69</code>). Each is answered below ([[TH-21]], [[TH-05]], [[TH-87]], section 2).</p>
+
+<h3 id="s1-2">1.2 Method: STRIDE for security threats, LINDDUN for privacy threats, OWASP ids for AI</h3>
+<p>We model the system as data-flow diagrams (section 3), cut them at numbered trust boundaries ([[TB-01]] to [[TB-14]]), and ask, at each boundary and for each element, which STRIDE threat applies. Privacy harms that are not security breaches are found with LINDDUN. AI threats also carry their OWASP Top 10 for LLM Applications 2025 and Agentic Applications 2026 ids, so section 8 can map them.</p>
+<div class="table-wrap"><table class="data"><caption>Category codes used in the threat tables</caption>
+<thead><tr><th scope="col">Code</th><th scope="col">Category</th><th scope="col">Question asked at each boundary</th></tr></thead>
+<tbody>
+<tr><td class="id">S</td><td>Spoofing (STRIDE)</td><td>Can someone pretend to be a patient, staff member, hospital, provider or service?</td></tr>
+<tr><td class="id">T</td><td>Tampering (STRIDE)</td><td>Can data, a message, a booking, an amount or code be changed on the way or at rest?</td></tr>
+<tr><td class="id">R</td><td>Repudiation (STRIDE)</td><td>Can someone deny an action because the record cannot prove who did it?</td></tr>
+<tr><td class="id">I</td><td>Information disclosure (STRIDE)</td><td>Can data reach someone who should not see it, including another tenant?</td></tr>
+<tr><td class="id">D</td><td>Denial of service (STRIDE)</td><td>Can the service, a tenant's allowance or our margin be exhausted?</td></tr>
+<tr><td class="id">E</td><td>Elevation of privilege (STRIDE)</td><td>Can someone act beyond their role, scope or tenant?</td></tr>
+<tr><td class="id">Li</td><td>Linking (LINDDUN)</td><td>"Associating data items or user actions to learn more about an individual or group."</td></tr>
+<tr><td class="id">Id</td><td>Identifying (LINDDUN)</td><td>"Learning the identity of an individual, through leaks, deduction, or inference."</td></tr>
+<tr><td class="id">Nr</td><td>Non-repudiation (LINDDUN)</td><td>"Being able to attribute a claim to an individual."</td></tr>
+<tr><td class="id">De</td><td>Detecting (LINDDUN)</td><td>"Deducing the involvement of an individual through observation."</td></tr>
+<tr><td class="id">DD</td><td>Data disclosure (LINDDUN)</td><td>"Excessively collecting, storing, processing or sharing personal data."</td></tr>
+<tr><td class="id">U</td><td>Unawareness and unintervenability (LINDDUN)</td><td>"Insufficiently informing, involving or empowering individuals in the processing of their personal data."</td></tr>
+<tr><td class="id">Nc</td><td>Non-compliance (LINDDUN)</td><td>"Deviating from security and data management best practices, standards and legislation."</td></tr>
+<tr><td class="id">Safety</td><td>Patient safety (our addition)</td><td>Can the product cause harm without any attacker, for example by missing an emergency or giving clinical advice?</td></tr>
+</tbody></table></div>
+<p>LINDDUN definitions are quoted from <a href="https://linddun.org/threat-types/">linddun.org/threat-types</a> (fetched 12 Dec 2026). OWASP list names and editions are those verified in <code>research/security-compliance-integrations.md</code> section A: Top 10:2025, API Security Top 10 2023, LLM Top 10 2025, Agentic Top 10 2026 and ASVS 5.0.0.</p>
+<ol>
+<li><strong>Model.</strong> Draw the data flows and number the boundaries (section 3). Classify each data store by section 2.</li>
+<li><strong>Enumerate.</strong> For each boundary crossing and each element, list STRIDE threats; for each personal-data flow, list LINDDUN threats; for each AI element, list the OWASP LLM and Agentic risks. Name a concrete attacker and path, not a category.</li>
+<li><strong>Rate inherent risk</strong> with the scales in 1.3, assuming no Phase 2 control exists yet.</li>
+<li><strong>Answer</strong> each threat with controls from section 5, preferring a preventive control at the boundary plus a detective control behind it.</li>
+<li><strong>Rate residual risk</strong> assuming the listed controls are built, tested and evidenced.</li>
+<li><strong>Trace</strong> each control to the epic and story that builds it and the test that proves it (1.4).</li>
+<li><strong>Review</strong> on the triggers in 1.5. A threat without a control blocks the release unless the security lead accepts it with an expiry date ({{P7-S04}}).</li>
+</ol>

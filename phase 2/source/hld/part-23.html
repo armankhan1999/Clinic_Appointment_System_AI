@@ -1,0 +1,80 @@
+<h3 id="s15-3">15.3 Tenancy, identity, keys, audit and residency</h3>
+
+<div class="card" id="ADR-204">
+<h4>ADR-204 Pooled tenancy with forced row-level security and a role that owns nothing</h4>
+<div class="facts"><span class="pill review">Proposed (BRD-aligned)</span><span class="pill">Backlog: P2-S02, P2-S03, P2-S04, P2-S10; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-6">NFR-SEC-6</a></span></div>
+<p><b>Context.</b> No Phase 1 table has a tenant column, and Phase 1 RLS is permissive for the application role, so isolation between patients rests on code (<code>docs/security/threat-model.md:66</code>). Hospital data needs a boundary that holds even when code is wrong.</p>
+<p><b>Options considered.</b> Filtering in application code only (one missing filter leaks a tenant); a schema per tenant (every migration runs once per tenant, and hundreds of schemas strain pooling and the catalog); a database per tenant (cost and operations at 200 tenants); shared tables with <code>tenant_id</code> and forced RLS (chosen), with dedicated databases available through <a href="#ADR-205">ADR-205</a>.</p>
+<p><b>Decision.</b> As 6.2: <code>tenant_id uuid not null</code> on every tenant table; RLS enabled and forced; one policy for reads and writes that compares <code>tenant_id</code> with <code>nullif(current_setting('app.tenant_id', true), '')::uuid</code>; the context set per transaction with <code>set_config(..., true)</code> through a bind parameter; the application role owns nothing and has no <code>BYPASSRLS</code>; pre-tenant lookups through narrow <code>security definer</code> functions; the tenant comes only from the session or a verified channel identity (6.3); a cross-tenant suite in CI on every change.</p>
+<p><b>Consequences.</b> Every query pays the policy check, so indexes lead with <code>tenant_id</code> and queries also filter on it explicitly. Work across tenants loops over the catalog, one transaction per tenant. The suite must run on a pooled connection, because a transaction-mode pooler can hand a connection with a stale or empty setting to the next client.</p>
+</div>
+
+<div class="card" id="ADR-206">
+<h4>ADR-206 Staff identity on Cognito; memberships, roles, scopes and sessions in our backend; a separate operator pool</h4>
+<div class="facts"><span class="pill done">Decided (Cognito by user)</span><span class="pill review">Details Proposed</span><span class="pill">Backlog: P3</span></div>
+<p><b>Context.</b> The user chose Amazon Cognito, replacing the BRD's "Supabase Auth SAML SSO, tenant ID in <code>app_metadata</code>". Cognito facts that shape the design (research notes): the managed-login cookie lasts 1 hour, cannot be changed, and signs a local user into every app client in the pool; a revoked JWT still passes offline signature and expiry checks; an app client without explicit permissions can write every attribute; a pool has at most 50 custom attributes; Plus threat protection ignores federated users; a DR replica cannot create users, reset passwords or run TOTP.</p>
+<p><b>Options considered.</b></p>
+<ul>
+<li>Supabase Auth: rejected by the user, and it would tie the database to a Supabase-only feature (principle P-6).</li>
+<li>Cognito JWTs as bearer tokens to our API: revocation would lag until expiry.</li>
+<li>Cognito as the identity provider, with our backend as a confidential OIDC client keeping server-side sessions (chosen).</li>
+<li>A user pool per tenant: the strongest isolation, but hundreds of pools to configure. One pool with one app client per SSO tenant, mapped 1:1 to that tenant's IdP, is AWS's own recommendation and is chosen (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/multi-tenancy-security-recommendations.html">Cognito multi-tenancy security</a>).</li>
+<li>A self-hosted identity server: one more critical system to patch and run.</li>
+</ul>
+<p><b>Decision.</b> One staff pool in <code>ap-south-1</code> with managed login and a custom domain; one app client for local staff and one per chain IdP; explicit, minimal attribute write lists; no tenant attribute in Cognito; federated users matched by provider and subject (frontend LLD FE-04a). The backend runs the authorization-code flow with PKCE, keeps sessions server-side and sets Phase 1's <code>clinic_session</code> cookie and <code>X-CSRF-Token</code> check; memberships, roles and branch or department scopes live in our database (7.2-7.3). MFA is required for every staff member: a passkey, or a password plus email OTP on a device that cannot hold a passkey; no TOTP and no SMS, because the Cognito DR replica cannot verify TOTP (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S02-AC1">P3-S02-AC1</a>). High-risk actions need a step-up MFA within 5 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S09">P3-S09</a>). Essentials plan unless the share of local users justifies Plus (OD-11). Platform operators use a separate pool and the IP-restricted <code>apps/ops</code> (7.4).</p>
+<p><b>Consequences.</b> Cognito tokens never reach the browser; our sessions can be revoked within 60 seconds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-2">NFR-SEC-2</a>). DR sign-in depends on a replica with known limits (5.11), which the factor rule keeps workable. A removal at a chain's IdP reaches us within 15 minutes only where the chain offers SCIM or a directory API; otherwise at next sign-in, and the SSO settings page says so (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S07-AC3">P3-S07-AC3</a>). <span class="pill unverified">Not verified</span> whether a pool with MFA required accepts passkey sign-in as meeting the MFA rule.</p>
+</div>
+
+<div class="card" id="ADR-207">
+<h4>ADR-207 Patients are identified by channel, OTP and two identifiers, never by an account</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: E06, E07, P8-S03</span></div>
+<p><b>Context.</b> Patients reach hospitals by WhatsApp, Telegram, phone and the hospital's website, often on a shared family phone. NABH 6th edition requires two identifiers; Aadhaar numbers must never be stored (brief section 7).</p>
+<p><b>Options considered.</b> Password accounts for patients (friction, support load, credential stuffing); Cognito users for patients (a charge per monthly active user at patient scale, personal data in one more system, no fit with chat channels); verified channel identity plus OTP plus two identifiers (chosen).</p>
+<p><b>Decision.</b> As 7.5: the channel identity finds the account holder; a picker selects the person; full name and date of birth are confirmed before every booking, call and check-in; OTP protects documents, contact changes, family changes and web sessions. OTP policy: 6 digits, 5 minutes, 3 wrong attempts then a 15-minute block, at most 5 codes per number per hour (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P8-S03-AC2">P8-S03-AC2</a>).</p>
+<p><b>Consequences.</b> A caller number can be spoofed, so sensitive voice changes need an OTP read back (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S03-AC3">E11-S03-AC3</a>). OTP delivery depends on WhatsApp or SMS; when both fail the patient gets the hospital's phone number.</p>
+</div>
+
+<div class="card" id="ADR-211">
+<h4>ADR-211 Documents in S3 Mumbai with KMS, malware scanning and short presigned URLs</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P8-S05, E15</span></div>
+<p><b>Context.</b> Prescriptions, reports, uploads and recordings are sensitive health data (C3). GuardDuty Malware Protection for S3 scans same-Region buckets, objects up to 100 GB (<a href="https://docs.aws.amazon.com/guardduty/latest/ug/gdu-malware-protection-s3.html">Malware Protection for S3</a>).</p>
+<p><b>Options considered.</b> Supabase Storage (a Supabase-only feature that PrivateLink does not carry and that can be served through a global CDN: against P-6 and 8.3); files in Postgres (database size and backup time grow with every scan); S3 (chosen).</p>
+<p><b>Decision.</b> S3 in <code>ap-south-1</code> with Block Public Access, versioning and SSE-KMS; keys prefixed by tenant; objects encrypted under the tenant's KMS key so that offboarding's key deletion also covers backup copies and replicas (Proposed; LLD section 5 fixes it). Uploads land in a quarantine prefix and move only after a clean scan. Presigned URLs last 5 minutes, are issued only after OTP or staff authorization, and are served with <code>Cache-Control: no-store</code> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P8-S05-AC1">P8-S05-AC1</a>). Lifecycle rules follow the retention classes (8.5); documents replicate to Hyderabad.</p>
+<p><b>Consequences.</b> A presigned URL is a bearer credential for its 5 minutes, so URLs are never logged. Scanning and KMS requests have small per-object costs (14.2).</p>
+</div>
+
+<div class="card" id="ADR-212">
+<h4>ADR-212 Platform secrets in Secrets Manager; tenant credentials and sensitive fields envelope-encrypted with per-tenant KMS keys; HMAC blind indexes</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P1-S07; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-3">NFR-SEC-3</a></span></div>
+<p><b>Context.</b> Phase 1 holds one bot token and one model key in the environment (<code>clinic/config.py:38-39</code>). Phase 2 holds hundreds of per-tenant credentials (WhatsApp business tokens, Razorpay OAuth tokens, SMS keys, HIS credentials) and must let staff find a patient by phone without storing phones in plaintext.</p>
+<p><b>Options considered.</b> Every credential in Secrets Manager (USD 0.40 per secret a month, and API rate limits at hundreds of tenants); Supabase Vault (Supabase holds the root key, and it is not plain Postgres); platform secrets in Secrets Manager and tenant credentials as envelope-encrypted rows (chosen).</p>
+<p><b>Decision.</b> As 8.4: AES-256-GCM with a data key from the tenant's multi-Region KMS key, bound to tenant, table and column as associated data; data keys cached in memory for at most 5 minutes; HMAC-SHA256 blind indexes with a per-tenant index key for phone, email, ABHA number and UHID; a customer-managed key in the tenant's own account for the RDS option.</p>
+<p><b>Consequences.</b> Each tenant key costs USD 1 a month plus requests (14.2). Deleting a tenant's key shreds that tenant's encrypted fields in every backup; erasing one patient is a deletion, not a shred (8.4). Names and dates of birth stay in plaintext so duplicate matching works (8.4).</p>
+</div>
+
+<div class="card" id="ADR-225">
+<h4>ADR-225 Per-tenant hash-chained audit, anchored daily to S3 Object Lock; operator access visible to the tenant</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: E02-S09, P3-S08, P5-S07; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-OBS-5">NFR-OBS-5</a></span></div>
+<p><b>Context.</b> Phase 1's <code>audit_log</code> is append-only through a trigger and revoked UPDATE and DELETE (<code>docs/security/threat-model.md:43</code>), but anyone with owner rights could still rewrite it. Hospitals and the DPDP Board need evidence that the trail is complete.</p>
+<p><b>Options considered.</b> Append-only table alone; a hash computed in every insert (a lock on each tenant's chain head for every business write); a sealing job plus daily anchors to write-once storage (chosen); an external ledger service (another processor; regional availability not checked).</p>
+<p><b>Decision.</b> As 12.7: writers insert unsealed rows in the business transaction; a sealer each minute chains each tenant's rows with SHA-256; a daily anchor per tenant goes to S3 Object Lock in compliance mode in the log-archive account; a daily verifier recomputes the chain and raises a P1 on mismatch. Operator access under a grant is in the same chain and shown to the tenant (7.4).</p>
+<p><b>Consequences.</b> Rows are unsealed for up to a minute. Only the sealer's role may set seal columns. Anchors are kept 8 years (Proposed, RET-AUDIT).</p>
+</div>
+
+<div class="card" id="ADR-227">
+<h4>ADR-227 Entitlements and feature switches in our own database</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P2-S07, E05-S04, E05-S06</span></div>
+<p><b>Context.</b> Three plans priced per facility, add-ons, per-tenant switches and allowances (BRD plans). Principle P-1 forbids per-customer code.</p>
+<p><b>Options considered.</b> A third-party flag service (another processor outside India and a runtime dependency); environment-variable flags (per deployment, not per tenant); plan, feature and limit records in our database (chosen).</p>
+<p><b>Decision.</b> Plan → features → limits, with tenant and branch settings beneath (6.7); checked in the service layer on every call and mirrored to the UI through <code>/v1/me/entitlements</code>; changes audited with before and after values; cached for 60 seconds and cleared by change events.</p>
+<p><b>Consequences.</b> We build the admin screens in the operations console. Gradual exposure uses the rollout rings in 6.9, not percentage flags.</p>
+</div>
+
+<div class="card" id="ADR-228">
+<h4>ADR-228 Personal data, logs, backups, traces and LLM processing stay in India, with four named exceptions</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: E02-S10; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-1">NFR-PRIV-1</a></span></div>
+<p><b>Context.</b> Hospitals and tenders expect data in India; CERT-In requires logs within Indian jurisdiction (<a href="https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf">CERT-In Directions</a>); DPDP Rule 15 allows transfers subject to government orders. The research found two gaps in a strict India-only promise: Supabase platform logs in the EU, and Vertex AI's in-India processing guaranteed only with SZPT.</p>
+<p><b>Options considered.</b> A strict India-only rule for every processor (not met by the current database and model choices); India for all personal data with named, mitigated exceptions (chosen); allowing foreign processors freely (rejected).</p>
+<p><b>Decision.</b> As 8.3: all stores and processors in <code>ap-south-1</code>, <code>ap-south-2</code> or Vertex AI <code>asia-south1</code>; four named exceptions, each with its mitigation (Supabase platform logs, Vertex AI without SZPT, the patient's chosen messaging channel, CloudFront edge transit); a sub-processor register; a status page with no personal data; no third-party analytics, error tracking or session replay.</p>
+<p><b>Consequences.</b> NFR-PRIV-1's "0 foreign processors receive patient data" holds only while SQL text carries no personal data and tenants that need the guarantee run on SZPT. Each hospital's data processing agreement names the exceptions. The ADR-203 re-check (OD-1) can remove exception 1.</p>
+</div>

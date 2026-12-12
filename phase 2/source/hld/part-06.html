@@ -1,0 +1,59 @@
+<h3 id="s5-5">5.5 Managed services hold shared state, secrets and keys, all in Mumbai</h3>
+<div class="table-wrap"><table class="data"><caption>Managed services in the prod account</caption>
+<thead><tr><th scope="col">Service</th><th scope="col">Use</th><th scope="col">Configuration that matters</th></tr></thead>
+<tbody>
+<tr><td>Supabase Postgres 17 (outside AWS accounts, in <code>ap-south-1</code>)</td><td>System of record</td><td>Team plan or higher, HIPAA add-on, PITR, SSL enforcement, network restrictions, connection logging, MFA on every dashboard account (Supabase's HIPAA requirements: <a href="https://supabase.com/docs/guides/platform/hipaa-projects">HIPAA projects</a>). Reached only over PrivateLink, which needs a VPC in the same Region and carries Postgres only (direct 5432, dedicated pooler 6543); the RAM share must be accepted within 12 hours (<a href="https://supabase.com/docs/guides/platform/privatelink">PrivateLink</a>). Data API, Auth, Storage, Realtime and Edge Functions stay unused and the Data API is disabled. <span class="pill unverified">Not verified</span> that the VPC Lattice resource sharing PrivateLink uses is available in Mumbai; test in the dev account before R0</td></tr>
+<tr><td>ElastiCache (Valkey)</td><td>Per-tenant rate limits, short-lived locks, small caches (<a href="#ADR-210">ADR-210</a>)</td><td>Multi-AZ, encryption in transit and at rest, auth required, eviction allowed (caches only). Holds no personal data beyond hashed keys. <span class="pill unverified">Not verified</span> a per-Region listing of the Valkey engine and of serverless caches in Hyderabad</td></tr>
+<tr><td>Amazon SQS</td><td>Work queues and dead-letter queues (<a href="#ADR-208">ADR-208</a>)</td><td>SSE-KMS; FIFO where order per conversation or per entity matters; messages designed for 256 KB with larger payloads in S3 behind a pointer, because AWS pages disagree on the limit (1 MiB in the developer guide, 256 KB in the general reference: <a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html">SQS quotas</a>). Retention up to 14 days; DLQ in the same account and Region</td></tr>
+<tr><td>Amazon S3</td><td>Documents, raw webhook payloads over 256 KB, exports, our own database dumps, Langfuse blobs, call recordings, audit anchors</td><td>SSE-KMS, Block Public Access, versioning, tenant-prefixed keys, short-lived presigned URLs only after authorization (<a href="#ADR-211">ADR-211</a>). Uploads land in a quarantine prefix and move only after GuardDuty Malware Protection for S3 marks them clean; it covers same-Region buckets, objects up to 100 GB (<a href="https://docs.aws.amazon.com/guardduty/latest/ug/gdu-malware-protection-s3.html">Malware Protection for S3</a>)</td></tr>
+<tr><td>AWS KMS</td><td>Keys for S3, SQS, Secrets Manager, field-level envelope encryption, per-tenant keys</td><td><b>Multi-Region keys from the start</b>: an existing single-Region key cannot be converted later (<a href="https://docs.aws.amazon.com/kms/latest/developerguide/multi-region-keys-overview.html">KMS multi-Region keys</a>), and Cognito replication requires one (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-multi-region.html">Cognito multi-Region</a>)</td></tr>
+<tr><td>AWS Secrets Manager</td><td>Platform secrets: database role passwords, Meta app secret, provider credentials, origin header secret</td><td>Rotation where the provider allows; replicated to Hyderabad after that Region is enabled (<a href="https://docs.aws.amazon.com/secretsmanager/latest/userguide/create-manage-multi-region-secrets.html">multi-Region secrets</a>). Tenant integration credentials are not here; they are envelope-encrypted rows in Postgres (<a href="#ADR-212">ADR-212</a>)</td></tr>
+<tr><td>Amazon Cognito</td><td>Staff user pool; separate operator pool (<a href="#ADR-206">ADR-206</a>)</td><td>Essentials or Plus plan (open decision OD-11), refresh-token rotation, a custom domain, WAF attached, its own email sender (section 7)</td></tr>
+<tr><td>CloudWatch, ADOT</td><td>Logs, metrics, traces (<a href="#ADR-223">ADR-223</a>)</td><td>Log groups with 400-day retention in Mumbai (12.2); no personal data in log-group names, tags or metadata, which AWS does not treat as customer content (<a href="https://aws.amazon.com/compliance/data-privacy-faq/">AWS data privacy FAQ</a>)</td></tr>
+</tbody></table></div>
+
+<h3 id="s5-6">5.6 Egress is allowlisted and AWS API traffic stays on VPC endpoints</h3>
+<ul>
+<li><b>VPC endpoints</b>: a gateway endpoint for S3 and interface endpoints for SQS, KMS, Secrets Manager, STS, ECR, CloudWatch Logs and Systems Manager. AWS API calls never cross the NAT gateway, which cuts NAT data charges and removes an exposure path.</li>
+<li><b>Allowlisted egress</b> through the NAT gateways, filtered by domain: the Meta Graph API, the Telegram Bot API, the Vertex AI <code>asia-south1</code> endpoint and Google STS, the ABDM gateway, payment gateway APIs, the SMS provider, and each tenant's HIS endpoints (added per connector, never by wildcard). Proposed tool: AWS Network Firewall with a domain allowlist. It is priced in Mumbai at USD 0.395 per endpoint-hour plus USD 0.065 per GB, about USD 290 per zone a month (14.2); the cheaper alternative is an egress proxy service on ECS that we operate ourselves, decided in R0 (14.6).</li>
+<li><b>Exceptions</b>: LiveKit hosts send media to the internet on their own Elastic IPs, restricted by security group to the SIP trunk's addresses for signalling. Webhook acknowledgements are responses, not egress.</li>
+</ul>
+
+<h3 id="s5-7">5.7 Three environments; personal data exists only in production</h3>
+<div class="table-wrap"><table class="data"><caption>Environments</caption>
+<thead><tr><th scope="col">Environment</th><th scope="col">Purpose</th><th scope="col">Database</th><th scope="col">AI</th><th scope="col">Data</th></tr></thead>
+<tbody>
+<tr><td>dev</td><td>Feature work, integration tests against real services</td><td>New Supabase project in <code>ap-south-1</code> (today's Paris project is retired after the move); smallest compute</td><td>Vertex AI <code>asia-south1</code> pay-as-you-go</td><td>Synthetic personas only</td></tr>
+<tr><td>staging</td><td>Release candidates, eval gates, load tests, DR drills, tenant-onboarding rehearsals</td><td>Own Supabase project, same plan and settings as production (PrivateLink needs Team)</td><td>Pay-as-you-go</td><td>Synthetic only; never a copy of production</td></tr>
+<tr><td>prod</td><td>Pooled tenants and dedicated databases</td><td>Supabase Team or Enterprise with HIPAA add-on and PITR; dedicated Supabase projects or RDS per silo tenant</td><td>SZPT for tenants that need guaranteed in-India processing; pay-as-you-go otherwise (8.3)</td><td>Real patient data</td></tr>
+</tbody></table></div>
+<div class="callout rule"><span class="label">Rule</span><p>Production personal data is never copied to dev or staging, not even masked. Performance tests use generated data at production volume. Support investigations happen in production under a just-in-time grant (7.4).</p></div>
+
+<h3 id="s5-8">5.8 Deployment diagram</h3>
+<figure><pre class="diagram">
+ Route 53 ─► CloudFront (+ WAF): app · care/hospital domains · ops · site · hooks
+                 │ origin-facing prefix list + secret header
+ ┌───────────────▼────────────────────── VPC, ap-south-1 (prod account) ──────────────────────────────────┐
+ │        AZ a                          AZ b                          AZ c                                 │
+ │ ┌ public ─────────────────┐ ┌ public ─────────────────┐ ┌ public ─────────────────┐                   │
+ │ │ ALB node · NAT GW       │ │ ALB node · NAT GW       │ │ ALB node · NAT GW       │ ◄─ SIP trunks     │
+ │ │ LiveKit EC2 (EIP)       │ │ LiveKit EC2 (EIP)       │ │ LiveKit EC2 (EIP)       │    RTP, TURN      │
+ │ └─────────────────────────┘ └─────────────────────────┘ └─────────────────────────┘                   │
+ │ ┌ private-app ────────────┐ ┌ private-app ────────────┐ ┌ private-app ────────────┐                   │
+ │ │ ECS Fargate:            │ │ api · gateway · worker  │ │ (same services, spread  │                   │
+ │ │ api · gateway · worker  │ │ scheduler (standby)     │ │  by ECS across zones)   │                   │
+ │ │ scheduler (leader)      │ │ voice-agent · web ·     │ │ Langfuse web/worker     │                   │
+ │ │ voice-agent · web ·     │ │ patient · ops · OIE     │ │                         │                   │
+ │ │ patient · ops           │ │ VPC interface endpoints │ │ VPC interface endpoints │                   │
+ │ └─────────────────────────┘ └─────────────────────────┘ └─────────────────────────┘                   │
+ │ ┌ private-data ───────────┐ ┌ private-data ───────────┐ ┌ private-data ───────────┐                   │
+ │ │ Valkey primary          │ │ Valkey replica          │ │ Valkey replica          │                   │
+ │ │ PrivateLink endpoint ───┼─┼─► Supabase Postgres (ap-south-1, Supabase-managed)  │                   │
+ │ │ ClickHouse 1            │ │ ClickHouse 2            │ │ ClickHouse 3            │                   │
+ │ └─────────────────────────┘ └─────────────────────────┘ └─────────────────────────┘                   │
+ └─────────────────────────────────────────────────────────────────────────────────────────────────────┘
+   Regional services: SQS · S3 · KMS (multi-Region keys) · Secrets Manager · Cognito · CloudWatch · GuardDuty
+   Outbound: Vertex AI asia-south1 (WIF) · Meta · Telegram · ABDM · payment gateways · HIS (per tenant)
+   DR, ap-south-2 (Hyderabad): ECR replica · S3 replicas · KMS replica keys · Secrets replicas ·
+   Terraform-ready VPC with zero running tasks · database restore target (5.9)
+</pre><figcaption>Production deployment. Dev and staging use the same layout at smaller sizes; staging also hosts DR drills.</figcaption></figure>

@@ -1,0 +1,603 @@
+## s3-5 | 3.5 Patients: a person record separate from the phone that books for a family
+p Phase 1 ties one phone to one patient through a global unique index ({{0001_baseline.py:168-169}}), so a mother cannot book for her child. Phase 2 splits the contact that books (an [[account_holders]] row, unique per tenant by phone) from the person who is treated (a [[patients]] row), linked by [[family_links]] (F6). Two identifiers, name and date of birth, identify the person (F7, ADR-207); ABHA and HIS numbers sit in [[person_identifiers]], encrypted, and Aadhaar numbers are never stored.
+erd Patient tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────┐      ┌──────────────┐      ┌───────────────────┐
+│ account_holders  │◀─────│ family_links │─────▶│ patients          │◀──── person_identifiers (encrypted, blind index)
+│ phone (per tenant│      │ relationship │      │ name, DOB, sex    │◀──── identity_verifications
+│ unique), WA, TG  │      │ guardian     │      │ merged_into_id ───┼──┐
+└──────────────────┘      └──────────────┘      └───────────────────┘  │ self-reference after a merge
+        ▲                                               ▲    ▲         │
+        │ patient_sessions, otp_challenges (identity)   │    └─────────┘
+                                         merge_candidates (pair) ──▶ merge_decisions (append-only)
+ ABDM: abdm_counters ◀── scan_share_tokens ──▶ abdm_transactions ◀── identity_verifications
+end
+
+T patients | clinic | X | T1 | RC-ID | personal | Phase 1 ({{0001_baseline.py:156-179}}, {{0002_patients_deleted_anonymised.py:22-25}}), extended
+d The person who receives care. Holds the two NABH identifiers (full name and date of birth) and demographic basics. Health content never sits here.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c telegram_user_id | bigint | Y | | Phase 1; copied to [[account_holders]] in {{0013}}; column dropped in contract {{0027}}
+c phone | text | Y | | Phase 1 plain text, kept only for Phase 1 code, the dual write and the downgrade of section <a href="#s4-4">4.4</a>; dropped in contract {{0027}} (DATA-B-19)
+c phone_ct | bytea | Y | | new; the person's own E.164 number, encrypted (section <a href="#s5-5">5.5</a>), written by {{backfill_account_holders}} after {{0013}}; optional and not unique, because family members may share a number
+c phone_bidx | bytea | Y | | new; blind index, domain {{phone}} (section <a href="#s5-6">5.6</a>)
+c phone_last4 | text | Y | | new; for display and logs (NFR-PRIV-8)
+c enc_key_version | smallint | Y | | new
+c bidx_key_version | smallint | Y | | new
+c full_name | text | Y | | Phase 1; 2-60 characters, no digits ({{0001_baseline.py:173-175}})
+c consent_at | timestamptz | Y | | Phase 1; read-only after {{0012}}; [[consent_records]] is the source of truth
+c consent_source | text | Y | | Phase 1; CHECK widened to add {{whatsapp}}, {{web}}, {{voice}}
+c registered_via | text | N | | Phase 1; CHECK widened to {{bot}}, {{staff}}, {{whatsapp}}, {{web}}, {{voice}}, {{contact_centre}}, {{his_import}}, {{walk_in}}
+c date_of_birth | date | Y | | new; required for new registrations by the service
+c sex | text | Y | | new; {{female}}, {{male}}, {{other}}, {{undisclosed}}
+c preferred_locale | text | Y | | new
+c his_match_status | text | N | 'none' | new; {{none}}, {{matched}}, {{pending}}, {{conflict}} (backlog {{his_match_pending}})
+c abha_status | text | N | 'none' | new; {{none}}, {{pending}}, {{linked}} (backlog {{abha_pending}})
+c record_group | text | N | 'default' | new; the branch's {{legal_entity_code}} when {{share_patient_record_across_branches}} is off, otherwise {{default}} (E01-S07-AC5)
+c merged_into_id | uuid | Y | | new; set on the merged-away record
+c merged_at | timestamptz | Y | | new
+c consent_review_due_at | timestamptz | Y | | new; set once by the daily age-of-majority job when a person consented for as a child turns 18; the next interaction asks the person for their own consent, then clears it (E06-S07-AC3)
+c pincode | text | Y | | new; Indian PIN code of the person's address, {{^[1-9][0-9]{5}$}}; a duplicate-matching input (E07-S05)
+c name_phonetic | text | Y | | new; phonetic key of {{full_name}} after script-aware normalisation, written by the service; a blocking key for the matcher, never shown (E07-S05)
+c name_translit | text | Y | | new; {{full_name}} transliterated to one Latin form, written by the service (E07-S05)
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c deleted_at | timestamptz | Y | | Phase 1; set when anonymised
+c created_by | uuid | Y | | new
+c updated_by | uuid | Y | | new
+c version | integer | N | 1 | new
+pk pk_patients (id)
+uq uq_patients_tenant_id_id (tenant_id, id)
+uq ux_patients_tenant_phone (tenant_id, phone) WHERE phone IS NOT NULL -- built in {{0005}} to replace {{uq_patients_phone}}; dropped in contract {{0027}} so a family can share a number
+uq ux_patients_tenant_telegram (tenant_id, telegram_user_id) WHERE telegram_user_id IS NOT NULL -- {{0005}}; dropped with the column in {{0027}}
+ck ck_patients_identity CHECK (deleted_at IS NOT NULL OR full_name IS NOT NULL) -- relaxed in {{0013}} from the Phase 1 rule that also required phone and consent ({{0001_baseline.py:170-172}})
+ck ck_patients_deleted_anonymised CHECK (deleted_at IS NULL OR (phone IS NULL AND telegram_user_id IS NULL)) -- Phase 1, kept
+ck ck_patients_phone_enc CHECK ((phone_ct IS NULL) = (phone_bidx IS NULL) AND (phone_ct IS NULL) = (phone_last4 IS NULL) AND (deleted_at IS NULL OR phone_ct IS NULL))
+ck ck_patients_merge CHECK ((merged_into_id IS NULL) = (merged_at IS NULL) AND merged_into_id IS DISTINCT FROM id)
+ix ix_patients_tenant_name_dob (tenant_id, record_group, lower(full_name), date_of_birth) WHERE deleted_at IS NULL -- the duplicate guard of F7
+ix ix_patients_phone_bidx (tenant_id, phone_bidx) WHERE phone_bidx IS NOT NULL -- staff search by number; not unique
+ix ix_patients_match_dob (tenant_id, record_group, date_of_birth) WHERE deleted_at IS NULL -- matcher blocking key (E07-S05-AC5)
+ix ix_patients_match_phonetic (tenant_id, record_group, name_phonetic) WHERE deleted_at IS NULL AND name_phonetic IS NOT NULL
+ix ix_patients_match_pincode (tenant_id, record_group, pincode) WHERE deleted_at IS NULL AND pincode IS NOT NULL
+ck ck_patients_pincode CHECK (pincode IS NULL OR pincode ~ '^[1-9][0-9]{5}$')
+ix ix_patients_consent_review (tenant_id) WHERE consent_review_due_at IS NOT NULL
+fk tenant_id, merged_into_id -> patients(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+n The matcher columns and their indexes are added in {{0013}} (columns nullable, indexes {{CONCURRENTLY}}, because {{patients}} exists from Phase 1); index names carry no personal data. The person's own mobile number, which E07-S03-AC1 calls identifier type {{mobile}}, is {{phone_ct}}, {{phone_bidx}} and {{phone_last4}} here, not a [[person_identifiers]] row: a second copy would drift, and a mobile shared by a family must not be unique.
+n Fuzzy name search may add a {{pg_trgm}} index on {{lower(full_name)}}; add it only after measuring (the extension is available on the dev project, version 1.6, not installed).
+
+T account_holders | clinic | M | T1 | RC-ID | personal | New (backfilled from [[patients]] in {{0013}})
+d The contact that books: a verified phone number, plus the WhatsApp and Telegram identities and the optional email address that belong to it. One per phone number per tenant and record group. Contact values are encrypted with a blind index for lookup (E06-S01-AC4, HLD 8.4).
+c phone_ct | bytea | Y | | E.164 number, encrypted (section <a href="#s5-5">5.5</a>); NULL only after erasure
+c phone_bidx | bytea | Y | | blind index, domain {{phone}} (section <a href="#s5-6">5.6</a>); the lookup and uniqueness key
+c phone_last4 | text | Y | | for display and logs (NFR-PRIV-8)
+c phone_verified_at | timestamptz | Y | |
+c whatsapp_wa_id_ct | bytea | Y | | WhatsApp user ID, encrypted: it is the number's digits
+c whatsapp_wa_id_bidx | bytea | Y | | blind index, domain {{wa_id}}
+c telegram_user_id | bigint | Y | | a Telegram account number, not a contact number; plain text as in Phase 1
+c email_ct | bytea | Y | | email for the SMS and email fallback (E03-S06-AC3), encrypted
+c email_bidx | bytea | Y | | blind index, domain {{email}} (lower case, trimmed)
+c email_verified_at | timestamptz | Y | | email is used for messages only once verified (E03-S06-AC3)
+c enc_key_version | smallint | Y | | key version of every {{_ct}} column of the row
+c bidx_key_version | smallint | Y | | index-key version of every {{_bidx}} column of the row
+c display_name | text | Y | | how the holder introduced themselves
+c preferred_locale | text | N | 'en' |
+c preferred_channel | text | N | 'whatsapp' | {{whatsapp}}, {{telegram}}, {{sms}}, {{voice}}
+c status | text | N | 'active' | {{active}}, {{blocked}}, {{erased}}
+c erased_at | timestamptz | Y | |
+c record_group | text | N | 'default' | as on [[patients]]; one holder per phone per record group (E01-S07)
+uq ux_account_holders_tenant_phone (tenant_id, record_group, phone_bidx) WHERE phone_bidx IS NOT NULL -- the per-tenant phone uniqueness of P2-S04-AC3 lives here, not on [[patients]]
+uq ux_account_holders_tenant_wa (tenant_id, record_group, whatsapp_wa_id_bidx) WHERE whatsapp_wa_id_bidx IS NOT NULL
+ix ix_account_holders_email (tenant_id, email_bidx) WHERE email_bidx IS NOT NULL
+uq ux_account_holders_tenant_telegram (tenant_id, record_group, telegram_user_id) WHERE telegram_user_id IS NOT NULL
+ck ck_account_holders_phone CHECK ((phone_ct IS NULL) = (phone_bidx IS NULL) AND (phone_ct IS NULL) = (phone_last4 IS NULL) AND (phone_last4 IS NULL OR phone_last4 ~ '^[0-9]{4}$'))
+ck ck_account_holders_wa CHECK ((whatsapp_wa_id_ct IS NULL) = (whatsapp_wa_id_bidx IS NULL))
+ck ck_account_holders_email CHECK ((email_ct IS NULL) = (email_bidx IS NULL) AND (email_verified_at IS NULL OR email_ct IS NOT NULL))
+ck ck_account_holders_erased CHECK ((status = 'erased') = (erased_at IS NOT NULL) AND (status = 'erased' OR phone_bidx IS NOT NULL OR telegram_user_id IS NOT NULL))
+n Contact values are field-encrypted (DATA-B-19, which resolves E06-S01-AC4 and HLD 8.4 against the earlier plain-text design). The service validates E.164 with Phase 1's {{normalise_phone}} before encrypting, because a CHECK cannot read ciphertext. Staff search by number is one equality lookup on {{phone_bidx}}, never a prefix or LIKE; lists show {{phone_last4}}. While an index key rotates, the service checks uniqueness against both key versions (section <a href="#s5-6">5.6</a>). Erasure sets every {{_ct}}, {{_bidx}} and {{_last4}} column to NULL (section <a href="#s5-3">5.3</a>).
+fk tenant_id -> organisations(tenant_id) restrict
+
+T family_links | clinic | M | T1 | RC-ID | personal | New
+d Who an account holder may book for, and what they may see. A holder has one {{self}} link at most.
+c account_holder_id | uuid | N | |
+c patient_id | uuid | N | |
+c relationship | text | N | | {{self}}, {{spouse}}, {{child}}, {{parent}}, {{sibling}}, {{grandparent}}, {{other}}: the fixed list every tenant shares; a tenant only edits the English and Hindi labels and switches codes on or off ({{family.relationships}}, E06-S10-AC1)
+c is_guardian | boolean | N | false | legal guardian of a child (DPDP verifiable consent for children)
+c can_book | boolean | N | true |
+c can_view_documents | boolean | N | false | needs the patient's consent, or guardianship of a child
+c document_scope | text[] | Y | | report categories a delegate may open ({{lab}}, {{radiology}}, {{prescription}}, {{other}}); NULL means every category (E15-S08-AC2)
+c access_expires_at | timestamptz | Y | | end of a delegation; NULL means until revoked (E15-S08-AC2)
+c can_view_history | boolean | N | false | after a claim, whether the former caregiver's ended link may still show the claimant's history; only the claimant grants it (E06-S06-AC4)
+c receives_reminders | boolean | N | true | whether this holder gets the patient's reminders; an adult who claimed their profile chooses whether the caregiver keeps a copy (E06-S05-AC2)
+c consent_record_id | uuid | Y | | the [[consent_records]] row that authorised the link or the document access (E06-S02-AC1, E15-S08-AC2)
+c status | text | N | 'active' | {{active}}, {{revoked}}; a caregiver's link ends {{revoked}} when the dependant claims the profile, with reason {{claimed}} in the {{family.profile_claimed}} audit entry (E06-S06-AC1)
+c verified_at | timestamptz | Y | |
+c revoked_at | timestamptz | Y | |
+uq ux_family_links_active (tenant_id, account_holder_id, patient_id) WHERE status = 'active'
+uq ux_family_links_self (tenant_id, account_holder_id) WHERE relationship = 'self' AND status = 'active'
+ix ix_family_links_tenant_patient (tenant_id, patient_id)
+ck ck_family_links_state CHECK ((status = 'revoked') = (revoked_at IS NOT NULL))
+ck ck_family_links_document_access CHECK (NOT can_view_documents OR consent_record_id IS NOT NULL OR is_guardian)
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+n The service caps active links per holder at the tenant's family size (1-6, E06-S10) and returns 409 {{plan_limit_reached}} with reason {{family_members}} (E06-S02-AC4). {{can_view_documents}} is set only with a [[consent_records]] row from the patient, or for the guardian of a child (E15-S08); {{ck_family_links_document_access}} is the backstop. A delegation past {{access_expires_at}} is refused at read time and swept to {{revoked}} by the nightly job. The table is created in {{0013}} born final; its foreign key to [[consent_records]] ({{0012}}) is checked from the start.
+
+T person_identifiers | clinic | M | T1 | RC-ID | personal | New
+d External identifiers of a patient: hospital UHID, HIS patient ID, ABHA number, ABHA address. Values are encrypted and found through a blind index (sections <a href="#s5-5">5.5</a> and <a href="#s5-6">5.6</a>). Aadhaar numbers are never stored, so {{kind}} has no value for them.
+c patient_id | uuid | N | |
+c kind | text | N | | {{uhid}}, {{his_patient_id}}, {{abha_number}}, {{abha_address}}, {{legacy_mrn}}
+c issuer | text | N | | connector ID for HIS values, {{abdm}} for ABHA
+c value_ct | bytea | N | |
+c value_bidx | bytea | N | | HMAC-SHA256 of the normalised value
+c value_last4 | text | N | | for display
+c enc_key_version | smallint | N | |
+c bidx_key_version | smallint | N | |
+c status | text | N | 'active' | {{active}}, {{superseded}}, {{revoked}}
+c verified_at | timestamptz | Y | |
+c verified_via | text | Y | | {{abdm_otp}}, {{abdm_demographic}}, {{his_match}}, {{staff_document}}
+uq ux_person_identifiers_value (tenant_id, kind, issuer, value_bidx) WHERE status = 'active' -- one patient per identifier
+n The backlog's identifier types map as {{his_uhid}} to {{uhid}} and {{mobile}} to [[patients]] {{phone_ct}} (no kind of its own). ABHA rows always have issuer {{abdm}}, so the key with {{issuer}} is the (tenant, type, blind index) key of E07-S03-AC1 for them; for UHIDs the issuer keeps two HIS systems of one tenant apart.
+ix ix_person_identifiers_tenant_patient (tenant_id, patient_id)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+
+T identity_verifications | clinic | A | T1 + T5 | RC-ID | personal | New
+d Evidence of each identity check: name and date of birth match, ABHA OTP or demographic verification, HIS match, staff document check (F7, F8).
+c patient_id | uuid | N | |
+c account_holder_id | uuid | Y | |
+c method | text | N | | {{name_dob_match}}, {{abha_otp}}, {{abha_demographic}}, {{his_match}}, {{staff_document_check}}
+c outcome | text | N | | {{passed}}, {{failed}}, {{partial}}
+c performed_by | uuid | Y | | staff user, or NULL for automatic checks
+c abdm_transaction_id | uuid | Y | |
+c evidence_doc | jsonb | N | '{}' | which fields matched and scores; no identifier values
+ix ix_identity_verifications_tenant_patient (tenant_id, patient_id, created_at DESC)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, abdm_transaction_id -> abdm_transactions(tenant_id, id) restrict
+
+T merge_candidates | clinic | M | T1 | RC-ID | personal | New
+d Possible duplicate patient records found at registration, by a nightly job or by an HIS sync, waiting for staff review (F7).
+c patient_a_id | uuid | N | | the lower UUID of the pair
+c patient_b_id | uuid | N | |
+c score | numeric(5,4) | N | |
+c reasons | text[] | N | | {{name_dob_match}}, {{same_account_holder}}, {{same_identifier}}, {{his_link}}
+c detected_by | text | N | | {{registration}}, {{nightly_job}}, {{his_sync}}
+c status | text | N | 'open' | {{open}}, {{merged}}, {{not_duplicate}}, {{deferred}}
+c reviewed_by | uuid | Y | |
+c reviewed_at | timestamptz | Y | |
+c field_scores_doc | jsonb | N | '{}' | per-field score breakdown (name, date of birth, sex, mobile, pincode), numbers only, no values (E07-S05-AC1)
+c matcher_version | text | Y | | the matcher and weights version that scored the pair ({{identity.matcher}})
+c suppressed_fields_hash | bytea | Y | | SHA-256 over the matched field values at the {{not_duplicate}} decision; the matcher skips the pair until it changes (E07-S06-AC3)
+uq uq_merge_candidates_pair (tenant_id, patient_a_id, patient_b_id)
+ck ck_merge_candidates_order CHECK (patient_a_id < patient_b_id)
+ck ck_merge_candidates_suppressed CHECK (status <> 'not_duplicate' OR suppressed_fields_hash IS NOT NULL)
+ix ix_merge_candidates_open (tenant_id, score DESC) WHERE status = 'open'
+fk tenant_id, patient_a_id -> patients(tenant_id, id) restrict
+fk tenant_id, patient_b_id -> patients(tenant_id, id) restrict
+
+T merge_decisions | clinic | A | T1 + T5 | RC-AUDIT | personal | New
+d The record of every merge, not-a-duplicate decision and unmerge, with the rows that were re-pointed, so a merge can be undone.
+c merge_candidate_id | uuid | Y | |
+c survivor_patient_id | uuid | N | |
+c merged_patient_id | uuid | N | |
+c decision | text | N | | {{merge}}, {{not_duplicate}}, {{unmerge}}
+c decided_by | uuid | N | |
+c reason | text | N | |
+c moved_doc | jsonb | N | '{}' | per table, the IDs re-pointed from the merged record
+c reverses_decision_id | uuid | Y | | for an {{unmerge}}, the {{merge}} decision it reverses (E07-S07)
+ck ck_merge_decisions_reversal CHECK ((decision = 'unmerge') = (reverses_decision_id IS NOT NULL))
+uq ux_merge_decisions_reversed (tenant_id, reverses_decision_id) WHERE reverses_decision_id IS NOT NULL -- a merge is undone at most once
+fk tenant_id, reverses_decision_id -> merge_decisions(tenant_id, id) restrict
+fk tenant_id, merge_candidate_id -> merge_candidates(tenant_id, id) restrict
+fk tenant_id, survivor_patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, merged_patient_id -> patients(tenant_id, id) restrict
+
+T patient_change_requests | clinic | M | T1 | RC-ID | personal | New
+d A change to a person's date of birth or to an identifier that a caregiver or patient asked for after an OTP to the account holder, waiting for the front desk (E06-S08-AC3). The stored value changes only when a Registration desk or Front-desk executive approves; approval applies it in the same transaction, re-runs duplicate matching (E07) and keeps the old value here as history. Both values are encrypted, because a date of birth is one of the two identifiers.
+c patient_id | uuid | N | |
+c field | text | N | | {{date_of_birth}}, {{identifier}}
+c person_identifier_id | uuid | Y | | the [[person_identifiers]] row, for {{field = 'identifier'}}
+c old_value_ct | bytea | Y | | the value at request time, encrypted (section <a href="#s5-5">5.5</a>); NULL when none was stored
+c new_value_ct | bytea | N | | the requested value, encrypted
+c enc_key_version | smallint | N | |
+c requested_by | uuid | N | | the [[account_holders]] row that asked
+c otp_verified_at | timestamptz | N | | when the holder's OTP ({{otp_challenges}} purpose {{family_change}}) passed; nothing is stored if the OTP sends fail (E06-S08-AC4)
+c status | text | N | 'pending' | {{pending}}, {{approved}}, {{rejected}}
+c reviewed_by | uuid | Y | | the front-desk staff user who decided
+c reviewed_at | timestamptz | Y | |
+c reason | text | Y | | the reviewer's reason, required to reject; staff text, at most 300 characters, no clinical content
+uq ux_patient_change_requests_pending UNIQUE NULLS NOT DISTINCT (tenant_id, patient_id, field, person_identifier_id) WHERE status = 'pending' -- one open request per value
+ck ck_patient_change_requests_field CHECK (field IN ('date_of_birth', 'identifier') AND (field = 'identifier') = (person_identifier_id IS NOT NULL))
+ck ck_patient_change_requests_review CHECK ((status = 'pending') = (reviewed_by IS NULL AND reviewed_at IS NULL) AND (status <> 'rejected' OR reason IS NOT NULL))
+ix ix_patient_change_requests_queue (tenant_id, created_at) WHERE status = 'pending' -- the front-desk review list
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, person_identifier_id -> person_identifiers(tenant_id, id) restrict
+fk tenant_id, requested_by -> account_holders(tenant_id, id) restrict
+fk tenant_id, reviewed_by -> staff_users(tenant_id, id) restrict
+n Created in {{0013}} with the patients context (R1). The {{family.member_updated}} audit entry carries the before and after hashes; this row is where the front desk reads the values.
+
+T abdm_transactions | clinic | M | T1 | RC-INT | personal | New
+d One exchange with the ABDM gateway: ABHA verification or creation (M1), Scan &amp; Share, care-context linking and consent requests. It holds request IDs, outcome and timing as WASA and functional-test evidence (E08-S07, E08-S08) and for monthly counts (E08-S10); never Aadhaar numbers, OTPs or the profile itself (E08-S03, E08-S11).
+c branch_id | uuid | Y | | the facility (HFR) the call was made for
+c kind | text | N | | {{abha_verify_otp}}, {{abha_verify_demographic}}, {{abha_create}}, {{scan_share}}, {{care_context_link}}, {{consent_request}}, {{data_transfer}}
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c request_id | uuid | N | | the request ID we sent; also our idempotency key for retries
+c gateway_txn_id | text | Y | | ABDM's transaction ID
+c status | text | N | 'started' | {{started}}, {{otp_sent}}, {{succeeded}}, {{failed}}, {{timed_out}}, {{abdm_unavailable}} (E08-S06)
+c error_code | text | Y | |
+c started_at | timestamptz | N | now() |
+c completed_at | timestamptz | Y | |
+c response_ms | integer | Y | | Scan &amp; Share has a 10-second internal budget (frontend LLD decision) inside ABDM's window
+uq ux_abdm_transactions_request (tenant_id, request_id)
+ix ix_abdm_transactions_kind_started (tenant_id, kind, started_at)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T abdm_counters | clinic | M | T1 | RC-CFG | none | New
+d Registration counters of a branch, each with its Scan &amp; Share QR code (E08-S01).
+c branch_id | uuid | N | |
+c code | text | N | | counter code carried in the QR
+c name | text | N | |
+c status | text | N | 'active' | {{active}}, {{inactive}}, {{retired}}
+c qr_issued_at | timestamptz | Y | | set when the counter's QR is first printed; the code is frozen from then on (E08-S01-AC3)
+c retired_at | timestamptz | Y | | a retired counter stays for history; a new code needs a new counter
+uq uq_abdm_counters_tenant_id_branch_id_code (tenant_id, branch_id, code)
+ck ck_abdm_counters_code CHECK (code ~ '^[A-Za-z0-9]{1,20}$')
+ck ck_abdm_counters_retired CHECK ((status = 'retired') = (retired_at IS NOT NULL))
+tr abdm_counters_code_frozen -- BEFORE UPDATE OF code; refuses the change once {{qr_issued_at}} is set (E08-S01-AC2, AC3)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T scan_share_tokens | clinic | M | T1 | RC-TMP | personal | New
+d The token a patient gets after scanning a counter QR and sharing the ABHA profile (E08-S04). ABDM Scan &amp; Share tokens last about 30 minutes (design brief section 11).
+c abdm_counter_id | uuid | N | |
+c abdm_transaction_id | uuid | N | |
+c patient_id | uuid | Y | | matched or newly registered patient
+c token_label | text | N | | the number shown to the patient
+c status | text | N | 'issued' | {{issued}}, {{checked_in}}, {{expired}}
+c expires_at | timestamptz | N | |
+c profile_ct | bytea | Y | | shared demographic profile, encrypted, held only until registration completes
+c enc_key_version | smallint | Y | |
+c received_at | timestamptz | N | now() | when ABDM's share reached us; the token number is returned within ABDM's window from this time (E08-S04-AC1)
+c queue_token_id | uuid | Y | | the OPD [[queue_tokens]] row issued at check-in (E08-S04)
+c on_share_status | text | N | 'pending' | {{pending}}, {{acknowledged}}, {{missed}}: delivery of our {{on-share}} reply to the gateway (E08-S04-AC3, AC4)
+c on_share_attempts | smallint | N | 0 |
+uq uq_scan_share_tokens_txn (tenant_id, abdm_transaction_id)
+ck ck_scan_share_tokens_on_share CHECK (on_share_status IN ('pending', 'acknowledged', 'missed') AND on_share_attempts >= 0)
+fk tenant_id, queue_token_id -> queue_tokens(tenant_id, id) restrict -- added NOT VALID in {{0013}}, validated in {{0017}}, which creates [[queue_tokens]] (rule M-15)
+ix ix_scan_share_tokens_counter (tenant_id, abdm_counter_id, status)
+fk tenant_id, abdm_counter_id -> abdm_counters(tenant_id, id) restrict
+fk tenant_id, abdm_transaction_id -> abdm_transactions(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+n {{profile_ct}} is set to NULL at check-in or expiry; rows are deleted 7 days after expiry.
+
+## s3-6 | 3.6 Scheduling: appointments that cannot double-book, the OPD queue, delays and the waitlist
+callout rule | Double-booking guard (KNOWN-CONFLICTS item 5) | Phase 1 guards only {{status = 'booked'}}, with {{ux_appt_doctor_start_booked}} ({{models.py:177-182}}; {{0001_baseline.py:226-227}}) and {{ex_appt_no_overlap}} ({{0001_baseline.py:221-223}}). Phase 2 has four <b>slot-occupying statuses</b>: {{pending_payment}} (pay-to-confirm, E19-S02), {{pending_his}} (booked locally while the HIS has not confirmed, E04-S04), {{booked}} and {{booked_pay_at_counter}} (E19). The new unique index {{ux_appointments_slot_active}} and exclusion constraint {{ex_appointments_no_overlap}} cover all four, lead with {{tenant_id}} and skip approved overbookings. Migration {{0018}} builds the unique index {{CONCURRENTLY}} before it drops the old one, and its downgrade rebuilds the old one first (code below; release order in section <a href="#s4-7">4.7</a>). A slot offered to the waitlist before anyone accepts has no appointment yet; it lives in [[slot_holds]], and a trigger pair makes the two tables exclusive.
+erd Scheduling tables. Arrows point from the referencing table to the referenced one.
+┌────────────────────┐      ┌───────────────────────────────┐      ┌──────────────┐
+│ waitlist_offers    │─────▶│ slot_holds (payment, his,     │─────▶│ appointments │─────▶ patients, doctors,
+│  ─▶ waitlist_      │      │  waitlist) one guard with     │      │ status, hold │       branches
+│     entries        │      │  appointments (trigger pair)  │      │ is_overbook  │
+└────────────────────┘      └───────────────────────────────┘      └──────▲───────┘
+  his_slots (HIS availability copy, read-only)                              │
+                                           │ 0..1
+┌────────────────────┐      ┌──────────────┴────────────────┐      ┌──────────────┐
+│ queue_events       │─────▶│ queue_tokens (one per visit)  │◀─────│ (display     │
+│ (append-only)      │      │ arrived, called, started      │      │  devices read│
+└────────────────────┘      └───────────────────────────────┘      │  by branch)  │
+  no_show_scores ─▶ appointments     doctor_delays ─▶ doctors, branches   └──────────────┘
+end
+grid Appointment statuses and whether they occupy the slot
+| Status | Occupies the slot | Meaning | Set by |
+| {{pending_payment}} | Yes, until {{hold_expires_at}} | Pay-to-confirm hold; becomes {{booked}} only on a verified captured webhook | booking service |
+| {{pending_his}} | Yes | Booked locally; the HIS has not confirmed yet (never shown as confirmed) | booking service, HIS connector |
+| {{booked}} | Yes | Confirmed | booking service, payment webhook, HIS confirm |
+| {{booked_pay_at_counter}} | Yes | Confirmed; the fee is due at the counter | booking service |
+| {{completed}} | No | Visit done (Phase 1) | attendance, queue completion |
+| {{no_show}} | No | Patient did not come (Phase 1) | attendance, no-show job |
+| {{cancelled}} | No | Cancelled (Phase 1) | patient, staff, system |
+| {{hold_expired}} | No | Pay-to-confirm hold lapsed without a capture | expiry job or the next booking attempt |
+| {{his_rejected}} | No | The HIS refused the hold, or the confirm failed and the HIS hold was released (frontend LLD 13.9) | HIS connector |
+end
+p The frontend LLD's sequence 13.9 also names a {{confirming}} state and a {{failed}} outcome. Here they are {{pending_his}} with {{his_sync_status = 'confirm_requested'}}, and {{his_rejected}}, so that one status list serves the slot guard (KNOWN-CONFLICTS item 10).
+
+T appointments | clinic | X | T1 | RC-BOOK | personal | Phase 1 ({{0001_baseline.py:181-230}}), extended
+d One booked visit. For anything with a patient, the appointment row itself occupies the slot, because a unique index cannot span two tables and the guard must be one atomic check. [[slot_holds]] adds the external hold details (HIS hold, payment window) and the waitlist holds that have no patient yet.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c ref | text | N | | Phase 1; human reference; set by the service from [[tenant_counters]]; the Phase 1 sequence default is dropped in contract {{0029}}
+c patient_id | uuid | N | | Phase 1
+c doctor_id | uuid | N | | Phase 1
+c start_time | timestamptz | N | | Phase 1
+c end_time | timestamptz | N | | Phase 1
+c status | text | N | 'booked' | Phase 1; CHECK widened in {{0018}} to the nine statuses above
+c source | text | N | | Phase 1 ({{bot}}, {{staff}}); CHECK widened to add {{whatsapp}}, {{web}}, {{voice}}, {{contact_centre}}, {{his}}, {{walk_in}}
+c rescheduled_from | uuid | Y | | Phase 1
+c cancelled_at | timestamptz | Y | | Phase 1
+c cancelled_by_kind | text | Y | | Phase 1
+c cancel_reason | text | Y | | Phase 1; at most 200 characters
+c patient_confirmed_at | timestamptz | Y | | Phase 1
+c staff_attention_reason | text | Y | | Phase 1
+c staff_attention_at | timestamptz | Y | | Phase 1
+c created_by_staff_id | uuid | Y | | Phase 1
+c attendance_marked_by | uuid | Y | | Phase 1
+c attendance_marked_at | timestamptz | Y | | Phase 1
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c branch_id | uuid | N | | new; backfilled to tenant 1's {{main}} branch in {{0011}}
+c department_id | uuid | Y | | new
+c booked_by_account_holder_id | uuid | Y | | new; who booked, when not the patient
+c visit_type | text | N | 'new' | new; {{new}}, {{follow_up}}, {{teleconsult}}, {{procedure}}
+c consult_mode | text | N | 'in_person' | new; {{in_person}}, {{video}}
+c hold_expires_at | timestamptz | Y | | new; required for {{pending_payment}}
+c fee_paise | bigint | Y | | new; fee snapshot at booking
+c fee_schedule_id | uuid | Y | | new ({{0017}}); the [[fee_schedules]] row the fee came from, the version in force on the visit date (E09-S02-AC3, AC5); payments (E19) reconcile against it
+c is_overbook | boolean | N | false | new; an approved booking beyond the roster
+c overbook_approved_by | uuid | Y | | new; staff user with {{appointments.overbook}}
+c overbook_reason | text | Y | | new
+c his_appointment_id | text | Y | | new
+c his_sync_status | text | N | 'not_applicable' | new; {{not_applicable}}, {{hold_requested}}, {{held}}, {{confirm_requested}}, {{confirmed}}, {{release_pending}}, {{released}}, {{failed}}
+c his_error_code | text | Y | | new
+c booking_channel | text | Y | | new; channel the booking came through, for revenue by channel (E22-S05): {{whatsapp}}, {{telegram}}, {{web}}, {{voice}}, {{contact_centre}}, {{desk}}, {{his}}
+c updated_by | uuid | Y | | new
+c version | integer | N | 1 | new
+pk pk_appointments (id)
+uq uq_appointments_tenant_id_id (tenant_id, id)
+uq ux_appointments_tenant_ref (tenant_id, ref) -- {{0005}}; replaces global {{uq_appointments_ref}}
+uq ux_appointments_slot_active (tenant_id, doctor_id, start_time) WHERE status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter') AND NOT is_overbook -- {{0018}}, built {{CONCURRENTLY}}; replaces {{ux_appt_doctor_start_booked}} ({{0001_baseline.py:226-227}}; {{models.py:177-182}})
+ex ex_appointments_no_overlap EXCLUDE USING gist (tenant_id WITH =, doctor_id WITH =, tstzrange(start_time, end_time) WITH &&) WHERE (status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter') AND NOT is_overbook) -- exclusion constraint; {{0018}}; replaces {{ex_appt_no_overlap}} ({{0001_baseline.py:221-223}}); needs {{btree_gist}}, installed
+ck ck_appointments_status CHECK (status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter', 'completed', 'no_show', 'cancelled', 'hold_expired', 'his_rejected'))
+ck ck_appointments_hold CHECK (status <> 'pending_payment' OR hold_expires_at IS NOT NULL)
+ck ck_appointments_overbook CHECK (NOT is_overbook OR (overbook_approved_by IS NOT NULL AND overbook_reason IS NOT NULL))
+n Phase 1 checks on times, source, cancellation and cancel reason stay ({{0001_baseline.py:204-211}}), with the source list widened
+ix ix_appointments_active_start (tenant_id, start_time) WHERE status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter') -- replaces {{ix_appointments_booked_start_time}}; reminders and day lists
+ix ix_appointments_branch_start (tenant_id, branch_id, start_time)
+ix ix_appointments_hold_expiry (hold_expires_at) WHERE status = 'pending_payment'
+ix ix_appointments_tenant_outcome (tenant_id, status, start_time) WHERE status IN ('completed', 'no_show') -- {{0017}}, {{CONCURRENTLY}}; the no-show model's training reads (E14-S08)
+n Arrival in OPD and the consultant's start are recorded once per visit on [[queue_tokens]] ({{arrived_opd_at}}, {{consultant_started_at}}), not copied here; the booking channel is {{source}} plus {{booking_channel}}.
+n Phase 1 {{ix_appointments_patient_id_status_start_time}} and {{ix_appointments_doctor_id_start_time}} stay: they lead with a globally unique parent ID (section <a href="#s2-8">2.8</a>)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, rescheduled_from -> appointments(tenant_id, id) restrict
+fk tenant_id, booked_by_account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, created_by_staff_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, attendance_marked_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, overbook_approved_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, fee_schedule_id -> fee_schedules(tenant_id, id) restrict -- NOT VALID, then validated in a separate transaction ({{0017}})
+tr appointments_slot_guard -- BEFORE INSERT OR UPDATE OF status, doctor_id, start_time, end_time; when the new row occupies the slot, takes the doctor's slot lock and rejects an overlap with an active waitlist hold (see [[slot_holds]])
+n Phase 1 code maps the two constraint names to "slot taken" ({{services/booking.py:31}}, {{DOUBLE_BOOKING_CONSTRAINTS}}). The release before {{0018}} must list the old and the new names, and the trigger's error must map the same way, or a race returns a 500 instead of 409 {{slot_taken}}.
+n Before inserting, the booking transaction expires stale holds that overlap the requested slot: {{UPDATE appointments SET status = 'hold_expired', version = version + 1 WHERE tenant_id = $1 AND doctor_id = $2 AND status = 'pending_payment' AND hold_expires_at < now() AND tstzrange(start_time, end_time) && tstzrange($3, $4)}}. A lagging expiry job therefore never blocks a booking. A unique violation on {{ux_appointments_slot_active}} or an exclusion violation means "slot taken" and returns a conflict, never a 500.
+n A payment captured after its hold expired tries {{UPDATE ... SET status = 'booked' WHERE status = 'hold_expired'}}; if the slot guard rejects it, the payment service starts a full automatic refund (E19-S03-AC4; KNOWN-CONFLICTS item 2, resolved in favour of the backlog).
+
+code Migration {{0018}}: widen the guard without a long lock. {{CREATE INDEX CONCURRENTLY}} cannot run inside a transaction, so those steps run in Alembic's {{op.get_context().autocommit_block()}} (present in the installed Alembic, {{alembic/runtime/migration.py:274}}).
+-- upgrade, step 1 (transaction): widen the status list without a full-table lock
+SET LOCAL lock_timeout = '3s';
+ALTER TABLE clinic.appointments ADD CONSTRAINT ck_appointments_status_v2 CHECK (status IN
+  ('pending_payment','pending_his','booked','booked_pay_at_counter',
+   'completed','no_show','cancelled','hold_expired','his_rejected')) NOT VALID;
+ALTER TABLE clinic.appointments VALIDATE CONSTRAINT ck_appointments_status_v2;
+ALTER TABLE clinic.appointments DROP CONSTRAINT ck_appointments_status;
+ALTER TABLE clinic.appointments RENAME CONSTRAINT ck_appointments_status_v2 TO ck_appointments_status;
+-- step 2 (autocommit): the new unique index; a failed earlier run leaves an INVALID index, so drop it first
+DROP INDEX CONCURRENTLY IF EXISTS clinic.ux_appointments_slot_active;
+CREATE UNIQUE INDEX CONCURRENTLY ux_appointments_slot_active
+  ON clinic.appointments (tenant_id, doctor_id, start_time)
+  WHERE status IN ('pending_payment','pending_his','booked','booked_pay_at_counter') AND NOT is_overbook;
+-- step 3 (transaction): exclusion constraints have no CONCURRENTLY form; this holds an
+-- ACCESS EXCLUSIVE lock while the GiST index builds (seconds for Phase 1's single clinic)
+SET LOCAL lock_timeout = '3s';
+ALTER TABLE clinic.appointments ADD CONSTRAINT ex_appointments_no_overlap EXCLUDE USING gist (
+  tenant_id WITH =, doctor_id WITH =, tstzrange(start_time, end_time) WITH &&)
+  WHERE (status IN ('pending_payment','pending_his','booked','booked_pay_at_counter') AND NOT is_overbook);
+ALTER TABLE clinic.appointments DROP CONSTRAINT ex_appt_no_overlap;
+-- step 4 (autocommit): retire the old index only after the new guard exists
+DROP INDEX CONCURRENTLY IF EXISTS clinic.ux_appt_doctor_start_booked;
+
+-- downgrade: refuse while rows use a Phase 2 status, then rebuild the old guard first
+--   SELECT count(*) FROM clinic.appointments
+--    WHERE status IN ('pending_payment','pending_his','booked_pay_at_counter','hold_expired','his_rejected');
+--   (non-zero: raise and stop; converting them would lose booking state)
+-- (autocommit) CREATE UNIQUE INDEX CONCURRENTLY ux_appt_doctor_start_booked
+--                ON clinic.appointments (doctor_id, start_time) WHERE status = 'booked';
+-- (transaction) ADD CONSTRAINT ex_appt_no_overlap EXCLUDE USING gist
+--                (doctor_id WITH =, tstzrange(start_time, end_time) WITH &&) WHERE (status = 'booked');
+--               DROP CONSTRAINT ex_appointments_no_overlap;
+-- (autocommit) DROP INDEX CONCURRENTLY clinic.ux_appointments_slot_active;
+-- (transaction) narrow ck_appointments_status back to the Phase 1 list (NOT VALID, VALIDATE, swap)
+end
+p The upgrade needs {{tenant_id}} NOT NULL and the {{is_overbook}} column, both from earlier revisions. The row count of {{clinic.appointments}} at cut-over, and so the length of the step 3 lock, is <span class="pill unverified">Not verified</span>: measure it on the Mumbai copy and keep {{lock_timeout}} so a blocked build fails fast and retries instead of queueing traffic behind it.
+
+T slot_holds | clinic | M | T1 | RC-BOOK | personal | New
+d A hold on a doctor's slot that is not, or not only, an appointment (backend and frontend LLD sequences 13.3, 13.9, 13.10): the pay-to-confirm window behind a {{pending_payment}} booking (kind {{payment}}), the HIS hold behind a {{pending_his}} booking (kind {{his}}), a slot offered to waitlisted patients until one of them confirms (kind {{waitlist}}), and an extra slot a staff member opened by applying an overbooking suggestion (kind {{overbook}}, E14-S07). Holds of kind {{payment}} and {{his}} always point at their appointment, whose status does the slot guard; a {{waitlist}} hold has no appointment until the patient confirms, so it carries the guard itself. An {{overbook}} hold sits beside the roster on purpose, outside the guard, and the booking that fills it is an approved overbooking ({{appointments.is_overbook}}).
+c branch_id | uuid | N | |
+c doctor_id | uuid | N | |
+c start_time | timestamptz | N | |
+c end_time | timestamptz | N | |
+c kind | text | N | | {{payment}}, {{his}}, {{waitlist}}, {{overbook}}
+c status | text | N | 'active' | {{active}}, {{converted}}, {{released}}, {{expired}}
+c appointment_id | uuid | Y | | required for {{payment}} and {{his}}; set on a {{waitlist}} hold when the accepting patient confirms, and on an {{overbook}} hold when a booking fills it
+c expires_at | timestamptz | N | | payment window (15 minutes by default, E19-S02-AC1), HIS hold (5 minutes, Proposed), waitlist: the offer expiry while offers are out (15 minutes by default, E14-S04-AC1), then the confirm window after an Accept ({{waitlist.confirm_hold_minutes}}, Proposed 10 minutes, a tenant setting), overbook: the slot's start. Settled rule: Accept does not book. The accepting transaction keeps this hold {{active}}, sets {{expires_at = now() + confirm window}}, marks the offer {{accepted}} and the batch's other offers {{taken}}; the chat then shows the two-identifier Confirm (full name and date of birth, which the offer template never carries). Confirm converts the hold and books in one transaction; in a pay-to-confirm department it books {{pending_payment}} under a new {{payment}} hold for the payment window (E14-S04-AC4). A lapsed confirm window expires the hold with {{release_reason = 'confirm_lapsed'}} and the slot returns to the waitlist flow (next batch, or nothing inside the cut-off)
+c his_hold_ref | text | Y | | the HIS's hold ID
+c his_hold_expires_at | timestamptz | Y | |
+c idempotency_key | text | N | | our key for the HIS hold and confirm calls (E04-S04-AC5)
+c release_reason | text | Y | | {{expired}}, {{confirm_lapsed}}, {{patient_declined}}, {{staff_withdrew}}, {{his_rejected}}, {{payment_failed}}, {{converted}}
+c released_by | uuid | Y | | staff user who withdrew a waitlist hold for a walk-in
+ck ck_slot_holds_times CHECK (end_time > start_time)
+ck ck_slot_holds_bound CHECK (kind IN ('waitlist', 'overbook') OR appointment_id IS NOT NULL)
+ck ck_slot_holds_kind CHECK (kind IN ('payment', 'his', 'waitlist', 'overbook'))
+ck ck_slot_holds_staff_release CHECK (release_reason IS DISTINCT FROM 'staff_withdrew' OR released_by IS NOT NULL)
+ex ex_slot_holds_no_overlap EXCLUDE USING gist (tenant_id WITH =, doctor_id WITH =, tstzrange(start_time, end_time) WITH &&) WHERE (status = 'active' AND kind = 'waitlist')
+uq ux_slot_holds_appointment (tenant_id, appointment_id) WHERE status = 'active' AND appointment_id IS NOT NULL
+uq ux_slot_holds_idempotency (tenant_id, idempotency_key)
+ix ix_slot_holds_expiry (expires_at) WHERE status = 'active'
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, released_by -> staff_users(tenant_id, id) restrict
+tr slot_holds_guard -- BEFORE INSERT OR UPDATE OF status, start_time, end_time; for an active {{waitlist}} hold, takes the doctor's slot lock and rejects an overlapping appointment in a slot-occupying status
+n <b>Why the trigger pair is race-free.</b> Both triggers first call {{pg_advisory_xact_lock(hashtextextended(tenant_id::text || ':' || doctor_id::text, 0))}}, then look for a conflicting row in the other table, and raise SQLSTATE {{23P01}} (the exclusion-violation code the booking service already maps to "slot taken") if one exists. The lock is held until commit, and a {{VOLATILE}} PL/pgSQL function takes a fresh snapshot for each query it runs (PostgreSQL 17 docs, "Function Volatility Categories"), so the check after the lock sees the other transaction's committed row. That holds in {{READ COMMITTED}}, the default; the trigger raises if {{transaction_isolation}} is anything else, so a change of isolation level fails loudly instead of letting a double booking through. Transaction-scoped advisory locks work through transaction-mode poolers (section <a href="#s2-6">2.6</a>). {{hashtextextended}}, {{tsrange}} and {{date + time}} were checked as available on the dev project; the trigger code itself is <span class="pill unverified">Not verified</span> until the concurrency test (two sessions booking and offering the same slot) passes.
+n Confirming an accepted offer runs in one transaction: lock, check the hold is still {{active}} and its {{expires_at}} has not passed, mark the hold {{converted}}, insert the appointment, set {{slot_holds.appointment_id}} and the offer {{confirmed}}. The service also counts active {{overbook}} holds plus approved overbookings per roster session against [[doctor_schedules]] {{overbook_limit}} under the same per-doctor lock (E14-S07). Re-taking the same advisory lock inside one transaction is allowed, so the appointment trigger does not block its own transaction.
+
+T his_slots | clinic | X | T1 | RC-TMP | none | New
+d Our copy of the HIS's free slots for branches whose slots the HIS masters, refreshed by HIS scheduling messages and a periodic pull (frontend LLD 13.9). Read for search only; a booking always goes through an HIS hold.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c connector_id | uuid | N | |
+c branch_id | uuid | N | |
+c doctor_id | uuid | N | |
+c start_time | timestamptz | N | |
+c end_time | timestamptz | N | |
+c his_slot_ref | text | Y | |
+c status | text | N | 'free' | {{free}}, {{held}}, {{booked}}, {{blocked}}
+c synced_at | timestamptz | N | now() |
+c his_content_hash | bytea | Y | | SHA-256 of the HIS Slot resource as last applied; an unchanged slot is not rewritten (E04-S03-AC1)
+pk pk_his_slots (id)
+uq ux_his_slots_slot (tenant_id, doctor_id, start_time)
+ix ix_his_slots_search (tenant_id, branch_id, start_time) WHERE status = 'free'
+fk tenant_id, connector_id -> connectors(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+n Rows whose {{end_time}} has passed are deleted daily. A refused HIS hold triggers a re-pull for that doctor (E04-S04-AC2).
+
+T queue_tokens | clinic | M | T1 | RC-BOOK | personal | New
+d One OPD visit in the live queue: booked patients and walk-ins, with the timestamps behind wait-time KPIs (F13, KPI 22). Displays show token labels only, never names.
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | | NULL while a walk-in waits for triage
+c appointment_id | uuid | Y | | NULL for walk-ins
+c patient_id | uuid | N | |
+c service_date | date | N | | branch-local date
+c token_label | text | N | | for example {{OPD12-034}}
+c sequence_no | integer | N | | position in the doctor's session sequence
+c kind | text | N | | {{appointment}}, {{walk_in}}, {{priority}}
+c priority_reason | text | Y | | {{elderly}}, {{disability}}, {{pregnancy}}, {{emergency_referral}}
+c status | text | N | 'waiting' | {{waiting}}, {{called}}, {{in_consultation}}, {{completed}}, {{skipped}}, {{no_show}}, {{transferred}}, {{cancelled}}
+c arrived_opd_at | timestamptz | N | |
+c called_at | timestamptz | Y | |
+c pre_assessment_at | timestamptz | Y | | a start by a resident or junior doctor; does not stop the KPI 22 clock
+c consultant_started_at | timestamptz | Y | | set once; a later tap does not overwrite it
+c consultant_started_source | text | Y | | {{doctor_tap}}, {{his}}, {{correction}}
+c completed_at | timestamptz | Y | |
+c transferred_from_id | uuid | Y | | keeps the token number and the original {{arrived_opd_at}}
+c room | text | Y | |
+c started_by_role | text | Y | | {{consultant}}, {{resident}}, {{junior_doctor}}: the [[doctors]] {{roster_role}} of whoever started; a non-consultant start fills {{pre_assessment_at}} only (E13-S02-AC2)
+c eta_low_min | smallint | Y | | ETA range in minutes from now at the last computation (E13-S07-AC1: 25th to 75th percentile)
+c eta_high_min | smallint | Y | |
+c eta_method | text | Y | | {{rule}} (cold start) or the [[prediction_models]] version used
+c eta_computed_at | timestamptz | Y | |
+c updates_sent | smallint | N | 0 | queue-update messages sent for this visit, capped by {{queue.update_cap}} (E13-S05-AC2)
+c last_update_position | smallint | Y | | position in the last update sent, to detect a material change
+c last_update_eta_low_min | smallint | Y | |
+c last_update_eta_high_min | smallint | Y | |
+c updates_opted_out_at | timestamptz | Y | | the patient replied STOP UPDATES; no more queue messages for this visit (E13-S05-AC3)
+uq ux_queue_tokens_label (tenant_id, branch_id, service_date, token_label)
+uq ux_queue_tokens_appointment (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL
+ck ck_queue_tokens_priority CHECK ((kind = 'priority') = (priority_reason IS NOT NULL))
+ck ck_queue_tokens_started_by CHECK (started_by_role IS NULL OR started_by_role IN ('consultant', 'resident', 'junior_doctor'))
+ck ck_queue_tokens_eta CHECK ((eta_low_min IS NULL) = (eta_high_min IS NULL) AND (eta_low_min IS NULL OR (eta_low_min >= 0 AND eta_high_min >= eta_low_min)))
+ck ck_queue_tokens_updates CHECK (updates_sent >= 0)
+ix ix_queue_tokens_doctor_history (tenant_id, doctor_id, service_date) WHERE completed_at IS NOT NULL -- the rolling window of consult durations for the ETA (E13-S07-AC1)
+ix ix_queue_tokens_live (tenant_id, branch_id, service_date, doctor_id, status)
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, transferred_from_id -> queue_tokens(tenant_id, id) restrict
+
+T queue_events | clinic | A | T1 + T5 | RC-BOOK | none | New
+d Append-only history of a token: arrival, calls, starts, transfers and corrections. A correction of {{consultant_started_at}} needs a reason and keeps the old value here.
+c queue_token_id | uuid | N | |
+c event | text | N | | {{arrived}}, {{called}}, {{recalled}}, {{skipped}}, {{pre_assessment}}, {{started}}, {{completed}}, {{transferred}}, {{corrected}}
+c occurred_at | timestamptz | N | now() |
+c actor | text | N | | {{staff:<id>}}, {{his}}, {{system}}
+c old_value | timestamptz | Y | | for corrections
+c new_value | timestamptz | Y | |
+c reason | text | Y | | required for {{corrected}}
+ck ck_queue_events_correction CHECK (event <> 'corrected' OR reason IS NOT NULL)
+ix ix_queue_events_token (tenant_id, queue_token_id, occurred_at)
+fk tenant_id, queue_token_id -> queue_tokens(tenant_id, id) restrict
+
+T doctor_delays | clinic | M | T1 | RC-BOOK | none | New
+d A doctor running late on a day, announced to waiting and upcoming patients (F13 live wait time).
+c doctor_id | uuid | N | |
+c branch_id | uuid | N | |
+c service_date | date | N | |
+c delay_minutes | smallint | N | | CHECK {{BETWEEN 5 AND 480}}
+c reason_code | text | N | | {{running_late}}, {{emergency}}, {{surgery}}, {{break}} (a queue pause: {{cleared_at}} is the resume, E13-S03-AC3), {{other}}
+c announced_by | uuid | N | |
+c announced_at | timestamptz | N | now() |
+c cleared_at | timestamptz | Y | |
+ix ix_doctor_delays_active (tenant_id, branch_id, service_date) WHERE cleared_at IS NULL
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T waitlist_entries | clinic | M | T1 | RC-BOOK | personal | New
+d A patient waiting for an earlier slot with a doctor or department (F14).
+c patient_id | uuid | N | |
+c account_holder_id | uuid | N | |
+c branch_id | uuid | N | |
+c doctor_id | uuid | Y | |
+c department_id | uuid | Y | |
+c earliest_date | date | N | |
+c latest_date | date | N | |
+c day_parts | text[] | N | '{morning,afternoon,evening}' |
+c source_appointment_id | uuid | Y | | the booking the patient wants to move earlier
+c status | text | N | 'active' | {{active}}, {{offered}}, {{booked}}, {{expired}}, {{cancelled}}
+c priority | smallint | N | 0 |
+ck ck_waitlist_entries_target CHECK (doctor_id IS NOT NULL OR department_id IS NOT NULL)
+ck ck_waitlist_entries_dates CHECK (latest_date >= earliest_date)
+ix ix_waitlist_entries_match (tenant_id, branch_id, doctor_id, earliest_date) WHERE status = 'active'
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, source_appointment_id -> appointments(tenant_id, id) restrict
+
+T waitlist_offers | clinic | M | T1 | RC-BOOK | personal | New
+d An offer of a freed slot to a waitlisted patient. Offers go out in batches; the first Accept wins ({{ux_waitlist_offers_accepted}}) and keeps the [[slot_holds]] row for the confirm window, and the patient's two-identifier Confirm then books through the normal booking path, where the slot guard still applies. Batch size, expiry and notice come from [[clinic_settings]]: batches of 3, 15-minute expiry, at least 3 hours' notice, stop 60 minutes before the slot (E14-S04; KNOWN-CONFLICTS item 1, resolved in favour of the backlog; the frontend LLD's decision list already matches).
+c waitlist_entry_id | uuid | N | |
+c slot_hold_id | uuid | N | | the {{waitlist}} [[slot_holds]] row for the freed slot
+c batch_no | smallint | N | |
+c sent_at | timestamptz | Y | |
+c expires_at | timestamptz | N | |
+c status | text | N | 'pending' | {{pending}}, {{sent}}, {{accepted}} (Accept tapped; the hold waits for Confirm), {{confirmed}} (booked), {{lapsed}} (the confirm window passed), {{declined}}, {{expired}}, {{taken}}
+c accepted_at | timestamptz | Y | |
+c confirmed_at | timestamptz | Y | | the two-identifier Confirm succeeded and the booking was made
+c appointment_id | uuid | Y | | set on Confirm
+uq ux_waitlist_offers_accepted (tenant_id, slot_hold_id) WHERE status IN ('accepted', 'confirmed') -- the first Accept wins (E14-S04-AC2)
+ck ck_waitlist_offers_confirmed CHECK ((status = 'confirmed') = (confirmed_at IS NOT NULL AND appointment_id IS NOT NULL) AND (status NOT IN ('accepted', 'confirmed', 'lapsed') OR accepted_at IS NOT NULL))
+ix ix_waitlist_offers_expiry (expires_at) WHERE status = 'sent'
+fk tenant_id, waitlist_entry_id -> waitlist_entries(tenant_id, id) cascade
+fk tenant_id, slot_hold_id -> slot_holds(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+n The offer template names the doctor, date, time and the patient's name with Accept and No thanks (E14-S04-AC1) and never the date of birth; the date of birth is asked only in the chat's two-identifier Confirm after Accept (settled rule). A lapsed offer's entry returns to {{active}} so the patient stays on the waitlist.
+
+T no_show_scores | clinic | A | T1 + T5 | RC-AI | personal | New
+d No-show risk per appointment from a classical model (F14), used to target reminders and suggest overbooking. Scores are profiling, so they expire with the AI retention class.
+c appointment_id | uuid | N | |
+c model_version | text | N | |
+c score | numeric(5,4) | N | | CHECK {{BETWEEN 0 AND 1}}
+c band | text | N | | {{low}}, {{medium}}, {{high}}
+c features_doc | jsonb | N | '{}' | feature values only; no free text
+c reason_codes | text[] | N | '{}' | codes from the rule or model card (for example {{prior_no_show}}, {{long_lead_time}}), never free text; shown to staff beside the band (E14-S05-AC5)
+uq uq_no_show_scores_appointment_model (tenant_id, appointment_id, model_version)
+fk tenant_id, appointment_id -> appointments(tenant_id, id) cascade
+
+T display_devices | clinic | M | T1 | RC-CFG | none | New
+d Queue display screens. A screen is paired with a one-time code and then holds a display-only session for one branch or department.
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c name | text | N | |
+c rooms | text[] | N | '{}' | rooms the screen shows (E13-S04-AC1: rooms 10-14); empty means every room of the branch or department
+c pairing_code_hash | bytea | Y | |
+c pairing_expires_at | timestamptz | Y | |
+c device_token_hash | bytea | Y | |
+c paired_at | timestamptz | Y | |
+c last_seen_at | timestamptz | Y | |
+c status | text | N | 'pairing' | {{pairing}}, {{active}}, {{revoked}}
+uq ux_display_devices_token (device_token_hash) WHERE device_token_hash IS NOT NULL
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict

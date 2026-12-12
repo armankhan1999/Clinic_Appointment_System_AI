@@ -1,0 +1,140 @@
+
+<h3 id="s13-4">13.4 ABHA is verified by OTP through ABDM, and Scan &amp; Share answers inside ABDM's window</h3>
+<p>F8 runs two flows: verifying an existing ABHA during booking, and the counter-QR check-in on arrival. NHA performs any Aadhaar authentication; SlotSense never sees or stores an Aadhaar number (Aadhaar Act s.8A(4), brief section 7). ABDM's 30-second response window comes from the features file (<code>phase 2/Hospital chain SaaS phase 2 features.md:274</code>), which cites ABDM's Scan and Register page.</p>
+<figure id="seq-abha-scan-share"><pre class="diagram">
+ A. Verify ABHA during WhatsApp booking
+
+ Patient (WhatsApp Flow)    gateway / worker (identity)          ABDM gateway (V3, M1)          Postgres
+    │ "Link my ABHA": ABHA number or address ─►│                         │                          │
+    │                         │── request OTP (session token cached) ──►│ OTP to ABHA mobile       │
+    │◄── Flow screen: "Enter the 6-digit code" │◄── transaction id ─────│── abdm_transactions ────►│
+    │ enters code ───────────►│── verify OTP ──────────────────────────►│                          │
+    │                         │◄── profile: ABHA no., address, name, DOB, sex                      │
+    │                         │ compare with person: name (phonetic), full DOB, sex                │
+    │                         │── match: person_identifiers (encrypted + blind index) ────────────►│
+    │◄── "ABHA linked to Sunita Sharma (14 Mar 1958)"                  │                          │
+    │                         │── mismatch: merge_candidates for staff review ────────────────────►│
+
+ B. Scan &amp; Share at the registration counter
+
+ Patient (ABHA app)   ABDM gateway          gateway process         worker (priority queue)     Postgres
+    │ scans counter QR ─►│ share profile ──────►│ verify request; ack ─►│                            │
+    │                    │                      │── webhook_inbox ──────────────────────────────────►│
+    │                    │                      │                       │ match today's booking:     │
+    │                    │                      │                       │ ABHA no. ► name+DOB+mobile │
+    │                    │                      │                       │── queue_tokens, scan_share_tokens ►│
+    │                    │◄── on-share: token "A-014", same day ────────│ (budget 10 s of the 30 s)  │
+    │◄── token on screen │                      │                       │── outbox: WhatsApp queue position ►│
+    │◄── WhatsApp: "Token A-014. About 6 people ahead of you." ─────────│                            │
+</pre><figcaption>ABHA verification by OTP (A) and counter Scan &amp; Share (B). ABDM API names and the synchronous or asynchronous shape of the share response belong to section 10.</figcaption></figure>
+<ol>
+<li><strong>A1.</strong> The patient picks "Link my ABHA" in a WhatsApp Flow and enters the ABHA number or address. The worker asks ABDM to send an OTP; ABDM sends it to the mobile number registered with that ABHA, which may differ from the WhatsApp number. The ABDM session token is cached in Valkey until shortly before it expires.</li>
+<li><strong>A2.</strong> The code is entered on a Flow screen, not as a chat message, so it never lands in <a href="#tbl-messages"><code>messages</code></a>; the gateway strips the OTP field before writing the Flow response to <a href="#tbl-webhook_inbox"><code>webhook_inbox</code></a> <span class="pill">Proposed</span>.</li>
+<li><strong>A3.</strong> ABDM returns the ABHA profile. The worker compares name (phonetic), full date of birth and sex with the chosen person. On a match it stores the ABHA number and address in <a href="#tbl-person_identifiers"><code>person_identifiers</code></a>, encrypted with an HMAC blind index for exact lookup (ADR-212), marked verified with the transaction id. No other profile fields are copied unless the person record lacks them and staff confirm.</li>
+<li><strong>A4.</strong> On a mismatch the identifier is not linked; a row goes to <a href="#tbl-merge_candidates"><code>merge_candidates</code></a> and the patient is told the desk will check it at the visit.</li>
+<li><strong>B1.</strong> On arrival the patient scans the branch counter QR with an ABHA app. ABDM sends the shared profile to our callback. The gateway verifies the request, writes <code>webhook_inbox</code>, acknowledges and queues the job on a dedicated high-priority queue so other tenants' traffic cannot delay it.</li>
+<li><strong>B2.</strong> The worker matches the profile to today's booking at that branch: first by ABHA number through the blind index, then by name, date of birth and mobile. It issues the queue token from that booking (or a walk-in token), writes <a href="#tbl-queue_tokens"><code>queue_tokens</code></a> and <a href="#tbl-scan_share_tokens"><code>scan_share_tokens</code></a>, and answers ABDM with the token: the HTTP request gets 200 at once and <code>on-share</code> follows within 10 seconds at p99 (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E08-S04">E08-S04</a> AC1), leaving margin inside ABDM's window.</li>
+<li><strong>B3.</strong> The outbox sends the queue position on WhatsApp and publishes <code>queue.changed</code> so <code>/queue</code> and the waiting-hall display update.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Wrong OTP, or OTP expired</td><td>ABDM's error is mapped to "That code didn't work. Send a new code?". After 3 wrong codes the fourth attempt is refused and the caregiver is told to retry after 30 minutes or link at the counter; the OTP never appears in logs or traces (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E08-S02">E08-S02</a> AC4; problem code <code>OTP_LOCKED</code>).</td></tr>
+<tr><td>ABDM unavailable or slow (timeout 10 s or 5xx; the breaker opens at 50% failures over 60 s)</td><td>Booking continues without ABHA; the caregiver is told ABHA can be linked at the counter and the person is flagged "ABHA not verified" for the desk (E08-S02 AC5). While the breaker is open, ABHA options are hidden in chat with a "temporarily unavailable" note and the counter shows a banner (E08-S06 AC1). Nothing blocks the appointment.</td></tr>
+<tr><td>Scan &amp; Share job cannot finish inside the budget</td><td>Answer ABDM with a walk-in token so the patient is never left without one; staff reconcile the booking on <code>/queue</code>, where the token shows "matched later".</td></tr>
+<tr><td><code>on-share</code> not acknowledged by ABDM with 202</td><td>Retried until 25 seconds after receipt, then logged as missed with an alert; the counter staff see the patient in a "scan received" list (E08-S04 AC4).</td></tr>
+<tr><td>Same share delivered twice</td><td>The unique request id in <code>webhook_inbox</code> returns the token already issued; no second token.</td></tr>
+<tr><td>Profile matches two persons (twins, shared mobile)</td><td>No automatic choice: a walk-in token is issued and the registration desk picks the person with both identifiers (F7).</td></tr>
+<tr><td>Branch has no HFR id or ABDM is switched off</td><td>The onboarding checklist will not enable Scan &amp; Share for a branch without an HFR id (<code>/settings/branches/[branchId]</code>); on a plan without F8 (Hospital and Hospital chain only) the assistant never offers "Link my ABHA" and the patient app hides <code>/abha</code>.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <a href="#tbl-abdm_transactions"><code>abdm_transactions</code></a> (request ids and outcomes, no OTPs, no Aadhaar), <code>person_identifiers</code>, <code>merge_candidates</code>, <code>webhook_inbox</code>, <code>scan_share_tokens</code>, <code>queue_tokens</code>, <a href="#tbl-notifications"><code>notifications</code></a>.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>ABDM V3 endpoint names, the counter QR format, whether the share response is returned synchronously or through a later callback, ABDM's OTP attempt limits and session-token lifetime, and whether NHA allows many hospitals' facility ids under one vendor client id (an open point in the features file, F8). None was read from ABDM's documentation in this session. <span class="pill unverified">Not verified</span></p></div>
+
+<h3 id="s13-5">13.5 The AI voice receptionist books by phone, hands over warm, and never handles an emergency itself</h3>
+<p>F11 and F12. Per section 11 of the brief, the default voice pipeline is Indian speech-to-text and text-to-speech with <code>gemini-3.5-flash-lite</code> text turns, because the Gemini Live API has no India processing guarantee. Media runs on self-hosted LiveKit on EC2 in Mumbai (ADR-217). The telephony provider stays Proposed until a test call.</p>
+<figure id="seq-voice-call"><pre class="diagram">
+ Caller    Hospital number   SIP trunk (India)   LiveKit SIP + room    voice-agent process            Contact centre
+           (call forwarding)                     (EC2, Mumbai)         STT ► guard ► LLM ► TTS        (/contact-centre)
+   │ dials ──►│ forwards ─────►│ INVITE ──────────►│ room per call ────►│ joins; greeting + recording notice
+   │◄─────────────────────────────────────────────────────────────────── "Namaste, Sunrise Hospital..." │
+   │ "I want to see Dr Rao tomorrow" ───────────────────────────────────►│ caller number ► account holder
+   │◄── "Who is the appointment for? Please say the full name and date of birth." ─────────────────────│
+   │ name + DOB ────────────────────────────────────────────────────────►│ match person; slots (SQL tool)
+   │◄── "Dr Rao, tomorrow 10:30, for Sunita Sharma, born 14 March 1958. Shall I book it? Say yes or no."│
+   │ "Yes" ─────────────────────────────────────────────────────────────►│ book (Idempotency-Key = call + turn)
+   │◄── "Booked. You'll get the details on WhatsApp." ──────────────────│                               │
+   │ "Can I talk to someone?" ──────────────────────────────────────────►│ handoff ticket + summary ────►│ offer (role=alert)
+   │◄── "Connecting you now. I've passed on your details." ─────────────│                               │ Accept
+   │                                     │◄── agent joins room (WebRTC) or desk phone leg ──────────────│
+   │◄═══════════════════ caller and agent talk; AI leaves the room ═════════════════════════════════════│
+ Emergency at any moment:
+   │ "chest pain, can't breathe" ───────────────────────────────────────►│ deterministic filter on partial transcript
+   │◄── fixed message: "Please dial 108 or 112 now. I am connecting you to our casualty desk." ─────────│
+   │                                     │◄── new leg to casualty-desk number; emergency_alerts ──────►│ alert on every staff screen
+</pre><figcaption>Inbound AI voice call with booking, warm transfer and the emergency path.</figcaption></figure>
+<ol>
+<li>The hospital forwards its existing number to a DID on our Indian SIP trunk. The trunk routes to LiveKit SIP, which creates a room per call; the dispatch rule names the tenant by the dialled number, looked up in <a href="#tbl-channel_accounts"><code>channel_accounts</code></a>; a dialled number that maps to no active tenant is rejected at the dispatch rule (E11-S01 AC4). A <a href="#tbl-calls"><code>calls</code></a> row is opened, with the caller number stored only as a hash (E11-S01 AC5).</li>
+<li>The voice agent greets in the tenant's first language with the recording and AI notice from the approved template ("Press 0 or say staff at any time to speak to a person", E11-S01 AC2), and switches when the caller speaks another enabled language.</li>
+<li>Identity follows F11: caller number to find the account holder, then the caller says full name and date of birth; never voice alone. Changing the contact number, adding or removing a family member, or cancelling all upcoming bookings needs a 6-digit OTP sent by SMS or WhatsApp to the account's registered number (valid 5 minutes, 3 attempts: the patient OTP policy of 12.9), read back by the caller (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S03">E11-S03</a> AC3). A withheld or unknown number can book for a new person after name and date of birth, but hears no existing booking without an OTP (AC4).</li>
+<li>Slots come only from the SQL tool (ADR-215), at most 3 at a time. Before booking, the agent reads back person, both identifiers, doctor, date, time and branch, and books only on an explicit "yes" or a press of 1: the spoken equivalent of the Confirm gate (E11-S02 AC3). The booking write is the same service call as chat (13.2).</li>
+<li>Warm transfer: on request, after two failed understanding turns, or on low confidence, the agent writes a <a href="#tbl-handoff_tickets"><code>handoff_tickets</code></a> row with a short summary and the caller's identifiers as verified so far. The staff member hears a summary of no more than 20 seconds (person, request, identity status) and sees the same summary, labelled "AI summary", on screen (E11-S05 AC1, AC3). The contact centre sees an offer with the summary; the first agent to accept joins the room (browser WebRTC or a desk-phone leg) and the AI leaves. A <a href="#tbl-call_transfers"><code>call_transfers</code></a> row records who, when and the outcome.</li>
+<li>After the call the agent graph writes the summary and intent tags to the ticket and the call; minutes go to <a href="#tbl-usage_events"><code>usage_events</code></a> (AI voice minutes are metered, F11).</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Emergency words or phrases (tenant list, plus built-ins) in any partial transcript</td><td>The deterministic filter fires before the LLM sees the turn, within 1 second of the phrase ending (E11-S04 AC1). The agent plays the fixed message telling the caller to dial 108 or 112, dials the casualty-desk number as a new leg and bridges it, writes <a href="#tbl-emergency_alerts"><code>emergency_alerts</code></a>, and raises a <code>role="alert"</code> banner on every staff screen of that branch. No booking or LLM turn continues.</td></tr>
+<tr><td>Casualty desk does not answer within 30 seconds (E11-S04-AC3)</td><td>The caller hears the 108/112 message again and stays connected while a second casualty number is tried if one is configured; an emergency alert goes to the branch and escalates to the branch admin and the contact-centre supervisor. The platform never dials or transfers to 108 or 112 itself (AC4).</td></tr>
+<tr><td>No agent accepts the transfer within 30 seconds (E11-S05-AC2), or outside contact-centre hours</td><td>The caller returns to the AI and is offered a callback; the ticket becomes a callback task in the contact centre with the summary and a due time; the call ends politely.</td></tr>
+<tr><td>Speech-to-text, LLM or text-to-speech does not respond within 3 seconds (E11-S02-AC6)</td><td>No retry inside the turn: the agent says it is connecting the caller to staff (recorded fallback) and starts the warm-transfer path; nothing is booked. A reply not ready after 700 ms gets a short filler phrase first (E11-S02-AC4).</td></tr>
+<tr><td>Speech-to-text fails for 50% of requests over 60 seconds</td><td>The breaker opens; new calls hear a recorded bilingual message and are transferred to staff, and on-call is paged (E11-S12-AC2).</td></tr>
+<tr><td>The caller is silent for 8 seconds</td><td>The agent prompts once; after another 8 seconds it says goodbye with the hospital's number and ends the call (E11-S12-AC3).</td></tr>
+<tr><td>Name and date of birth do not match any person on that number</td><td>No booking for an unverified person; the agent offers a transfer to registration.</td></tr>
+<tr><td>Caller hangs up mid-booking</td><td>No booking without the "yes"; if the "yes" was heard and the write succeeded, the WhatsApp confirmation still goes out.</td></tr>
+<tr><td>Voice minutes allowance used up</td><td>Calls continue; minutes beyond the facility's monthly allowance are metered as overage at the per-minute rate, and the admin was notified at 80% and 100% (E11-S09-AC3). Only a plan without the voice feature skips the AI: the entitlement check at call start sends the call to the hospital's fallback number.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>calls</code>, <code>call_transfers</code>, <code>handoff_tickets</code>, <code>emergency_alerts</code>, <a href="#tbl-appointments"><code>appointments</code></a>, <a href="#tbl-otp_challenges"><code>otp_challenges</code></a> (sensitive changes), <code>usage_events</code>, <a href="#tbl-notifications"><code>notifications</code></a>. Recordings and transcripts go to S3 with the tenant's retention class.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>How LiveKit SIP performs a warm transfer (adding a second outbound leg versus SIP REFER) and whether the chosen Indian trunk supports it; LiveKit dispatch-rule fields; speech-to-text and text-to-speech vendors and their India processing; latency against the target of about 1.5 seconds at p50 and at most 2.5 seconds at p95 (NFR-PERF-4, E11-S02-AC4), which the pilot must measure. <span class="pill unverified">Not verified</span></p></div>
+
+<h3 id="s13-6">13.6 Staff sign in through Cognito with MFA, then pick a hospital</h3>
+<figure id="seq-staff-sso-login"><pre class="diagram">
+ Browser (apps/web)        api (identity)                     Cognito (staff pool)          Chain IdP (SAML/OIDC)
+   │ /login: work email ─►│ domain ► idp_connections          │                               │
+   │                      │ oidc_login_states: state, nonce,  │                               │
+   │                      │ PKCE verifier (encrypted), 10 min │                               │
+   │◄── 302 + __Host-oidc_bind cookie (random, 10 min) ───────│                               │
+   │── GET /oauth2/authorize?client_id=…&amp;code_challenge=S256…&amp;state&amp;nonce&amp;identity_provider ─►│
+   │                      │                                   │── SAML/OIDC request ─────────►│ password + MFA
+   │                      │                                   │◄── assertion ────────────────│ (chain's policy)
+   │   (local staff: managed login with passkey, or password + email OTP)                     │
+   │◄── 302 /api/v1/auth/callback?code&amp;state ────────────────│                               │
+   │── callback (cookie: __Host-oidc_bind) ──►│ state + bind ok, single use                    │
+   │                      │── POST /oauth2/token (secret, code_verifier) ─►│                  │
+   │                      │◄── ID token (RS256) ──────────────│                               │
+   │                      │ verify sig (JWKS), iss, aud, exp, nonce                           │
+   │                      │ (provider, sub) ► staff_users ► memberships                       │
+   │                      │ new staff_sessions row; discard Cognito tokens                    │
+   │◄── 302 /select-tenant (several hospitals) or / ; Set-Cookie clinic_session                │
+   │── POST /v1/auth/session/tenant ─►│ check membership; rotate session; audit               │
+   │◄── new cookie + CSRF; console loads with tenant, branch, permissions, entitlements        │
+</pre><figcaption>Staff sign-in with Cognito as identity provider and our database as the authority for tenant, role and session (ADR-206, FE-04).</figcaption></figure>
+<ol>
+<li><code>/login</code> takes the work email and navigates to <code>/api/v1/auth/login</code>. The backend looks up the email domain in <a href="#tbl-idp_connections"><code>idp_connections</code></a>; a chain domain selects that chain's app client and provider, anything else selects the local-staff client. A tenant host such as <code>&lt;tenant-slug&gt;.app.&lt;product-domain&gt;</code> pre-selects the chain without asking.</li>
+<li>The backend writes <a href="#tbl-oidc_login_states"><code>oidc_login_states</code></a> (hash of <code>state</code>, <code>nonce</code>, encrypted PKCE verifier, client, safe <code>next</code> path, expiry 10 minutes) and sets a short-lived <code>__Host-oidc_bind</code> cookie with <code>SameSite=Lax</code> that ties the flow to this browser (login-CSRF defence) <span class="pill">Proposed</span>. It redirects to Cognito's authorize endpoint with <code>code_challenge_method=S256</code>, <code>state</code>, <code>nonce</code>, <code>login_hint</code> and the provider name; <code>prompt=login</code> is added after an idle expiry or "Switch user" (12.8).</li>
+<li>Chain staff authenticate at the chain's identity provider under the chain's MFA policy. Local staff use managed login with a passkey, or password plus email OTP (FE-04a).</li>
+<li>The callback checks <code>state</code> against the row and the bind cookie, marks the row used, and exchanges the code (valid 5 minutes) at the token endpoint with the client secret and verifier. It validates the ID token: RS256 signature against the pool's JWKS, issuer, audience equal to the client id, expiry and <code>nonce</code>.</li>
+<li>The user is found by provider and subject, never by email. A first sign-in binds the identity only through a pending invitation created in <code>/settings/staff</code>: the invitation link is single-use and expires after 7 days, after which an admin can resend it (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S03">P3-S03</a> AC2) <span class="pill">Proposed</span>; no role is ever granted automatically.</li>
+<li>A <a href="#tbl-staff_sessions"><code>staff_sessions</code></a> row is created (token hash only, as Phase 1) and the Cognito tokens are discarded. One active membership goes straight to <code>/</code>; several go to <code>/select-tenant</code>, which lists hospitals from <a href="#tbl-memberships"><code>memberships</code></a>. Choosing one rotates the session, sets tenant and default branch, and writes the audit event.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td><code>state</code> unknown, used or expired; bind cookie missing</td><td>400 problem <code>LOGIN_STATE_INVALID</code>; <code>/login</code> shows "Your sign-in expired. Start again."; security log entry.</td></tr>
+<tr><td>Cognito or the chain's provider returns an error, or the user cancels</td><td>Back to <code>/login</code> with a generic message; the provider's error code is logged, not shown.</td></tr>
+<tr><td>ID token fails any check</td><td>401, no session, security log entry with the failed check name; repeated failures alert.</td></tr>
+<tr><td>Authenticated but no staff user or no active membership</td><td>"Your account isn't set up in SlotSense yet. Ask your hospital admin." No session is created.</td></tr>
+<tr><td>Tenant suspended</td><td>That hospital is shown as unavailable in <code>/select-tenant</code>; other memberships still work.</td></tr>
+<tr><td>Cognito unavailable (no answer within 5 seconds)</td><td>Existing sessions keep working until they expire; <code>/login</code> says "Sign-in is unavailable right now; please try again in a few minutes" with a support link, and an alert fires (P3-S01-AC5). In a Cognito Region failover, see the recovery-mode rule in 12.8.</td></tr>
+<tr><td>Too many sign-in starts from one IP, or wrong one-time codes</td><td>WAF rate rule on <code>/api/v1/auth/login</code> and the callback; 5 wrong one-time codes in a row block sign-in for 15 minutes and log a security event (P3-S02-AC2); Cognito's own lockout applies to local passwords.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>oidc_login_states</code>, <a href="#tbl-staff_users"><code>staff_users</code></a> (identity link on the first sign-in, last sign-in time), <code>staff_sessions</code>, <a href="#tbl-audit_log"><code>audit_log</code></a> (sign-in, tenant selection, failures as security events).</p>

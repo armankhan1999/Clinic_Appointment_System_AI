@@ -1,0 +1,148 @@
+
+<h3 id="s11-2">11.2 Environment variables per process</h3>
+<p>Settings load through pydantic-settings as in Phase 1 (<code>apps/backend/src/clinic/config.py:18-19</code>: <code>extra="ignore"</code>, repository-root <code>.env</code> in development only). Variable names are the upper-case field names, as Phase 1's own validation messages show (<code>config.py:58</code>, <code>:65</code>). Each process validates its own settings class at start and exits non-zero on a missing or malformed value (6.11). "Secret" values come from AWS Secrets Manager, are typed <code>SecretStr</code>, never logged, and are added to Phase 1's redaction list (<code>observability.py:23-36</code>). Examples are placeholders, never real values. Tenant configuration (numbers, templates, gateway accounts, connectors, hours, languages) is data, not environment (6.11).</p>
+
+<h4 id="s11-2-base">Every process</h4>
+<div class="table-wrap"><table class="data"><caption>Variables read by every process</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Purpose</th><th scope="col">Secret</th><th scope="col">Example placeholder</th><th scope="col">Phase 1</th></tr></thead>
+<tbody>
+<tr><td class="id">ENV</td><td><code>development</code>, <code>test</code>, <code>staging</code> or <code>production</code>; production refuses unsafe settings (sandbox ABDM URLs, <code>DB_SSL=disable</code>, an API-key AI variable)</td><td>No</td><td><code>production</code></td><td><code>config.py:21</code> (adds <code>staging</code>)</td></tr>
+<tr><td class="id">LOG_LEVEL</td><td>structlog level</td><td>No</td><td><code>INFO</code></td><td><code>config.py:50</code></td></tr>
+<tr><td class="id">AWS_REGION</td><td>Region of SQS, S3, KMS, SES, Secrets Manager; must be <code>ap-south-1</code>, or <code>ap-south-2</code> in a declared DR run (ADR-228)</td><td>No</td><td><code>ap-south-1</code></td><td>New</td></tr>
+<tr><td class="id">DB_HOST</td><td>Pooled endpoint (PrivateLink dedicated pooler, 6.4)</td><td>No</td><td><code>&lt;privatelink-endpoint&gt;</code></td><td><code>config.py:25</code></td></tr>
+<tr><td class="id">DB_PORT</td><td>Pooler port</td><td>No</td><td><code>6543</code></td><td><code>config.py:26</code> (default 5432)</td></tr>
+<tr><td class="id">DB_NAME</td><td>Database name</td><td>No</td><td><code>postgres</code></td><td><code>config.py:27</code></td></tr>
+<tr><td class="id">SUPABASE_PROJECT_REF</td><td>Pooler login suffix <code>role.&lt;ref&gt;</code>; empty for plain Postgres or RDS</td><td>No</td><td><code>&lt;project-ref&gt;</code></td><td><code>config.py:24</code></td></tr>
+<tr><td class="id">DB_SCHEMA</td><td>Tenant-data schema</td><td>No</td><td><code>clinic</code></td><td><code>config.py:31</code></td></tr>
+<tr><td class="id">DB_SSL_ROOT_CERT</td><td>CA file for <code>verify-full</code></td><td>No</td><td><code>/etc/slotsense/db-ca.crt</code></td><td><code>config.py:34</code></td></tr>
+<tr><td class="id">DB_SSL</td><td><code>auto</code>; <code>disable</code> only for the CI container, refused in production</td><td>No</td><td><code>auto</code></td><td><code>config.py:36</code></td></tr>
+<tr><td class="id">DB_STATEMENT_CACHE_SIZE</td><td>asyncpg statement cache; 0 behind the transaction pooler (6.4)</td><td>No</td><td><code>0</code></td><td>New</td></tr>
+<tr><td class="id">DB_POOL_SIZE, DB_MAX_OVERFLOW</td><td>SQLAlchemy pool per task, sized per process from load tests</td><td>No</td><td><code>10</code>, <code>5</code></td><td>New</td></tr>
+<tr><td class="id">VALKEY_URL</td><td>ElastiCache (Valkey) endpoint with TLS: rate limits, locks, breaker state, SSE fan-out</td><td>No</td><td><code>rediss://&lt;cluster-endpoint&gt;:6379</code></td><td>New</td></tr>
+<tr><td class="id">VALKEY_AUTH_TOKEN</td><td>Valkey auth</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">SQS_QUEUE_URL_PREFIX</td><td>Queue URL prefix; queue names are fixed in code (8.4)</td><td>No</td><td><code>https://sqs.ap-south-1.amazonaws.com/&lt;account-id&gt;/&lt;env&gt;-</code></td><td>New</td></tr>
+<tr><td class="id">KMS_PLATFORM_KEY_ARN</td><td>Platform key for platform-schema secrets and sealed values (tenant keys come from the tenant catalog)</td><td>No</td><td><code>arn:aws:kms:ap-south-1:&lt;account-id&gt;:key/&lt;key-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">PRODUCT_DOMAIN</td><td>Base for <code>app.</code>, <code>hooks.</code> and patient subdomains (7.1)</td><td>No</td><td><code>&lt;product-domain&gt;</code></td><td>New</td></tr>
+<tr><td class="id">RATE_LIMIT_FALLBACK_REPLICAS</td><td>Replica count N of this service, set from the same Terraform value as its desired count; while Valkey is unreachable the local limiter allows 1/N of each limit (6.7, P2-S08 AC4) <span class="pill">Proposed</span></td><td>No</td><td><code>4</code></td><td>New</td></tr>
+<tr><td class="id">OTEL_SERVICE_NAME, OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_RESOURCE_ATTRIBUTES</td><td>OpenTelemetry SDK settings for the ADOT collector (ADR-223); the resource attributes carry environment and process type, never tenant data</td><td>No</td><td><code>slotsense-api</code>, <code>http://localhost:4318</code>, <code>deployment.environment=production</code></td><td>New</td></tr>
+</tbody></table></div>
+<p><span class="pill unverified">Not verified</span> That the pinned OpenTelemetry Python SDK reads these three standard variable names without code; check against the installed version in P5.</p>
+
+<h4 id="s11-2-api">api</h4>
+<div class="table-wrap"><table class="data"><caption>Variables read by the api process</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Purpose</th><th scope="col">Secret</th><th scope="col">Example placeholder</th><th scope="col">Phase 1</th></tr></thead>
+<tbody>
+<tr><td class="id">API_PORT</td><td>Public listener behind the ALB (Phase 1 binds 127.0.0.1 only; Phase 2 binds the task's interface)</td><td>No</td><td><code>8000</code></td><td><code>config.py:53</code></td></tr>
+<tr><td class="id">INTERNAL_API_PORT</td><td>Private listener for the voice agent (7.7)</td><td>No</td><td><code>8081</code></td><td>New</td></tr>
+<tr><td class="id">DB_APP_PASSWORD</td><td>Password of <code>clinic_app</code></td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td><code>config.py:29</code></td></tr>
+<tr><td class="id">AUTH_SECRET</td><td>Keys the hashes of attempted usernames for the legacy password login (32+ characters)</td><td>Yes</td><td><code>&lt;32-plus-random-characters&gt;</code></td><td><code>config.py:40-41</code>; used at <code>services/staff_auth.py:222</code></td></tr>
+<tr><td class="id">LEGACY_PASSWORD_LOGIN</td><td>Keeps Phase 1 password sign-in for tenant 1 until its Cognito cut-over (7.8); <code>false</code> answers 410 <code>LEGACY_LOGIN_DISABLED</code>. The start value comes from the environment; the api re-reads the same name from SSM Parameter Store at most every 5 minutes, so setting it back to <code>true</code> restores local sign-in within 5 minutes without a deploy during the first 30 days (P3-S03 AC3) <span class="pill">Proposed</span>. Task P3-S03-T03 calls it <code>LOCAL_LOGIN_ENABLED</code>: same flag</td><td>No</td><td><code>false</code></td><td>New</td></tr>
+<tr><td class="id">STAFF_APP_ORIGIN, OPS_APP_ORIGIN, PATIENT_DOMAIN_SUFFIX</td><td>Allowed origins and the patient-host suffix (7.1, 6.3)</td><td>No</td><td><code>https://app.&lt;product-domain&gt;</code>, <code>https://ops.&lt;internal-domain&gt;</code>, <code>care.&lt;product-domain&gt;</code></td><td>New</td></tr>
+<tr><td class="id">COGNITO_STAFF_USER_POOL_ID, COGNITO_STAFF_DOMAIN, COGNITO_STAFF_CLIENT_ID</td><td>Staff pool, managed-login domain and the local-user app client (chain IdP clients live in <a href="#tbl-idp_connections">idp_connections</a>)</td><td>No</td><td><code>ap-south-1_&lt;id&gt;</code>, <code>&lt;auth-domain&gt;</code>, <code>&lt;client-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">COGNITO_STAFF_CLIENT_SECRET</td><td>Confidential-client secret</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">COGNITO_OPS_USER_POOL_ID, COGNITO_OPS_DOMAIN, COGNITO_OPS_CLIENT_ID, COGNITO_OPS_CLIENT_SECRET</td><td>Operator pool (ADR-206); the secret is secret</td><td>Last only</td><td><code>ap-south-1_&lt;id&gt;</code>, …</td><td>New</td></tr>
+<tr><td class="id">STEP_UP_MAX_AGE_SECONDS</td><td>Step-up window: a high-risk action needs MFA within this many seconds, otherwise 401 <code>STEP_UP_REQUIRED</code> (7.2, P3-S09 AC1-AC2)</td><td>No</td><td><code>300</code></td><td>New</td></tr>
+<tr><td class="id">INTERNAL_SERVICE_TOKEN_KEYS</td><td>Keys (by key id) that verify the voice agent's service tokens</td><td>Yes</td><td><code>&lt;kid&gt;:&lt;key&gt;,&lt;kid&gt;:&lt;key&gt;</code></td><td>New</td></tr>
+<tr><td class="id">CALL_CONTEXT_TOKEN_KEY, FLOW_TOKEN_KEY</td><td>Sign call-context tokens (7.7) and WhatsApp flow tokens (10.2)</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_APP_ID</td><td>Our Meta app (onboarding code exchange)</td><td>No</td><td><code>&lt;meta-app-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_APP_SECRETS</td><td>App secret, two comma-separated values during rotation (Flows signature, code exchange)</td><td>Yes</td><td><code>&lt;current&gt;,&lt;previous&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_GRAPH_BASE_URL, META_GRAPH_API_VERSION</td><td>Graph API base and the pinned version (10.2)</td><td>No</td><td><code>https://graph.facebook.com</code>, <code>v&lt;NN&gt;.0</code></td><td>New</td></tr>
+<tr><td class="id">TELEGRAM_API_BASE_URL</td><td>Bot API base for <code>getMe</code>, <code>setWebhook</code>, <code>deleteWebhook</code> (10.3)</td><td>No</td><td><code>https://api.telegram.org</code></td><td>New</td></tr>
+<tr><td class="id">SES_CONFIGURATION_SET</td><td>Configuration set whose events go to SNS and SQS (10.4)</td><td>No</td><td><code>&lt;env&gt;-tenant-mail</code></td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_AUTH_BASE_URL, RAZORPAY_API_BASE_URL</td><td>OAuth and API bases (10.9)</td><td>No</td><td><code>https://auth.razorpay.com</code>, <code>https://api.razorpay.com/v1</code></td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_PARTNER_CLIENT_ID</td><td>Partner OAuth client</td><td>No</td><td><code>&lt;partner-client-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_PARTNER_CLIENT_SECRET</td><td>Partner OAuth secret</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_OAUTH_REDIRECT_URI</td><td>Registered HTTPS callback (7.3)</td><td>No</td><td><code>https://app.&lt;product-domain&gt;/api/v1/payment-gateways/razorpay/callback</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_ENV</td><td><code>sandbox</code> or <code>production</code>; must agree with the URLs and <code>ABDM_CM_ID</code> (10.7)</td><td>No</td><td><code>sandbox</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_GATEWAY_BASE_URL, ABDM_ABHA_BASE_URL, ABDM_CM_ID</td><td>Gateway, ABHA service and consent-manager id</td><td>No</td><td><code>https://dev.abdm.gov.in</code>, <code>https://abhasbx.abdm.gov.in/abha/api/v3</code>, <code>sbx</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_CLIENT_ID</td><td>Our single ABDM client</td><td>No</td><td><code>&lt;abdm-client-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_CLIENT_SECRET</td><td>ABDM client secret</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_RSA_OAEP_HASH</td><td>OAEP hash for ABHA input encryption, confirmed in the sandbox (10.7)</td><td>No</td><td><code>sha1</code></td><td>New</td></tr>
+<tr><td class="id">LIVEKIT_URL, LIVEKIT_API_KEY</td><td>LiveKit server and key for teleconsult join tokens (10.6)</td><td>No</td><td><code>wss://rtc.&lt;product-domain&gt;</code>, <code>&lt;key-id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">LIVEKIT_API_SECRET</td><td>LiveKit API secret</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">S3_DOCUMENTS_BUCKET, S3_EXPORTS_BUCKET, S3_IMPORTS_BUCKET</td><td>Buckets in <code>ap-south-1</code> with SSE-KMS (ADR-211)</td><td>No</td><td><code>&lt;env&gt;-slotsense-documents</code></td><td>New</td></tr>
+<tr><td class="id">PRESIGNED_URL_TTL_SECONDS</td><td>Download URL lifetime for documents, invoices and exports (7.3, 7.4); 5 minutes, as <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P8-S05">P8-S05</a> AC1 sets for patient documents. The 10-minute per-object grant after a link OTP is separate (7.4)</td><td>No</td><td><code>300</code></td><td>New</td></tr>
+<tr><td class="id">SSE_HEARTBEAT_SECONDS, SSE_MAX_STREAM_SECONDS</td><td>Stream heartbeat and recycle (frontend 12.12)</td><td>No</td><td><code>15</code>, <code>1800</code></td><td>New</td></tr>
+<tr><td class="id">GOOGLE_APPLICATION_CREDENTIALS, VERTEX_PROJECT, VERTEX_LOCATION</td><td>Workload identity federation configuration file (holds no private key) and Vertex project and region; must be <code>asia-south1</code> (P6-S01 AC2). Model routing values belong to section 9</td><td>No</td><td><code>/etc/slotsense/gcp-wif.json</code>, <code>&lt;gcp-project&gt;</code>, <code>asia-south1</code></td><td>New</td></tr>
+<tr><td class="id">LLM_TIMEOUT_SECONDS, AGENT_TURN_BUDGET_SECONDS</td><td>One model call and one turn budget; the turn must be at least one call</td><td>No</td><td><code>8.0</code>, <code>25.0</code></td><td><code>config.py:45</code>, <code>:47</code>, check at <code>:55-59</code></td></tr>
+<tr><td class="id">LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY</td><td>Self-hosted Langfuse in Mumbai (ADR-216)</td><td>No</td><td><code>https://langfuse.&lt;internal-domain&gt;</code>, <code>pk-&lt;id&gt;</code></td><td>New</td></tr>
+<tr><td class="id">LANGFUSE_SECRET_KEY</td><td>Langfuse secret key</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">TELEPHONY_PROVIDER, TELEPHONY_API_BASE_URL</td><td>The contact-centre <code>TelephonyProvider</code> implementation and its endpoint for click-to-call and call monitoring (7.3, E12-S02, E12-S05); credentials per channel account in the database <span class="pill unverified">Not verified</span> (provider not chosen)</td><td>No</td><td><code>&lt;provider-key&gt;</code>, <code>https://&lt;provider-host&gt;</code></td><td>New</td></tr>
+<tr><td class="id">BI_PROVIDER, BI_BASE_URL</td><td>Embedded BI add-on and its private endpoint for server-side guest tokens (<code>POST /analytics/embed-token</code>, E22-S11) <span class="pill unverified">Not verified</span> (BI tool not chosen: Superset or Metabase)</td><td>No</td><td><code>&lt;bi-tool&gt;</code>, <code>https://bi.&lt;internal-domain&gt;</code></td><td>New</td></tr>
+<tr><td class="id">BI_GUEST_TOKEN_SECRET</td><td>Credential the api uses to mint BI guest tokens</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+</tbody></table></div>
+
+<h4 id="s11-2-gateway">gateway</h4>
+<div class="table-wrap"><table class="data"><caption>Variables read by the gateway process</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Purpose</th><th scope="col">Secret</th><th scope="col">Example placeholder</th><th scope="col">Phase 1</th></tr></thead>
+<tbody>
+<tr><td class="id">GATEWAY_PORT</td><td>Listener behind the ALB for <code>hooks.</code></td><td>No</td><td><code>8000</code></td><td>New</td></tr>
+<tr><td class="id">DB_GATEWAY_PASSWORD</td><td>Password of <code>clinic_gateway</code> (insert inbox rows and call route lookups only, 7.6)</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_APP_SECRETS</td><td>Verify <code>X-Hub-Signature-256</code></td><td>Yes</td><td><code>&lt;current&gt;,&lt;previous&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_WEBHOOK_VERIFY_TOKEN</td><td>Subscription handshake (7.6)</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">WEBHOOK_MAX_BODY_BYTES</td><td>Raw-body cap; above Meta's 3 MB payloads</td><td>No</td><td><code>4194304</code></td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_WEBHOOK_SECRETS</td><td>Webhook secret(s) if Razorpay uses one per partner app; otherwise per account in the database <span class="pill unverified">Not verified</span> (10.9)</td><td>Yes</td><td><code>&lt;current&gt;,&lt;previous&gt;</code></td><td>New</td></tr>
+<tr><td class="id">LIVEKIT_API_KEY, LIVEKIT_API_SECRET</td><td>Verify LiveKit webhook tokens</td><td>Secret only</td><td><code>&lt;key-id&gt;</code>, <code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_ENV, ABDM_GATEWAY_BASE_URL, ABDM_CM_ID</td><td>Callback verification against the gateway's keys (10.7)</td><td>No</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">HIS_WEBHOOK_MAX_SKEW_SECONDS</td><td>Timestamp window for HIS and OIE HMAC (7.6)</td><td>No</td><td><code>300</code></td><td>New</td></tr>
+<tr><td class="id">SES_INBOUND_TOPIC_ARNS</td><td>SNS topic ARNs accepted on <code>/v1/email/sns</code> and <code>/v1/email/inbound</code> (7.6) <span class="pill">Proposed</span></td><td>No</td><td><code>arn:aws:sns:ap-south-1:&lt;account-id&gt;:&lt;env&gt;-email-inbound</code></td><td>New</td></tr>
+<tr><td class="id">BILLING_RAZORPAY_WEBHOOK_SECRETS</td><td>Verify <code>X-Razorpay-Signature</code> on <code>/v1/billing/razorpay</code>, SlotSense's own Razorpay Subscriptions account (7.6, E05-S10); two values during rotation</td><td>Yes</td><td><code>&lt;current&gt;,&lt;previous&gt;</code></td><td>New</td></tr>
+</tbody></table></div>
+
+<h4 id="s11-2-worker">worker</h4>
+<div class="table-wrap"><table class="data"><caption>Variables read by the worker process</caption>
+<thead><tr><th scope="col">Name</th><th scope="col">Purpose</th><th scope="col">Secret</th><th scope="col">Example placeholder</th><th scope="col">Phase 1</th></tr></thead>
+<tbody>
+<tr><td class="id">WORKER_QUEUES</td><td>Queues this worker group consumes (8.4); the <code>--queues</code> flag overrides it</td><td>No</td><td><code>inbox-messaging,inbox-payments,inbox-integration</code></td><td>New</td></tr>
+<tr><td class="id">WORKER_CONCURRENCY</td><td>Concurrent handlers per task</td><td>No</td><td><code>16</code></td><td>New</td></tr>
+<tr><td class="id">SQS_WAIT_TIME_SECONDS</td><td>Long-poll wait (SQS maximum 20 s)</td><td>No</td><td><code>20</code></td><td>New</td></tr>
+<tr><td class="id">DB_APP_PASSWORD</td><td><code>clinic_app</code></td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td><code>config.py:29</code></td></tr>
+<tr><td class="id">DB_MAINTENANCE_PASSWORD</td><td><code>clinic_maintenance</code> for retention, erasure, partitions, audit sealing, KPI roll-ups (8.5)</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">META_GRAPH_BASE_URL, META_GRAPH_API_VERSION, TELEGRAM_API_BASE_URL</td><td>Sending (10.2, 10.3)</td><td>No</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">SMS_PROVIDER, SMS_PROVIDER_BASE_URL</td><td>The <code>SmsProvider</code> implementation and its endpoint; credentials per tenant in the database (10.4)</td><td>No</td><td><code>&lt;provider-key&gt;</code>, <code>https://&lt;provider-host&gt;</code></td><td>New</td></tr>
+<tr><td class="id">SES_CONFIGURATION_SET, PLATFORM_EMAIL_FROM</td><td>Tenant mail events; sender for platform mail (invoices, alerts)</td><td>No</td><td><code>&lt;env&gt;-tenant-mail</code>, <code>no-reply@&lt;product-domain&gt;</code></td><td>New</td></tr>
+<tr><td class="id">ABDM_* (as in api)</td><td>Gateway session, <code>on-share</code>, ABHA reads</td><td>Secret only for the client secret</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">RAZORPAY_* (as in api)</td><td>Token refresh, polling, refunds, reconciliation</td><td>Secret only for the client secret</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</td><td>Dispatch-rule reconciler (10.6)</td><td>Secret only</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">FHIR_VALIDATOR_URL</td><td>Private FHIR validator service (BE-28)</td><td>No</td><td><code>http://fhir-validator.&lt;internal-zone&gt;:8080</code></td><td>New</td></tr>
+<tr><td class="id">OIE_OUTBOUND_URL</td><td>OIE HTTP listener for outbound HL7 (10.8)</td><td>No</td><td><code>http://oie.&lt;internal-zone&gt;:8443</code></td><td>New</td></tr>
+<tr><td class="id">OUTBOUND_WEBHOOK_TIMEOUT_SECONDS</td><td>Delivery timeout (10.11)</td><td>No</td><td><code>10</code></td><td>New</td></tr>
+<tr><td class="id">S3_INBOUND_EMAIL_BUCKET</td><td>Encrypted bucket where the SES receiving rule stores enquiry emails (E12-S01)</td><td>No</td><td><code>&lt;env&gt;-slotsense-inbound-mail</code></td><td>New</td></tr>
+<tr><td class="id">TELEPHONY_PROVIDER, TELEPHONY_API_BASE_URL</td><td>Call-event processing, recordings and CDR reconciliation (as in api)</td><td>No</td><td>as in api</td><td>New</td></tr>
+<tr><td class="id">BILLING_RAZORPAY_KEY_ID, BILLING_RAZORPAY_KEY_SECRET</td><td>SlotSense's own Razorpay Subscriptions account: dunning payment links and mandate status reads (E05-S10); never a hospital's account</td><td>Secret only</td><td><code>&lt;key-id&gt;</code>, <code>&lt;from-secrets-manager&gt;</code></td><td>New</td></tr>
+<tr><td class="id">LIVEKIT_HEALTH_URL</td><td>Health endpoint that <code>teleconsult.health_watch</code> reads (8.5, E16-S07 AC4) <span class="pill unverified">Not verified</span> (the self-hosted LiveKit health path)</td><td>No</td><td><code>http://livekit.&lt;internal-zone&gt;:7880/</code></td><td>New</td></tr>
+<tr><td class="id">S3_DOCUMENTS_BUCKET, S3_EXPORTS_BUCKET, S3_IMPORTS_BUCKET, S3_RECORDINGS_BUCKET</td><td>Rendering, exports, imports, call recordings</td><td>No</td><td><code>&lt;env&gt;-slotsense-recordings</code></td><td>New</td></tr>
+<tr><td class="id">GOOGLE_APPLICATION_CREDENTIALS, VERTEX_*, LLM_TIMEOUT_SECONDS, AGENT_TURN_BUDGET_SECONDS, LANGFUSE_*</td><td>Agent turns and AI batch work (section 9)</td><td>Langfuse secret only</td><td>as in api</td><td><code>config.py:45</code>, <code>:47</code></td></tr>
+</tbody></table></div>
+
+<h4 id="s11-2-scheduler">scheduler, voice-agent and migrate</h4>
+<div class="table-wrap"><table class="data"><caption>Variables read by the scheduler, voice-agent and migrate processes</caption>
+<thead><tr><th scope="col">Process</th><th scope="col">Name</th><th scope="col">Purpose</th><th scope="col">Secret</th><th scope="col">Example placeholder</th></tr></thead>
+<tbody>
+<tr><td class="id">scheduler</td><td>DB_DIRECT_HOST, DB_DIRECT_PORT</td><td>Direct connection that holds the advisory lock (never the transaction pooler, 8.5)</td><td>No</td><td><code>&lt;direct-endpoint&gt;</code>, <code>5432</code></td></tr>
+<tr><td class="id">scheduler</td><td>DB_APP_PASSWORD</td><td>Role for <code>job_runs</code> inserts and tenant listing; LLD section 2.3 fixes the role</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td></tr>
+<tr><td class="id">scheduler</td><td>SCHEDULER_LOCK_KEY, SCHEDULER_TICK_SECONDS, SCHEDULER_LOCK_RETRY_SECONDS</td><td>Advisory-lock key, tick interval, standby retry (8.5)</td><td>No</td><td><code>&lt;bigint&gt;</code>, <code>30</code>, <code>10</code></td></tr>
+<tr><td class="id">voice-agent</td><td>LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_AGENT_NAME</td><td>Worker registration and the agent name dispatch rules use (10.6)</td><td>Secret only</td><td><code>wss://rtc.&lt;product-domain&gt;</code>, <code>&lt;key-id&gt;</code>, <code>&lt;from-secrets-manager&gt;</code>, <code>slotsense-voice</code></td></tr>
+<tr><td class="id">voice-agent</td><td>INTERNAL_API_BASE_URL</td><td>Private internal API (7.7)</td><td>No</td><td><code>http://api.&lt;internal-zone&gt;:8081/internal/v1</code></td></tr>
+<tr><td class="id">voice-agent</td><td>INTERNAL_SERVICE_TOKEN_KEY</td><td>Signs service tokens (current key id)</td><td>Yes</td><td><code>&lt;kid&gt;:&lt;key&gt;</code></td></tr>
+<tr><td class="id">voice-agent</td><td>STT_PROVIDER, STT_API_BASE_URL, TTS_PROVIDER, TTS_API_BASE_URL</td><td>Speech vendor and endpoints (10.6)</td><td>No</td><td><code>&lt;vendor&gt;</code>, <code>https://&lt;vendor-host&gt;</code></td></tr>
+<tr><td class="id">voice-agent</td><td>STT_API_KEY, TTS_API_KEY</td><td>Speech vendor keys</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code></td></tr>
+<tr><td class="id">voice-agent</td><td>GOOGLE_APPLICATION_CREDENTIALS, VERTEX_PROJECT, VERTEX_LOCATION, VOICE_LLM_MODEL</td><td>Text turns on <code>gemini-3.5-flash-lite</code> in <code>asia-south1</code></td><td>No</td><td><code>/etc/slotsense/gcp-wif.json</code>, <code>&lt;gcp-project&gt;</code>, <code>asia-south1</code>, <code>gemini-3.5-flash-lite</code></td></tr>
+<tr><td class="id">voice-agent</td><td>VOICE_TURN_TIMEOUT_SECONDS, VOICE_FILLER_AFTER_MS, VOICE_SILENCE_TIMEOUT_SECONDS, VOICE_TRANSFER_RING_SECONDS, VOICE_TOOL_TIMEOUT_SECONDS</td><td>Backlog timers (E11-S02, E11-S05, E11-S12) and the tool-call timeout</td><td>No</td><td><code>3</code>, <code>700</code>, <code>8</code>, <code>30</code>, <code>2.5</code></td></tr>
+<tr><td class="id">voice-agent</td><td>LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY</td><td>Masked traces (ADR-216)</td><td>Secret key only</td><td>as in api</td></tr>
+<tr><td class="id">migrate</td><td>DB_MIGRATOR_PASSWORD</td><td><code>clinic_migrator</code> for Alembic (ADR-224)</td><td>Yes</td><td><code>&lt;from-secrets-manager&gt;</code> (Phase 1 <code>config.py:28</code>)</td></tr>
+<tr><td class="id">migrate</td><td>DB_DIRECT_HOST, DB_DIRECT_PORT, MIGRATE_TARGET</td><td>Direct connection and Alembic target revision</td><td>No</td><td><code>&lt;direct-endpoint&gt;</code>, <code>5432</code>, <code>head</code></td></tr>
+<tr><td class="id">tests only</td><td>DB_TEST_APP_PASSWORD, DB_TEST_SCHEMA</td><td>Test role and schema; the schema must differ from <code>DB_SCHEMA</code></td><td>Password only</td><td><code>clinic_test</code> (Phase 1 <code>config.py:30</code>, <code>:32</code>, check at <code>:61-66</code>)</td></tr>
+</tbody></table></div>
+<p>The <code>voice-agent</code> refuses to start if any <code>DB_*</code> variable is present <span class="pill">Proposed</span>, so its rule of never opening a database connection (6.8) is enforced, not just intended. Every process refuses to start in production if <code>GEMINI_API_KEY</code> is set (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S01">P6-S01</a> AC2).</p>
+
+<h4 id="s11-2-removed">Phase 1 variables that go away</h4>
+<div class="table-wrap"><table class="data"><caption>Removed or moved Phase 1 variables</caption>
+<thead><tr><th scope="col">Phase 1 variable</th><th scope="col">Phase 1 source</th><th scope="col">Phase 2</th></tr></thead>
+<tbody>
+<tr><td class="id">TELEGRAM_BOT_TOKEN</td><td><code>config.py:38</code></td><td>Per-tenant bot token in <a href="#tbl-channel_accounts">channel_accounts</a> (10.3); tenant 1's token is moved there by the R0 migration and then deleted from the environment</td></tr>
+<tr><td class="id">GEMINI_API_KEY</td><td><code>config.py:39</code>; used at <code>agent/llm.py:121-135</code></td><td>Removed; Vertex AI through workload identity federation (ADR-213); production refuses to start if set</td></tr>
+<tr><td class="id">GEMINI_MODEL</td><td><code>config.py:42</code></td><td>Model routing configuration (section 9); <code>VOICE_LLM_MODEL</code> for the voice agent</td></tr>
+<tr><td class="id">CLINIC_TIMEZONE</td><td><code>config.py:49</code>, validated at <code>:68-75</code></td><td>Tenant and branch time zone in the database (default <code>Asia/Kolkata</code> for new tenants, LLD section 3)</td></tr>
+<tr><td class="id">DB_OWNER_PASSWORD</td><td><code>.env.example:15</code> (not read by <code>config.py</code>)</td><td>Used only by the bootstrap script on a workstation or the P1 pipeline; never given to a running process</td></tr>
+</tbody></table></div>

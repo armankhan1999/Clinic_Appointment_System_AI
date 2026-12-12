@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlotSense AI | Phase 2 DOC-NAME</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23693cf4%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c360b3%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22url%28%23g%29%22/%3E%3Cg%20fill%3D%22%23fff%22%20transform%3D%22translate%286.7%206.7%29%20scale%280.775%29%22%3E%3Crect%20x%3D%223%22%20y%3D%224%22%20width%3D%2213%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Crect%20x%3D%223%22%20y%3D%2210.4%22%20width%3D%2218%22%20height%3D%223.2%22%20rx%3D%221.6%22/%3E%3Crect%20x%3D%223%22%20y%3D%2216.8%22%20width%3D%229%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Ccircle%20cx%3D%2219.5%22%20cy%3D%225.6%22%20r%3D%222.1%22/%3E%3C/g%3E%3C/svg%3E">
+<style>
+/* SlotSense AI engineering-document kit (Phase 2). Brand tokens match SlotSense-AI-Phase-2-BRD.html. */
+  :root {
+    --bg: #F5F6FB; --panel: #ECEEF6; --card: #FFFFFF;
+    --line: #E1E4F0; --line-strong: #C9CDE6;
+    --text: #11183D; --text-2: #3A4163; --muted: #4E5672;
+    --accent: #693CF4; --accent-text: #5B2EE6; --accent-tint: #EEEBFF; --accent-strong: #4A22C4; --accent-line: #D5CCFF;
+    --rule-color: #0B7A67; --rule-tint: #E3F6F1; --rule-line: #BFE5DA;
+    --warn-color: #8A4B00; --warn-tint: #FFF3E0; --warn-line: #F3D2A2;
+    --risk-color: #A3122A; --risk-tint: #FDECEF; --risk-line: #F4C2CB;
+    --heading: "Stack Sans Headline", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --body: "Stack Sans Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --mono: Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: 16px; }
+  body { margin: 0; background: var(--bg); color: var(--text-2); font: 15.5px/1.6 var(--body); }
+  a { color: var(--accent-text); text-underline-offset: 3px; }
+  a:hover { color: var(--accent-strong); }
+  a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  h1, h2, h3, h4 { font-family: var(--heading); color: var(--text); font-weight: 500; margin: 0; }
+  code, kbd, pre { font-family: var(--mono); }
+  code { font-size: 0.9em; color: var(--text); background: var(--panel); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 16px; top: 16px; background: #fff; padding: 8px 12px; z-index: 10; }
+
+  /* Header */
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+  header.doc-head { padding: 56px 0 36px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--body); color: var(--text); margin-bottom: 26px; }
+  .brand-mark { width: 26px; height: 26px; flex: none; }
+  .brand .doc { color: var(--muted); font-weight: 400; }
+  h1 { font-size: clamp(30px, 4.2vw, 44px); line-height: 1.12; letter-spacing: -0.012em; max-width: 24ch; }
+  .lead { font-size: 18px; line-height: 1.55; max-width: 70ch; margin: 16px 0 28px; }
+  .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin: 0; }
+  .meta div { border-top: 2px solid var(--line-strong); padding-top: 10px; }
+  .meta dt { font-size: 13px; color: var(--muted); }
+  .meta dd { margin: 2px 0 0; color: var(--text); font-size: 15px; }
+  .doc-nav { margin-top: 22px; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
+
+  /* Layout: sticky table of contents + content */
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 44px; align-items: start; }
+  nav.toc { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; padding: 28px 0; font-size: 13.5px; }
+  nav.toc h2 { font: 600 12.5px/1 var(--body); color: var(--muted); margin-bottom: 10px; }
+  nav.toc ol { list-style: none; margin: 0; padding: 0; }
+  nav.toc ol ol { padding-left: 12px; margin: 2px 0 6px; }
+  nav.toc a { display: block; padding: 3px 0; color: var(--text-2); text-decoration: none; }
+  nav.toc a:hover { color: var(--accent-text); text-decoration: underline; }
+  main { min-width: 0; padding-bottom: 40px; }
+
+  /* Sections */
+  section { padding: 44px 0 6px; }
+  section + section { border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; line-height: 1.2; }
+  h3 { font-size: 21px; line-height: 1.3; margin-top: 30px; }
+  h4 { font-size: 17px; line-height: 1.35; margin-top: 22px; }
+  .section-sub { margin: 8px 0 0; color: var(--muted); max-width: 78ch; }
+  main p, main li { max-width: 92ch; }
+  main ul, main ol { padding-left: 22px; }
+  main li + li { margin-top: 4px; }
+  b, strong { color: var(--text); font-weight: 600; }
+
+  /* Data tables */
+  .table-wrap { overflow-x: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.data caption { text-align: left; padding: 12px 14px 4px; font: 600 13.5px/1.4 var(--body); color: var(--text); }
+  table.data th { text-align: left; font: 600 12.5px/1.4 var(--body); color: var(--muted); background: var(--panel);
+    padding: 9px 12px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; position: sticky; top: 0; }
+  table.data td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.data tr:last-child td { border-bottom: 0; }
+  table.data td code { white-space: nowrap; }
+  table.data td.id, table.data th.id { white-space: nowrap; font-weight: 600; color: var(--text); }
+
+  /* Diagrams, code and figures */
+  figure { margin: 18px 0 0; }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  pre { margin: 14px 0 0; padding: 16px 18px; background: #0F1533; color: #E7E9F5; border-radius: 8px;
+    overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+  pre.diagram { background: var(--card); color: var(--text); border: 1px solid var(--line-strong); font-size: 12.5px; line-height: 1.35; }
+
+  /* Callouts */
+  .callout { margin: 16px 0 0; padding: 14px 18px; border-radius: 0 8px 8px 0; border-left: 3px solid var(--accent);
+    background: var(--accent-tint); color: var(--text); max-width: 96ch; }
+  .callout > :first-child { margin-top: 0; }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout.decision { border-color: var(--accent); background: var(--accent-tint); }
+  .callout.rule { border-color: var(--rule-color); background: var(--rule-tint); }
+  .callout.warn { border-color: var(--warn-color); background: var(--warn-tint); }
+  .callout.risk { border-color: var(--risk-color); background: var(--risk-tint); }
+  .callout .label { display: block; font: 600 12.5px/1.4 var(--body); color: var(--muted); margin-bottom: 4px; }
+
+  /* Pills: status, priority, plan, layer */
+  .pill { display: inline-block; font: 600 11.5px/1 var(--body); padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: var(--panel); color: var(--text); white-space: nowrap; vertical-align: 1px; }
+  .pill.must, .pill.p0 { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent-strong); }
+  .pill.should, .pill.p1 { background: var(--rule-tint); border-color: var(--rule-line); color: var(--rule-color); }
+  .pill.could, .pill.p2 { background: var(--panel); }
+  .pill.todo { background: var(--panel); color: var(--muted); }
+  .pill.doing { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn-color); }
+  .pill.review { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent-strong); }
+  .pill.done { background: var(--rule-tint); border-color: var(--rule-line); color: var(--rule-color); }
+  .pill.blocked { background: var(--risk-tint); border-color: var(--risk-line); color: var(--risk-color); }
+  .pill.unverified { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn-color); }
+
+  /* Story and acceptance-criteria cards */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-top: 14px; }
+  .card h4 { margin-top: 0; }
+  .card .story { margin: 8px 0 0; color: var(--text); }
+  .card .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  ol.ac { margin: 10px 0 0; padding-left: 0; list-style: none; counter-reset: ac; }
+  ol.ac > li { counter-increment: ac; position: relative; padding: 8px 0 8px 64px; border-top: 1px solid var(--line); max-width: none; }
+  ol.ac > li::before { content: "AC" counter(ac); position: absolute; left: 0; top: 8px; font: 600 12px/1.6 var(--body); color: var(--accent-strong); }
+  .gwt { display: grid; grid-template-columns: 54px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; }
+  .gwt span { font: 600 12.5px/1.6 var(--body); color: var(--muted); }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  details > summary { cursor: pointer; padding: 12px 16px; font: 500 16.5px/1.35 var(--heading); color: var(--text); }
+  details > div { padding: 0 16px 14px; }
+
+  /* Filters and progress (tracker) */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 18px; }
+  .controls label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .controls select, .controls input { font: 14px/1.2 var(--body); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: #fff; color: var(--text); min-height: 38px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 18px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .kpi b { display: block; font: 500 26px/1.1 var(--heading); color: var(--text); }
+  .kpi span { font-size: 13px; color: var(--muted); }
+  .bar { height: 8px; background: var(--panel); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+  .bar > i { display: block; height: 100%; background: var(--rule-color); }
+
+  footer.doc-foot { margin-top: 48px; padding: 26px 0 52px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  footer.doc-foot p { margin: 0 0 6px; max-width: 100ch; }
+
+  @media (max-width: 1000px) {
+    .layout { grid-template-columns: 1fr; gap: 0; }
+    nav.toc { position: static; max-height: none; padding: 20px 0 0; border-bottom: 1px solid var(--line); }
+  }
+  @media (max-width: 700px) {
+    .wrap { padding: 0 18px; }
+    .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    ol.ac > li { padding-left: 0; padding-top: 28px; }
+    .gwt { grid-template-columns: minmax(0, 1fr); }
+    .gwt > *, .card, ol.ac > li { min-width: 0; }
+    table.data td code { white-space: normal; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12px; }
+    nav.toc, .controls { display: none; }
+    .layout { grid-template-columns: 1fr; }
+    .card, table.data tr, figure { break-inside: avoid; }
+    a { color: var(--text); }
+    pre { white-space: pre-wrap; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="doc-head">
+  <div class="wrap">
+    <div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#693cf4"/><stop offset="1" stop-color="#c360b3"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><g fill="#fff" transform="translate(6.7 6.7) scale(0.775)"><rect x="3" y="4" width="13" height="3.2" rx="1.6" opacity="0.55"/><rect x="3" y="10.4" width="18" height="3.2" rx="1.6"/><rect x="3" y="16.8" width="9" height="3.2" rx="1.6" opacity="0.55"/><circle cx="19.5" cy="5.6" r="2.1"/></g></svg>SlotSense AI <span class="doc">DOC-NAME, Phase 2</span></div>
+    <h1>One-sentence title that states the document's main message</h1>
+    <p class="lead">Two or three plain sentences: what this document is for, who uses it, and how it relates to the other Phase 2 documents.</p>
+    <dl class="meta">
+      <div><dt>Status</dt><dd>Version 1, for review</dd></div>
+      <div><dt>Date</dt><dd>12 December 2026</dd></div>
+      <div><dt>Owner</dt><dd>ROLE (for example Principal solution architect)</dd></div>
+      <div><dt>Applies to</dt><dd>Phase 2, branch dev</dd></div>
+    </dl>
+    <nav class="doc-nav" aria-label="Phase 2 documents">
+      <a href="index.html">All Phase 2 documents</a>
+      <a href="SlotSense-AI-Phase-2-BRD.html">BRD</a>
+      <a href="SlotSense-AI-Phase-2-Product-Backlog.html">Product backlog</a>
+      <a href="SlotSense-AI-Phase-2-HLD.html">High-level design</a>
+      <a href="SlotSense-AI-Phase-2-LLD.html">Low-level design</a>
+      <a href="SlotSense-AI-Phase-2-Security-Architecture.html">Security architecture</a>
+      <a href="SlotSense-AI-Phase-2-Task-Tracker.html">Task tracker</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap layout">
+  <nav class="toc" aria-label="Contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#s1">1. Section</a>
+        <ol><li><a href="#s1-1">1.1 Subsection</a></li></ol>
+      </li>
+    </ol>
+  </nav>
+  <main id="content">
+    <section id="s1" aria-labelledby="s1-h">
+      <h2 id="s1-h">1. Section heading as a statement</h2>
+      <p class="section-sub">One line on what the section settles.</p>
+      <h3 id="s1-1">1.1 Subsection</h3>
+      <div class="callout decision"><span class="label">Decision ADR-03</span><p>...</p></div>
+      <div class="callout warn"><span class="label">Not verified</span><p>...</p></div>
+      <div class="table-wrap"><table class="data"><caption>Caption</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">Name</th></tr></thead>
+        <tbody><tr><td class="id">E01</td><td>...</td></tr></tbody></table></div>
+      <figure><pre class="diagram">ASCII / box-drawing diagram here</pre><figcaption>What the diagram shows.</figcaption></figure>
+      <div class="card" id="E07-S01">
+        <h4>E07-S01 Story title</h4>
+        <p class="story">As a ROLE, I want GOAL, so that BENEFIT.</p>
+        <div class="facts"><span class="pill must">Must</span><span class="pill">R1</span><span class="pill">5 pts</span><span class="pill">Clinic plan</span></div>
+        <ol class="ac">
+          <li><div class="gwt"><span>Given</span><div>...</div><span>When</span><div>...</div><span>Then</span><div>...</div></div></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</div>
+<footer class="doc-foot"><div class="wrap">
+  <p>Sources: list the files and verified URLs this document relies on.</p>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<section id="s15" aria-labelledby="s15-h">
+<h2 id="s15-h">15. Thirty-two decisions record what was chosen, what was rejected and what is still open</h2>
+<p class="section-sub">Every architecture decision record (ADR) from the brief's fixed list, ADR-201 to ADR-229, updated with the research corrections of 12 December 2026, plus three new ones, ADR-230 to ADR-232, that sections 1, 6, 9 and 10 needed.</p>
+
+<h3 id="s15-1">15.1 Index and status</h3>
+<p>Status words follow 1.4. <span class="pill done">Decided</span> means the user chose; <span class="pill review">Proposed</span> means the architect recommends and the user can still change it; <span class="pill doing">Open</span> means a spike or a commercial answer comes first. An ADR changes only through a new version of this document; a reversal gets a new ADR that names the one it replaces.</p>
+<div class="table-wrap"><table class="data"><caption>Architecture decision records</caption>
+<thead><tr><th scope="col" class="id">ID</th><th scope="col">Decision</th><th scope="col">Status</th><th scope="col">Main sections</th></tr></thead>
+<tbody>
+<tr><td class="id"><a href="#ADR-201">ADR-201</a></td><td>Modular monolith with five process types, not microservices</td><td>Proposed</td><td>4.2, 4.5</td></tr>
+<tr><td class="id"><a href="#ADR-202">ADR-202</a></td><td>AWS Mumbai primary, Hyderabad DR; multi-account; Fargate for the application, EC2 for LiveKit</td><td>Decided (cloud by user), details Proposed</td><td>5</td></tr>
+<tr><td class="id"><a href="#ADR-203">ADR-203</a></td><td>Supabase Postgres in Mumbai, one project per environment, dedicated projects for silo tenants</td><td>Decided by user, re-check recommended</td><td>5.5, 5.9-5.10, 8</td></tr>
+<tr><td class="id"><a href="#ADR-204">ADR-204</a></td><td>Pooled tenancy with forced row-level security and a role that owns nothing</td><td>Proposed (BRD-aligned)</td><td>6.2-6.3</td></tr>
+<tr><td class="id"><a href="#ADR-205">ADR-205</a></td><td>Dedicated database option routed by the tenant catalog; customer-managed key needs RDS or Aurora</td><td>Proposed</td><td>6.4-6.5</td></tr>
+<tr><td class="id"><a href="#ADR-206">ADR-206</a></td><td>Staff identity on Cognito; authorization and sessions in our backend; separate operator pool</td><td>Decided (Cognito by user), details Proposed</td><td>7.1-7.4</td></tr>
+<tr><td class="id"><a href="#ADR-207">ADR-207</a></td><td>Patients identified by channel, OTP and two identifiers, never by an account</td><td>Proposed</td><td>7.5</td></tr>
+<tr><td class="id"><a href="#ADR-208">ADR-208</a></td><td>Transactional outbox, SQS and dead-letter queues; scheduler leader by advisory lock</td><td>Proposed (changes BRD)</td><td>9.2</td></tr>
+<tr><td class="id"><a href="#ADR-209">ADR-209</a></td><td>Webhooks verified, stored once in an inbox, acknowledged fast, processed asynchronously</td><td>Proposed</td><td>9.3</td></tr>
+<tr><td class="id"><a href="#ADR-210">ADR-210</a></td><td>ElastiCache Valkey for rate limits, locks and short caches</td><td>Proposed</td><td>6.6, 13.4</td></tr>
+<tr><td class="id"><a href="#ADR-211">ADR-211</a></td><td>Documents in S3 Mumbai with KMS, malware scanning and short presigned URLs</td><td>Proposed</td><td>5.5, 8.1</td></tr>
+<tr><td class="id"><a href="#ADR-212">ADR-212</a></td><td>Platform secrets in Secrets Manager; tenant credentials and sensitive fields envelope-encrypted per tenant; blind indexes</td><td>Proposed</td><td>8.4</td></tr>
+<tr><td class="id"><a href="#ADR-213">ADR-213</a></td><td>Vertex AI <code>asia-south1</code> through federation; caching off; SZPT where in-India processing must be guaranteed</td><td>Proposed (BRD-aligned), updated by research</td><td>10.4</td></tr>
+<tr><td class="id"><a href="#ADR-214">ADR-214</a></td><td>LangGraph supervisor and subgraphs in-process, guard nodes and human approval</td><td>Proposed (BRD-aligned)</td><td>10.1-10.2</td></tr>
+<tr><td class="id"><a href="#ADR-215">ADR-215</a></td><td>Retrieval on pgvector <code>halfvec</code> and full-text search with rank fusion; facts only from SQL</td><td>Proposed (BRD-aligned)</td><td>10.3</td></tr>
+<tr><td class="id"><a href="#ADR-216">ADR-216</a></td><td>Langfuse self-hosted in Mumbai, Presidio redaction, versioned prompts with tenant rollout</td><td>Proposed</td><td>10.6-10.7</td></tr>
+<tr><td class="id"><a href="#ADR-217">ADR-217</a></td><td>Self-hosted LiveKit in Mumbai; Indian speech provider and Flash-Lite by default</td><td>Proposed (default changed by research)</td><td>10.8</td></tr>
+<tr><td class="id"><a href="#ADR-218">ADR-218</a></td><td>Payments through each hospital's own gateway account, confirmed only by verified webhook</td><td>Proposed (BRD-aligned)</td><td>9.6</td></tr>
+<tr><td class="id"><a href="#ADR-219">ADR-219</a></td><td>In-house metering and rating; invoicing engine build or buy</td><td>Open</td><td>9.7</td></tr>
+<tr><td class="id"><a href="#ADR-220">ADR-220</a></td><td>Integration hub with per-tenant connectors, FHIR R4, HL7 v2 through Open Integration Engine</td><td>Proposed (BRD-aligned)</td><td>9.4</td></tr>
+<tr><td class="id"><a href="#ADR-221">ADR-221</a></td><td>Four Next.js apps, one design system, same-origin BFF, strict CSP, no third-party requests</td><td>Proposed</td><td>4.3</td></tr>
+<tr><td class="id"><a href="#ADR-222">ADR-222</a></td><td>REST under <code>/v1</code>, OpenAPI 3.1, RFC 9457 errors, cursor pagination, idempotency keys, ETags</td><td>Proposed</td><td>2.2, 11.3</td></tr>
+<tr><td class="id"><a href="#ADR-223">ADR-223</a></td><td>OpenTelemetry to ADOT to CloudWatch, no X-Ray SDK; logs 400 days in Mumbai</td><td>Proposed, updated by research</td><td>12.1-12.2</td></tr>
+<tr><td class="id"><a href="#ADR-224">ADR-224</a></td><td>Terraform, GitHub Actions with OIDC, rolling deploys with rollback, gated expand-and-contract migrations</td><td>Proposed</td><td>5.4</td></tr>
+<tr><td class="id"><a href="#ADR-225">ADR-225</a></td><td>Per-tenant hash-chained audit anchored daily to S3 Object Lock; operator access visible to the tenant</td><td>Proposed</td><td>12.7, 7.4</td></tr>
+<tr><td class="id"><a href="#ADR-226">ADR-226</a></td><td>Analytics on a Mumbai read replica with tenant-filtered materialized views</td><td>Proposed</td><td>8.7</td></tr>
+<tr><td class="id"><a href="#ADR-227">ADR-227</a></td><td>Entitlements and feature switches in our own database</td><td>Proposed</td><td>6.7</td></tr>
+<tr><td class="id"><a href="#ADR-228">ADR-228</a></td><td>Personal data, logs, backups, traces and LLM processing in India, with four named exceptions</td><td>Proposed</td><td>8.3</td></tr>
+<tr><td class="id"><a href="#ADR-229">ADR-229</a></td><td>UUIDv7 keys for new tables, money in paise, UTC timestamps</td><td>Proposed</td><td>8.8</td></tr>
+<tr><td class="id"><a href="#ADR-230">ADR-230</a></td><td>Embeddings: <code>text-embedding-005</code> for English non-personal text until April 2027; a self-hosted multilingual model in Mumbai for the rest</td><td>Proposed (new; changes BRD)</td><td>10.3</td></tr>
+<tr><td class="id"><a href="#ADR-231">ADR-231</a></td><td>WhatsApp as a Meta Tech Provider through Embedded Signup v4; each hospital's own account billed in INR</td><td>Proposed (new)</td><td>9.1, 6.8, 14.5</td></tr>
+<tr><td class="id"><a href="#ADR-232">ADR-232</a></td><td>ABDM: one SlotSense AI client for many facilities, routed by Bridge ID and <code>X-HIP-ID</code></td><td>Proposed (new)</td><td>9.5</td></tr>
+</tbody></table></div>
+
+<h3 id="s15-2">15.2 Runtime, cloud and database platform</h3>
+
+<div class="card" id="ADR-201">
+<h4>ADR-201 Modular monolith with five process types, not microservices</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P1, P4</span></div>
+<p><b>Context.</b> Phase 1 is one Python package run as three processes on one PC (<code>scripts/start.ps1:1-8</code>). Phase 2 adds 22 features in 16 bounded contexts and five load shapes: staff and patient HTTP, provider webhooks, queue consumers, timers and real-time voice. Team size is not decided (brief section 4).</p>
+<p><b>Options considered.</b></p>
+<ul>
+<li>Microservices per bounded context: independent deploys, but a booking, its payment intent, its outbox row and its audit row would need a distributed transaction, and each service would need its own tenant context, pipeline and on-call.</li>
+<li>One process doing everything, as Phase 1 does: a slow model turn competes with staff API requests and webhooks, and nothing scales on its own signal.</li>
+<li>One image deployed as several process types (chosen).</li>
+</ul>
+<p><b>Decision.</b> <code>apps/backend</code> builds one image; the start command selects <code>api</code>, <code>gateway</code>, <code>worker</code>, <code>scheduler</code> or <code>voice-agent</code> (4.2). Code lives in bounded-context packages whose dependencies point inward to <code>shared</code>; contexts call each other through service interfaces or domain events, and an import-linter rule in CI enforces it (4.5).</p>
+<p><b>Consequences.</b> One transaction covers business rows, outbox, usage event and audit row (principles P-2, P-8); one migration path; each process type scales separately. A bad release reaches every process type at once, which rolling deploys with automatic rollback contain (<a href="#ADR-224">ADR-224</a>). Boundaries rest on review and the CI rule; a context can be split out later if it ever needs its own scaling or team.</p>
+</div>
+
+<div class="card" id="ADR-202">
+<h4>ADR-202 AWS Mumbai primary and Hyderabad DR, multi-account, Fargate for the application and EC2 for LiveKit</h4>
+<div class="facts"><span class="pill done">Decided (cloud by user)</span><span class="pill review">Details Proposed</span><span class="pill">Backlog: P1</span></div>
+<p><b>Context.</b> The user chose AWS <code>ap-south-1</code> with <code>ap-south-2</code> for disaster recovery; AWS's MeitY empanelment covers both (<a href="https://aws.amazon.com/compliance/MeitY/">MeitY</a>). Fargate supports only <code>awsvpc</code> networking, and LiveKit needs host networking (<a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">ECS task definitions</a>; <a href="https://docs.livekit.io/transport/self-hosting/deployment/">LiveKit deployment</a>). Hyderabad is an opt-in Region with lower SQS FIFO and EventBridge Scheduler quotas.</p>
+<p><b>Options considered.</b> For application compute: ECS Fargate (chosen), EKS (more control, but a Kubernetes control plane to run for a small team), or plain EC2. For LiveKit: Fargate is not possible, so EC2 in an Auto Scaling group or ECS on EC2. For accounts: one account per environment only, or a full Organizations layout (chosen).</p>
+<p><b>Decision.</b> Seven accounts under AWS Organizations (5.1) with a Region-deny policy for everything except the two Indian Regions; one VPC per environment across three zones (5.2); Fargate for the five backend process types, the Next.js apps, Langfuse and Open Integration Engine; EC2 for the LiveKit server, SIP, Egress and ClickHouse; multi-Region KMS keys from the first day; Hyderabad enabled and quota increases requested before R0 ends.</p>
+<p><b>Consequences.</b> No cluster to operate for the application. The <code>voice-agent</code> media path from Fargate to the SFU is <span class="pill unverified">Not verified</span> and falls back to ECS on the LiveKit hosts (4.2). Fargate costs more per vCPU than reserved EC2 at steady load (14.6). The exact exemption list for the Region-deny policy is <span class="pill unverified">Not verified</span> (5.1).</p>
+</div>
+
+<div class="card" id="ADR-203">
+<h4>ADR-203 Supabase Postgres in Mumbai, one project per environment, dedicated projects for silo tenants</h4>
+<div class="facts"><span class="pill done">Decided by user</span><span class="pill doing">Re-check recommended (OD-1)</span><span class="pill">Backlog: P1-S08</span></div>
+<p><b>Context.</b> The user chose Supabase, moved to <code>ap-south-1</code>; today's Paris project takes 5.0-5.25 s to connect (brief section 1). A project cannot change Region, so the move is a new project plus dump and restore (<a href="https://supabase.com/docs/guides/platform/regions">regions</a>). The research of 12 December 2026 found five things the decision did not know:</p>
+<ul>
+<li>Supabase platform logs, including pgaudit output, are "ingested and stored at EU-based data centers"; telemetry is processed outside the Region (<a href="https://supabase.com/legal/privacy-resources/data-residency-and-transfers-faq">residency FAQ</a>, v1 of 6 Oct 2026).</li>
+<li>No customer-managed key option is documented (<a href="https://supabase.com/security">security</a>).</li>
+<li>The 99.9% uptime SLA exists only on Enterprise; Team's urgent support target is 24 hours (<a href="https://supabase.com/sla">SLA</a>).</li>
+<li>PITR, backups and restore-to-new-project all stay in the project's Region; Region-loss recovery rests on our own dumps (5.9).</li>
+<li>Team (from USD 599 a month) is the lowest plan with PrivateLink, a BAA through the HIPAA add-on, SOC 2 and ISO 27001 reports (<a href="https://supabase.com/pricing">pricing</a>).</li>
+</ul>
+<p><b>Options considered.</b> Supabase Team with the HIPAA add-on and mitigations; Supabase Enterprise with the same (custom price); Amazon RDS for PostgreSQL or Aurora in Mumbai for production, which gives customer-managed keys and keeps all logs in our accounts but leaves backups, upgrades and high availability to us (cross-Region replicas to Hyderabad <span class="pill unverified">Not verified</span>); or Supabase for dev and staging with RDS for production.</p>
+<p><b>Decision.</b> Supabase stays, as the user decided: new Mumbai projects for dev, staging and prod on Postgres 17; Team plan at least, HIPAA add-on, PrivateLink, SSL enforcement, network restrictions, connection logging and 14-day PITR in prod; the Data API disabled. The application uses plain Postgres only (principle P-6) so a later move to RDS is a routing and migration exercise, not a rewrite. EU-log mitigations are mandatory: parameterised SQL only; no personal data in identifiers, comments or <code>application_name</code>; <code>log_statement</code> off for application roles; no pgaudit on tables with personal data; our audit trail in our own table and CloudWatch Mumbai; an entry in the sub-processor register (8.3).</p>
+<p><b>Re-check recommended.</b> The user should confirm this ADR with the findings above in view: stay on Supabase with the mitigations, or move production to RDS or Aurora in Mumbai (OD-1); and, if staying, buy Enterprise for production so the 99.9% target has a database SLA behind it (OD-2).</p>
+<p><b>Consequences.</b> Region-loss targets are RPO 1 hour and RTO 8 hours until OD-4 funds continuous replication (5.10). A contract that demands a customer-managed key goes to RDS or Aurora (<a href="#ADR-205">ADR-205</a>). The Supabase line is the largest fixed cost (14.3).</p>
+</div>
+
+<div class="card" id="ADR-205">
+<h4>ADR-205 Dedicated database option routed by the tenant catalog; a customer-managed key needs RDS or Aurora</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P2-S11 (R3)</span></div>
+<p><b>Context.</b> The BRD sells chains "a dedicated database with customer-managed keys". Supabase documents no customer-managed key (8.4). Whether to offer the option from the first day or build it for the first chain that asks is still open (features file decision 3; OD-10).</p>
+<p><b>Options considered.</b> A dedicated Supabase project (own compute, backups and PITR; no customer key); a dedicated Amazon RDS or Aurora database with a KMS customer-managed key (meets the key clause; we run backups and upgrades); a separate deployment in the chain's own AWS account (strongest isolation, repeats the whole network floor, 14.5); no dedicated option.</p>
+<p><b>Decision.</b> The tenant catalog stores a database route per tenant (6.5). A connection router in <code>shared</code> maps the route to an engine; the same image, Alembic migrations and RLS policies run on every target. Default dedicated target: a Supabase project. Where a contract requires a customer-managed key: RDS or Aurora in Mumbai. Account-level isolation only as a priced add-on.</p>
+<p><b>Consequences.</b> The pipeline migrates every target before code that needs it (<a href="#ADR-224">ADR-224</a>). Each dedicated target adds at least about USD 410 a month on Supabase (14.5). RDS engine-version support in Mumbai is <span class="pill unverified">Not verified</span>; the R3 spike confirms it.</p>
+</div>
+
+<div class="card" id="ADR-210">
+<h4>ADR-210 ElastiCache Valkey for rate limits, locks and short caches; Postgres stays the system of record</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P2-S08</span></div>
+<p><b>Context.</b> Phase 1 keeps conversation state in process memory and runs one bot process (<code>clinic/agent/memory.py:13</code>; <code>docs/architecture/system-architecture.md:32</code>). With many stateless tasks, per-tenant limits and short locks need a shared store that answers in a millisecond or two.</p>
+<p><b>Options considered.</b> Counters in Postgres (extra writes on the one resource every tenant shares); in-process limits (wrong as soon as there are two tasks); DynamoDB (workable, but another data model for simple token buckets); ElastiCache Valkey (chosen).</p>
+<p><b>Decision.</b> A Multi-AZ Valkey cluster with TLS, authentication and eviction allowed; keys use hashed identifiers and hold no personal data; nothing in it is the only copy (13.4). Langfuse and LiveKit each get their own small Valkey, because Langfuse needs <code>noeviction</code> (4.4).</p>
+<p><b>Consequences.</b> The cache starts empty after a failover by design. If Valkey is unreachable, OTP and sign-in limits fail closed and other limits fall back to a local limiter at 1/N of the tenant limit (N = replica count), with an alert within 5 minutes (P2-S08-AC4). Valkey engine availability in Hyderabad is <span class="pill unverified">Not verified</span>.</p>
+</div>
+
+<div class="card" id="ADR-224">
+<h4>ADR-224 Terraform, GitHub Actions with OIDC, rolling deploys with automatic rollback, gated expand-and-contract migrations</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: P1-S05, P1-S06; <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AVAIL-5">NFR-AVAIL-5</a></span></div>
+<p><b>Context.</b> Phase 1 has CI on GitHub Actions (ruff, mypy, pytest, pip-audit, npm audit: <code>.github/workflows/ci.yml:57-68</code>, <code>:95-96</code>) and no deployment. Phase 2 needs repeatable environments in two Regions and migrations that never take the product down.</p>
+<p><b>Options considered.</b> AWS CDK, CloudFormation or Terraform for infrastructure; CodeDeploy blue/green or ECS rolling deployments with the circuit breaker; migrations at application start-up or as a separate gated job.</p>
+<p><b>Decision.</b> Terraform with S3 state and locking in the shared-services account, because it also covers EC2-hosted LiveKit and ClickHouse and Langfuse publishes an AWS Terraform module (research notes). GitHub Actions assumes per-environment roles through OIDC, with no long-lived keys. Images are scanned, signed and deployed by digest. Alembic runs first as a gated task against every catalog target; migrations are expand-and-contract only, and contract steps wait a release. ECS rolling deploys with automatic rollback; blue/green for <code>api</code> and <code>gateway</code> when traffic justifies it.</p>
+<p><b>Consequences.</b> Old and new code must both work against the expanded schema during a rollout. Every migration's downgrade is tested on a staging copy (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S04-AC6">P2-S04-AC6</a>). <span class="pill unverified">Not verified</span>: a Supabase Terraform provider for project settings; until confirmed, Supabase settings are applied through its Management API from the pipeline.</p>
+</div>
+
+<div class="card" id="ADR-226">
+<h4>ADR-226 Analytics on a Mumbai read replica with tenant-filtered materialized views</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: E22 (R3)</span></div>
+<p><b>Context.</b> NABH KPI 22, chain analytics and exports must not slow bookings. Supabase replicas can be placed in another Region through the API, so the Region must be pinned (8.3). <span class="pill unverified">Not verified</span> whether RLS applies to materialized views.</p>
+<p><b>Options considered.</b> Reports on the primary; a read replica with materialized views (chosen); a separate warehouse fed by ETL (another copy of personal data and another processor; revisit only if replica load becomes the limit).</p>
+<p><b>Decision.</b> Materialized views in an <code>analytics</code> schema, refreshed by the scheduler on the primary and read on a replica pinned to <code>ap-south-1</code>; the application role reads them only through <code>security_invoker</code> views or functions that filter by the transaction's tenant, covered by the isolation suite; exports run as audited background jobs (8.7). Embedded BI comes later through a per-tenant read-only role.</p>
+<p><b>Consequences.</b> A replica costs at least another compute size (14.3); reports lag the primary slightly; replicas are taken down during project upgrades.</p>
+</div>
+
+<div class="card" id="ADR-229">
+<h4>ADR-229 UUIDv7 keys for new tables, money in integer paise, UTC timestamps</h4>
+<div class="facts"><span class="pill review">Proposed</span><span class="pill">Backlog: <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-I18N-2">NFR-I18N-2</a></span></div>
+<p><b>Context.</b> Phase 1 uses integer keys. Phase 2 tables are written by many processes, merged across databases when a tenant moves (6.5) and exposed in URLs.</p>
+<p><b>Options considered.</b> Random UUIDv4 (inserts scatter across the index); bigint sequences (guessable and awkward to merge across databases); UUIDv7 (time-ordered, chosen). For money: <code>numeric</code> or integer paise (chosen). For time: local timestamps or <code>timestamptz</code> in UTC (chosen).</p>
+<p><b>Decision.</b> UUIDv7 primary keys for new tables (Python 3.14 <code>uuid.uuid7()</code>, as the brief records); Phase 1 integer keys kept; money as integer paise; <code>timestamptz</code> in UTC, with the branch's IANA time zone for display and scheduling.</p>
+<p><b>Consequences.</b> Two key styles coexist until Phase 1 tables are reworked. UUIDs are not an access control; object-level checks are (OWASP API1).</p>
+</div>

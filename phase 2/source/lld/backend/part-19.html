@@ -1,0 +1,66 @@
+
+<h3 id="s9-13">9.13 The voice agent runs on LiveKit Agents with one fast model, the same tools, an emergency path that never waits for the model, and warm transfer to people</h3>
+<p>Default stack (ADR-217 as corrected in brief section 11): an Indian speech-to-text and text-to-speech provider (Sarvam is the candidate) around <code>gemini-3.5-flash-lite</code> text turns. Gemini Live is not used until a residency sign-off, because the Live API has no in-India processing guarantee (<code>research/cloud-aws-vertex.md</code> Q7). A voice turn does not run the chat supervisor: one model with a small tool set calls the same scheduling services as chat (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S02">E11-S02</a>). The orchestration framework is LiveKit Agents 1.9.x (1.9.2 supports Python 3.10-3.15, <code>research/data-ai-infra.md</code> 3); a new dependency <span class="pill">Proposed</span>.</p>
+<figure><pre class="diagram"> caller ─► hospital's own number ─(call forwarding: no answer, busy, after hours)─► SlotSense Indian DID
+        ─► SIP trunk (provider Proposed after a test call) ─► LiveKit SIP + server on EC2, ap-south-1 (host networking)
+                                                                   │ dispatch rule: DID ─► room; unknown DID rejected
+                                                                   ▼
+ voice-agent worker (LiveKit Agents, private subnet)  ── joins the room ─────────────────────────────────────────┐
+   audio in ─► VAD and end-of-turn ─► STT (streaming) ─► emergency filter on every partial and final chunk     │
+                                                            │ hit ─► fixed advice audio + casualty warm transfer │
+                                                            ▼                                                    │
+                                           redaction ─► flash-lite turn (tools) ─► grounding check ─► TTS ─► audio out
+                                                            │ tools: POST /internal/v1/calls/{call_id}/tools/{tool} (7.7)
+                                                            ▼
+                                       api (internal listener): same tool functions as chat, tenant from the call token</pre>
+<figcaption>Voice path. The voice agent never opens a database connection and never chooses a tenant; signalling and media stay in Mumbai (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S01">E11-S01</a>).</figcaption></figure>
+
+<h4 id="s9-13-call">Call flow</h4>
+<ol>
+<li><strong>Dispatch.</strong> The SIP dispatch rule maps the dialled DID to a room; a DID with no active tenant is rejected there and raises an alert, so no other tenant's agent can answer (E11-S01). The agent registers the call with <code>POST /internal/v1/calls</code>, keyed by the SIP call id, and receives the call id, the call-context token and the tenant's voice settings: disclosure text, languages, hours, casualty and transfer numbers (7.7).</li>
+<li><strong>Disclosure first.</strong> Before anything else, in the tenant's first language: "This is &lt;Hospital&gt;'s AI assistant. Calls are recorded. Press 0 or say staff at any time to speak to a person." Fixed spoken texts come from approved translations; language choice by keypad (1 English, 2 Hindi, 3 the regional language), and the agent switches if the caller speaks another enabled language (E11-S01, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S06">E11-S06</a>).</li>
+<li><strong>Who is calling, and for whom.</strong> <code>identify_caller</code> returns linked persons by first name and relationship only. The agent asks who the call is for and confirms that person's full name and date of birth before any action; two wrong dates of birth end the self-service path with an offer of a transfer. Sensitive changes (contact number, family members, cancelling all bookings) need a 6-digit OTP sent by SMS or WhatsApp, valid 5 minutes with 3 attempts, entered by keypad and checked by code, never by the model. Identity is never established by voice alone (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S03">E11-S03</a>).</li>
+<li><strong>Turns.</strong> The model gets the voice prompt (<code>voice.turn</code>), the call's own short context (kept in the agent session for the call only, not checkpointed) and the tools <code>list_doctors</code>, <code>check_availability</code>, <code>book_appointment</code>, <code>list_my_appointments</code>, <code>reschedule_appointment</code>, <code>cancel_appointment</code>, <code>handoff_to_staff</code> (E11-S02) plus <code>get_clinic_info</code> for approved answers and <code>identify_caller</code> (9.5). It offers at most 3 slots, read from SQL. Every spoken time is checked against tool evidence by the grounding check before speech.</li>
+<li><strong>Confirm by read-back.</strong> A booking is read back with full name, relationship, date of birth, doctor, date and time, and executes only after the caller says yes or presses 1; the staged write and its idempotency key are the same as chat's (E11-S02, 9.5).</li>
+<li><strong>End.</strong> <code>POST /internal/v1/calls/{call_id}/end</code> records duration, outcome, tool calls and failure class; the call record holds tenant, facility, DID, start, end, outcome and a hashed caller number, and no log line holds the full number or transcript text (E11-S01). Any staged write still pending is discarded. <a href="#evt-call_ended">call.ended</a> drives voice-minute metering (rounded up per call to the next minute, for the facility that owns the DID; a transferred call meters AI minutes until the transfer, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S09">E11-S09</a>) and queues the summary and intent-tag draft on <a href="#q-ai-batch">ai-batch</a> for staff confirmation (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S08">E11-S08</a>, 9.3).</li>
+</ol>
+
+<h4 id="s9-13-latency">Latency: about 1.5 s from the end of the caller's speech to the start of the reply</h4>
+<div class="table-wrap"><table class="data"><caption>Voice turn budget (design target; every figure to be measured in the pilot) <span class="pill unverified">Not verified</span></caption>
+<thead><tr><th scope="col">Step</th><th scope="col">Budget (ms)</th><th scope="col">Basis</th></tr></thead>
+<tbody>
+<tr><td class="id">End-of-turn detection after the caller stops</td><td>300</td><td>VAD plus turn detector setting, tuned on tenant recordings</td></tr>
+<tr><td class="id">Final transcript</td><td>200</td><td>Vendor claim of sub-150 ms first token for streaming STT (research note voice Q2, vendor claim)</td></tr>
+<tr><td class="id">Emergency filter, redaction</td><td>30</td><td>Regular expressions and phrase match on a short text</td></tr>
+<tr><td class="id">Model: first sentence, streamed to TTS</td><td>600</td><td>flash-lite, at most 256 output tokens, smallest thinking budget</td></tr>
+<tr><td class="id">TTS first audio</td><td>250</td><td>Vendor claim of under 250 ms first byte; buffer size tuned (research note voice Q2)</td></tr>
+<tr><td class="id">Media and network inside Mumbai</td><td>150</td><td>SIP and LiveKit on EC2 in <code>ap-south-1</code></td></tr>
+<tr><td class="id">Total</td><td>About 1,530</td><td>Targets: design aim p50 about 1.2 s; CI simulated calls p95 under 2 s, deliberately stricter (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S10">E11-S10</a> AC1); pilot and production p50 about 1.5 s and p95 at most 2.5 s, mouth to ear (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S02">E11-S02</a> AC4, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PERF-4">NFR-PERF-4</a>)</td></tr>
+</tbody></table></div>
+<p>A tool call adds an internal API round trip inside Mumbai; when a reply is not ready 700 ms after the caller stopped, a short approved filler phrase plays ("ek second, slot check kar raha hoon") (E11-S02). Callers can interrupt the agent; playback stops when speech is detected.</p>
+
+<h4 id="s9-13-emergency">Emergency path</h4>
+<ul>
+<li>The deterministic filter (the same phrase matcher as chat, 9.4) runs on every partial and final transcript chunk before any model call and triggers within 1 s of the phrase ending (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S04">E11-S04</a>). The model's turn in progress is cancelled.</li>
+<li>The agent plays the approved text "If this is a medical emergency, please hang up and dial 108 or 112" in the caller's language, calls <code>POST /internal/v1/calls/{call_id}/emergency</code> (alert, audit, casualty target) and warm-transfers to the branch's casualty desk.</li>
+<li>No answer within 30 s: the advice is repeated, the call stays connected while a second casualty number is tried if configured, and an emergency alert is raised to the branch (E11-S04). The platform never dials or transfers to 108 or 112 itself, because reaching emergency short codes from cloud numbers is undocumented (research note <code>voice_ai_receptionist.md</code> Q3 and Q5).</li>
+<li>The voice emergency suite (at least 30 phrases per language, with background noise) must pass 100% before any voice release (9.12).</li>
+</ul>
+
+<h4 id="s9-13-transfer">Warm transfer</h4>
+<ol>
+<li>The caller says "staff" or presses 0, asks for a person, fails recognition twice, or any of STT, TTS or the model does not respond within 3 s (E11-S02). The agent says it is connecting them and puts them on hold.</li>
+<li><code>POST /internal/v1/calls/{call_id}/transfer</code> returns the target: a contact-centre queue (agents accept in the console with <code>POST /calls/{call_id}/transfer/accept</code> and join the LiveKit room from the browser, 7.3) or a phone number dialled through the tenant's outbound trunk.</li>
+<li>The staff member hears a summary of at most 20 s (person, request, identity status) and sees the same summary on screen, labelled <code>AI summary</code> and passed through the grounding check; then they join the caller and the agent stops speaking and leaves (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S05">E11-S05</a>). The call record links the AI leg and the staff leg with timestamps.</li>
+<li>No answer within 30 s: the caller returns to the agent, is offered a callback, and a callback task with the summary is created in the contact-centre queue (E11-S05, E12).</li>
+</ol>
+<p>Mechanics are owned by the adapter (10.6): <code>CreateSIPParticipant</code> dials the target into a consult room through the outbound trunk, then <code>MoveParticipant</code> moves the staff member into the caller's room and the agent leaves; the ringing timeout defaults to 30 s (<code>research/data-ai-infra.md</code> section 3). Our code orchestrates these calls instead of the prebuilt <code>WarmTransferTask</code>, which is a Python beta (decision BE-25 in 10.6). Casualty-desk and warm-transfer ringing timeouts are 30 s each (E11-S04 AC3, E11-S05 AC2); frontend sequence 13.5 uses the same values.</p>
+
+<h4 id="s9-13-failure">Failures, recording and outbound calls</h4>
+<ul>
+<li><strong>Fail safe</strong> (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S12">E11-S12</a>; adapter timeouts in 10.6, where each internal tool call has a 2.5 s client timeout so it fits the 3 s rule): if LiveKit SIP is unreachable, the provider's failover rule sends the call to the hospital's failover number; if STT fails for 50% of requests over 60 s, the breaker opens and new calls hear a recorded bilingual message and are transferred, and on-call is paged; 8 s of silence gets one prompt, another 8 s a goodbye with the hospital's number. No path leaves a partial booking.</li>
+<li><strong>Recording</strong> (adapter detail in 10.6): LiveKit Egress writes the recording to the tenant's S3 prefix in <code>ap-south-1</code> with SSE-KMS; the tenant's retention (default 90 days) is a lifecycle rule; playback needs permission <code>calls.recording.play</code>, uses a 5-minute URL and is audited; transcripts sent to traces are redacted (E11-S08). <span class="pill unverified">Not verified</span> Egress's S3 server-side encryption options on self-hosted LiveKit.</li>
+<li><strong>Outbound reminder calls</strong> use only the tenant's own declared caller IDs, need uploaded evidence of the DLT declaration, run only between 09:00 and 20:00 IST, skip patients who opted out (WhatsApp or SMS instead), mention only the appointment, and stop automatically for a caller ID flagged 5 times in 10 days (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E11-S07">E11-S07</a>). The same agent runs a reminder prompt with confirm, reschedule and cancel tools.</li>
+<li><strong>Hosting.</strong> LiveKit server, SIP and Egress need host networking, so they run on EC2; the voice-agent worker is a client and runs on Fargate (6.8). <span class="pill unverified">Not verified</span> Worker behaviour on Fargate under call load, and the Indian trunk: Plivo and Vobiz have official LiveKit SIP guides that keep Indian calls in India; Exotel and Tata have none (brief section 11). Telephony stays Proposed until a test call.</li>
+</ul>
+</section>

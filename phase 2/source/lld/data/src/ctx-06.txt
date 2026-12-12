@@ -1,0 +1,281 @@
+## s3-11 | 3.11 Engagement: reminders, surveys and verified ratings, complaints with CAPA, enquiries and referrals
+p Patient-facing messages from this context go out through [[notifications]] as utility templates; marketing templates go only to people with marketing consent (E03-S04-AC4, section <a href="#s3-7">3.7</a>). Ratings come only from surveys after completed visits, so every rating is tied to a real visit (E18-S07).
+erd Engagement tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────┐      ┌──────────────────┐      ┌──────────────────────┐
+│ reminders        │─────▶│ appointments     │◀─────│ survey_invitations   │─────▶ surveys
+│ (Phase 1 claims) │      └──────────────────┘      └──────────▲───────────┘
+└──────────────────┘                                           │ 1:1
+                              ┌──────────────────┐      ┌───────┴──────────────┐
+                              │ capa_actions     │◀─────│ complaints           │◀──── complaint_events (A)
+                              └──────────────────┘      │ deadlines, owner     │      survey_responses (low score)
+                                                        └──────────────────────┘
+┌──────────────────┐      ┌──────────────────┐      ┌──────────────────────┐
+│ enquiry_links    │─────▶│ enquiries        │      │ referrals            │─────▶ referral_partners,
+│ call, chat, appt │      │ source, status   │      │ status, consent      │       patients, appointments
+└──────────────────┘      └──────────────────┘      └──────────────────────┘
+end
+
+T reminders | clinic | X | T1 | RC-COMM | none | Phase 1 ({{0001_baseline.py:232-248}}), extended
+d One claimed reminder per appointment and schedule step (E14-S01). The Phase 1 claim pattern stays: {{INSERT ... ON CONFLICT (appointment_id, type) DO NOTHING RETURNING id}}, so only the claimer sends ({{services/reminders.py:186}}). The message itself goes out as a [[notifications]] row.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c appointment_id | uuid | N | | Phase 1
+c type | text | N | | Phase 1 ({{24h}}, {{2h}}); CHECK widened to {{type ~ '^([0-9]{1,3}h|[0-9]{1,5}m)$' OR type = 'call'}}: hours as before, or minutes for offsets from 15 minutes up to 7 days ({{15m}}, {{90m}}, E14-S01-AC1), so each tenant's schedule (E14-S09) needs no migration; the widening is added NOT VALID and validated in {{0023}}
+c status | text | N | 'pending' | Phase 1 ({{pending}}, {{sent}}, {{failed}}, {{skipped}})
+c attempts | smallint | N | 0 | Phase 1
+c last_error | text | Y | | Phase 1; an error code only
+c claimed_at | timestamptz | N | now() | Phase 1
+c sent_at | timestamptz | Y | | Phase 1
+c created_at | timestamptz | N | now() | Phase 1
+c channel | text | Y | | new; {{whatsapp}}, {{sms}}, {{voice}}
+c notification_id | uuid | Y | | new
+c patient_action | text | Y | | new; {{confirmed}}, {{reschedule_requested}}, {{cancelled}} from the one-tap buttons (E14-S02); on a call-list row ({{type = 'call'}}) also {{rescheduled}}, {{unreachable}} and {{call_failed}} recorded by the agent or the voice agent (E14-S06-AC2, AC6)
+c action_at | timestamptz | Y | | new
+pk pk_reminders (id)
+uq uq_reminders_appointment_id_type (appointment_id, type) -- Phase 1, kept as the claim target; the appointment ID is globally unique, so no {{tenant_id}} is needed (section <a href="#s1-2">1.2</a>)
+uq uq_reminders_tenant_id_id (tenant_id, id)
+ix ix_reminders_tenant_created (tenant_id, created_at)
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, notification_id -> notifications(tenant_id, id) restrict
+n Each sent reminder writes one usage event (E14-S10). High-risk bookings from [[no_show_scores]] get an extra step or a call-list entry (E14-S05, E14-S06).
+
+T surveys | clinic | M | T1 | RC-CFG | none | New
+d The post-visit survey: a few questions, the same invitation for every patient (E18-S01, E18-S09).
+c kind | text | N | 'post_visit' | {{post_visit}}, {{post_teleconsult}}
+c version_no | integer | N | |
+c questions_doc | jsonb | N | | question keys, answer types and scales; texts are [[translation_strings]] rows
+c delay_hours | smallint | N | 2 | after the visit is completed
+c status | text | N | 'draft' | {{draft}}, {{active}}, {{retired}}
+uq uq_surveys_version (tenant_id, kind, version_no)
+uq ux_surveys_active (tenant_id, kind) WHERE status = 'active'
+
+T survey_invitations | clinic | M | T1 | RC-COMM | personal | New
+d One invitation per completed visit, never more (E18-S01). Each sent invitation and reminder writes one usage event (E18-S10).
+c survey_id | uuid | N | |
+c appointment_id | uuid | N | |
+c patient_id | uuid | N | |
+c account_holder_id | uuid | N | |
+c token_hash | bytea | N | | for the web form link
+c status | text | N | 'scheduled' | {{scheduled}}, {{sent}}, {{responded}}, {{expired}}, {{skipped}}
+c sent_at | timestamptz | Y | |
+c reminder_sent_at | timestamptz | Y | |
+c expires_at | timestamptz | N | |
+uq ux_survey_invitations_appointment (tenant_id, appointment_id)
+uq uq_survey_invitations_token_hash (token_hash)
+fk tenant_id, survey_id -> surveys(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+
+T survey_responses | clinic | A | T1 + T5 | RC-COMM | sensitive health | New
+d A submitted survey with the verified doctor rating (E18-S01, E18-S07). Final once stored: the table is append-only, and a second submission for the same visit is not stored (E18-S01-AC3, {{ux_survey_responses_invitation}}). Scorecards and any public rating summary use only rows without a [[survey_response_exclusions]] row, and only above the tenant's minimum response count (E18-S07, E18-S08).
+c survey_invitation_id | uuid | N | |
+c appointment_id | uuid | N | |
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | N | |
+c nps | smallint | Y | | 0-10
+c doctor_rating | smallint | Y | | 1-5
+c answers_doc | jsonb | N | '{}' | choice answers only
+c comment_ct | bytea | Y | | free text, encrypted; a low score with a comment can open a complaint
+c enc_key_version | smallint | Y | |
+uq ux_survey_responses_invitation (tenant_id, survey_invitation_id)
+ck ck_survey_responses_scales CHECK ((nps IS NULL OR nps BETWEEN 0 AND 10) AND (doctor_rating IS NULL OR doctor_rating BETWEEN 1 AND 5))
+ix ix_survey_responses_doctor (tenant_id, doctor_id, created_at)
+fk tenant_id, survey_invitation_id -> survey_invitations(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+
+T survey_response_exclusions | clinic | A | T1 + T5 | RC-COMM | none | New
+d A moderator's decision to leave one rating out of scorecards and public summaries under the moderation policy (abuse, personal data), recorded beside the response because the response itself is never edited or deleted (E18-S08-AC5). Summaries and scorecards skip excluded responses from their next refresh. The task names {{survey_responses.removed_at}}, {{removed_reason}} and {{removed_by}} are this row's {{created_at}}, {{reason}} and {{excluded_by}}.
+c survey_response_id | uuid | N | |
+c reason | text | N | | {{abuse}}, {{personal_data}}, {{not_a_patient}}, {{other}}; mandatory
+c excluded_by | uuid | N | | the moderating staff user
+uq uq_survey_response_exclusions_response (tenant_id, survey_response_id) -- one exclusion per response
+ck ck_survey_response_exclusions_reason CHECK (reason IN ('abuse', 'personal_data', 'not_a_patient', 'other'))
+fk tenant_id, survey_response_id -> survey_responses(tenant_id, id) restrict
+fk tenant_id, excluded_by -> staff_users(tenant_id, id) restrict
+n Created in {{0023}} with the survey tables. The {{rating.remove}} audit entry records the actor, the reason and the response (backend LLD).
+
+T complaints | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A complaint from any channel with a ticket number at once (E18-S02), AI-suggested theme tags that staff confirm (E18-S03), an owner, deadlines and escalation from the tenant's matrix (E18-S04).
+c reference | text | N | | {{CMP-000045}} from [[tenant_counters]]
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c branch_id | uuid | Y | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c channel | text | N | | {{whatsapp}}, {{voice}}, {{desk}}, {{web}}, {{email}}, {{survey}}
+c category | text | N | | from the tenant's list; CHECK on the code format only
+c theme_tags | text[] | N | '{}' | confirmed by staff
+c suggested_tags | text[] | N | '{}' | the AI's suggestion, kept for evaluation
+c tags_model | text | Y | | model ID that suggested the tags, for the monthly agreement check (E18-S03-AC5)
+c tags_prompt_version | text | Y | | prompt version that suggested the tags
+c tags_confirmed_by | uuid | Y | |
+c severity | text | Y | | set by staff only, never by the model (E18-S03-AC1 and notes): {{low}}, {{medium}}, {{high}}, {{critical}} (values Proposed)
+c harm | text | Y | | set by staff only: {{none}}, {{mild}}, {{moderate}}, {{severe}}, {{death}} (values Proposed)
+c preferred_contact | text | Y | | how the patient wants to hear back: {{whatsapp}}, {{sms}}, {{voice}}, {{email}}, {{none}} (E18-S02)
+c is_red_flag | boolean | N | false | set by fixed rules (for example harm, abuse), never by the model alone
+c description_ct | bytea | N | |
+c enc_key_version | smallint | N | |
+c status | text | N | 'open' | {{open}}, {{acknowledged}}, {{investigating}}, {{resolved}}, {{closed}}, {{reopened}}
+c owner_staff_user_id | uuid | Y | |
+c acknowledge_by | timestamptz | N | |
+c resolve_by | timestamptz | N | |
+c escalation_level | smallint | N | 0 |
+c acknowledged_at | timestamptz | Y | |
+c resolved_at | timestamptz | Y | |
+c closure_note_ct | bytea | Y | | documented closure (E18-S04)
+c capa_action_id | uuid | Y | |
+c conversation_id | uuid | Y | |
+c survey_response_id | uuid | Y | |
+uq uq_complaints_tenant_id_reference (tenant_id, reference)
+ck ck_complaints_closed CHECK (status NOT IN ('resolved', 'closed') OR (resolved_at IS NOT NULL AND closure_note_ct IS NOT NULL))
+ck ck_complaints_triage CHECK ((severity IS NULL OR severity IN ('low', 'medium', 'high', 'critical')) AND (harm IS NULL OR harm IN ('none', 'mild', 'moderate', 'severe', 'death')) AND (preferred_contact IS NULL OR preferred_contact IN ('whatsapp', 'sms', 'voice', 'email', 'none')))
+ck ck_complaints_tags_source CHECK (cardinality(suggested_tags) = 0 OR (tags_model IS NOT NULL AND tags_prompt_version IS NOT NULL))
+ix ix_complaints_open (tenant_id, branch_id, status, resolve_by) WHERE status NOT IN ('resolved', 'closed')
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, tags_confirmed_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, capa_action_id -> capa_actions(tenant_id, id) restrict
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, survey_response_id -> survey_responses(tenant_id, id) restrict
+n The monthly NABH PRE.7 report (E18-S06) is computed from this table, [[complaint_events]] and [[capa_actions]].
+
+T complaint_events | clinic | A | T1 + T5 | RC-CLIN | personal | New
+d The history of a complaint: acknowledgement, assignment, escalations, notes and status changes.
+c complaint_id | uuid | N | |
+c event | text | N | | {{created}}, {{acknowledged}}, {{assigned}}, {{escalated}}, {{note}}, {{status_change}}, {{patient_informed}}, {{reopened}}
+c actor | text | N | | {{staff:<id>}}, {{system}}
+c note_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+ix ix_complaint_events_complaint (tenant_id, complaint_id, created_at)
+fk tenant_id, complaint_id -> complaints(tenant_id, id) restrict
+
+T complaint_tag_agreement | clinic | M | T1 | RC-BOOK | none | New
+d The monthly agreement between the AI's suggested complaint topics and the topics staff confirmed: Cohen's kappa with N, per model and prompt version (E18-S03-AC5). Written by the monthly complaints quality job; counts only, no complaint text.
+c period_month | date | N | | first day of the tenant-local month
+c model | text | N | |
+c prompt_version | text | N | |
+c n | integer | N | | complaints with both suggested and confirmed topics
+c kappa | numeric(5,4) | Y | | NULL when N is too small to compute
+c computed_at | timestamptz | N | now() |
+uq uq_complaint_tag_agreement_cell (tenant_id, period_month, model, prompt_version)
+ck ck_complaint_tag_agreement_values CHECK (extract(day from period_month) = 1 AND n >= 0 AND (kappa IS NULL OR kappa BETWEEN -1 AND 1))
+
+T capa_actions | clinic | M | T1 | RC-AUDIT | none | New
+d Corrective and preventive actions linked to complaints and themes (E18-S05). No patient data: the link to complaints carries it.
+c reference | text | N | | {{CAPA-000007}}
+c title | text | N | |
+c kind | text | N | | {{corrective}}, {{preventive}}
+c theme | text | Y | |
+c branch_id | uuid | Y | |
+c department_id | uuid | Y | |
+c owner_staff_user_id | uuid | N | |
+c due_date | date | N | |
+c status | text | N | 'open' | {{open}}, {{in_progress}}, {{done}}, {{verified}}, {{cancelled}}
+c effectiveness_check_date | date | Y | |
+c root_cause | text | Y | | the investigation's finding about the process, at most 2,000 characters, no patient data (E18-S05-AC1)
+c action_description | text | Y | | what will be done, at most 2,000 characters
+c effectiveness_note | text | Y | | the result of the effectiveness check, at most 2,000 characters
+c verified_by | uuid | Y | |
+uq uq_capa_actions_tenant_id_reference (tenant_id, reference)
+ck ck_capa_actions_verified CHECK (status <> 'verified' OR (verified_by IS NOT NULL AND effectiveness_note IS NOT NULL))
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, verified_by -> staff_users(tenant_id, id) restrict
+
+T enquiries | clinic | M | T1 | RC-COMM | personal | New
+d An enquiry tracked from source to outcome (E12-S06), for the enquiry-to-revenue funnel by source, service and branch (E12-S07).
+c reference | text | N | | {{ENQ-000101}}
+c account_holder_id | uuid | N | | created for a new caller, as for any contact
+c patient_id | uuid | Y | |
+c branch_id | uuid | Y | |
+c department_id | uuid | Y | |
+c source | text | N | | from the tenant's source list (E12-S12)
+c service_interest | text | Y | | a service or tariff code; no symptoms
+c owner_staff_user_id | uuid | Y | |
+c status | text | N | 'new' | {{new}}, {{contacted}}, {{qualified}}, {{converted}}, {{lost}}; a booking by the person within the tenant's attribution window ({{contact_centre.attribution_window_days}}) moves the enquiry to {{converted}} and links the appointment (E12-S06-AC2, AC3)
+c lost_reason | text | Y | | from the tenant's list
+c converted_appointment_id | uuid | Y | |
+c billed_amount_paise | bigint | Y | | collected revenue for revenue by source: the sum of the converted booking's [[payments]] recorded in SlotSense AI (gateway captures and {{verified_via = 'external'}} counter payments with their HIS receipt number) minus processed refunds; NULL while no payment is recorded, shown as pending (E12-S07-AC1, AC2; PO decision 12 Dec 2026: no HIS bill sync exists)
+uq uq_enquiries_tenant_id_reference (tenant_id, reference)
+ck ck_enquiries_outcome CHECK ((status = 'lost') = (lost_reason IS NOT NULL) AND (status <> 'converted' OR converted_appointment_id IS NOT NULL))
+ix ix_enquiries_funnel (tenant_id, source, status, created_at)
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, converted_appointment_id -> appointments(tenant_id, id) restrict
+
+T enquiry_links | clinic | M | T1 | RC-COMM | none | New
+d The calls, conversations and bookings that belong to an enquiry (E12-S06). One column per target keeps every link a real foreign key.
+c enquiry_id | uuid | N | |
+c call_id | uuid | Y | |
+c conversation_id | uuid | Y | |
+c appointment_id | uuid | Y | |
+ck ck_enquiry_links_one CHECK (num_nonnulls(call_id, conversation_id, appointment_id) = 1)
+ix ix_enquiry_links_enquiry (tenant_id, enquiry_id)
+fk tenant_id, enquiry_id -> enquiries(tenant_id, id) cascade
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+
+T referral_partners | clinic | M | T1 | RC-CFG | personal | New
+d Doctors and clinics that refer patients, and the tenant's own branches as internal referrers (E12-S08, E12-S12). There is no fee or commission column by design (NMC rules; E12-S08 "without commissions").
+c kind | text | N | | {{doctor}}, {{clinic}}, {{hospital}}, {{internal_branch}}
+c name | text | N | |
+c registration_number | text | Y | | for doctors
+c phone | text | Y | | E.164; a practice number
+c email | text | Y | |
+c branch_id | uuid | Y | | for {{internal_branch}}
+c link_token_hash | bytea | Y | | SHA-256 of the partner's signed referral-link token; the public form at {{/referral/<token>}} finds the partner by it, and a reissue replaces it (E12-S08-AC1)
+c link_issued_at | timestamptz | Y | |
+c link_revoked_at | timestamptz | Y | | the hospital revoked the link; a revoked or altered link is refused with 404 and nothing is stored (E12-S08-AC1). Reissuing writes a new hash and clears this
+c status | text | N | 'active' | {{active}}, {{inactive}}
+uq ux_referral_partners_link (link_token_hash) WHERE link_token_hash IS NOT NULL -- global: looked up by a definer function before the referral is written, like the survey link
+ck ck_referral_partners_internal CHECK ((kind = 'internal_branch') = (branch_id IS NOT NULL))
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T referrals | clinic | M | T1 | RC-CLIN | sensitive health | New
+d A referral in, tracked to the visit, with updates back to the referrer only under the patient's consent (E12-S08).
+c reference | text | N | | {{REF-000012}}
+c referral_partner_id | uuid | N | |
+c patient_id | uuid | Y | | NULL until matched or registered
+c account_holder_id | uuid | Y | |
+c to_branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c reason_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+c letter_document_id | uuid | Y | |
+c status | text | N | 'received' | {{received}}, {{contacted}}, {{booked}}, {{seen}}, {{closed}}, {{declined}}
+c appointment_id | uuid | Y | |
+c enquiry_id | uuid | Y | | the [[enquiries]] row with source {{partner_referral}} or {{inter_branch}} created with the referral (E12-S08-AC1, AC4)
+c consent_record_id | uuid | Y | | the patient's consent to update the referrer
+c consent_requested_at | timestamptz | Y | | when the WhatsApp consent request was sent (E12-S08-AC1)
+c consent_deadline_at | timestamptz | Y | | 48 hours later; without consent by then nothing is shared with the referrer (E12-S08-AC2)
+c referrer_updated_at | timestamptz | Y | |
+uq uq_referrals_tenant_id_reference (tenant_id, reference)
+ck ck_referrals_update CHECK (referrer_updated_at IS NULL OR consent_record_id IS NOT NULL)
+ck ck_referrals_consent_window CHECK ((consent_requested_at IS NULL) = (consent_deadline_at IS NULL) AND (consent_deadline_at IS NULL OR consent_deadline_at > consent_requested_at))
+ix ix_referrals_partner (tenant_id, referral_partner_id, created_at)
+fk tenant_id, referral_partner_id -> referral_partners(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, to_branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, letter_document_id -> documents(tenant_id, id) restrict
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, consent_record_id -> consent_records(tenant_id, id) restrict
+fk tenant_id, enquiry_id -> enquiries(tenant_id, id) restrict
+n No commission, fee-share or payout column exists on [[referral_partners]] or here, and a schema test fails if one is added (E12-S08-AC5).

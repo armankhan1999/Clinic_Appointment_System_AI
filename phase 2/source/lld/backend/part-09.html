@@ -1,0 +1,124 @@
+
+<h3 id="s7-6">7.6 Webhooks land on the gateway host, are verified on the raw body, stored, and acknowledged fast</h3>
+<p id="api-webhooks">Host <code>hooks.&lt;product-domain&gt;</code>, served by the <code>gateway</code> process, except the WhatsApp Flows data endpoint, which the load balancer routes to <code>api</code> (decision BE-21, 10.2). Every gateway handler does the same five things in order: read the raw body (with a size cap), verify the provider's signature or secret on those exact bytes, resolve the tenant from a routing key, insert one <a href="#tbl-webhook_inbox">webhook_inbox</a> row per provider event with <code>ON CONFLICT DO NOTHING</code> on <code>(provider, provider_event_id)</code> (ADR-209), and answer. Processing happens later in a worker (8.4). Target: acknowledgement under 2 s at p99 (brief section 7).</p>
+<div class="table-wrap"><table class="data"><caption>Webhook endpoints</caption>
+<thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Provider and events</th><th scope="col">Verification</th><th scope="col">Dedupe key</th><th scope="col">Answer</th></tr></thead>
+<tbody>
+<tr><td class="id">GET</td><td><code>/v1/whatsapp</code></td><td>Meta subscription handshake</td><td><code>hub.mode=subscribe</code> and <code>hub.verify_token</code> equal to our verify token; echo <code>hub.challenge</code></td><td>none</td><td>200 with the challenge as plain text, otherwise 403</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/whatsapp</code></td><td>Meta: messages, message statuses, template status, account updates (payloads up to 3 MB; Meta retries for up to 7 days)</td><td><code>X-Hub-Signature-256: sha256=&lt;hex&gt;</code>, HMAC-SHA256 of the raw body with the Meta App Secret; old and new secret accepted during rotation; optional mTLS with Meta's client certificate (10.2)</td><td>message id or status id plus status</td><td>200; 401 on a bad signature</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/whatsapp/flows/{channel_account_id}</code></td><td>Meta: WhatsApp Flows data exchange (booking and family-picker screens)</td><td><code>X-Hub-Signature-256</code> as above, then RSA-OAEP-SHA256 unwrap of the AES key with that phone number's 2048-bit Flows key and AES-GCM decrypt (10.2)</td><td>flow token and action</td><td>Synchronous encrypted answer with the next screen, target under 1 s; 421 when decryption fails. The one hooks-host path served by <code>api</code>, not <code>gateway</code> (BE-21), because it reads data and places holds before answering; it writes no <a href="#tbl-webhook_inbox">webhook_inbox</a> row</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/telegram/{channel_account_id}</code></td><td>Telegram updates for one tenant's bot</td><td>Per-account secret set with <code>setWebhook</code> <code>secret_token</code>, compared in constant time (10.3)</td><td>bot id plus <code>update_id</code></td><td>200; 403 on a missing or wrong secret (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E03-S08">E03-S08</a> AC2)</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/payments/razorpay/{gateway_account_id}</code></td><td>Razorpay: payment, order, refund, payment-link events and <code>account.app.authorization_revoked</code></td><td><code>X-Razorpay-Signature</code>: HMAC-SHA256 of the raw, unparsed body with the webhook secret (10.9)</td><td><code>x-razorpay-event-id</code> header</td><td>200 within 5 s (Razorpay resends after a timeout and disables the webhook after 24 h of failures); 401 on a bad signature</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/payments/cashfree/{gateway_account_id}</code></td><td>Cashfree payment and refund events (R2+)</td><td>Provider signature <span class="pill unverified">Not verified</span></td><td>provider event id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/payments/payu/{gateway_account_id}</code></td><td>PayU payment and refund events (R2+)</td><td>Provider signature <span class="pill unverified">Not verified</span></td><td>provider event id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/abdm/api/v3/hip/patient/share</code></td><td>ABDM Scan &amp; Share profile (bridge URL <code>…/v1/abdm</code> registered once for our client id; tenant from <code>X-HIP-ID</code>)</td><td>ABDM gateway authentication (10.7) <span class="pill unverified">Not verified</span></td><td>request id header</td><td>200 immediately; the <code>on-share</code> call with the token follows asynchronously, target under 5 s (the 30-second window is <span class="pill unverified">Not verified</span>, 10.7)</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/abdm/{callback_path}</code></td><td>Other ABDM V3 callbacks (M1 and, from M2, linking and consent notifications)</td><td>As above</td><td>request id header</td><td>As the ABDM API requires</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/his/{connector_id}</code></td><td>HIS or Open Integration Engine events: appointment, bill, report, discharge</td><td>HMAC-SHA256 over <code>timestamp + "." + body</code> with the connector's secret; timestamp within 5 minutes <span class="pill">Proposed</span></td><td>source message id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/livekit</code></td><td>LiveKit server events: room started and finished, participant joined and left, egress ended</td><td><code>Authorization</code> header: a JWT signed with a LiveKit API key that includes a SHA-256 hash of the body; content type <code>application/webhook+json</code> (docs.livekit.io, verified in 10.6)</td><td>event id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/sms/{provider}/{channel_account_id}</code></td><td>SMS delivery reports</td><td>Provider secret or signature <span class="pill unverified">Not verified</span> (provider not chosen, 10.4)</td><td>provider message id plus status</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/email/sns</code></td><td>Email bounces and complaints through Amazon SNS <span class="pill">Proposed</span></td><td>SNS message signature <span class="pill unverified">Not verified</span></td><td>SNS message id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/email/inbound</code></td><td>Amazon SNS notice for an enquiry email that the SES receiving rule stored in the encrypted inbound bucket (<code>S3_INBOUND_EMAIL_BUCKET</code>, <code>ap-south-1</code>); tenant from the recipient address's channel route; the worker threads it by <code>Message-ID</code>, <code>In-Reply-To</code> and <code>References</code> and scans attachments (E12-S01)</td><td>SNS message signature and topic ARN on the allow-list <code>SES_INBOUND_TOPIC_ARNS</code> <span class="pill unverified">Not verified</span> (SES inbound in Mumbai and the SNS signature scheme are to be confirmed)</td><td>SES message id</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/telephony/{provider}/{channel_account_id}</code></td><td>Contact-centre telephony events: ringing, answered, transferred, ended, recording ready (E12-S02)</td><td>Provider signature on the raw body with the channel account's webhook secret, plus the provider's source ranges at the WAF; failure is 401 and <code>security.webhook_signature_invalid</code> <span class="pill unverified">Not verified</span> (provider not chosen)</td><td>provider call id plus event type</td><td>200</td></tr>
+<tr><td class="id">POST</td><td><code>/v1/billing/razorpay</code></td><td>SlotSense's own Razorpay Subscriptions account (not a hospital's): mandate charge succeeded or failed, subscription status; a failed charge starts dunning with a payment link and no service change before the 45-day step (E05-S10 AC4). Routing key: the Razorpay subscription id, resolved to the customer tenant through a platform lookup; stored with provider <code>razorpay_billing</code> <span class="pill">Proposed</span></td><td><code>X-Razorpay-Signature</code>: HMAC-SHA256 of the raw body with <code>BILLING_RAZORPAY_WEBHOOK_SECRETS</code></td><td><code>x-razorpay-event-id</code> header</td><td>200 within 5 s; 401 on a bad signature. <span class="pill unverified">Not verified</span> Razorpay's mandate retry schedule</td></tr>
+<tr><td class="id">GET</td><td><code>/healthz</code></td><td>ALB health check</td><td>none</td><td>none</td><td>200</td></tr>
+</tbody></table></div>
+<p>Sources. Meta's signature header, handshake, 3 MB payload limit, 7-day retries, optional mTLS and the Flows encryption and 421 rule: <code>research/security-compliance-integrations.md</code> section 9 (Meta developer pages, fetched 12 Dec 2026). Razorpay's <code>X-Razorpay-Signature</code>, <code>x-razorpay-event-id</code>, 5-second window and 24-hour retry: the same file, section 10. ABDM callback path and <code>X-HIP-ID</code> routing: section 8 there (NHA's ABDM wrapper code). The Telegram <code>secret_token</code> parameter of <code>setWebhook</code> and its header, <code>X-Telegram-Bot-Api-Secret-Token</code>, were verified on the Bot API page (10.3). <span class="pill unverified">Not verified</span> Whether Razorpay partner-app webhooks carry one secret per partner application or per connected merchant (this decides whether the path needs <code>{gateway_account_id}</code> for verification or only for routing).</p>
+<pre><code>@router.post("/v1/whatsapp")
+async def whatsapp_events(request: Request) -&gt; Response:
+    raw = await read_capped(request, MAX_WEBHOOK_BYTES)          # 413 above the cap
+    if not meta_signature_valid(raw, request.headers.get("x-hub-signature-256"),
+                                settings.meta_app_secrets):
+        await security_events.record("security.webhook_signature_invalid", provider="meta")
+        return Response(status_code=401)
+    stored: list[InboxPointer] = []
+    for event in parse_meta_events(raw):                          # one delivery can carry many events
+        route = await routes.resolve_channel("whatsapp", event.phone_number_id)  # T6 lookup, ids only
+        if route is None:
+            await unrouted.record_once("meta", event.phone_number_id, event.dedupe_key)  # no body (P2-S03 AC2)
+            continue
+        async with gateway_uow(tenant_id=route.tenant_id) as uow:  # role clinic_gateway, 2 s timeout
+            row_id = await uow.inbox.insert_once(                  # ON CONFLICT DO NOTHING
+                provider="meta", provider_event_id=event.dedupe_key,
+                channel_route_id=route.id,
+                sealed_body=seal(route.tenant_id, event.raw),      # tenant data key (6.7)
+            )
+        if row_id is not None:
+            stored.append(InboxPointer(route.tenant_id, row_id))
+    await queues.try_send("inbox-messaging", stored, timeout_s=0.5)  # pointers only; sweeper retries
+    return Response(status_code=200)
+
+def meta_signature_valid(raw: bytes, header: str | None, secrets: Sequence[SecretStr]) -&gt; bool:
+    if not header or not header.startswith("sha256="):
+        return False
+    received = header.removeprefix("sha256=")
+    return any(
+        hmac.compare_digest(hmac.new(s.get_secret_value().encode(), raw, hashlib.sha256).hexdigest(), received)
+        for s in secrets
+    )</code></pre>
+<ul>
+<li>The inbox row is committed before the queue send. If the send fails or times out, the <code>inbox.sweep</code> job (8.5) re-enqueues rows still in <code>received</code> after 60 s, so the acknowledgement never waits on SQS for long.</li>
+<li>The gateway connects as <code>clinic_gateway</code>, which may only insert into <a href="#tbl-webhook_inbox">webhook_inbox</a> and <a href="#tbl-unrouted_webhooks">platform.unrouted_webhooks</a> and call the route-lookup functions (LLD section 2.3). Each insert runs in its own short transaction with the resolved tenant's context, so RLS applies to the gateway as to every other process. Events with no route are answered 200 and recorded in <code>unrouted_webhooks</code> as provider, routing key and event id only, with no body and nothing about the sender (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S03">P2-S03</a> AC2); more than 10 in 5 minutes raises an operations alert; they are never guessed into a tenant.</li>
+<li>Bodies are stored encrypted and only as long as processing and dispute handling need (retention class in LLD section 5); signature failures store nothing and raise a security event with the provider and source address only.</li>
+<li>A validly signed payload that does not match the provider's schema is stored with status <code>rejected_schema</code>, acknowledged so the provider stops retrying, alerted, and changes no business table (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a> AC2); such rows and rows that exhausted their retries are counted for the tenant by <code>GET /integration/inbox-failures</code> (7.3) and replayed by operators (7.5). Every signature failure is audited as <code>security.webhook_signature_invalid</code> (11.1).</li>
+<li>Webhook answers are plain status codes. Providers retry on non-2xx; a duplicate delivery hits the unique key and is acknowledged again without reprocessing.</li>
+<li>WAF in front of the gateway applies a body-size rule and, where a provider publishes source ranges, an allowlist <span class="pill unverified">Not verified</span> per provider.</li>
+</ul>
+
+<h3 id="s7-7">7.7 The voice agent calls the same tools through a private internal API</h3>
+<p id="api-internal-voice">Base path <code>/internal/v1</code> on a second listener of the <code>api</code> tasks, reachable only from the <code>voice-agent</code> security group. Two credentials on every call: a service token (HMAC-signed, audience <code>internal-tools</code>, 5-minute expiry, key in Secrets Manager) proves the caller is our voice agent; a call-context token returned by <code>POST /calls</code> binds the tenant, call id and channel account for up to 70 minutes <span class="pill">Proposed</span>. The voice agent never chooses a tenant and never opens a database connection. Tool handlers are the same functions the chat assistant uses (9.5), so chat and voice cannot drift.</p>
+<div class="table-wrap"><table class="data"><caption>Internal API for the voice agent</caption>
+<thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Purpose</th><th scope="col">Idem.</th><th scope="col">RL</th></tr></thead>
+<tbody>
+<tr><td class="id">POST</td><td><code>/calls</code></td><td>Register an inbound call at dispatch: dialled number to tenant, returns call id, call-context token, AI disclosure text, languages, hours, emergency and casualty numbers, transfer targets</td><td>Key (SIP call id)</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/tools/{tool_name}</code></td><td>Run one assistant tool: <code>list_doctors</code>, <code>check_availability</code>, <code>book_appointment</code>, <code>list_my_appointments</code>, <code>cancel_appointment</code>, <code>reschedule_appointment</code>, <code>get_clinic_info</code>, <code>handoff_to_staff</code>, plus <code>identify_caller</code> and <code>confirm_caller_identity</code> (9.5); writes keep the two-step confirm</td><td>Key (<code>call_id:turn:n</code>) on writes</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/otp</code></td><td>Before a sensitive change (contact number, family add or remove, cancelling all bookings) send a 6-digit OTP to the account's registered number by WhatsApp or SMS under the P8-S03 policy (5 minutes, 3 attempts, then a 15-minute block) (E11-S03 AC3)</td><td>Key</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/otp/verify</code></td><td>Verify the keypad (DTMF) digits that the agent's code captured, never the model; <code>OTP_INVALID</code>, <code>OTP_EXPIRED</code>, <code>OTP_LOCKED</code>; a pass unlocks the one pending change; audit <code>voice.otp_verified</code></td><td>State</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/emergency</code></td><td>The emergency guard fired: create the emergency alert, return the casualty-desk transfer target and the 108/112 wording</td><td>State</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/transfer</code></td><td>Ask for a warm-transfer target (agent queue or number) and record the outcome; a missed transfer becomes a callback task</td><td>Key</td><td>I</td></tr>
+<tr><td class="id">POST</td><td><code>/calls/{call_id}/end</code></td><td>Close the call: duration, outcome, tool calls, AI summary draft for staff; usage is metered from here; an opt-out the patient spoke or keyed during an outbound call is recorded as a flag on the caller ID (E11-S07 AC6, 7.3 <code>/voice/numbers/{number_id}/flags</code>)</td><td>State</td><td>I</td></tr>
+<tr><td class="id">GET</td><td><code>/healthz</code></td><td>Listener health for the voice agent's dependency check</td><td></td><td>I</td></tr>
+</tbody></table></div>
+
+<h3 id="s7-8">7.8 All 35 Phase 1 routes keep working; changed ones become aliases with deprecation headers</h3>
+<p>Phase 1 has 35 routes: 3 in <code>routes_auth.py</code>, 12 in <code>routes_staff.py</code> and 20 in <code>routes_admin.py</code> (counted from the route decorators, <code>grep -n '@router\.' apps/backend/src/clinic/api/routes_*.py</code>, this session). All are under <code>/api/v1</code>, the staff base path, so most keep their exact path. Where the Phase 2 resource has a new name, the old path stays as an alias served by the same application service, returns the Phase 1 response shape, and from R1 adds <code>Deprecation</code>, <code>Sunset</code> and <code>Link</code> headers. An alias is removed in R2 only after access logs show no calls for 30 days. Aliases are used instead of redirects: the only client is our own web console, a redirect adds a round trip, and a redirected POST depends on client behaviour. <span class="pill">Proposed</span></p>
+<div class="table-wrap"><table class="data"><caption>Phase 1 route map (all paths under <code>/api/v1</code>)</caption>
+<thead><tr><th scope="col">Phase 1 route</th><th scope="col">Source</th><th scope="col">Phase 2</th><th scope="col">Compatibility</th></tr></thead>
+<tbody>
+<tr><td class="id">POST /auth/login</td><td><code>routes_auth.py:42</code></td><td><code>GET /auth/login</code> (OIDC)</td><td>Password sign-in stays for tenant 1 behind <code>LEGACY_PASSWORD_LOGIN</code> until its Cognito cutover, then 410 <code>LEGACY_LOGIN_DISABLED</code></td></tr>
+<tr><td class="id">POST /auth/logout</td><td><code>routes_auth.py:68</code></td><td>same</td><td>204 for legacy sessions as today; 200 with <code>logout_url</code> for Cognito sessions</td></tr>
+<tr><td class="id">GET /auth/me</td><td><code>routes_auth.py:74</code></td><td>same</td><td>Additive fields only</td></tr>
+<tr><td class="id">GET /schedule</td><td><code>routes_staff.py:85</code></td><td>same</td><td>Branch defaults to the session branch</td></tr>
+<tr><td class="id">GET /clinic/today</td><td><code>routes_staff.py:96</code></td><td><code>GET /today</code></td><td>Alias</td></tr>
+<tr><td class="id">GET /attention</td><td><code>routes_staff.py:102</code></td><td>same</td><td>Additive</td></tr>
+<tr><td class="id">GET /doctors</td><td><code>routes_staff.py:107</code></td><td>same</td><td>Moves behind <code>org.Directory</code>; cursor pagination added, unpaged response kept when no <code>limit</code> is sent until R1</td></tr>
+<tr><td class="id">GET /availability</td><td><code>routes_staff.py:119</code></td><td>same</td><td>Optional branch and department filters</td></tr>
+<tr><td class="id">POST /patients/lookup</td><td><code>routes_staff.py:132</code></td><td><code>POST /persons/search</code></td><td>Alias</td></tr>
+<tr><td class="id">POST /appointments</td><td><code>routes_staff.py:138</code></td><td>same</td><td><code>Idempotency-Key</code> accepted from R0 and required once the web console sends it; requests without it are counted by a metric during the transition</td></tr>
+<tr><td class="id">POST /appointments/{id}/cancel</td><td><code>routes_staff.py:154</code></td><td>same</td><td>Unchanged contract</td></tr>
+<tr><td class="id">POST /appointments/{id}/attendance</td><td><code>routes_staff.py:159</code></td><td>same</td><td>Unchanged contract</td></tr>
+<tr><td class="id">POST /appointments/{id}/clear-attention</td><td><code>routes_staff.py:164</code></td><td>same</td><td>Unchanged contract</td></tr>
+<tr><td class="id">POST /tickets/{id}/resolve</td><td><code>routes_staff.py:169</code></td><td>same</td><td>Unchanged contract</td></tr>
+<tr><td class="id">POST /alerts/{id}/acknowledge</td><td><code>routes_staff.py:174</code></td><td>same</td><td>Unchanged contract</td></tr>
+<tr><td class="id">POST /doctors</td><td><code>routes_admin.py:154</code></td><td>same</td><td>Idempotency key optional until R1</td></tr>
+<tr><td class="id">PATCH /doctors/{id}</td><td><code>routes_admin.py:159</code></td><td>same</td><td><code>If-Match</code> optional until R1, then required</td></tr>
+<tr><td class="id">GET /doctors/{id}/schedule</td><td><code>routes_admin.py:164</code></td><td>same</td><td>Branch dimension added</td></tr>
+<tr><td class="id">PUT /doctors/{id}/schedule</td><td><code>routes_admin.py:169</code></td><td>same</td><td><code>If-Match</code> optional until R1</td></tr>
+<tr><td class="id">GET /doctors/{id}/leaves</td><td><code>routes_admin.py:178</code></td><td>same</td><td>Unchanged</td></tr>
+<tr><td class="id">POST /doctors/{id}/leaves/preview</td><td><code>routes_admin.py:183</code></td><td>same</td><td>Unchanged</td></tr>
+<tr><td class="id">POST /doctors/{id}/leaves</td><td><code>routes_admin.py:190</code></td><td>same</td><td>Idempotency key optional until R1</td></tr>
+<tr><td class="id">DELETE /doctors/{id}/leaves/{leave_id}</td><td><code>routes_admin.py:198</code></td><td>same</td><td>Unchanged</td></tr>
+<tr><td class="id">GET /faq</td><td><code>routes_admin.py:204</code></td><td><code>GET /answers</code></td><td>Alias</td></tr>
+<tr><td class="id">POST /faq</td><td><code>routes_admin.py:212</code></td><td><code>POST /answers</code></td><td>Alias</td></tr>
+<tr><td class="id">PATCH /faq/{id}</td><td><code>routes_admin.py:217</code></td><td><code>PATCH /answers/{id}</code></td><td>Alias</td></tr>
+<tr><td class="id">DELETE /faq/{id}</td><td><code>routes_admin.py:222</code></td><td><code>DELETE /answers/{id}</code></td><td>Alias</td></tr>
+<tr><td class="id">GET /settings</td><td><code>routes_admin.py:228</code></td><td><code>GET /tenant/settings</code></td><td>Alias returning the Phase 1 field set mapped from tenant settings</td></tr>
+<tr><td class="id">PATCH /settings</td><td><code>routes_admin.py:233</code></td><td><code>PATCH /tenant/settings</code></td><td>Alias accepting the Phase 1 field set</td></tr>
+<tr><td class="id">GET /audit</td><td><code>routes_admin.py:238</code></td><td><code>GET /compliance/audit</code></td><td>Alias; keeps <code>page</code>/<code>page_size</code></td></tr>
+<tr><td class="id">GET /metrics/weekly</td><td><code>routes_admin.py:255</code></td><td>same</td><td>Per branch</td></tr>
+<tr><td class="id">GET /staff-users</td><td><code>routes_admin.py:262</code></td><td><code>GET /staff</code></td><td>Alias with the Phase 1 shape</td></tr>
+<tr><td class="id">POST /staff-users</td><td><code>routes_admin.py:270</code></td><td><code>POST /staff/invitations</code></td><td>Works for tenant 1 password users until cutover, then 410 pointing to invitations</td></tr>
+<tr><td class="id">PATCH /staff-users/{id}</td><td><code>routes_admin.py:277</code></td><td><code>PATCH /staff/{id}</code> and <code>PUT /staff/{id}/roles</code></td><td>Alias maps the Phase 1 <code>role</code> field to a role assignment</td></tr>
+<tr><td class="id">POST /staff-users/{id}/unlock</td><td><code>routes_admin.py:282</code></td><td><code>POST /staff/{id}/unlock</code></td><td>Alias; 410 after cutover</td></tr>
+</tbody></table></div>
+<p>The Phase 1 API tests keep running against the legacy paths until each alias is removed, so the aliases are tested, not assumed.</p>
+</section>

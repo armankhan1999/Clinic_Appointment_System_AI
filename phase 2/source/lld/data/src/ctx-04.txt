@@ -1,0 +1,779 @@
+## s3-7 | 3.7 Channels and conversations: one inbox across WhatsApp, Telegram, SMS and voice
+p Every inbound message or call lands in one conversation per contact and channel account (F3, F11, F12). Message bodies, transcripts and summaries are encrypted because patients type symptoms into them. Bodies, transcripts and summaries are purged after the tenant's period and recordings after the queue's recording period (90 days by default, E11-S08); the class defaults are in section <a href="#s5-1">5.1</a>.
+erd Channel tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────┐      ┌────────────────────┐      ┌──────────────────┐
+│ message_templates│─────▶│ channel_accounts   │◀─────│ conversations    │─────▶ account_holders, patients, branches
+└──────────────────┘      │ encrypted creds    │      │ status, queue    │─────▶ work_queues
+                          └────────────────────┘      └───▲────▲─────▲───┘
+                                     messages (encrypted) ─┘    │     └─ interaction_summaries (encrypted)
+                     handoff_tickets ──────────────────────────┘
+┌──────────────────┐      ┌────────────────────┐      ┌──────────────────┐
+│ call_transfers   │─────▶│ calls              │◀─────│ callbacks        │─────▶ work_queues
+└──────────────────┘      │ recording, transcript     └──────────────────┘
+                          └────────────────────┘      emergency_alerts ─▶ conversations, patients
+end
+
+T channel_accounts | clinic | M | T1 | RC-CFG | none | New
+d A tenant's own channel account: WhatsApp Business number, Telegram bot, SMS sender, voice number. Credentials are encrypted. The matching [[channel_routes]] row lets the gateway find the tenant.
+c branch_id | uuid | Y | | NULL for a tenant-wide number
+c channel | text | N | | {{whatsapp}}, {{telegram}}, {{sms}}, {{voice}}, {{email}}
+c provider | text | N | | {{meta_whatsapp_cloud}}, {{telegram}}, {{exotel}}, {{tata_tele}}, {{plivo}}, {{vobiz}}, {{sms_gateway}}, {{email}}; no CHECK on the voice providers until the test call decides them (backend BE-25, HLD OD-5)
+c external_account_id | text | N | | phone number ID, bot ID or DID
+c display_number | text | Y | | E.164 shown to patients
+c credentials_ct | bytea | Y | | access token or bot token
+c webhook_secret_ct | bytea | Y | | app secret used to verify webhook signatures
+c flows_private_key_ct | bytea | Y | | WhatsApp Flows 2048-bit RSA private key of this number, encrypted under KMS purpose {{flows_key}}; decrypted only by the {{api}} task role, which serves the Flows endpoint (backend 10.2, 10.10, BE-21, BE-33)
+c flows_previous_private_key_ct | bytea | Y | | the key being rotated out, kept until Meta stops using it, then set NULL (backend 10.10)
+c enc_key_version | smallint | Y | |
+c inr_billing_confirmed_at | timestamptz | Y | | WhatsApp accounts must bill in INR by 31 December 2026 (brief section 4); 409 {{whatsapp_currency_not_inr}} until confirmed
+c outbound_cli_declared_at | timestamptz | Y | | voice numbers declared for outbound calls; reminder calls use only declared numbers (E11-S07, {{outbound_cli_not_declared}})
+c quality_rating | text | Y | | as reported by the provider
+c messaging_tier | text | Y | |
+c call_hours_doc | jsonb | Y | | voice numbers: hours the voice agent answers and the forwarding rules the hospital sets on its own lines, shown on the settings page (E11-S11-AC2); {{schema_version}} inside
+c failover_number | text | Y | | voice numbers: the hospital's own E.164 number the provider fails over to when LiveKit SIP is unreachable, tested at onboarding (E11-S12-AC1); a published business number, so plain text
+c dlt_evidence_document_id | uuid | Y | | voice numbers: the uploaded evidence that the caller IDs and AI-voice use are declared on DLT ([[documents]] kind {{dlt_evidence}}, E11-S07-AC1)
+c outbound_enabled_at | timestamptz | Y | | voice numbers: an admin turned outbound reminder calls on; refused ({{outbound_cli_not_declared}}) until {{outbound_cli_declared_at}} and the evidence exist
+c outbound_suspended_at | timestamptz | Y | | set automatically when the [[outbound_cli_flags]] of this caller ID within the window reach {{voice.outbound_flag_threshold}} (default 5 in 10 days); outbound calls stop until an admin clears it (E11-S07-AC6; the threshold wording is Not verified against the TRAI text)
+c outbound_suspended_reason | text | Y | | a reason code, for example {{recipient_flags}}
+c status | text | N | 'setup' | {{setup}}, {{active}}, {{suspended}}, {{disabled}}
+uq uq_channel_accounts_external (tenant_id, channel, external_account_id)
+ck ck_channel_accounts_voice_only CHECK (channel = 'voice' OR (call_hours_doc IS NULL AND failover_number IS NULL AND dlt_evidence_document_id IS NULL AND outbound_enabled_at IS NULL AND outbound_suspended_at IS NULL))
+ck ck_channel_accounts_outbound CHECK (outbound_enabled_at IS NULL OR (outbound_cli_declared_at IS NOT NULL AND dlt_evidence_document_id IS NOT NULL))
+ck ck_channel_accounts_failover CHECK (failover_number IS NULL OR failover_number ~ '^\+91[0-9]{10}$')
+fk tenant_id, dlt_evidence_document_id -> documents(tenant_id, id) restrict -- the column is created in {{0014}}; the key is added NOT VALID there and validated in {{0024}}, which creates [[documents]] (rule M-15)
+ck ck_channel_accounts_active_secret CHECK (status <> 'active' OR channel = 'email' OR credentials_ct IS NOT NULL)
+ck ck_channel_accounts_flows CHECK ((flows_private_key_ct IS NULL AND flows_previous_private_key_ct IS NULL) OR channel = 'whatsapp')
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T message_templates | clinic | M | T1 | RC-CFG | none | New
+d Pre-approved WhatsApp templates and SMS texts per locale, in Meta's utility, authentication and marketing categories. A marketing template goes only to a person whose current [[consent_records]] row for purpose {{marketing}} is {{given}}, and never to anyone under 18; the notification service checks both at send time and records a skip reason otherwise (E03-S04-AC4). Every other patient message is utility or authentication.
+c channel_account_id | uuid | N | |
+c name | text | N | |
+c locale | text | N | |
+c category | text | N | | {{utility}}, {{authentication}}, {{marketing}}
+c body_text | text | N | | with numbered placeholders; no patient data
+c variables_doc | jsonb | N | '{"schema_version": 1}' | names and types of the placeholders
+c provider_template_id | text | Y | |
+c approval_status | text | N | 'draft' | {{draft}}, {{submitted}}, {{approved}}, {{rejected}}, {{paused}}, {{disabled}}
+c rejected_reason | text | Y | |
+c last_synced_at | timestamptz | Y | |
+uq uq_message_templates_name (tenant_id, channel_account_id, name, locale)
+ck ck_message_templates_category CHECK (category IN ('utility', 'authentication', 'marketing'))
+fk tenant_id, channel_account_id -> channel_accounts(tenant_id, id) restrict
+
+T conversations | clinic | M | T1 | RC-COMM | personal | New
+d One thread with a contact on one channel account. Its LangGraph thread ID is {{<tenant_id>:<id>}} (brief section 5).
+c channel_account_id | uuid | N | |
+c channel | text | N | |
+c external_thread_key_ct | bytea | Y | | WhatsApp ID, Telegram chat ID or caller number, encrypted (section <a href="#s5-5">5.5</a>): a WhatsApp ID or caller number is a phone number; NULL only after erasure
+c external_thread_key_bidx | bytea | Y | | blind index of the same value, with the channel as the domain (section <a href="#s5-6">5.6</a>); the gateway and worker find the open conversation by it
+c enc_key_version | smallint | Y | |
+c bidx_key_version | smallint | Y | |
+c account_holder_id | uuid | Y | | NULL until the contact is identified
+c patient_id | uuid | Y | | the person the conversation is currently about
+c branch_id | uuid | Y | |
+c status | text | N | 'open' | {{open}}, {{waiting_patient}}, {{waiting_staff}}, {{handed_off}}, {{closed}}
+c ai_active | boolean | N | true | false while staff handle it
+c work_queue_id | uuid | Y | |
+c assigned_staff_user_id | uuid | Y | |
+c locale | text | Y | |
+c last_inbound_at | timestamptz | Y | |
+c last_outbound_at | timestamptz | Y | |
+c service_window_ends_at | timestamptz | Y | | WhatsApp customer-service window
+c closed_at | timestamptz | Y | |
+c close_reason | text | Y | |
+uq ux_conversations_open (tenant_id, channel_account_id, external_thread_key_bidx) WHERE status <> 'closed'
+ck ck_conversations_thread_key CHECK ((external_thread_key_ct IS NULL) = (external_thread_key_bidx IS NULL) AND (status = 'closed' OR external_thread_key_bidx IS NOT NULL))
+ix ix_conversations_inbox (tenant_id, status, last_inbound_at DESC)
+ix ix_conversations_holder (tenant_id, account_holder_id, created_at DESC)
+fk tenant_id, channel_account_id -> channel_accounts(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, work_queue_id -> work_queues(tenant_id, id) restrict
+fk tenant_id, assigned_staff_user_id -> staff_users(tenant_id, id) restrict
+
+T messages | clinic | X | T1 | RC-COMM | sensitive health | New
+d Every inbound and outbound message. The body is encrypted and purged after the tenant's message-body period, while the row (direction, status, times) stays until its partition is dropped by retention. Partitioned {{BY RANGE (created_at)}} by month, with partitions created three months ahead by the scheduler (HLD section 8.8; revision {{0014}}).
+c id | uuid | N | gen_random_uuid() | UUIDv7 from the app
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c created_at | timestamptz | N | now() | partition key
+c updated_at | timestamptz | N | now() |
+c version | integer | N | 1 | delivery-status updates bump it
+c conversation_id | uuid | N | |
+c direction | text | N | | {{inbound}}, {{outbound}}
+c sender_kind | text | N | | {{patient}}, {{agent}}, {{staff}}, {{system}}
+c sender_staff_user_id | uuid | Y | |
+c provider_message_id | text | Y | |
+c kind | text | N | | {{text}}, {{template}}, {{interactive}}, {{media}}, {{location}}, {{system_note}}
+c purpose | text | Y | | outbound only: why we sent it, the value metering copies to [[usage_events]] {{attributes.purpose}} (meter catalogue in 3.2): {{conversation}} (a reply in the conversation), {{booking}}, {{reminder}}, {{queue_update}}, {{delay_alert}}, {{waitlist_offer}}, {{survey}}, {{journey}}, {{document_delivery}}, {{payment}}, {{otp}}, {{complaint}}, {{referral}}, {{estimate}}, {{insurance}}, {{notification}} (any other notice from the notification service), {{other}}
+c template_id | uuid | Y | |
+c fallback_of_message_id | uuid | Y | | the first attempt this row repeats on the next channel (E03-S06-AC1, P4-S07-AC1; backend 10.1); no foreign key, because the target is partitioned
+c body_ct | bytea | Y | | NULL after purge
+c media_document_id | uuid | Y | | attachment stored as a [[documents]] row
+c enc_key_version | smallint | Y | |
+c status | text | N | | {{received}}, {{queued}}, {{sent}}, {{delivered}}, {{read}}, {{failed}}
+c error_code | text | Y | |
+c sent_at | timestamptz | Y | |
+c delivered_at | timestamptz | Y | |
+c read_at | timestamptz | Y | |
+c body_purge_after | timestamptz | N | | {{created_at}} plus the tenant's message-body period
+c body_purged_at | timestamptz | Y | |
+pk pk_messages (id, created_at) -- a partitioned table's unique keys must include the partition key
+uq uq_messages_tenant_id_id_created_at (tenant_id, id, created_at)
+ix ix_messages_provider_id (tenant_id, provider_message_id) WHERE provider_message_id IS NOT NULL -- not unique: a unique key would have to include {{created_at}}
+ck ck_messages_staff_sender CHECK ((sender_kind = 'staff') = (sender_staff_user_id IS NOT NULL))
+ck ck_messages_purpose CHECK ((direction = 'outbound') = (purpose IS NOT NULL) AND (purpose IS NULL OR purpose IN ('conversation', 'booking', 'reminder', 'queue_update', 'delay_alert', 'waitlist_offer', 'survey', 'journey', 'document_delivery', 'payment', 'otp', 'complaint', 'referral', 'estimate', 'insurance', 'notification', 'other')))
+ix ix_messages_conversation (tenant_id, conversation_id, created_at)
+ix ix_messages_purge (body_purge_after) WHERE body_purged_at IS NULL
+ix ix_messages_fallback (tenant_id, fallback_of_message_id) WHERE fallback_of_message_id IS NOT NULL -- finds whether a first attempt already has its one fallback
+ck ck_messages_fallback CHECK (fallback_of_message_id IS DISTINCT FROM id AND (fallback_of_message_id IS NULL OR direction = 'outbound'))
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, template_id -> message_templates(tenant_id, id) restrict
+fk tenant_id, media_document_id -> documents(tenant_id, id) restrict
+fk tenant_id, sender_staff_user_id -> staff_users(tenant_id, id) restrict
+n Duplicates are stopped before a row is written: an inbound message is processed once because [[webhook_inbox]] is unique on the provider's event ID, and delivery statuses update the row found through {{ix_messages_provider_id}}, restricted to the last 30 days so the planner prunes old partitions. Rows in other tables that point at a message ([[notifications]], [[reply_drafts]]) store its {{id}} without a foreign key, because a key into a partitioned table would also need {{created_at}}; the service checks them.
+
+T notifications | clinic | X | T1 | RC-COMM | personal | Phase 1 ({{0001_baseline.py:250-272}}), extended
+d The outbox of the notification service (P4-S07): one row per message we decide to send to a patient, with its channel fallback chain and delivery state. Phase 1 used it for clinic cancellations and doctor leave ({{services/notifications.py}}); Phase 2 sends every patient notification through it. [[reminders]] keeps its own claim rows and creates a notification to send.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c appointment_id | uuid | Y | | Phase 1; NOT NULL dropped in {{0016}}
+c patient_id | uuid | Y | | Phase 1; NOT NULL dropped in {{0016}}
+c kind | text | N | | Phase 1 ({{clinic_cancelled}}, {{doctor_leave}}); CHECK widened to add {{booking_confirmed}}, {{reminder}}, {{queue_update}}, {{delay_alert}}, {{waitlist_offer}}, {{payment_link}}, {{receipt}}, {{document_ready}}, {{journey_step}}, {{survey}}, {{otp}}, {{complaint_update}}, {{referral_update}}, {{estimate}}, {{insurance_update}}, {{staff_alert}} (an SMS to a staff member, below)
+c reason | text | N | | Phase 1
+c status | text | N | 'pending' | Phase 1; CHECK widened to {{pending}}, {{sending}}, {{sent}}, {{delivered}}, {{read}}, {{failed}}, {{skipped}}
+c attempts | smallint | N | 0 | Phase 1
+c next_attempt_at | timestamptz | N | now() | Phase 1
+c last_error | text | Y | | Phase 1; an error code, never message text
+c created_at | timestamptz | N | now() | Phase 1
+c sent_at | timestamptz | Y | | Phase 1
+c account_holder_id | uuid | Y | | new; the recipient; a dependant's messages go to the holder (E06-S05)
+c channel | text | Y | | new; channel of the current attempt
+c fallback_chain | text[] | N | '{whatsapp,sms}' | new; from the tenant's channel settings, with email last where configured (E03-S06)
+c template_id | uuid | Y | | new
+c variables_ct | bytea | Y | | new; template variables, encrypted because they name a doctor, a time or a document
+c enc_key_version | smallint | Y | | new
+c message_id | uuid | Y | | new; the [[messages]] row that carried it (no foreign key: partitioned target)
+c idempotency_key | text | Y | | new; for example {{reminder:<appointment id>:24h}}
+c urgency | text | N | 'normal' | new; {{normal}} waits for quiet hours, {{urgent}} does not (P4 setting)
+c not_before | timestamptz | Y | | new; quiet-hours deferral in the branch's time zone (P4-S08)
+c staff_user_id | uuid | Y | | new ({{0016}}); the recipient when the message goes to a staff member instead of a patient: a critical result for the ordering or on-call doctor (E15-S07-AC2), a nurse escalation (E17-S07-AC2). Sent by SMS only to a verified [[staff_users]] {{work_phone}} ({{work_phone_verified_at}} set), otherwise by email beside the in-app alert; the text names no patient and carries a link into the console
+pk pk_notifications (id)
+uq uq_notifications_tenant_id_id (tenant_id, id)
+uq ux_notifications_once (tenant_id, appointment_id, kind) WHERE kind IN ('clinic_cancelled', 'doctor_leave') -- replaces Phase 1 {{uq_notifications_appointment_id_kind}} ({{0001_baseline.py:264}}); no Phase 1 code uses it as a conflict target (only {{services/reminders.py:186}} and {{services/staff_auth.py:227}} use {{ON CONFLICT}})
+uq ux_notifications_idempotency (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+ck ck_notifications_staff_recipient CHECK (staff_user_id IS NULL OR (kind = 'staff_alert' AND account_holder_id IS NULL))
+ix ix_notifications_pending_next_attempt_at (next_attempt_at) WHERE status = 'pending' -- Phase 1, kept
+fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, template_id -> message_templates(tenant_id, id) restrict
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+n Each delivered message writes one [[usage_events]] row through the outbox, by Meta category (E03-S09, E05-S07).
+
+T channel_opt_outs | clinic | M | T1 | RC-ID | personal | New
+d A contact's opt-out from one channel: a STOP reply on SMS or WhatsApp, a blocked Telegram bot, an unsubscribe link, or a request taken by staff (E03-S06-AC6; backend LLD 10.3, 10.4). The notification service skips an opted-out channel for every later non-emergency message and falls back to the next channel in the chain. A channel opt-out is not a consent withdrawal: consent per purpose stays in [[consent_records]].
+c account_holder_id | uuid | N | |
+c channel | text | N | | {{whatsapp}}, {{telegram}}, {{sms}}, {{voice}}, {{email}}
+c source | text | N | | {{stop_keyword}}, {{bot_blocked}}, {{unsubscribe_link}}, {{staff}}, {{provider}}
+c evidence_ref | text | Y | | the inbound message or provider event ID; never message text
+c opted_out_at | timestamptz | N | now() |
+c opted_in_at | timestamptz | Y | | the contact chose the channel again (for example START); the row is kept as history
+uq ux_channel_opt_outs_active (tenant_id, account_holder_id, channel) WHERE opted_in_at IS NULL
+ck ck_channel_opt_outs_channel CHECK (channel IN ('whatsapp', 'telegram', 'sms', 'voice', 'email') AND source IN ('stop_keyword', 'bot_blocked', 'unsubscribe_link', 'staff', 'provider'))
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+n Created in {{0014}} with the channel tables (E03-S06, R1).
+
+T work_queues | clinic | M | T1 | RC-CFG | none | New
+d Queues of work for people: front desk, contact centre, billing, clinical call-backs, HIS exceptions, compliance (F12).
+c branch_id | uuid | Y | |
+c name | text | N | |
+c kind | text | N | | {{front_desk}}, {{contact_centre}}, {{billing}}, {{clinical_callback}}, {{his_exceptions}}, {{compliance}}
+c sla_minutes | smallint | N | 30 |
+c hours_doc | jsonb | N | '{"schema_version": 1}' | working hours and routing rules (E12-S12)
+c recording_retention_days | smallint | N | 90 | call recordings of this queue (E12-S03)
+c recording_enabled | boolean | N | false | calls of this queue are recorded, after the notice (E12-S03-AC1)
+c recording_notice_key | text | Y | | the approved [[translation_strings]] key of the recording notice played before the agent joins; required when recording is on
+c priority | smallint | N | 3 | 1 (highest) to 5; routing takes items by queue priority, then waiting time (E12-S12-AC1)
+c required_skills | text[] | N | '{}' | skills an agent needs to receive this queue's items, matched against [[work_queue_members]] {{skills}} (E12-S01-AC1, E12-S12-AC1)
+c status | text | N | 'active' | {{active}}, {{inactive}}
+uq uq_work_queues_name UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, name)
+ck ck_work_queues_priority CHECK (priority BETWEEN 1 AND 5)
+ck ck_work_queues_recording CHECK (NOT recording_enabled OR recording_notice_key IS NOT NULL)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T work_queue_members | clinic | M | T1 | RC-CFG | personal | New
+d Staff who work a queue, with skills used for routing (E12-S12).
+c work_queue_id | uuid | N | |
+c staff_user_id | uuid | N | |
+c skills | text[] | N | '{}' | languages and specialties, for example {{hi}}, {{cardiology}}
+c is_supervisor | boolean | N | false | may listen, whisper and barge where the provider supports it (E12-S05)
+c status | text | N | 'active' | {{active}}, {{inactive}}
+uq uq_work_queue_members_once (tenant_id, work_queue_id, staff_user_id)
+fk tenant_id, work_queue_id -> work_queues(tenant_id, id) cascade
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+
+T handoff_tickets | clinic | X | T1 | RC-COMM | personal | Phase 1 ({{0001_baseline.py:274-295}}), extended
+d A request for a person to take over from the assistant. Phase 1's rule of one open ticket per patient stays and now also covers claimed tickets.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c patient_id | uuid | Y | | Phase 1; NOT NULL dropped in {{0016}} for contacts not yet identified
+c reason | text | N | | Phase 1; CHECK widened to add {{his_unavailable}}, {{payment_issue}}, {{complaint}}, {{identity_review}}, {{ai_disabled}}, {{low_confidence}}, {{emergency_followup}}
+c status | text | N | 'open' | Phase 1; CHECK widened to {{open}}, {{claimed}}, {{resolved}}, {{cancelled}}
+c created_at | timestamptz | N | now() | Phase 1
+c resolved_by | uuid | Y | | Phase 1
+c resolved_at | timestamptz | Y | | Phase 1
+c conversation_id | uuid | Y | | new
+c branch_id | uuid | Y | | new; NULL sends the ticket to the central queue (E01-S06); backfilled to branch 1 in {{0011}}
+c work_queue_id | uuid | Y | | new
+c priority | text | N | 'normal' | new; {{normal}}, {{urgent}}
+c assigned_staff_user_id | uuid | Y | | new
+c claimed_at | timestamptz | Y | | new
+c sla_due_at | timestamptz | Y | | new
+c sla_breached_at | timestamptz | Y | | new ({{0016}}); set once by the SLA timer when the ticket is still unclaimed at {{sla_due_at}}; counted and reported (E10-S07)
+c summary_id | uuid | Y | | new; [[interaction_summaries]] row shown to staff
+c version | integer | N | 1 | new
+pk pk_handoff_tickets (id)
+uq uq_handoff_tickets_tenant_id_id (tenant_id, id)
+uq ux_handoff_tickets_open_per_patient (tenant_id, patient_id) WHERE status IN ('open', 'claimed') AND patient_id IS NOT NULL -- replaces the Phase 1 index ({{0001_baseline.py:295}}); {{TicketService.open_or_get}} relies on it ({{services/patients.py:124}})
+ck ck_handoff_tickets_resolution CHECK (status IN ('open', 'claimed') OR resolved_at IS NOT NULL) -- replaces the Phase 1 check
+ck ck_handoff_tickets_subject CHECK (patient_id IS NOT NULL OR conversation_id IS NOT NULL)
+ix ix_handoff_tickets_queue (tenant_id, work_queue_id, status, sla_due_at)
+ix ix_handoff_tickets_branch (tenant_id, branch_id, status)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, work_queue_id -> work_queues(tenant_id, id) restrict
+fk tenant_id, assigned_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, resolved_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, summary_id -> interaction_summaries(tenant_id, id) restrict
+
+T emergency_alerts | clinic | X | T1 | RC-CLIN | sensitive health | Phase 1 ({{0001_baseline.py:297-311}}), extended
+d A possible emergency detected in a conversation or call. The patient is always told to call the emergency number first; the alert is for staff follow-up.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c patient_id | uuid | Y | | Phase 1
+c telegram_user_id | bigint | Y | | Phase 1; kept for Telegram alerts before identification
+c created_at | timestamptz | N | now() | Phase 1
+c acknowledged_by | uuid | Y | | Phase 1
+c acknowledged_at | timestamptz | Y | | Phase 1
+c account_holder_id | uuid | Y | | new
+c conversation_id | uuid | Y | | new
+c call_id | uuid | Y | | new
+c branch_id | uuid | Y | | new
+c trigger | text | N | 'phrase_match' | new; {{phrase_match}}, {{classifier}}, {{voice_keyword}}, {{staff}}
+c matched_phrase_code | text | Y | | new; which configured phrase matched; never the patient's words
+c escalation_level | smallint | N | 0 | new
+c escalated_at | timestamptz | Y | | new
+pk pk_emergency_alerts (id)
+uq uq_emergency_alerts_tenant_id_id (tenant_id, id)
+ck ck_emergency_alerts_sender CHECK (patient_id IS NOT NULL OR telegram_user_id IS NOT NULL OR account_holder_id IS NOT NULL OR conversation_id IS NOT NULL OR call_id IS NOT NULL) -- widens the Phase 1 check
+ix ix_emergency_alerts_unacknowledged (tenant_id, created_at) WHERE acknowledged_at IS NULL -- replaces the Phase 1 index
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, acknowledged_by -> staff_users(tenant_id, id) restrict
+n Staff see the alerts of their branch scope; alerts with no branch go to the central queue (E01-S06).
+
+T calls | clinic | M | T1 | RC-COMM | sensitive health | New
+d A phone call handled by the voice receptionist or staff (F11, F12). Recordings are played only after the recording notice, live in S3, and are deleted after the queue's recording period (90 days by default); the transcript is encrypted.
+c conversation_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c branch_id | uuid | Y | |
+c direction | text | N | | {{inbound}}, {{outbound}}
+c did_number | text | N | | E.164; the hospital's own number on this call (the DID called, or the declared outbound caller ID); published, so plain text
+c remote_number_ct | bytea | Y | | the other party's E.164 number (the caller on an inbound call, the patient on an outbound call), encrypted (section <a href="#s5-5">5.5</a>); NULL when the caller withholds it
+c remote_number_bidx | bytea | Y | | blind index, domain {{phone}}; matches the caller to [[account_holders]] (E11-S03)
+c remote_number_last4 | text | Y | | for display and logs
+c bidx_key_version | smallint | Y | |
+c provider | text | N | | {{exotel}}, {{tata_tele}}, {{plivo}}, {{vobiz}}; the list stays open (no CHECK) until the test call picks the provider (backend 10.6, BE-25)
+c provider_call_id | text | N | |
+c livekit_room | text | Y | |
+c started_at | timestamptz | N | |
+c answered_at | timestamptz | Y | |
+c ended_at | timestamptz | Y | |
+c duration_seconds | integer | Y | |
+c outcome | text | Y | | {{resolved_by_ai}}, {{transferred}}, {{callback_requested}}, {{abandoned}}, {{failed}}
+c failure_class | text | Y | | why the AI leg failed, required when {{outcome = 'failed'}} (E11-S12-AC4) and reported weekly (E11-S10-AC4): {{telephony}}, {{stt}}, {{tts}}, {{llm}}, {{tool_error}}, {{silence_timeout}}, {{room_closed}}, {{breaker_open}}, {{other}}
+c disposition | text | Y | | the agent's wrap-up code from the tenant's {{contact_centre.dispositions}} list (E12-S02-AC3); a call handled by staff cannot be closed without one
+c handled_by_staff_user_id | uuid | Y | | the agent who handled a staff call (click-to-call or a taken transfer)
+c callback_id | uuid | Y | | the [[callbacks]] task this outbound call works (E12-S02-AC2)
+c recording_notice_played_at | timestamptz | Y | |
+c recording_object_key | text | Y | |
+c recording_purge_after | timestamptz | Y | |
+c transcript_ct | bytea | Y | |
+c enc_key_version | smallint | Y | |
+uq uq_calls_provider (tenant_id, provider, provider_call_id)
+ck ck_calls_recording CHECK (recording_object_key IS NULL OR recording_notice_played_at IS NOT NULL)
+ck ck_calls_remote CHECK ((remote_number_ct IS NULL) = (remote_number_bidx IS NULL) AND (remote_number_ct IS NULL) = (remote_number_last4 IS NULL))
+ck ck_calls_failure CHECK ((outcome IS NOT DISTINCT FROM 'failed') = (failure_class IS NOT NULL))
+ck ck_calls_failure_class CHECK (failure_class IS NULL OR failure_class IN ('telephony', 'stt', 'tts', 'llm', 'tool_error', 'silence_timeout', 'room_closed', 'breaker_open', 'other'))
+ix ix_calls_callback (tenant_id, callback_id) WHERE callback_id IS NOT NULL
+ix ix_calls_started (tenant_id, started_at DESC)
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, handled_by_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, callback_id -> callbacks(tenant_id, id) restrict
+n The task names map to existing columns: {{caller_number_ct}} is {{remote_number_ct}}, {{caller_number_hash}} is {{remote_number_bidx}} (a keyed HMAC, not a plain hash, so a number cannot be found by hashing guesses), {{did}} is {{did_number}}, and Phase 1's {{from_number}} does not exist in this design (E11-S01-AC5 is met by the encrypted and blind-indexed columns). The four new columns are added in {{0015}} with the table.
+
+T outbound_cli_flags | clinic | A | T1 + T5 | RC-AUDIT | none | New
+d One complaint flag against one of the tenant's outbound caller IDs (E11-S07-AC6): an operator or DLT complaint notice a staff member enters, or an opt-out or rejection the voice agent records at call end. When the flags of one number within the window reach {{voice.outbound_flag_threshold}} (default 5 in 10 days), the service sets [[channel_accounts]] {{outbound_suspended_at}} on that number in the same transaction, outbound calls from it stop, and the tenant and SlotSense AI operations are alerted. Append-only, because it is the evidence behind a suspension.
+c channel_account_id | uuid | N | | the voice number (caller ID) flagged
+c source | text | N | | {{operator_notice}}, {{dlt_complaint}} (entered by staff), {{recipient_opt_out}}, {{recipient_rejected}} (recorded at call end)
+c noted_at | timestamptz | N | | when the complaint or opt-out happened, as the notice or the call states it; {{created_at}} is our receipt time (section <a href="#s1-3">1.3</a>)
+c entered_by | uuid | Y | | the staff user for a notice; NULL for a flag the voice agent recorded
+c call_id | uuid | Y | | the outbound call an opt-out or rejection came from
+c external_ref | text | Y | | the operator's or DLT portal's complaint reference
+c notes | text | Y | | staff note, at most 500 characters; no phone number or patient detail (the service rejects digit runs that look like a number)
+ck ck_outbound_cli_flags_source CHECK (source IN ('operator_notice', 'dlt_complaint', 'recipient_opt_out', 'recipient_rejected') AND (source NOT IN ('operator_notice', 'dlt_complaint') OR entered_by IS NOT NULL))
+ix ix_outbound_cli_flags_window (tenant_id, channel_account_id, noted_at DESC) -- the rolling-window count
+fk tenant_id, channel_account_id -> channel_accounts(tenant_id, id) restrict
+fk tenant_id, entered_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+n Created in {{0015}} with [[calls]] (R1 tables, used from R2). Not verified: the TRAI wording of the threshold (E11-S07 notes).
+
+T call_transfers | clinic | M | T1 | RC-COMM | personal | New
+d A warm transfer from the voice assistant to a person: who was offered the call, who took it, and the outcome.
+c call_id | uuid | N | |
+c work_queue_id | uuid | N | |
+c offered_at | timestamptz | N | now() |
+c accepted_by | uuid | Y | | staff user
+c accepted_at | timestamptz | Y | |
+c leg | text | Y | | {{webrtc}}, {{desk_phone}}
+c ended_at | timestamptz | Y | |
+c outcome | text | Y | | {{accepted}}, {{missed}}, {{declined}}, {{failed}}
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+fk tenant_id, work_queue_id -> work_queues(tenant_id, id) restrict
+fk tenant_id, accepted_by -> staff_users(tenant_id, id) restrict
+
+T callbacks | clinic | M | T1 | RC-COMM | personal | New
+d A promise to call a patient back, with attempts and outcome (F11, F12).
+c account_holder_id | uuid | Y | | NULL for a caller not yet identified (a missed or abandoned call, E12-S04-AC1)
+c remote_number_ct | bytea | Y | | the caller's E.164 number, encrypted (section <a href="#s5-5">5.5</a>), for a caller without an account holder; task name {{caller_number_ct}}
+c remote_number_bidx | bytea | Y | | blind index, domain {{phone}}; one open task per caller and queue (E12-S04-AC4); task name {{caller_number_hash}}
+c remote_number_last4 | text | Y | | for display
+c enc_key_version | smallint | Y | |
+c bidx_key_version | smallint | Y | |
+c patient_id | uuid | Y | |
+c branch_id | uuid | Y | |
+c work_queue_id | uuid | N | |
+c reason_code | text | N | | {{missed}}, {{abandoned}}, {{requested}}, {{voicemail}} and the tenant's codes
+c requested_via | text | N | | {{voice}}, {{whatsapp}}, {{web}}, {{staff}}
+c window_start | timestamptz | Y | |
+c window_end | timestamptz | Y | |
+c first_call_at | timestamptz | Y | | the caller's first missed or abandoned call; the queue is ordered by it (E12-S04-AC2)
+c call_count | smallint | N | 1 | calls from this caller folded into the open task (E12-S04-AC4)
+c due_at | timestamptz | N | | when the task is due, inside the queue's working hours: within 15 minutes, or the next opening (E12-S04-AC1, AC2); moved 2 hours on each unanswered attempt (AC3)
+c status | text | N | 'open' | {{open}}, {{attempted}}, {{completed}}, {{cancelled}}, {{failed}}, {{unreachable}} (3 unanswered attempts, then a WhatsApp booking offer, E12-S04-AC3)
+c attempts | smallint | N | 0 |
+c last_attempt_at | timestamptz | Y | |
+c completed_by | uuid | Y | |
+c call_id | uuid | Y | | the call that closed it
+ix ix_callbacks_open (tenant_id, work_queue_id, due_at) WHERE status IN ('open', 'attempted')
+uq ux_callbacks_open_caller (tenant_id, work_queue_id, remote_number_bidx) WHERE status IN ('open', 'attempted') AND remote_number_bidx IS NOT NULL -- one open task per caller per queue (E12-S04-AC4)
+ck ck_callbacks_contact CHECK (account_holder_id IS NOT NULL OR remote_number_bidx IS NOT NULL OR status IN ('completed', 'cancelled', 'failed', 'unreachable'))
+ck ck_callbacks_number CHECK ((remote_number_ct IS NULL) = (remote_number_bidx IS NULL) AND (remote_number_ct IS NULL) = (remote_number_last4 IS NULL))
+ck ck_callbacks_count CHECK (call_count >= 1 AND attempts >= 0)
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, work_queue_id -> work_queues(tenant_id, id) restrict
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+
+T interaction_summaries | clinic | M | T1 | RC-COMM | sensitive health | New
+d AI-written summary of a conversation or call for the staff member who takes over (F12). Encrypted.
+c conversation_id | uuid | Y | |
+c call_id | uuid | Y | |
+c kind | text | N | | {{handoff}}, {{call}}, {{conversation_close}}
+c summary_ct | bytea | N | |
+c enc_key_version | smallint | N | |
+c model | text | N | |
+c prompt_version_id | uuid | Y | | a [[prompt_versions]] ID (cross-cluster, no key)
+c intent_tags | text[] | N | '{}' | AI draft until a supervisor confirms (E12-S09)
+c quality_score | smallint | Y | | 0-100, AI draft until confirmed
+c reviewed_by | uuid | Y | | the supervisor who confirmed or corrected the draft
+c reviewed_at | timestamptz | Y | |
+c status | text | N | 'draft' | {{draft}} (AI output, shown labelled), {{needs_manual_summary}} (the grounding check rejected the draft because it named a date, time or amount not in the transcript or tool results; staff write the summary, E12-S09-AC2), {{confirmed}}, {{corrected}}, {{discarded}} (E11-S08-AC2, E12-S09)
+ck ck_interaction_summaries_subject CHECK (conversation_id IS NOT NULL OR call_id IS NOT NULL)
+ck ck_interaction_summaries_review CHECK (status NOT IN ('confirmed', 'corrected') OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL))
+ix ix_interaction_summaries_call (tenant_id, call_id) WHERE call_id IS NOT NULL -- erasure finds a person's summaries through their calls (E11-S08-AC5)
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+
+T inbox_items | clinic | V | T1 of each base table, through {{security_invoker}} | none (a view stores nothing) | personal | New | channels
+d The unified contact-centre inbox (E12-S01): one row per open item that waits for a person, whatever the channel: a handoff ticket, a conversation waiting for staff (web chat, email, WhatsApp), a call offered to a queue and not yet taken, and an open callback task. A plain view, not a table or a materialized view, so it is always current and adds no copy of personal data; {{security_invoker = true}} makes the reading role's tenant policy apply to every base table (a view without it would run as its owner, which FORCE RLS still binds but which is the wrong principal to rely on). The service adds the queue, skill and branch filters of the signed-in agent.
+c tenant_id | uuid | N | | from the base row
+c item_kind | text | N | | {{handoff}}, {{conversation}}, {{call}}, {{callback}}
+c item_id | uuid | N | | the base row's ID: [[handoff_tickets]], [[conversations]], [[call_transfers]] or [[callbacks]]
+c branch_id | uuid | Y | |
+c work_queue_id | uuid | Y | |
+c channel | text | N | | the conversation's channel; {{voice}} for calls and callbacks
+c status | text | N | | the base row's status
+c waiting_since | timestamptz | N | | ticket created, last inbound message, call offered, first missed call
+c sla_due_at | timestamptz | Y | | ticket {{sla_due_at}}; conversation {{last_inbound_at}} plus the queue's {{sla_minutes}}; callback {{due_at}}
+c assigned_staff_user_id | uuid | Y | | the claimer; the first claim wins (E12-S01-AC3), enforced on the base row by its {{version}}
+c account_holder_id | uuid | Y | | for the screen pop; names and numbers are fetched per item through the patients service, never through the view
+c patient_id | uuid | Y | |
+n Definition ({{0016}}, after the base tables exist): {{UNION ALL}} of four selects, each with its tenant column and an open-status predicate: [[handoff_tickets]] in {{open}} or {{claimed}} left-joined to its conversation for the channel; [[conversations]] in {{waiting_staff}} with no open handoff ticket, joined to [[work_queues]] for {{sla_minutes}}; [[call_transfers]] with {{accepted_at}} and {{ended_at}} NULL, joined to [[calls]]; [[callbacks]] in {{open}} or {{attempted}}. Each select reads one of the existing open-item partial indexes ({{ix_handoff_tickets_queue}}, {{ix_conversations_inbox}}, {{ix_callbacks_open}}); a first page of 50 out of 500 open items is a sort of at most a few hundred rows (E12-S01-AC4), to be confirmed with {{EXPLAIN (ANALYZE, BUFFERS)}} on seeded data. The view is dropped and re-created by any revision that changes a column it reads.
+
+## s3-8 | 3.8 Assistant: LangGraph checkpoints in their own schema, plus our run, interrupt and usage records
+p The checkpoint tables are LangGraph's own. Their DDL is copied from the {{langgraph-checkpoint-postgres}} {{MIGRATIONS}} list into an Alembic revision, so production never calls {{setup()}} and the runtime role needs no DDL rights. The columns below match the list on the library's {{main}} branch, fetched on 12 December 2026 ({{libs/checkpoint-postgres/langgraph/checkpoint/postgres/base.py}} in {{langchain-ai/langgraph}}: ten statements, numbered 0 to 9, three of them {{CREATE INDEX CONCURRENTLY}}). The repository does not pin the package yet ({{apps/backend/pyproject.toml}} has no LangGraph dependency), so the match with the version that will be pinned is <span class="pill unverified">Not verified</span>: the revision is generated from the installed package at build time, its index statements run in an autocommit block, and a CI test compares the two. The library's SQL is unqualified, so the checkpointer's connection sets {{search_path=agent_state}}.
+erd Assistant tables. Arrows point from the referencing table to the referenced one. Thread IDs tie the two schemas together.
+ agent_state schema (library tables, RLS template T4 on thread_id prefix)
+┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐   ┌──────────────────────┐
+│ checkpoints        │   │ checkpoint_blobs   │   │ checkpoint_writes  │   │ checkpoint_migrations│
+│ PK thread_id, ns,  │   │ PK thread_id, ns,  │   │ PK thread_id, ns,  │   │ v (0..9)             │
+│    checkpoint_id   │   │    channel, version│   │  checkpoint_id,    │   └──────────────────────┘
+└─────────▲──────────┘   └─────────▲──────────┘   │  task_id, idx      │
+          │ thread_id = '<tenant_id>:<conversation_id>'                └────────────────────┘
+ clinic schema
+┌────────────────────┐      ┌────────────────────┐      ┌────────────────────┐
+│ agent_interrupts   │─────▶│ agent_runs         │◀─────│ ai_usage           │
+└────────────────────┘      │ ─▶ conversations   │      │ per model call     │
+                            └────────────────────┘      └────────────────────┘
+end
+
+T checkpoints | agent_state | X | T4 | RC-AI | sensitive health | New (LangGraph DDL)
+d LangGraph checkpoint headers. Column list is the library's.
+c thread_id | text | N | | {{<tenant_id>:<conversation_id>}}
+c checkpoint_ns | text | N | '' |
+c checkpoint_id | text | N | |
+c parent_checkpoint_id | text | Y | |
+c type | text | Y | |
+c checkpoint | jsonb | N | |
+c metadata | jsonb | N | '{}' |
+pk checkpoints_pkey (thread_id, checkpoint_ns, checkpoint_id) -- library name kept
+ix checkpoints_thread_id_idx (thread_id) -- library index
+ck ck_checkpoints_thread_id CHECK (thread_id ~ '^[0-9a-f-]{36}:[0-9a-f-]{36}$') -- ours; makes the T4 prefix rule safe
+n Deleted by thread 30 days after the conversation closes, and at once on erasure (section <a href="#s5-3">5.3</a>). Whether the library's encrypted serializer can be used on top is <span class="pill unverified">Not verified</span>; until then the table relies on storage encryption and the 30-day limit.
+
+T checkpoint_blobs | agent_state | X | T4 | RC-AI | sensitive health | New (LangGraph DDL)
+d Channel values referenced by checkpoints.
+c thread_id | text | N | |
+c checkpoint_ns | text | N | '' |
+c channel | text | N | |
+c version | text | N | |
+c type | text | N | |
+c blob | bytea | Y | |
+pk checkpoint_blobs_pkey (thread_id, checkpoint_ns, channel, version)
+ix checkpoint_blobs_thread_id_idx (thread_id)
+
+T checkpoint_writes | agent_state | X | T4 | RC-AI | sensitive health | New (LangGraph DDL)
+d Pending writes of interrupted or in-progress steps.
+c thread_id | text | N | |
+c checkpoint_ns | text | N | '' |
+c checkpoint_id | text | N | |
+c task_id | text | N | |
+c idx | integer | N | |
+c channel | text | N | |
+c type | text | Y | |
+c blob | bytea | N | |
+c task_path | text | N | '' |
+pk checkpoint_writes_pkey (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+ix checkpoint_writes_thread_id_idx (thread_id)
+
+T checkpoint_migrations | agent_state | X | grants only: SELECT for clinic_agent_state | RC-CFG | none | New (LangGraph DDL)
+d The library's own version table. Our revision inserts the version numbers of the statements it copied (0 to 9 for the list read), so the library sees an up-to-date schema.
+c v | integer | N | |
+pk checkpoint_migrations_pkey (v)
+
+T agent_runs | clinic | M | T1 | RC-AI | personal | New
+d One assistant turn or graph run: which graph, prompt version and model, the guard outcome, tokens, cost and latency, and the Langfuse trace (ADR-214, ADR-216).
+c conversation_id | uuid | Y | |
+c call_id | uuid | Y | |
+c input_message_id | uuid | Y | | the inbound [[messages]] row (or resume event) that started the turn; the turn runner's dedupe key (backend LLD 9.2). No foreign key: [[messages]] is partitioned
+c thread_id | text | N | |
+c graph_name | text | N | | {{supervisor}}, {{booking}}, {{knowledge}}, {{family_identity}}, {{payments_estimates}}, {{care_followup}}, {{handoff}}
+c prompt_version_id | uuid | Y | |
+c model | text | N | |
+c status | text | N | 'running' | {{running}}, {{completed}}, {{interrupted}}, {{failed}}, {{guard_blocked}}
+c guard_outcome | text | Y | | which deterministic guard stopped or changed the turn
+c started_at | timestamptz | N | now() |
+c finished_at | timestamptz | Y | |
+c tokens_in | integer | N | 0 |
+c tokens_out | integer | N | 0 |
+c cost_paise | bigint | N | 0 | sum of the run's [[ai_usage]] rows
+c latency_ms | integer | Y | |
+c langfuse_trace_id | text | Y | |
+c error_code | text | Y | |
+uq ux_agent_runs_input_message (tenant_id, input_message_id) WHERE input_message_id IS NOT NULL -- a redelivered inbound event starts no second turn (backend LLD 9.2)
+ix ix_agent_runs_conversation (tenant_id, conversation_id, started_at)
+ix ix_agent_runs_started (tenant_id, started_at)
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, call_id -> calls(tenant_id, id) restrict
+
+T agent_interrupts | clinic | M | T1 | RC-AI | sensitive health | New
+d Live human-in-the-loop pauses of one conversation's thread until staff decide (ADR-214, backend LLD 9.6): an identity review when a chat booking matches several persons (E07-S08), and a booking exception that a rule refuses. Patient confirmations and pay-to-confirm are not interrupts: a Confirm tap and a verified webhook are new inbound events.
+c agent_run_id | uuid | N | |
+c thread_id | text | N | |
+c kind | text | N | | {{identity_check}}, {{staff_approval}}
+c exception_code | text | Y | | required for {{staff_approval}}: the rule the patient asked to override, for example a second same-day appointment with the doctor
+c status | text | N | 'pending' | {{pending}}, {{approved}}, {{rejected}}, {{expired}}, {{resumed}}
+c decision_code | text | Y | | {{match}}, {{new_person}}, {{reject}}, {{approve}} with the reason code the staff member chose
+c payload_ct | bytea | Y | | what is being approved
+c enc_key_version | smallint | Y | |
+c expires_at | timestamptz | N | |
+c resolved_by | uuid | Y | |
+c resolved_at | timestamptz | Y | |
+ck ck_agent_interrupts_exception CHECK (kind <> 'staff_approval' OR exception_code IS NOT NULL)
+uq ux_agent_interrupts_run_kind (tenant_id, agent_run_id, kind) -- the upsert key of backend LLD 9.6, so a re-run returns the same row
+ix ix_agent_interrupts_pending (tenant_id, kind, expires_at) WHERE status = 'pending'
+fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
+fk tenant_id, resolved_by -> staff_users(tenant_id, id) restrict
+n Resuming uses {{If-Match}} on {{version}} (profile M), so two staff members cannot decide the same interrupt.
+
+T ai_usage | clinic | A | T1 + T5 | RC-AI | none | New
+d One row per model call (chat, voice, summary, embedding, translation, classification, document read, dictation), for cost and latency per tenant (P6-S07). The metering consumer copies each row to [[usage_events]] with the {{ai_usage}} ID as idempotency key, the price-table version and the cost in paise (backend LLD 9.10).
+c agent_run_id | uuid | Y | |
+c purpose | text | N | | {{chat}}, {{voice}}, {{summary}}, {{embedding}}, {{translation}}, {{classification}}, {{document_read}} (E20-S10), {{dictation}} (E15-S09)
+c provider | text | N | 'vertex_ai' |
+c model | text | N | |
+c region | text | N | 'asia-south1' | ADR-213
+c tokens_in | integer | N | 0 |
+c tokens_out | integer | N | 0 |
+c audio_seconds | integer | Y | |
+c cost_paise | bigint | N | 0 | cost in integer paise from the versioned price table (P6-S07)
+c price_table_version | text | N | | the price-table version used, which fixes the conversion rule and exchange rate (backend LLD 9.10)
+c list_cost_usd_micros | bigint | Y | | optional: the provider's USD list price, for margin analysis
+c status | text | N | 'ok' | {{ok}}, {{failed_billed}} (the provider charged for a failed call), {{failed_unbilled}}
+c latency_ms | integer | Y | |
+c thread_id | text | Y | | the LangGraph thread ({{<tenant_id>:<conversation_id>}}) of a patient conversation; the 24-hour AI-conversation unit is counted per thread (E10-S11-AC1); NULL for calls outside a thread (embeddings, batch tasks)
+ix ix_ai_usage_created (tenant_id, created_at)
+ix ix_ai_usage_thread (tenant_id, thread_id, created_at) WHERE thread_id IS NOT NULL
+fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
+
+T prediction_models | clinic | M | T1 | RC-AI | none | New
+d Versions of the tenant's classical models: the no-show risk model (E14-S05, E14-S08) the duplicate matcher (E07-S05, E07-S09) and the consult-duration model behind queue ETAs (E13-S07). Each is trained only on the tenant's own data (a chain is one tenant, ADR-204), evaluated, and activated by a person: {{ck_prediction_models_active}} needs {{approved_by}}, so no model activates itself (E13-S07-AC3 and E14-S08-AC2 are read that way).
+c kind | text | N | | {{no_show_risk}}, {{duplicate_matcher}}, {{opd_eta}} (the consult-duration model behind queue ETAs, E13-S07)
+c version | text | N | | referenced by [[no_show_scores]] {{model_version}} and [[merge_candidates]] scores
+c trained_at | timestamptz | N | |
+c training_rows | integer | N | |
+c training_window_doc | jsonb | N | '{}' | date range and filters; no personal data
+c metrics_doc | jsonb | N | '{}' | evaluation results against the tenant's gate
+c artifact_object_key | text | N | | the model file in S3 under the tenant prefix
+c status | text | N | 'candidate' | {{candidate}}, {{active}}, {{retired}}, {{rejected}}
+c approved_by | uuid | Y | |
+c activated_at | timestamptz | Y | |
+uq uq_prediction_models_version (tenant_id, kind, version)
+uq ux_prediction_models_active (tenant_id, kind) WHERE status = 'active'
+ck ck_prediction_models_active CHECK (status <> 'active' OR approved_by IS NOT NULL)
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+
+T reply_drafts | clinic | M | T1 | RC-AI | sensitive health | New
+d AI-suggested replies that a staff member edits and sends, or discards (E10-S09). Nothing here reaches a patient until a person sends it as a [[messages]] row.
+c conversation_id | uuid | N | |
+c agent_run_id | uuid | Y | |
+c draft_ct | bytea | N | |
+c enc_key_version | smallint | N | |
+c status | text | N | 'suggested' | {{suggested}}, {{sent}}, {{edited_and_sent}}, {{discarded}}, {{expired}}
+c decided_by | uuid | Y | |
+c decided_at | timestamptz | Y | |
+c sent_message_id | uuid | Y | | the [[messages]] row sent (no foreign key: partitioned target)
+c edit_distance | integer | Y | | characters changed between the draft and the text sent (Levenshtein), for draft quality (E10-S09); 0 for {{sent}}, set for {{edited_and_sent}}
+ck ck_reply_drafts_edit_distance CHECK (edit_distance IS NULL OR edit_distance >= 0)
+ck ck_reply_drafts_sent CHECK (status NOT IN ('sent', 'edited_and_sent') OR (decided_by IS NOT NULL AND sent_message_id IS NOT NULL))
+ix ix_reply_drafts_conversation (tenant_id, conversation_id, created_at)
+fk tenant_id, conversation_id -> conversations(tenant_id, id) restrict
+fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
+fk tenant_id, decided_by -> staff_users(tenant_id, id) restrict
+
+T eval_cases | clinic | M | T1 | RC-AI | personal | New
+d Created in {{0011}} (R0), not with the other assistant tables in {{0019}}, because the R0 evaluation-gate stories of P6 write cases (task breakdown t1). A tenant's labelled evaluation examples: staff ratings of knowledge answers (E21-S09), labelled transcripts for summaries and intent tags (E12-S10), reviewed merge decisions for the matcher (E07-S09). Inputs are redacted with Presidio before storage; residual personal data is possible, so erasure searches this table too (E02-S07).
+c suite | text | N | | {{patient_assistant}} (the patient-assistant regression suite; the Phase 1 38 scenarios ship as repository fixtures and gate every release, and these rows add the tenant's own cases to it, P6-S06), {{hindi}}, {{family_booking}}, {{whatsapp}}, {{department_guide}} (per-feature suites that join the gate as the features land, P6-S06-T03), {{emergency}} (a tenant's emergency phrase, E10-S12), {{complaint_tags}} (E18-S03), {{knowledge_answers}}, {{summaries}}, {{intent_tags}}, {{matcher}}, {{bio_drafts}}
+c source_kind | text | N | | {{staff_correction}} (a staff correction captured as a Langfuse score and approved by a reviewer, promoted nightly, P6-S06-AC3), {{answer_feedback}}, {{interaction_summary}}, {{merge_decision}}, {{emergency_phrase}}, {{manual}}
+c source_id | uuid | Y | | the source row, when it is one of ours
+c source_ref | text | Y | | an external reference, for example the Langfuse score ID of a staff correction; never trace content
+c patient_id | uuid | Y | | kept only to find the case on erasure
+c input_redacted_ct | bytea | N | |
+c expected_ct | bytea | N | |
+c enc_key_version | smallint | N | |
+c label_status | text | N | 'draft' | {{draft}}, {{approved}}, {{retired}}
+c approved_by | uuid | Y | |
+ix ix_eval_cases_suite (tenant_id, suite) WHERE label_status = 'approved'
+ck ck_eval_cases_suite CHECK (suite IN ('patient_assistant', 'hindi', 'family_booking', 'whatsapp', 'department_guide', 'emergency', 'complaint_tags', 'knowledge_answers', 'summaries', 'intent_tags', 'matcher', 'bio_drafts'))
+ck ck_eval_cases_source CHECK (source_kind IN ('staff_correction', 'answer_feedback', 'interaction_summary', 'merge_decision', 'emergency_phrase', 'manual') AND (source_kind <> 'staff_correction' OR source_ref IS NOT NULL))
+uq ux_eval_cases_source_ref (tenant_id, source_kind, source_ref) WHERE source_ref IS NOT NULL -- the nightly promotion inserts a correction once
+ix ix_eval_cases_patient (tenant_id, patient_id) WHERE patient_id IS NOT NULL
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+
+## s3-9 | 3.9 Knowledge: approved documents, chunks with vectors and full-text search, and acknowledgements
+p Staff SOPs, policies and patient-facing answers (F21, F10). Only chunks of an approved, current version are searchable. Retrieval combines a {{halfvec}} HNSW search and Postgres full-text search with reciprocal-rank fusion, under RLS (ADR-215). Prices, slots and fees never come from retrieved text.
+erd Knowledge tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────────┐      ┌───────────────────────────┐      ┌──────────────────────┐
+│ knowledge_chunks     │─────▶│ knowledge_document_versions│─────▶│ knowledge_documents  │
+│ LIST partition per   │      │ author ≠ approver          │      │ current_version_id   │
+│ tenant; halfvec(3072)│      └─────────────▲─────────────┘      └──────────▲───────────┘
+│ + tsvector           │                    │                               │
+└──────────────────────┘       knowledge_acknowledgements        knowledge_gaps (resolved by)
+ clinic_info (Phase 1 FAQ, kept for the structured answers)
+end
+
+T knowledge_documents | clinic | M | T1 | RC-CFG | none | New
+d A controlled document in the knowledge hub (E21-S01): register number, owner, audience, approver and review cycle.
+c branch_id | uuid | Y | | NULL for tenant-wide
+c department_id | uuid | Y | | NULL for every department; copied to [[knowledge_chunks]] {{department_id}} so search is scoped (E21-S01-AC1, AC4)
+c doc_code | text | N | | register number, for example {{SOP-OPD-004}}
+c title | text | N | |
+c category | text | N | | {{sop}}, {{policy}}, {{rule}}, {{faq}}, {{patient_info}}
+c audience | text | N | | {{staff}}, {{patient}}, {{both}}
+c owner_staff_user_id | uuid | N | |
+c current_version_id | uuid | Y | |
+c requires_acknowledgement | boolean | N | false |
+c approver_role_id | uuid | Y | | role whose members may approve versions (E21-S10)
+c review_cycle_months | smallint | N | 12 |
+c review_due_date | date | Y | | owners are reminded before it falls due (E21-S04)
+c status | text | N | 'draft' | {{draft}}, {{active}}, {{archived}}
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+uq uq_knowledge_documents_tenant_id_doc_code (tenant_id, doc_code)
+ck ck_knowledge_documents_review_cycle CHECK (review_cycle_months BETWEEN 1 AND 36)
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, current_version_id -> knowledge_document_versions(tenant_id, id) restrict
+fk tenant_id, approver_role_id -> roles(tenant_id, id) restrict
+
+T knowledge_document_versions | clinic | M | T1 | RC-CFG | none | New
+d One version of a document. A version is searchable only after a second person approves it.
+c document_id | uuid | N | |
+c version_no | integer | N | |
+c language | text | N | 'en' |
+c source_object_key | text | N | | original file in S3
+c content_sha256 | bytea | N | |
+c author_id | uuid | N | |
+c approver_id | uuid | Y | |
+c approved_at | timestamptz | Y | |
+c status | text | N | 'draft' | {{draft}}, {{pending_approval}}, {{approved}}, {{superseded}}, {{rejected}}
+c effective_from | date | Y | |
+c change_note | text | Y | |
+c rejection_comment | text | Y | | the approver's comment when rejecting, shown to the author (E21-S02-AC3); staff text about the document, at most 2,000 characters, no patient data
+ck ck_knowledge_document_versions_rejection CHECK (status <> 'rejected' OR rejection_comment IS NOT NULL)
+uq uq_knowledge_document_versions_no (tenant_id, document_id, version_no)
+uq ux_knowledge_document_versions_approved (tenant_id, document_id) WHERE status = 'approved'
+ck ck_knowledge_document_versions_four_eyes CHECK (approver_id IS NULL OR approver_id <> author_id)
+ck ck_knowledge_document_versions_approved CHECK (status <> 'approved' OR (approver_id IS NOT NULL AND approved_at IS NOT NULL))
+fk tenant_id, document_id -> knowledge_documents(tenant_id, id) restrict
+fk tenant_id, author_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, approver_id -> staff_users(tenant_id, id) restrict
+
+T knowledge_chunks | clinic | X | T1 | RC-CFG | none | New
+d Searchable chunks with an embedding and a full-text vector. {{LIST}}-partitioned by tenant, so each tenant's HNSW index is small and its own (Proposed). The embedding follows ADR-230: {{text-embedding-005}}, the only embedding model with an India processing commitment, covers English and code only, up to 768 dimensions, and retires on 1 April 2027 (research {{cloud-aws-vertex.md:549-559}}); a self-hosted multilingual model in Mumbai replaces it and embeds everything else.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() | partition key
+c document_version_id | uuid | N | |
+c chunk_no | integer | N | |
+c branch_id | uuid | Y | | copied from the document; NULL means tenant-wide (backend LLD 9.11 filters on it inside the index scan, E21-S07)
+c department_id | uuid | Y | | copied from the document; NULL means every department
+c audience | text | N | |
+c locale | text | N | |
+c is_active | boolean | N | true | false until the version is approved, and again once it is superseded
+c content | text | N | | at most 4,000 characters; no patient data
+c token_count | integer | N | |
+c embedding | halfvec(768) | Y | | {{text-embedding-005}} vectors (768 dimensions); NULL for a chunk no India-committed model may embed yet (non-English text until the self-hosted model is live), which is then found by full-text search only
+c embedding_model | text | Y | | model ID and version that produced {{embedding}}; NULL when {{embedding}} is NULL
+c ts_config | regconfig | N | 'simple' | {{english}} for English text, {{simple}} otherwise
+c tsv | tsvector | N | | {{GENERATED ALWAYS AS (to_tsvector(ts_config, content)) STORED}}
+c created_at | timestamptz | N | now() |
+pk pk_knowledge_chunks (tenant_id, id) -- the partition key must be part of every unique key
+uq uq_knowledge_chunks_version_chunk (tenant_id, document_version_id, chunk_no)
+ck ck_knowledge_chunks_embedding CHECK ((embedding IS NULL) = (embedding_model IS NULL))
+n Indexes on each partition: {{USING hnsw (embedding halfvec_cosine_ops) WHERE embedding IS NOT NULL}}, {{USING gin (tsv)}} and {{(tenant_id, audience, locale, branch_id, department_id) WHERE is_active}}.
+n <b>Changing the embedding model</b> runs side by side, as backend LLD 9.11 describes: an expand revision adds {{embedding_next halfvec(<n>)}} and {{embedding_next_model}} with their own HNSW index (the self-hosted model's dimension is <span class="pill unverified">Not verified</span> until ADR-230's model is chosen); a job re-embeds each tenant into the new column; retrieval switches per tenant with a setting; a contract revision drops the old column. A same-dimension model can share the column, with one partial HNSW index per {{embedding_model}} value.
+n {{halfvec}} with HNSW is within pgvector's limits at 768 dimensions (4,000 for {{halfvec}}; research {{data-ai-infra.md:110-111}}).
+fk tenant_id, document_version_id -> knowledge_document_versions(tenant_id, id) cascade
+n Partitions are created at onboarding by {{clinic.create_tenant_partitions(tenant_id)}}, a {{SECURITY DEFINER}} function owned by {{clinic_migrator}} with {{search_path = ''}}. Whether an HNSW index declared on the partitioned parent cascades to each partition is <span class="pill unverified">Not verified</span>, so the function creates both indexes on each new partition explicitly. pgvector 0.8 iterative index scans must be switched on per query ({{SET LOCAL hnsw.iterative_scan}}) so filtered searches still return enough rows (research {{data-ai-infra.md}}).
+
+T knowledge_acknowledgements | clinic | A | T1 + T5 | RC-AUDIT | personal | New
+d Evidence that a staff member read and accepted a version of a document that requires it.
+c document_version_id | uuid | N | |
+c staff_user_id | uuid | N | |
+c acknowledged_at | timestamptz | N | now() |
+uq uq_knowledge_acknowledgements_once (tenant_id, document_version_id, staff_user_id)
+fk tenant_id, document_version_id -> knowledge_document_versions(tenant_id, id) restrict
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+
+T knowledge_assignments | clinic | M | T1 | RC-CFG | none | New
+d Who must read and acknowledge a document: a role, optionally limited to a branch or a department (E21-S05, E21-S10).
+c document_id | uuid | N | |
+c role_id | uuid | N | |
+c branch_id | uuid | Y | |
+c department_id | uuid | Y | |
+c due_days | smallint | N | 14 | days after a version is approved
+uq uq_knowledge_assignments_scope UNIQUE NULLS NOT DISTINCT (tenant_id, document_id, role_id, branch_id, department_id)
+fk tenant_id, document_id -> knowledge_documents(tenant_id, id) cascade
+fk tenant_id, role_id -> roles(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+
+T knowledge_gaps | clinic | M | T1 | RC-AI | personal | New
+d Questions the assistant could not answer from approved content, grouped for staff to answer. The text is redacted before storage; residual personal data is possible, hence the class.
+c question_redacted | text | N | | Presidio-redacted, at most 500 characters
+c locale | text | N | |
+c channel | text | N | |
+c occurrences | integer | N | 1 |
+c first_seen_at | timestamptz | N | now() |
+c last_seen_at | timestamptz | N | now() |
+c status | text | N | 'open' | {{open}}, {{answered}}, {{dismissed}}
+c resolved_document_id | uuid | Y | |
+ix ix_knowledge_gaps_open (tenant_id, occurrences DESC) WHERE status = 'open'
+fk tenant_id, resolved_document_id -> knowledge_documents(tenant_id, id) restrict
+
+T knowledge_questions | clinic | M | T1 | RC-AI | personal | New
+d A staff member's question the staff assistant refused, routed to the owner of the closest-matching document or to the quality coordinator, with a response target and escalation (E21-S08). The owner's answer becomes an FAQ candidate that the assistant cannot use until approved (E21-S08-AC2). A routed question is a person-to-person task with an asker, an owner and a clock, so it is kept apart from the grouped [[knowledge_gaps]] statistics it may also feed.
+c knowledge_gap_id | uuid | Y | | the gap the refusal was counted under, if any
+c asked_by | uuid | N | | the staff user who tapped Ask the document owner
+c agent_run_id | uuid | Y | | the refused staff-assistant turn
+c question_redacted | text | N | | Presidio-redacted before storage, at most 500 characters
+c matched_document_id | uuid | Y | | closest-matching document; NULL routes to the quality coordinator
+c routed_to | uuid | N | | the document owner or the quality coordinator
+c respond_by | timestamptz | N | | the tenant target, {{knowledge.owner_answer_target_days}} working days (default 2)
+c status | text | N | 'open' | {{open}}, {{answered}}, {{escalated}}, {{closed}}
+c escalated_at | timestamptz | Y | | the target passed; routed to the quality coordinator (E21-S08-AC3)
+c answer_redacted | text | Y | | the owner's answer, at most 2,000 characters, no patient data
+c answered_by | uuid | Y | |
+c answered_at | timestamptz | Y | |
+c faq_version_id | uuid | Y | | the [[knowledge_document_versions]] draft created from the answer, approved through E21-S02 before any use
+ck ck_knowledge_questions_answered CHECK (status <> 'answered' OR (answer_redacted IS NOT NULL AND answered_by IS NOT NULL AND answered_at IS NOT NULL))
+ck ck_knowledge_questions_escalated CHECK ((status = 'escalated') <= (escalated_at IS NOT NULL))
+ix ix_knowledge_questions_inbox (tenant_id, routed_to, status, respond_by) WHERE status IN ('open', 'escalated')
+fk tenant_id, knowledge_gap_id -> knowledge_gaps(tenant_id, id) restrict
+fk tenant_id, asked_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
+fk tenant_id, matched_document_id -> knowledge_documents(tenant_id, id) restrict
+fk tenant_id, routed_to -> staff_users(tenant_id, id) restrict
+fk tenant_id, answered_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, faq_version_id -> knowledge_document_versions(tenant_id, id) restrict
+n The response timer is a [[scheduled_jobs]] row of kind {{knowledge_question_response}}, written in the routing transaction and cancelled when the owner answers. Created in {{0020}} born final, although E21-S08 ships in R2.
+
+T answer_feedback | clinic | A | T1 + T5 | RC-AI | personal | New
+d A staff member's rating of a staff-assistant answer (E21-S09). Low ratings become candidate [[eval_cases]] for the tenant's evaluation gate.
+c agent_run_id | uuid | N | |
+c staff_user_id | uuid | N | |
+c helpful | boolean | N | |
+c cited_version_ids | uuid[] | N | '{}' | the document versions the answer quoted
+c comment_redacted | text | Y | | at most 500 characters, redacted
+ix ix_answer_feedback_run (tenant_id, agent_run_id)
+fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+
+T clinic_info | clinic | X | T1 | RC-CFG | none | Phase 1 ({{0001_baseline.py:313-326}}), extended
+d Structured FAQ answers by topic, used by Phase 1 and kept for short factual answers (parking, visiting hours). Long content moves to the knowledge hub.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c topic | text | N | | Phase 1; {{^[a-z0-9_]{1,40}$}}
+c aliases | text[] | N | '{}' | Phase 1
+c answer | text | N | | Phase 1; 1-2,000 characters
+c updated_by | uuid | Y | | Phase 1
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c branch_id | uuid | Y | | new; NULL means every branch
+c locale | text | N | 'en' | new
+c version | integer | N | 1 | new
+pk pk_clinic_info (id)
+uq uq_clinic_info_tenant_id_id (tenant_id, id)
+uq uq_clinic_info_topic UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, topic, locale) -- {{0021}}; {{0005}} first moves the Phase 1 global {{uq_clinic_info_topic}} ({{0001_baseline.py:322}}) to {{(tenant_id, topic)}}; the name is kept because {{services/admin.py:340}} matches it
+fk tenant_id, updated_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict

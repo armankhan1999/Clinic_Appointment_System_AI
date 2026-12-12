@@ -1,0 +1,58 @@
+<section id="s1" aria-labelledby="s1-h">
+<h2 id="s1-h">1. This design turns one clinic's system into a multi-tenant SaaS hosted in India</h2>
+<p class="section-sub">What this document decides, how it relates to the other Phase 2 documents, and the principles every later section applies.</p>
+
+<h3 id="s1-1">1.1 The HLD fixes structure and decisions; other documents hold scope and detail</h3>
+<p>The Phase 2 BRD says <em>what</em> SlotSense AI sells: 22 features (F1-F22) in three plans, priced per facility. This high-level design says <em>how</em> the system is built to deliver them to many hospitals at once: the runtime processes, the AWS deployment, tenant isolation, identity, data, integrations, AI, security, operations, capacity and cost. Every choice with a real alternative is recorded as an architecture decision record (<a href="#ADR-201">ADR-201</a> to <a href="#ADR-232">ADR-232</a>, section 15).</p>
+<div class="table-wrap"><table class="data"><caption>The Phase 2 document set and what each one owns</caption>
+<thead><tr><th scope="col">Document</th><th scope="col">Owns</th><th scope="col">How this HLD uses it</th></tr></thead>
+<tbody>
+<tr><td><a href="SlotSense-AI-Phase-2-BRD.html">BRD</a></td><td>Features F1-F22, plans, meters, per-hospital settings, the commercial model, the "kept out" list</td><td>Scope. The HLD never adds a feature; where it changes a BRD technical statement it says so (table below)</td></tr>
+<tr><td><a href="SlotSense-AI-Phase-2-Product-Backlog.html">Product backlog</a></td><td>Epics E01-E22 (one per feature) and platform enablers P1-P8, stories, acceptance criteria, NFR-&lt;AREA&gt;-&lt;n&gt; requirements, releases R0-R3</td><td>The HLD's architecture work maps to the enabler epics, for example tenancy to <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2">P2</a></td></tr>
+<tr><td><a href="SlotSense-AI-Phase-2-LLD.html">Low-level design</a></td><td>Tables (<code>tbl-*</code>), endpoints (<code>api-*</code>), events, queues (<code>q-*</code>), adapters, error codes, configuration, frontend routes and end-to-end sequences</td><td>Implements the ADRs here. Where the LLD needs a decision that is not here, it records it as Proposed and the HLD is updated</td></tr>
+<tr><td><a href="SlotSense-AI-Phase-2-Security-Architecture.html">Security architecture</a></td><td>Threat model (<code>TH-nn</code>), controls (<code>CTL-nn</code>), full OWASP and ASVS mappings, India compliance controls, security testing</td><td>Section 11 here is a summary; the security document is the reference for reviewers</td></tr>
+<tr><td><a href="SlotSense-AI-Phase-2-Task-Tracker.html">Task tracker</a></td><td>Tasks per story, by layer (BE, FE, DB, AI, INT, OPS, SEC, QA, DOC)</td><td>Section 16.3 lists the architecture work each release must finish; the tracker holds the tasks</td></tr>
+</tbody></table></div>
+
+<div class="table-wrap"><table class="data"><caption>Where this HLD changes a statement in the BRD or the features file</caption>
+<thead><tr><th scope="col">BRD statement</th><th scope="col">Phase 2 design</th><th scope="col">Why</th><th scope="col">Decision</th></tr></thead>
+<tbody>
+<tr><td>Staff SSO through Supabase Auth SAML, tenant ID in <code>app_metadata</code> (features file, F1)</td><td>Amazon Cognito for staff sign-in, MFA and per-chain SAML/OIDC; tenants, memberships and roles live in our database</td><td>User decision (brief section 1). Keeps the database plain Postgres (principle 6)</td><td><a href="#ADR-206">ADR-206</a></td></tr>
+<tr><td>Background jobs on procrastinate (features file, stack table)</td><td>Transactional outbox in Postgres plus Amazon SQS queues and dead-letter queues; scheduler leader by advisory lock</td><td>Separate scaling per queue, managed redrive, no job load on the database</td><td><a href="#ADR-208">ADR-208</a></td></tr>
+<tr><td>Voice on Gemini Live API if a test call confirms Mumbai processing</td><td>Default is Indian speech-to-text and text-to-speech plus <code>gemini-3.5-flash-lite</code>; Gemini Live only after a residency sign-off</td><td>The Live API has no India processing guarantee (section 10.4)</td><td><a href="#ADR-217">ADR-217</a></td></tr>
+<tr><td>Dedicated database with customer-managed keys for chains</td><td>A dedicated Supabase project gives isolation; a contract that demands a customer-managed key gets Amazon RDS or Aurora PostgreSQL with a KMS key</td><td>Supabase documents no customer-managed key option (section 8.4)</td><td><a href="#ADR-205">ADR-205</a></td></tr>
+<tr><td>Gemini Embedding 2 for documents without patient data</td><td>Kept, and a self-hosted multilingual embedding model in Mumbai is planned for any text with personal data</td><td><code>text-embedding-005</code>, the only India-committed embedding model, retires on 1 April 2027 and is English-only</td><td><a href="#ADR-230">ADR-230</a></td></tr>
+</tbody></table></div>
+
+<h3 id="s1-2">1.2 Read the sections that match your role</h3>
+<div class="table-wrap"><table class="data"><caption>Suggested reading paths</caption>
+<thead><tr><th scope="col">Reader</th><th scope="col">Start with</th><th scope="col">Then</th></tr></thead>
+<tbody>
+<tr><td>Engineer joining the team</td><td>Section 2 (what exists), 4 (processes), 16.1 (rules)</td><td>6 (tenancy), 9 (async and integrations), 10 (AI), then the LLD</td></tr>
+<tr><td>Hospital security or compliance reviewer</td><td>Section 11 (security summary), 8.3 (residency)</td><td>5 (deployment), 6 (isolation), 7 (identity), 12.7 (CERT-In and audit), then the security architecture document</td></tr>
+<tr><td>SRE and operations</td><td>Section 5 (AWS), 12 (observability)</td><td>13 (scaling and load tests), 5.9-5.11 (disaster recovery)</td></tr>
+<tr><td>Product, sales and finance</td><td>Section 6.7 (plans and entitlements), 14 (cost)</td><td>16.4 (risks), 16.5 (open decisions)</td></tr>
+</tbody></table></div>
+
+<h3 id="s1-3">1.3 Eight principles decide every trade-off in this design</h3>
+<div class="table-wrap"><table class="data"><caption>Design principles and where each is enforced</caption>
+<thead><tr><th scope="col" class="id">#</th><th scope="col">Principle</th><th scope="col">What it means in practice</th><th scope="col">Enforced by</th></tr></thead>
+<tbody>
+<tr><td class="id">P-1</td><td>One product, configured per tenant</td><td>A new hospital goes live by configuration: settings, plan entitlements, channels, connectors, templates. No tenant-specific code branches, no forks, no per-customer builds</td><td>Entitlement checks in the service layer (<a href="#ADR-227">ADR-227</a>); code review rule in 16.1</td></tr>
+<tr><td class="id">P-2</td><td>AI drafts and people approve</td><td>Model output is a draft, a suggestion, a ranked candidate or a cited answer. Nothing generated by a model reaches a patient before a person approves it, except the Phase 1 database-grounded booking flow, which keeps its Confirm gate</td><td>LangGraph interrupts and the Confirm gate (<a href="#ADR-214">ADR-214</a>)</td></tr>
+<tr><td class="id">P-3</td><td>Money, identity, slots, tax and clinical decisions stay with rules and clinicians</td><td>Prices, fees, slots and tax come from SQL tools; payments are confirmed only by a verified gateway webhook; patient matching never merges on its own; no AI clinical advice</td><td>Tool contracts, grounding check, webhook-only payment confirmation (<a href="#ADR-215">ADR-215</a>, <a href="#ADR-218">ADR-218</a>)</td></tr>
+<tr><td class="id">P-4</td><td>Data stays in India</td><td>Personal data, backups, logs, traces and LLM processing run in AWS Mumbai (<code>ap-south-1</code>), Hyderabad (<code>ap-south-2</code>) for disaster recovery, and Vertex AI <code>asia-south1</code>. Known exceptions are named and mitigated (section 8.3)</td><td><a href="#ADR-228">ADR-228</a>; sub-processor register</td></tr>
+<tr><td class="id">P-5</td><td>Isolation in the database, not only in code</td><td>Every tenant table carries <code>tenant_id</code> and forced row-level security; the application role owns nothing and cannot bypass RLS; a cross-tenant test suite runs in CI</td><td><a href="#ADR-204">ADR-204</a></td></tr>
+<tr><td class="id">P-6</td><td>Plain Postgres for portability</td><td>The application uses only Postgres features that Supabase and Amazon RDS both provide: no Supabase Auth, Storage, Realtime, Data API or Edge Functions; schema in Alembic; extensions limited to <code>vector</code>, <code>pg_trgm</code>, <code>pgcrypto</code> and optionally <code>pg_cron</code></td><td><a href="#ADR-203">ADR-203</a>, <a href="#ADR-205">ADR-205</a></td></tr>
+<tr><td class="id">P-7</td><td>Every external call has a timeout, a retry and a fallback</td><td>Meta, Telegram, SMS and email providers, Vertex AI, ABDM, payment gateways, hospital HIS and telephony each have a stated timeout, jittered retry policy, circuit breaker and patient-safe fallback</td><td>Dependency table in 3.3; shared HTTP client in the <code>shared</code> package (LLD section 6)</td></tr>
+<tr><td class="id">P-8</td><td>Usage is counted, never estimated</td><td>Every billable unit (message, AI conversation, voice minute, document) is written as an append-only usage event in the same transaction as the work, because invoices depend on it</td><td>Metering ledger (<a href="#ADR-219">ADR-219</a>)</td></tr>
+</tbody></table></div>
+
+<h3 id="s1-4">1.4 Status words and evidence rules used throughout</h3>
+<ul>
+<li><b>Decided</b>: the user made the choice (cloud, database, staff identity). <b>Proposed</b>: the architect's recommendation, reversible until the user confirms. <b>Open</b>: needs a spike or a commercial answer first.</li>
+<li><span class="pill unverified">Not verified</span> marks a fact this design depends on but that was not confirmed against code, a command or a primary source on 12 December 2026. Each one says how to verify it, and all are listed in the document footer.</li>
+<li>Phase 1 facts cite <code>file:line</code> relative to the repository root (<code>apps/backend/src/clinic/...</code> is shortened to <code>clinic/...</code>). External facts cite the official page they were read from; the research notes that collected them are dated 12 December 2026.</li>
+<li>Capacity figures marked <b>Proposed assumption</b> are sizing inputs, not measurements. The first pilot replaces them with measured numbers.</li>
+</ul>
+</section>

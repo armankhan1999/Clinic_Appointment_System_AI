@@ -1,0 +1,452 @@
+## s3-14 | 3.14 Integration: connector instances, rotating credentials, mappings, sync runs and signed outbound webhooks
+p Each tenant configures its own connector instances from a platform catalogue of certified adapters (E04-S01, E04-S05). The HIS is master for slots and bills by default; the master of record per entity is part of the connector's configuration (ADR-220, E04-S12). Failed integration messages go to [[dead_letters]] (section <a href="#s3-17">3.17</a>) and can be replayed (E04-S09).
+erd Integration tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ connector_types      │◀─────│ connectors           │◀─────│ connector_credentials│
+│ (platform, T3)       │ code │ masters, schedule,   │      │ versioned, encrypted │
+└──────────────────────┘      │ circuit, health      │      └──────────────────────┘
+                              └──▲──────▲──────▲─────┘
+          connector_mappings ────┘      │      └──── sync_runs ◀── onboarding_imports
+          his_slots (scheduling) ───────┘            dead_letters (shared)
+┌──────────────────────────────┐      ┌──────────────────────────────┐
+│ outbound_webhook_            │◀─────│ outbound_webhook_deliveries  │─────▶ outbox_events
+│ subscriptions (signed)       │      │ attempts, status             │
+└──────────────────────────────┘      └──────────────────────────────┘
+end
+
+T connector_types | platform | P | T3 | RC-CFG | none | New
+d The catalogue of adapters we build and certify once per HIS vendor or protocol (E04-S05): FHIR R4 with the NRCeS profiles, HL7 v2 through Open Integration Engine, vendor REST adapters, database views and CSV drops.
+c code | text | N | | for example {{fhir_r4_nrces}}, {{hl7v2_oie}}, {{db_view}}, {{csv_drop}}
+c name | text | N | |
+c protocol | text | N | | {{fhir}}, {{hl7v2}}, {{rest}}, {{database}}, {{file}}
+c adapter_version | text | N | |
+c capabilities | text[] | N | '{}' | {{slot_read}}, {{slot_hold}}, {{patient_register}}, {{prescription_writeback}}, {{report_read}}, {{tariff_read}}, {{receipt_post}}
+c certified_at | timestamptz | Y | |
+c certification_doc | jsonb | N | '{"schema_version": 1}' | the published version's checklist: vendor sandbox and production endpoints, auth method, rate limits, field coverage, contract-suite report and evidence links; a version cannot become {{certified}} with an incomplete checklist (E04-S05-AC2)
+c allowed_hosts_doc | jsonb | N | '{"schema_version": 1}' | host names per environment ({{sandbox}}, {{production}}); the outbound client refuses any other host before a socket opens (E04-S05-AC5)
+c status | text | N | 'draft' | {{draft}}, {{certified}}, {{deprecated}}
+uq uq_connector_types_code_adapter_version (code, adapter_version) -- one row per adapter version, so a tenant stays on its pinned version (E04-S05-AC3); replaces {{uq_connector_types_code (code)}}
+n Created by platform revision {{p004}}.
+
+T code_system_versions | platform | P | T3 | RC-CFG | none | New | integration
+d A loaded release of a clinical code system that connector mappings validate against (E04-S12-AC5): SNOMED CT, ICD-10 or LOINC. Not verified: the licences under which each may be loaded and used in India (E04-S12 notes, TASK-FINDINGS t3); nothing is loaded until the licence is confirmed.
+c system | text | N | | {{snomed_ct}}, {{icd10}}, {{loinc}}
+c version | text | N | | the publisher's release identifier
+c released_on | date | Y | |
+c licence_ref | text | N | | the licence or agreement the release is used under
+c concept_count | integer | N | 0 |
+c status | text | N | 'loading' | {{loading}}, {{active}}, {{retired}}
+c loaded_at | timestamptz | Y | |
+uq uq_code_system_versions_system_version (system, version)
+uq ux_code_system_versions_active (system) WHERE status = 'active' -- validation uses one release per system
+ck ck_code_system_versions_system CHECK (system IN ('snomed_ct', 'icd10', 'loinc'))
+n Created by platform revision {{p004}}; releases are loaded by an operations job.
+
+T code_system_concepts | platform | X | T3 | RC-CFG | none | New | integration
+d The codes of one loaded release, for an existence check and a display name; no hierarchy is stored until a story needs one.
+c code_system_version_id | uuid | N | |
+c code | text | N | |
+c display | text | N | |
+c active | boolean | N | true | inactive concepts are refused for new mappings
+pk pk_code_system_concepts (code_system_version_id, code)
+fk code_system_version_id -> platform.code_system_versions(id) cascade
+n Loaded with {{COPY}} into a fresh version while {{status = 'loading'}} (these tables are not tenant tables and have no FORCE RLS, so {{COPY}} works), then switched to {{active}} in one transaction. Created by {{p004}}.
+
+T connectors | clinic | M | T1 | RC-CFG | none | New
+d A tenant's connector instance: its type and environment, its configuration, which system is master for each entity, its schedule, its circuit-breaker state and its health (E04-S01, E04-S10, E04-S12).
+c connector_type_code | text | N | | a [[connector_types]] code (cross-cluster, checked by the service)
+c adapter_version | text | N | | the pinned [[connector_types]] version; changes only when an admin upgrades after a passing test connection on the new version (E04-S05-AC3)
+c mapping_version | integer | N | 1 | bumped by each confirmed mapping change, which is audited with it (E04-S12-AC4)
+c name | text | N | |
+c environment | text | N | | {{sandbox}}, {{production}}
+c branch_id | uuid | Y | | NULL for every branch
+c endpoint_url | text | Y | | {{https://}} only, or the OIE channel name
+c settings_doc | jsonb | N | '{"schema_version": 1}' | adapter settings; no secrets
+c masters_doc | jsonb | N | '{"schema_version": 1}' | master of record per entity: {{slots}}, {{bills}}, {{patients}}, {{tariffs}}
+c schedule_doc | jsonb | N | '{"schema_version": 1}' | sync schedule per entity
+c status | text | N | 'draft' | {{draft}}, {{testing}}, {{active}}, {{paused}}, {{disabled}}, {{error}}
+c circuit_state | text | N | 'closed' | {{closed}}, {{open}}, {{half_open}}
+c last_success_at | timestamptz | Y | |
+c last_error_at | timestamptz | Y | |
+c last_error_code | text | Y | |
+c activated_at | timestamptz | Y | | the setup fee and the active-connector meter start here (E04-S11)
+uq uq_connectors_tenant_id_name (tenant_id, name)
+ck ck_connectors_https CHECK (endpoint_url IS NULL OR endpoint_url LIKE 'https://%')
+ix ix_connectors_status (tenant_id, status)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T connector_credentials | clinic | M | T1 | RC-CFG | none | New
+d A connector's secrets, versioned so they can be rotated without downtime: the new version becomes active while the previous one still works for an overlap window (E04-S02). After saving, the API shows only a fingerprint, never the secret.
+c connector_id | uuid | N | |
+c version_no | integer | N | |
+c kind | text | N | | {{client_secret}}, {{api_key}}, {{basic}}, {{certificate}}, {{db_password}}, {{sftp_key}}
+c secret_ct | bytea | N | | envelope-encrypted with the tenant's data key (ADR-212)
+c enc_key_version | smallint | N | |
+c fingerprint | text | N | | last 4 characters or a certificate thumbprint, for display
+c status | text | N | 'active' | {{active}}, {{previous}}, {{retired}}
+c retire_after | timestamptz | Y | | end of the overlap window for {{previous}}
+c tested_at | timestamptz | Y | | the last successful test connection with this version; a version becomes {{active}} only after one (E04-S02)
+c rotated_by | uuid | Y | |
+uq uq_connector_credentials_version (tenant_id, connector_id, version_no)
+uq ux_connector_credentials_active (tenant_id, connector_id, kind) WHERE status = 'active'
+fk tenant_id, connector_id -> connectors(tenant_id, id) cascade
+fk tenant_id, rotated_by -> staff_users(tenant_id, id) restrict
+
+T connector_mappings | clinic | M | T1 | RC-CFG | none | New
+d Field and code mappings between the HIS and SlotSense AI: doctors, departments, branches, visit types, tests, tariffs and payers (E04-S12).
+c connector_id | uuid | N | |
+c entity | text | N | | {{doctor}}, {{department}}, {{branch}}, {{schedule}} (a [[doctor_schedules]] row), {{visit_type}}, {{test}}, {{tariff}}, {{payer}}, {{field}}
+c external_system | text | N | | code system or field namespace
+c external_code | text | N | |
+c internal_id | uuid | Y | | the mapped row, when the entity has one
+c internal_code | text | Y | | the mapped code or field name otherwise
+c direction | text | N | 'both' | {{inbound}}, {{outbound}}, {{both}}
+c status | text | N | 'active' | {{active}}, {{retired}}
+c validated_at | timestamptz | Y | | set by the test run before go-live
+c content_hash | bytea | Y | | SHA-256 of the external record as last applied; a sync skips a record whose hash has not changed (E04-S03-AC1)
+c validation_status | text | N | 'not_applicable' | {{not_applicable}} (no clinical code system), {{validated}} (checked against the loaded release), {{unvalidated}} (the code system's licence is not confirmed, so no release is loaded: the code is stored as the HIS sends it and the mapping page says so, E04-S12-AC5)
+c code_system_version | text | Y | | the [[code_system_versions]] {{version}} a {{validated}} code was checked against
+ck ck_connector_mappings_validation CHECK (validation_status IN ('not_applicable', 'validated', 'unvalidated') AND (validation_status = 'validated') = (code_system_version IS NOT NULL))
+c last_synced_at | timestamptz | Y | |
+uq uq_connector_mappings_external (tenant_id, connector_id, entity, external_system, external_code)
+ck ck_connector_mappings_target CHECK (internal_id IS NOT NULL OR internal_code IS NOT NULL)
+fk tenant_id, connector_id -> connectors(tenant_id, id) cascade
+n This table is where an HIS record's own ID lives: the sync upserts by ({{connector_id}}, {{entity}}, {{external_code}}) and reads {{internal_id}}, so the task names {{his_ref}} on [[doctors]], [[doctor_departments]] and [[doctor_schedules]] and {{his_content_hash}} on those tables mean {{external_code}} and {{content_hash}} here. One mapping per connector also serves a tenant with two HIS systems, which one column per table could not. A doctor-department link needs no ID of its own: the sync resolves the doctor and the department and upserts the pair. Rows written by a sync are created {{active}} and validated by the same run.
+n {{internal_id}} has no foreign key because it points at different tables by {{entity}}; the mapping service checks the target exists, and the nightly integrity job reports dangling mappings.
+
+T sync_runs | clinic | M | T1 | RC-INT | none | New
+d One sync of one entity through one connector: scheduled, manual, triggered by an inbound message, or an import with a dry run (E04-S03, E04-S07, E05-S02). Counts only; row-level errors go to S3.
+c connector_id | uuid | N | |
+c entity | text | N | | {{doctors}}, {{schedules}}, {{slots}}, {{patients}}, {{tariffs}}, {{reports}}
+c trigger | text | N | | {{schedule}}, {{manual}}, {{inbound}}, {{import}}
+c dry_run | boolean | N | false |
+c status | text | N | 'queued' | {{queued}}, {{running}}, {{succeeded}}, {{partial}}, {{failed}}, {{cancelled}}
+c started_at | timestamptz | Y | |
+c finished_at | timestamptz | Y | |
+c counts_doc | jsonb | N | '{}' | read, created, updated, skipped, failed
+c cursor_doc | jsonb | Y | | incremental position for the next run
+c lag_seconds | integer | Y | | shown on the health page (E04-S10)
+c error_code | text | Y | |
+c errors_object_key | text | Y | |
+c source_object_key | text | Y | | for {{trigger = 'import'}}: the dropped file's S3 key under the connector's inbox prefix (E04-S07)
+c file_sha256 | bytea | Y | | SHA-256 of that file, so a repeated drop is traceable and refused as a duplicate (E04-S07-AC3)
+ck ck_sync_runs_file CHECK ((source_object_key IS NULL) = (file_sha256 IS NULL))
+ix ix_sync_runs_file (tenant_id, connector_id, file_sha256) WHERE file_sha256 IS NOT NULL
+ix ix_sync_runs_connector (tenant_id, connector_id, started_at DESC)
+fk tenant_id, connector_id -> connectors(tenant_id, id) restrict
+
+T outbound_webhook_subscriptions | clinic | M | T1 | RC-CFG | none | New
+d A hospital system subscribed to SlotSense AI events by signed webhook (E04-S08).
+c name | text | N | |
+c url | text | N | | {{https://}} only; private and link-local addresses are refused by the sender
+c event_types | text[] | N | | names from the event catalogue (section <a href="#s8">8</a>)
+c secret_ct | bytea | N | | the signing secret
+c previous_secret_ct | bytea | Y | | the secret being rotated out; every request carries signatures for both until {{previous_secret_expires_at}} (E04-S08-AC3)
+c previous_secret_expires_at | timestamptz | Y | | 24 hours after rotation; then set NULL with the secret
+c enc_key_version | smallint | N | |
+c approved_fields_doc | jsonb | Y | | the extra payload fields the tenant's DPO approved for this subscription; NULL means IDs and status only (E04-S08-AC5)
+c fields_approved_by | uuid | Y | | the DPO staff user who approved the list
+c fields_approved_at | timestamptz | Y | |
+c status | text | N | 'active' | {{active}}, {{paused}}, {{disabled}}
+c consecutive_failures | integer | N | 0 | the subscription is disabled after a threshold, with an alert
+c disabled_reason | text | Y | |
+ck ck_outbound_webhook_subscriptions_https CHECK (url LIKE 'https://%')
+ck ck_outbound_webhook_subscriptions_rotation CHECK ((previous_secret_ct IS NULL) = (previous_secret_expires_at IS NULL))
+ck ck_outbound_webhook_subscriptions_fields CHECK (approved_fields_doc IS NULL OR (fields_approved_by IS NOT NULL AND fields_approved_at IS NOT NULL))
+fk tenant_id, fields_approved_by -> staff_users(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T outbound_webhook_deliveries | clinic | M | T1 | RC-INT | none | New
+d One event delivered, or being retried, to one subscription. The payload is rebuilt from the outbox event at each attempt, so it is not stored twice.
+c subscription_id | uuid | N | |
+c outbox_event_id | uuid | N | |
+c event_type | text | N | |
+c status | text | N | 'pending' | {{pending}}, {{delivered}}, {{failed}}, {{dead}}
+c attempts | smallint | N | 0 |
+c next_attempt_at | timestamptz | N | now() |
+c last_status_code | smallint | Y | |
+c last_error | text | Y | | an error code, never the response body
+c delivered_at | timestamptz | Y | |
+uq uq_outbound_webhook_deliveries_once (tenant_id, subscription_id, outbox_event_id)
+ix ix_outbound_webhook_deliveries_due (next_attempt_at) WHERE status = 'pending'
+fk tenant_id, subscription_id -> outbound_webhook_subscriptions(tenant_id, id) restrict
+fk tenant_id, outbox_event_id -> outbox_events(tenant_id, id) restrict
+n Published [[outbox_events]] rows are kept until their deliveries are final, so the purge job skips events with a pending delivery.
+
+## s3-15 | 3.15 Compliance: consent ledger, rights requests, retention and erasure, breaches and the audit hash chain
+p These tables implement F2 (DPDP Act 2023 and Rules 2025, CERT-In, NABH). The ledgers are append-only (T5). Platform-side evidence (sub-processors, DPA acceptance, our own incidents, anchors) is in section <a href="#s3-2">3.2</a>; the chain and anchoring algorithm is in section <a href="#s5-7">5.7</a>; retention periods are in section <a href="#s5-1">5.1</a>.
+erd Compliance tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ consent_records (A)  │─────▶│ notice_versions      │      │ privacy_contacts     │
+│ purpose, action      │      │ per kind and locale  │      └──────────────────────┘
+└──────────────────────┘      └──────────────────────┘
+┌──────────────────────┐      ┌──────────────────────┐      ┌──────────────────────┐
+│ rights_request_      │─────▶│ rights_requests      │◀─────│ erasure_jobs         │◀──── erasure_steps
+│ events (A)           │      │ 90-day timer         │      │ certificate          │      (db, s3, vectors,
+└──────────────────────┘      └──────────────────────┘      └──────────────────────┘       checkpoints, traces...)
+ legal_holds ─ blocks ─▶ retention_runs ◀─ retention_policies;  breach_incidents (6 h and 72 h clocks)
+┌──────────────────────┐      ┌──────────────────────┐
+│ audit_log (Phase 1,  │◀─────│ audit_chain          │──── daily ──▶ platform.audit_anchors (S3 Object Lock)
+│ bigint identity)     │      │ prev_hash, row_hash  │
+└──────────────────────┘      └──────────────────────┘
+ tenant_identifier_patterns, redaction_counts (privacy shield)
+end
+
+T consent_records | clinic | A | T1 + T5 | RC-AUDIT | personal | New
+d The append-only consent ledger (E02-S02): every consent given or withdrawn, by purpose, notice version, language, channel and actor. The backlog calls a row a {{consent_events}} row. Current consent is the latest row per patient (or holder) and purpose; withdrawal is one tap or STOP (E02-S03).
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c purpose | text | N | | {{booking_and_reminders}}, {{abdm_linking}}, {{teleconsult}}, {{call_recording}}, {{video_recording}} (a teleconsult recorded after the patient taps Agree, E16-S06-AC4), {{family_document_access}}, {{pharmacy_share}}, {{journey}}, {{survey}}, {{referrer_update}}, {{waitlist_offers}} (offers of an earlier slot to a waitlisted patient, recorded by staff for a phone caller, E14-S03-AC3), {{marketing}} (E03-S04-AC4)
+c action | text | N | | {{given}}, {{withdrawn}}
+c notice_version_id | uuid | N | | the exact notice shown
+c locale | text | N | |
+c channel | text | N | | {{whatsapp}}, {{telegram}}, {{web}}, {{voice}}, {{desk}}, {{sms}}
+c actor_kind | text | N | | {{patient}}, {{account_holder}}, {{guardian}}, {{staff_verbal}}
+c actor_id | uuid | Y | | staff user for {{staff_verbal}}
+c on_behalf_of_minor | boolean | N | false | guardian consent for a child (E06-S07)
+c evidence_ref | text | Y | | message or button ID; never message text
+c recorded_at | timestamptz | N | now() |
+c source | text | N | 'live' | {{live}}, {{phase1_migration}}: a row revision {{0012}} wrote from Phase 1's {{consent_at}} and {{consent_source}} (section <a href="#s4-4">4.4</a>)
+ck ck_consent_records_subject CHECK (patient_id IS NOT NULL OR account_holder_id IS NOT NULL)
+ck ck_consent_records_staff CHECK (actor_kind <> 'staff_verbal' OR actor_id IS NOT NULL OR (source = 'phase1_migration' AND evidence_ref = 'phase1:actor-unknown')) -- the one documented exception: Phase 1 recorded no staff actor for seeded walk-ins
+ck ck_consent_records_source CHECK (source IN ('live', 'phase1_migration'))
+tr consent_records_source_guard -- BEFORE INSERT; rejects {{source = 'phase1_migration'}} unless {{current_user}} is {{clinic_migrator}}, so only revision {{0012}} can write a migrated row
+ck ck_consent_records_guardian CHECK (NOT on_behalf_of_minor OR actor_kind = 'guardian')
+n The purpose E06-S07-AC1 calls {{health_services}} is {{booking_and_reminders}} given by a guardian ({{actor_kind = 'guardian'}}, {{on_behalf_of_minor = true}}): the same processing purpose for a child, so the DPO's report filters children by {{on_behalf_of_minor}}, not by a second purpose.
+ix ix_consent_records_current (tenant_id, patient_id, purpose, recorded_at DESC)
+ix ix_consent_records_holder (tenant_id, account_holder_id, purpose, recorded_at DESC)
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, notice_version_id -> notice_versions(tenant_id, id) restrict
+fk tenant_id, actor_id -> staff_users(tenant_id, id) restrict
+n Phase 1's {{patients.consent_at}} and {{consent_source}} become read-only after migration {{0012}}, which writes one {{given}} row per consenting Phase 1 patient against a notice version that records the Phase 1 wording, each with {{source = 'phase1_migration'}}. Where Phase 1 named no staff member for verbal consent, {{actor_id}} stays NULL and {{evidence_ref}} is {{phase1:actor-unknown}}, instead of an invented actor. The exception is audited: {{0012}} writes one [[audit_log]] row per batch (actor {{system:migration_0012}}, action {{consent.migrated}}, counts only, no identifiers), and the DPO's consent report shows migrated rows apart from live ones.
+
+T notice_versions | clinic | M | T1 | RC-AUDIT | none | New
+d Versions of the privacy notice and consent texts per language, as approved by the tenant (E02-S01). A consent row points at the exact version shown.
+c kind | text | N | | {{privacy_notice}}, {{consent_text}}, {{recording_notice}}, {{teleconsult_consent}}, {{guardian_consent}}
+c locale | text | N | |
+c version_no | integer | N | |
+c body_text | text | N | | at most 20,000 characters; no personal data
+c body_sha256 | bytea | N | |
+c status | text | N | 'draft' | {{draft}}, {{published}}, {{retired}}
+c approved_by | uuid | Y | |
+c published_at | timestamptz | Y | |
+c source | text | N | 'tenant' | {{tenant}}, {{phase1_migration}}: the Phase 1 registration wording ({{phase1-v1}}) that revision {{0012}} records; Phase 1 recorded no approver for it
+uq uq_notice_versions_version (tenant_id, kind, locale, version_no)
+uq ux_notice_versions_published (tenant_id, kind, locale) WHERE status = 'published'
+ck ck_notice_versions_published CHECK (status = 'draft' OR (published_at IS NOT NULL AND (approved_by IS NOT NULL OR source = 'phase1_migration'))) -- the one documented exception for migrated evidence
+ck ck_notice_versions_migrated CHECK (source = 'tenant' OR (source = 'phase1_migration' AND kind = 'consent_text' AND version_no = 0))
+tr notice_versions_source_guard -- BEFORE INSERT; rejects {{source = 'phase1_migration'}} unless {{current_user}} is {{clinic_migrator}}
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+tr notice_versions_frozen -- BEFORE UPDATE; a published version's text never changes
+
+T privacy_contacts | clinic | M | T1 | RC-CFG | personal | New
+d The tenant's data protection officer, grievance officer and breach contacts (E02-S01), shown in notices and used by breach alerts.
+c role | text | N | | {{dpo}}, {{grievance_officer}}, {{breach_contact}}
+c name | text | N | |
+c email | text | N | |
+c phone | text | Y | |
+c is_public | boolean | N | true | shown in patient notices
+uq uq_privacy_contacts_tenant_id_role_email (tenant_id, role, email)
+
+T rights_requests | clinic | M | T1 | RC-AUDIT | personal | New
+d A data principal's request: access, correction, erasure, grievance, nomination or consent withdrawal, with a 90-day timer and an internal target (E02-S04). The AI never edits identity fields; a person decides.
+c reference | text | N | | {{DSR-000003}}
+c kind | text | N | | {{access}}, {{correction}}, {{erasure}}, {{grievance}}, {{nomination}}, {{withdrawal}}
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c channel | text | N | |
+c received_at | timestamptz | N | now() |
+c due_at | timestamptz | N | | 90 days after receipt (DPDP Rules r.14(3) ceiling)
+c target_at | timestamptz | N | | 30 days (Proposed internal target)
+c status | text | N | 'awaiting_verification' | {{awaiting_verification}}, {{verified}}, {{in_progress}}, {{approved}}, {{rejected}}, {{completed}}, {{closed}}
+c verified_at | timestamptz | Y | | OTP verification (P8-S03); nothing is shared before it
+c decided_by | uuid | Y | |
+c decision_reason | text | Y | | sent with the grievance route on rejection (E02-S04-AC6)
+c export_id | uuid | Y | | the [[export_jobs]] row for an access request
+c completed_at | timestamptz | Y | |
+c escalation_level | smallint | N | 0 | reminders at 20 days, alerts at 60 and 80 days (E02-S04-AC3)
+uq uq_rights_requests_tenant_id_reference (tenant_id, reference)
+ck ck_rights_requests_decided CHECK (status NOT IN ('approved', 'rejected') OR decided_by IS NOT NULL)
+ck ck_rights_requests_reason CHECK (status <> 'rejected' OR decision_reason IS NOT NULL)
+ix ix_rights_requests_open (tenant_id, due_at) WHERE status NOT IN ('completed', 'closed', 'rejected')
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, decided_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, export_id -> export_jobs(tenant_id, id) restrict
+n The frontend LLD's decision list escalates erasure at day 75; the backlog's 20, 60 and 80 days win (E02-S04-AC3), and day 75 is not used.
+
+T rights_request_events | clinic | A | T1 + T5 | RC-AUDIT | personal | New
+d History of a rights request: verification, assignment, decision, export delivery, closure.
+c rights_request_id | uuid | N | |
+c event | text | N | |
+c actor | text | N | |
+c note | text | Y | | no personal data beyond the request itself
+ix ix_rights_request_events_request (tenant_id, rights_request_id, created_at)
+fk tenant_id, rights_request_id -> rights_requests(tenant_id, id) restrict
+
+T legal_holds | clinic | M | T1 | RC-AUDIT | personal | New
+d A hold that stops retention and erasure for a patient, an insurance case or a complaint (E02-S05-AC3).
+c scope | text | N | | {{patient}}, {{insurance_case}}, {{complaint}}
+c patient_id | uuid | Y | |
+c insurance_case_id | uuid | Y | |
+c complaint_id | uuid | Y | |
+c reason | text | N | |
+c placed_by | uuid | N | |
+c status | text | N | 'active' | {{active}}, {{released}}
+c released_by | uuid | Y | |
+c released_at | timestamptz | Y | |
+ck ck_legal_holds_one CHECK (num_nonnulls(patient_id, insurance_case_id, complaint_id) = 1)
+ix ix_legal_holds_patient (tenant_id, patient_id) WHERE status = 'active'
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, insurance_case_id -> insurance_cases(tenant_id, id) restrict
+fk tenant_id, complaint_id -> complaints(tenant_id, id) restrict
+fk tenant_id, placed_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, released_by -> staff_users(tenant_id, id) restrict
+
+T retention_policies | clinic | M | T1 | RC-CFG | none | New
+d The tenant's retention period per data category, within the range of the category's [[retention_classes]] row, with a dry run before a rule is enabled (E02-S01, E02-S05).
+c data_category | text | N | | for example {{chat_messages}}, {{call_recordings}}, {{transcripts}}, {{prescriptions}}, {{reports}}, {{audit_log}}
+c retention_class_code | text | N | | a [[retention_classes]] code (cross-cluster, checked by the service)
+c period_days | integer | N | | below the class minimum returns 422 {{retention_below_minimum}}; audit and security logs are never shorter than 365 days (E02-S05-AC4)
+c action | text | N | 'delete' | {{delete}}, {{anonymise}}
+c status | text | N | 'draft' | {{draft}}, {{dry_run_done}}, {{enabled}}, {{disabled}}
+c dry_run_at | timestamptz | Y | |
+c dry_run_counts_doc | jsonb | Y | | counts and oldest record date
+c enabled_by | uuid | Y | |
+c enabled_at | timestamptz | Y | |
+uq uq_retention_policies_tenant_id_data_category (tenant_id, data_category)
+ck ck_retention_policies_enabled CHECK (status <> 'enabled' OR (dry_run_at IS NOT NULL AND enabled_by IS NOT NULL))
+fk tenant_id, enabled_by -> staff_users(tenant_id, id) restrict
+
+T retention_runs | clinic | M | T1 | RC-AUDIT | none | New
+d One nightly retention run (02:00 IST, Proposed) or dry run for the tenant, with per-category counts, skipped held records and a resume cursor so a failed run continues without deleting twice (E02-S05-AC2, AC5).
+c kind | text | N | | {{dry_run}}, {{apply}}
+c status | text | N | 'running' | {{running}}, {{completed}}, {{failed}}
+c started_at | timestamptz | N | now() |
+c finished_at | timestamptz | Y | |
+c counts_doc | jsonb | N | '{}' | per category: deleted, anonymised
+c held_doc | jsonb | N | '{}' | per category: records skipped and the hold IDs
+c cursor_doc | jsonb | Y | | last processed key per category; batches of 5,000
+c job_run_id | uuid | Y | | the platform [[job_runs]] row (cross-cluster)
+c error_code | text | Y | |
+ix ix_retention_runs_started (tenant_id, started_at DESC)
+
+T erasure_jobs | clinic | M | T1 | RC-AUDIT | personal | New
+d An approved erasure of one patient (or account holder) across every store, ending with a certificate (E02-S06, E02-S07). The steps are rows in [[erasure_steps]]; the cascade itself is in section <a href="#s5-3">5.3</a>.
+c rights_request_id | uuid | N | |
+c patient_id | uuid | Y | |
+c account_holder_id | uuid | Y | |
+c status | text | N | 'pending' | {{pending}}, {{running}}, {{completed}}, {{failed}}, {{blocked_by_hold}}
+c approved_by | uuid | N | |
+c started_at | timestamptz | Y | |
+c completed_at | timestamptz | Y | |
+c certificate_document_id | uuid | Y | |
+c certificate_sha256 | bytea | Y | |
+uq ux_erasure_jobs_request (tenant_id, rights_request_id)
+ck ck_erasure_jobs_subject CHECK (patient_id IS NOT NULL OR account_holder_id IS NOT NULL)
+ck ck_erasure_jobs_certificate CHECK (status <> 'completed' OR certificate_document_id IS NOT NULL)
+fk tenant_id, rights_request_id -> rights_requests(tenant_id, id) restrict
+fk tenant_id, patient_id -> patients(tenant_id, id) restrict
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) restrict
+fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, certificate_document_id -> documents(tenant_id, id) restrict
+n The patient row is anonymised in place, so these foreign keys stay valid after erasure (section <a href="#s1-6">1.6</a>).
+
+T erasure_steps | clinic | M | T1 | RC-AUDIT | none | New
+d One store in an erasure: database rows, S3 objects, vector chunks, LangGraph checkpoints, Langfuse traces, evaluation cases, call recordings, transcripts and caches (E02-S07). Each step is idempotent and records what it did as evidence for the certificate.
+c erasure_job_id | uuid | N | |
+c step | text | N | | {{db_rows}}, {{s3_objects}}, {{vectors}}, {{checkpoints}}, {{langfuse_traces}}, {{eval_cases}}, {{recordings}}, {{transcripts}}, {{caches}}, {{his_notice}}
+c status | text | N | 'pending' | {{pending}}, {{running}}, {{done}}, {{failed}}, {{skipped_legal_hold}}, {{not_applicable}}
+c attempts | smallint | N | 0 |
+c items_affected | integer | Y | |
+c evidence_doc | jsonb | N | '{}' | counts and object versions removed; no personal data
+c error_code | text | Y | |
+c started_at | timestamptz | Y | |
+c finished_at | timestamptz | Y | |
+uq uq_erasure_steps_once (tenant_id, erasure_job_id, step)
+fk tenant_id, erasure_job_id -> erasure_jobs(tenant_id, id) cascade
+
+T breach_incidents | clinic | M | T1 | RC-AUDIT | personal | New
+d A personal-data breach affecting this tenant, with the 6-hour CERT-In clock and the 72-hour Data Protection Board clock, alerts before each deadline and drafts built from the facts entered (E02-S08). Our own platform incident, if any, is a [[security_incidents]] row.
+c reference | text | N | | {{BRC-000001}}
+c became_aware_at | timestamptz | N | | starts both clocks
+c category | text | N | |
+c description | text | N | | facts only; no patient names
+c data_categories | text[] | N | '{}' |
+c affected_count_estimate | integer | Y | |
+c status | text | N | 'open' | {{open}}, {{assessing}}, {{reported}}, {{closed}}
+c certin_due_at | timestamptz | N | | {{became_aware_at}} + 6 hours
+c certin_reported_at | timestamptz | Y | |
+c board_due_at | timestamptz | N | | {{became_aware_at}} + 72 hours (detailed report)
+c board_reported_at | timestamptz | Y | |
+c individuals_notified_at | timestamptz | Y | |
+c platform_incident_id | uuid | Y | | cross-cluster
+c owner_staff_user_id | uuid | N | |
+uq uq_breach_incidents_tenant_id_reference (tenant_id, reference)
+ck ck_breach_incidents_clocks CHECK (certin_due_at = became_aware_at + interval '6 hours' AND board_due_at = became_aware_at + interval '72 hours')
+ix ix_breach_incidents_open (tenant_id, status) WHERE status <> 'closed'
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+
+T audit_log | clinic | X | T1 (INSERT, SELECT) + T5 | RC-AUDIT | personal | Phase 1 ({{0001_baseline.py:328-349}}), extended
+d Every business write and security event of the tenant: actor, tenant, action, entity, before and after hashes, request ID, IP and user agent (brief section 7). Phase 1's rule stays: {{args_json}} never holds free text, names or phone numbers ({{services/audit.py:15}}). Operator actions inside the tenant are logged here too, so the tenant sees them (ADR-225).
+c id | bigint | N | GENERATED ALWAYS AS IDENTITY | Phase 1; the append order the chain follows
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c ts | timestamptz | N | now() | Phase 1
+c actor_type | text | N | | Phase 1 ({{agent}}, {{staff}}, {{system}}, {{patient_button}}); CHECK widened to add {{patient}}, {{operator}}
+c actor_id | text | Y | | Phase 1
+c patient_id | uuid | Y | | Phase 1; no foreign key, so audit rows survive anonymisation unchanged
+c action | text | N | | Phase 1; for example {{appointment.book}}, {{recon.resolve}}
+c args_json | jsonb | N | '{}' | Phase 1
+c result | text | N | | Phase 1
+c latency_ms | integer | Y | | Phase 1
+c request_id | text | Y | | Phase 1
+c entity_type | text | Y | | new
+c entity_id | text | Y | | new
+c branch_id | uuid | Y | | new
+c before_hash | bytea | Y | | new; SHA-256 of the canonical before-image
+c after_hash | bytea | Y | | new
+c ip | inet | Y | | new
+c user_agent | text | Y | | new; at most 300 characters
+pk pk_audit_log (id)
+ix ix_audit_log_tenant_ts (tenant_id, ts DESC) -- replaces Phase 1 {{ix_audit_log_ts}}
+ix ix_audit_log_tenant_patient_ts (tenant_id, patient_id, ts DESC) -- replaces Phase 1 {{ix_audit_log_patient_id_ts}}
+ix ix_audit_log_tenant_entity (tenant_id, entity_type, entity_id)
+tr audit_log_append_only -- Phase 1 ({{0001_baseline.py:345-349}}), kept
+n Not partitioned in Phase 2 (Proposed, a deviation from HLD section 8.8, which lists audit rows among the monthly-partitioned tables). Turning the live Phase 1 table into a partitioned one needs a copy under lock or a dual-write window, and the chain's key would have to carry {{ts}}; the volume of one clinic does not justify that at R0. Retention removes rows older than the tenant's period through a definer function, and only rows already sealed and anchored. Revisit at about 100 million rows, or before the first chain tenant goes live.
+
+T audit_chain | clinic | X | T1 (SELECT; INSERT by clinic_maintenance) + T5 | RC-AUDIT | none | New
+d The per-tenant hash chain over [[audit_log]] (ADR-225), written by the sealer job in {{id}} order with the algorithm of section <a href="#s5-7">5.7</a>; the last hash of each day is anchored in {{platform.audit_anchors}} and S3 Object Lock.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c chain_seq | bigint | N | | 1, 2, ... per tenant, no gaps
+c audit_log_id | bigint | N | |
+c prev_hash | bytea | N | | 32 zero bytes for the first row
+c row_hash | bytea | N | |
+c sealed_at | timestamptz | N | now() |
+pk pk_audit_chain (tenant_id, chain_seq)
+uq uq_audit_chain_audit_log_id (audit_log_id)
+fk audit_log_id -> audit_log(id) restrict
+n The foreign key uses {{audit_log.id}} alone: it is a cluster-wide identity value, and the sealer checks that both rows carry the same tenant before hashing.
+
+T tenant_identifier_patterns | clinic | M | T1 | RC-CFG | none | New
+d The tenant's own identifier patterns (for example a UHID or MRN format) added to Presidio redaction (E02-S11, P6). A pattern is tested against samples before it is active; a pattern that is invalid or too complex is refused ({{pattern_invalid}}, {{pattern_too_complex}}). Created in {{0011}} (R0), not with the other compliance tables in {{0022}}, because the R0 redaction story P6-S03 loads approved patterns; the approval screen comes with E02-S11 in R1.
+c name | text | N | |
+c entity_label | text | N | | for example {{HOSPITAL_UHID}}
+c regex | text | N | | at most 200 characters
+c context_words | text[] | N | '{}' |
+c status | text | N | 'draft' | {{draft}}, {{tested}}, {{active}}, {{disabled}}
+c tested_at | timestamptz | Y | |
+uq uq_tenant_identifier_patterns_tenant_id_entity_label (tenant_id, entity_label)
+ck ck_tenant_identifier_patterns_regex CHECK (char_length(regex) BETWEEN 1 AND 200)
+ck ck_tenant_identifier_patterns_active CHECK (status <> 'active' OR tested_at IS NOT NULL)
+
+T redaction_counts | clinic | X | T1 | RC-SEC | none | New
+d Daily counts of redacted identifiers per type and surface, for the tenant's privacy-shield view (E02-S11). Counts only.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c count_date | date | N | |
+c entity_type | text | N | | Presidio entity, for example {{IN_AADHAAR}}, {{PHONE_NUMBER}}, {{HOSPITAL_UHID}}
+c surface | text | N | | {{llm_prompt}}, {{trace}}, {{log}}, {{transcript}}, {{message_store}}
+c redacted | bigint | N | 0 |
+pk pk_redaction_counts (tenant_id, count_date, entity_type, surface)
+n Aadhaar numbers found anywhere are masked before storage, logs, traces and prompts (E08-S11); this table shows how often that happened, never what was found.

@@ -1,0 +1,113 @@
+<section id="s4" aria-labelledby="s4-h">
+<h2 id="s4-h">4. One backend image runs as five process types, beside four web apps and three supporting systems</h2>
+<p class="section-sub">The containers, what each is responsible for, how each scales, and how a patient message moves through them.</p>
+
+<h3 id="s4-1">4.1 Container diagram</h3>
+<figure><pre class="diagram">
+  browsers: staff, patients, SlotSense ops       providers: Meta, Telegram, payment         Indian SIP trunks
+                     │                            gateways, ABDM, HIS webhooks                     │
+                     ▼                                         ▼                                    ▼
+  ┌──────────────────────────────────────┐   ┌──────────────────────────────┐   ┌──────────────────────────────┐
+  │ CloudFront + WAF (one per app host)  │   │ CloudFront + WAF             │   │ Elastic IPs: SIP signalling, │
+  │ app.* · care.* / hospital domains ·  │   │ hooks.* gateway, Flows → api │   │ RTP media, TURN              │
+  │ ops.* (IP allowlist) · site          │   └──────────────┬───────────────┘   └──────────────┬───────────────┘
+  └──────────────────┬───────────────────┘                  │                                  │
+                     ▼  ALB in private subnets, reachable only from CloudFront                 ▼
+  ┌──────────────────────────────────────┐   ┌──────────────────────────────┐   ┌──────────────────────────────┐
+  │ web · patient · ops   (Next.js 16)   │   │ gateway (FastAPI)            │   │ LiveKit server, SIP, Egress  │
+  │ /api/* routed at the edge ─────┐     │   │ verify signature → inbox →   │   │ EC2, host networking         │
+  │                                ▼     │   │ ack → SQS                    │   │ (own Valkey for room state)  │
+  │ api (FastAPI): staff, patient, │     │   └──────────────┬───────────────┘   └──────────────┬───────────────┘
+  │ ops and admin REST under /v1   │     │                  │                                  │ WebRTC
+  └────────────────────┬─────────────────┘                  ▼                                  ▼
+                       │ SQL in tenant-scoped    ┌──────────────────────────────┐   ┌──────────────────────────────┐
+                       │ transactions            │ SQS queues + DLQs            │   │ voice-agent (LiveKit Agents) │
+                       ▼                         └──────────────┬───────────────┘   │ same tools via service layer │
+  ┌──────────────────────────────────────┐                     ▼                   └──────────────┬───────────────┘
+  │ Supabase Postgres 17 (Mumbai)        │◄──── ┌──────────────────────────────┐                  │
+  │ via PrivateLink: data, outbox,       │      │ worker pools (SQS consumers) │──────────────────┘
+  │ inbox, checkpoints, usage ledger,    │      │ agent turns · notifications ·│
+  │ audit chain, vectors                 │      │ connectors · metering · docs │──► Vertex AI asia-south1
+  └──────────────────▲───────────────────┘      └──────────────────────────────┘──► Langfuse (self-hosted)
+                     │ advisory lock (leader)          │            │
+              ┌──────┴───────┐                         ▼            ▼
+              │ scheduler    │                ┌────────────┐ ┌─────────────────────────────┐
+              │ (2 tasks,    │                │ S3 (SSE-KMS)│ │ ElastiCache Valkey: rate     │
+              │  1 leader)   │                │ documents   │ │ limits, locks, short caches  │
+              └──────────────┘                └────────────┘ └─────────────────────────────┘
+  Also in the VPC: Open Integration Engine (HL7 v2 over MLLP, reached by site-to-site VPN or an NLB with TLS)
+</pre><figcaption>Containers. All backend process types run from one image of <code>apps/backend</code>; only the start command differs. On the <code>hooks.*</code> host, webhooks go to <code>gateway</code>; the WhatsApp Flows data endpoint goes to <code>api</code> (4.2).</figcaption></figure>
+
+<h3 id="s4-2">4.2 Each backend process type scales on its own signal</h3>
+<p>The modular monolith (<a href="#ADR-201">ADR-201</a>) ships as one container image. ECS runs it as five services with different commands, task sizes and autoscaling rules. Every process is stateless: durable state is in Postgres, short-lived shared state in Valkey, in-flight work in SQS.</p>
+<div class="table-wrap"><table class="data"><caption>Backend process types (scaling thresholds are Proposed; section 13 sizes them)</caption>
+<thead><tr><th scope="col">Process</th><th scope="col">Responsibility</th><th scope="col">Inbound</th><th scope="col">Scales on</th><th scope="col">Minimum in production</th><th scope="col">Health checks</th></tr></thead>
+<tbody>
+<tr><td><code>api</code></td><td>Staff, patient, ops and admin REST APIs under <code>/v1</code>; staff and patient sessions; entitlement and role checks; writes business data with outbox rows in the same transaction. Also serves the WhatsApp Flows data endpoint on the <code>hooks.*</code> host, because a Flow is a synchronous, encrypted request that must answer in under 1 second with booking data, not an event to store and queue (LLD decision BE-21)</td><td>HTTPS from the ALB (via CloudFront); the Flows data endpoint on the <code>hooks.*</code> host</td><td>CPU above 60% and ALB p95 latency</td><td>3 tasks, one per AZ</td><td><code>/healthz</code> (process alive); <code>/readyz</code> (a pooled database connection answers and Valkey answers, each under 1 s)</td></tr>
+<tr><td><code>gateway</code></td><td>Inbound webhooks: WhatsApp, Telegram, payment gateways, ABDM callbacks, HIS webhooks (the WhatsApp Flows data endpoint is served by <code>api</code>). Verifies the signature, writes <code>webhook_inbox</code> with the provider event ID (unique), acknowledges, enqueues</td><td>HTTPS on the separate <code>hooks.*</code> host</td><td>Request count per task and CPU</td><td>3 tasks, one per AZ</td><td>As <code>api</code>, plus an alarm on any 503 returned to a provider because the database is unreachable (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04-AC5">P4-S04-AC5</a>)</td></tr>
+<tr><td><code>worker</code></td><td>SQS consumers in separate pools: outbox relay, agent turns, notifications, connector sync, metering roll-ups, document rendering, erasure jobs</td><td>None (polls SQS)</td><td>Queue backlog per task and age of the oldest message, per pool</td><td>2 tasks per pool; agent-turn pool 3</td><td>Liveness file touched after each poll loop; alarm when the oldest message ages past the pool's target</td></tr>
+<tr><td><code>scheduler</code></td><td>Time-based work: reminders, waitlist expiry, SLA timers, retention and erasure sweeps, partition creation, audit sealing and daily anchoring, KPI refresh. Only enqueues jobs; workers do them</td><td>None</td><td>Does not scale: one leader holds a Postgres advisory lock on a direct connection; a standby takes over when the lock is released</td><td>2 tasks (leader and standby)</td><td>Heartbeat metric each minute from the leader; alarm when no leader heartbeat for 3 minutes</td></tr>
+<tr><td><code>voice-agent</code></td><td>LiveKit Agents workers: speech-to-text, LLM turn, text-to-speech, the same booking tools through the service layer; warm transfer; call summary handed to the agent graph after the call</td><td>Jobs dispatched by LiveKit</td><td>Concurrent calls per task (custom metric), with headroom of one task</td><td>2 tasks during the tenant's call hours</td><td>LiveKit worker registration and a liveness endpoint</td></tr>
+</tbody></table></div>
+<div class="callout warn"><span class="label">Fix carried from Phase 1</span><p>Phase 1's readiness probe gives up after 5 s (<code>clinic/api/app.py:39</code>) while a new database connection may wait 10 s (<code>clinic/db/session.py:37</code>), so a slow connect marks the API unready and the pool never fills. In Phase 2 each process opens its pool at start-up, readiness checks a pooled connection, and the connect timeout is shorter than the readiness timeout of the load balancer.</p></div>
+<p><b>Where <code>voice-agent</code> runs.</b> The LiveKit <em>server</em> needs host networking and cannot run on Fargate, which supports only <code>awsvpc</code> networking (<a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">ECS task definitions</a>; <a href="https://docs.livekit.io/transport/self-hosting/deployment/">LiveKit deployment</a>). The agent workers are LiveKit clients, so this design runs them on Fargate. <span class="pill unverified">Not verified</span> that agent media from a Fargate task in a private subnet reaches the SFU over private addresses without hair-pinning through the public IP; the first voice spike tests it, and the fallback is ECS on the same EC2 hosts.</p>
+
+<h3 id="s4-3">4.3 Four web apps keep the same-origin pattern</h3>
+<div class="table-wrap"><table class="data"><caption>Frontend apps (<a href="#ADR-221">ADR-221</a>; routes and sessions in <a href="SlotSense-AI-Phase-2-LLD.html#s12">LLD section 12</a>)</caption>
+<thead><tr><th scope="col">App</th><th scope="col">Users</th><th scope="col">Runs on</th><th scope="col">Session</th></tr></thead>
+<tbody>
+<tr><td><code>apps/web</code> (exists)</td><td>Hospital staff of every role</td><td>ECS Fargate (Next.js standalone) behind CloudFront and the ALB</td><td>Cognito sign-in through the backend; server-side session cookie and <code>X-CSRF-Token</code>, as in Phase 1</td></tr>
+<tr><td><code>apps/patient</code> (new)</td><td>Patients and caregivers on the hospital's own domain</td><td>ECS Fargate; tenant resolved from the verified host name</td><td>Short OTP session, host-only cookie; no patient accounts</td></tr>
+<tr><td><code>apps/ops</code> (new)</td><td>SlotSense operations, implementation engineers, platform operators</td><td>Separate ECS service and CloudFront distribution; WAF IP allowlist</td><td>Separate Cognito pool, MFA required, shorter session</td></tr>
+<tr><td><code>apps/site</code> (exists)</td><td>Prospects</td><td>Static files in S3 behind CloudFront (Proposed in the LLD)</td><td>None</td></tr>
+</tbody></table></div>
+<p>The browser only ever talks to its own origin. CloudFront sends <code>/api/*</code> straight to the <code>api</code> target group and everything else to the app's Next.js target group, so cookies stay first-party and no CORS is needed. Webhooks never use an app host; they arrive on the gateway host.</p>
+
+<h3 id="s4-4">4.4 Three supporting systems run beside the application</h3>
+<div class="table-wrap"><table class="data"><caption>Supporting systems</caption>
+<thead><tr><th scope="col">System</th><th scope="col">Why</th><th scope="col">Runs on</th><th scope="col">Notes</th></tr></thead>
+<tbody>
+<tr><td>LiveKit server, SIP service, Egress</td><td>Voice receptionist (F11), contact-centre calls (F12), video consults (F16)</td><td>EC2 in an Auto Scaling group with Elastic IPs; host networking</td><td>Needs Redis-compatible storage in distributed mode (<a href="https://docs.livekit.io/transport/self-hosting/distributed/">LiveKit distributed</a>); SIP needs public 5060 and RTP 10000-20000 (<a href="https://docs.livekit.io/transport/self-hosting/sip-server/">LiveKit SIP</a>); one Egress instance records one room at a time (<a href="https://docs.livekit.io/transport/self-hosting/egress/">Egress</a>). Versions at research date: server 1.14.0, SIP 1.28.0</td></tr>
+<tr><td>Open Integration Engine</td><td>HL7 v2 (ADT, SIU) to and from hospital systems (F4)</td><td>ECS service from our own image</td><td>v4.7.0, MPL-2.0, Java 17 minimum; Docker Hub images stop at 4.5.2, so we build and scan our own; set <code>server.initialadminpassword</code> (<a href="https://github.com/OpenIntegrationEngine/engine/releases/tag/v4.7.0">OIE 4.7.0</a>)</td></tr>
+<tr><td>Langfuse v4</td><td>LLM traces, scores, prompt experiments, evaluation datasets</td><td>Web and worker on ECS; ClickHouse on EC2; its own small Postgres, Valkey and S3 bucket</td><td>Needs ClickHouse 25.12+, Postgres 15+, Redis 7+ with <code>noeviction</code> (<a href="https://langfuse.com/self-hosting">Langfuse self-hosting</a>). Its cache must be a separate Valkey from the application's, which evicts</td></tr>
+</tbody></table></div>
+<p>Presidio runs as a library inside <code>api</code>, <code>worker</code> and <code>voice-agent</code>, not as a service, to keep redaction off the network path (Proposed; revisit if the language model's memory use per task is too high).</p>
+
+<h3 id="s4-5">4.5 Bounded contexts inside the monolith talk through interfaces, not tables</h3>
+<p>The backend package stays <code>clinic</code> to avoid churn. Phase 2 code lives in bounded-context packages; Phase 1 modules move into them gradually. Dependencies point inward to <code>shared</code>; a context calls another only through its service interface or a domain event, never by importing its ORM models. An import-linter rule in CI enforces this (Proposed).</p>
+<div class="table-wrap"><table class="data"><caption>Bounded contexts (detail in <a href="SlotSense-AI-Phase-2-LLD.html#s6">LLD section 6</a>)</caption>
+<thead><tr><th scope="col">Context</th><th scope="col">Owns</th></tr></thead>
+<tbody>
+<tr><td><code>platform</code></td><td>Tenants, plans, entitlements, metering, subscriptions, SaaS invoices</td></tr>
+<tr><td><code>identity</code></td><td>Staff auth via Cognito, sessions, roles and scopes, platform operators and access grants</td></tr>
+<tr><td><code>org</code></td><td>Organisation, branch, department, doctor, roster, fee master</td></tr>
+<tr><td><code>patients</code></td><td>Account holders, persons, family links, identifiers, consent, master-patient-index matching</td></tr>
+<tr><td><code>scheduling</code></td><td>Slots, appointments, waitlist, OPD queue</td></tr>
+<tr><td><code>channels</code></td><td>Adapters for WhatsApp, Telegram, SMS, email, web chat and voice over one transport-neutral message model</td></tr>
+<tr><td><code>assistant</code></td><td>LangGraph supervisor and subgraphs, tools, guards, memory</td></tr>
+<tr><td><code>knowledge</code></td><td>Documents, chunks, embeddings, hybrid search, SOP register</td></tr>
+<tr><td><code>care</code></td><td>Prescriptions, reports, journeys, teleconsults</td></tr>
+<tr><td><code>engagement</code></td><td>Reminders, surveys, complaints, contact centre, enquiries, referrals</td></tr>
+<tr><td><code>payments</code>, <code>estimates</code></td><td>Gateway adapters, payment intents, refunds, reconciliation; tariffs, estimates, insurance cases</td></tr>
+<tr><td><code>integration</code></td><td>Connector framework, FHIR, HL7 through OIE, batch, outbound webhooks</td></tr>
+<tr><td><code>compliance</code></td><td>Consent ledger, rights requests, retention and erasure, breach console, audit chain, sub-processor register</td></tr>
+<tr><td><code>analytics</code></td><td>KPI views and exports</td></tr>
+<tr><td><code>shared</code></td><td>Database session and tenant context, errors, outbox, idempotency, crypto, clock, i18n, HTTP client with timeouts and breakers</td></tr>
+</tbody></table></div>
+
+<h3 id="s4-6">4.6 A WhatsApp message crosses four processes and two queues</h3>
+<figure><pre class="diagram">
+ Meta ──POST──► gateway: verify X-Hub-Signature-256 over the raw body
+                  │  resolve tenant from the business phone number ID (channel_accounts)
+                  │  INSERT webhook_inbox (provider, event_id) ON CONFLICT DO NOTHING
+                  │  SQS send q-inbound (FIFO, group = tenant:conversation)  ──► 200 OK to Meta
+                  ▼
+ worker (agent-turn pool): receive ─► SET LOCAL app.tenant_id ─► rate limit (Valkey) ─► emergency filter
+                  │  ─► Presidio redact ─► LangGraph supervisor ─► SQL tools ─► grounding check
+                  │  writes: reply message row + outbox row + usage event + audit row  (one transaction)
+                  ▼
+ worker (outbox relay): outbox row ─► SQS q-outbound ─► worker (notifications): Meta send API ─► status
+                  ▼
+ Meta ──POST──► gateway: delivery status ─► inbox ─► worker: mark delivered, count billable message
+</pre><figcaption>One patient turn. Ordering per conversation comes from the FIFO message group; idempotency from the inbox's unique provider event ID. Queue names are illustrative; the LLD's <a href="SlotSense-AI-Phase-2-LLD.html#s8">section 8</a> fixes them.</figcaption></figure>
+</section>

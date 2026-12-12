@@ -1,0 +1,654 @@
+## s3-3 | 3.3 Identity: staff accounts per tenant, roles with branch and department scope, and short-lived patient sessions
+p Staff sign in through Cognito; authorization lives in our tables (ADR-206). Patients never get Cognito accounts: they prove control of a channel or pass an OTP, and get a short session (ADR-207, P8). Staff sessions sit in {{platform}}, because the staff console's host is shared and the session is what names the tenant. Patient sessions stay tenant data, because patients always use their hospital's own domain: the API resolves the tenant from the host name first (section <a href="#s2-4">2.4</a>), then looks the session up under that tenant's context.
+erd Identity tables. Arrows point from the referencing table to the referenced one.
+┌──────────────────┐      ┌──────────────┐      ┌───────┐      ┌──────────────────┐
+│ staff_sessions   │- - -▶│ staff_users  │◀─────│ member│─────▶│ roles            │◀── role_permissions
+└──────────────────┘      │ cognito_sub  │      │ ships │      └──────────────────┘
+┌──────────────────┐      │ doctor_id ───┼─────▶ doctors (org)
+│ login_failures   │      └──────────────┘      │ branch_id ─▶ branches; department_id ─▶ departments
+│ (legacy, retired)│                             └───────┘
+└──────────────────┘
+┌──────────────────┐      ┌──────────────────┐
+│ patient_sessions │─────▶│ account_holders  │◀───── otp_challenges
+└──────────────────┘      │ (patients ctx)   │
+                          └──────────────────┘
+ staff_invitations ─▶ staff_users;  access_reviews ◀─ access_review_items ─▶ staff_users
+ - - -▶ cross-cluster reference without a foreign key (staff_sessions lives in platform)
+end
+
+T staff_users | clinic | X | T1 | RC-ID | personal | Phase 1 ({{0001_baseline.py:48-66}}), extended
+d A staff member's account inside one tenant. The same person working for two tenants has two rows, linked through [[staff_identity_index]].
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new (section <a href="#s4-3">4.3</a>)
+c username | text | Y | | Phase 1; NOT NULL dropped in {{0010}}; legacy password sign-in only
+c display_name | text | N | | Phase 1
+c password_hash | text | Y | | Phase 1; NOT NULL dropped in {{0010}}; column dropped in contract {{0028}}
+c role | text | Y | | Phase 1 ({{receptionist}}, {{admin}}); superseded by [[memberships]]; dropped in {{0028}}
+c active | boolean | N | true | Phase 1
+c failed_attempts | smallint | N | 0 | Phase 1; dropped in {{0028}} (Cognito handles lockout)
+c first_failed_at | timestamptz | Y | | Phase 1; dropped in {{0028}}
+c locked_until | timestamptz | Y | | Phase 1; dropped in {{0028}}
+c last_login_at | timestamptz | Y | | Phase 1
+c cognito_sub | text | Y | | new; set at first Cognito sign-in or invitation
+c email | text | Y | | new; lower case
+c doctor_id | uuid | Y | | new; links a doctor's own account to [[doctors]]
+c preferred_locale | text | N | 'en' | new
+c invited_at | timestamptz | Y | | new
+c mfa_factor | text | Y | | new; {{passkey}}, {{email_otp}}; no TOTP and no SMS (P3-S02-AC1, FE-04a)
+c mfa_enrolled_at | timestamptz | Y | | new; shown in the MFA report and access review (P3-S02-AC4, E02-S12)
+c work_phone | text | Y | | new ({{0010}}); the staff member's work mobile in E.164 for staff alerts by SMS: critical results to the ordering or on-call doctor (E15-S07-AC2) and nurse escalations (E17-S07-AC2). PII class personal. Encryption rule for staff contacts: plain text like {{email}}, because it is a work contact the tenant issues or publishes internally (the {{_ct}} and {{_bidx}} rule of section <a href="#s5-5">5.5</a> is for patient contact values); never logged in full, shown masked to other staff
+c work_phone_verified_at | timestamptz | Y | | new; set when the staff member enters a code sent to {{work_phone}}; SMS alerts go only to a verified number, otherwise the in-app alert and an email (E15-S07-AC2); cleared when the number changes
+c federated_provider | text | Y | | new; the [[idp_connections]] provider name of an SSO user
+c federated_subject | text | Y | | new; the IdP's subject: SSO users are matched on provider and subject, never on email (FE-04a)
+c deprovisioned_at | timestamptz | Y | | new; set when the IdP or an admin removes the person; all sessions are revoked in the same transaction (P3-S07)
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c created_by | uuid | Y | | new
+c updated_by | uuid | Y | | new
+c version | integer | N | 1 | new
+pk pk_staff_users (id)
+uq uq_staff_users_tenant_id_id (tenant_id, id)
+uq ux_staff_users_tenant_username (tenant_id, lower(username)) -- replaces global {{ux_staff_users_username_lower}} ({{0001_baseline.py:66}})
+uq ux_staff_users_tenant_cognito_sub (tenant_id, cognito_sub) WHERE cognito_sub IS NOT NULL
+uq ux_staff_users_tenant_email (tenant_id, lower(email)) WHERE email IS NOT NULL
+uq ux_staff_users_tenant_doctor (tenant_id, doctor_id) WHERE doctor_id IS NOT NULL
+uq ux_staff_users_tenant_federated (tenant_id, federated_provider, federated_subject) WHERE federated_subject IS NOT NULL
+ck ck_staff_users_federated CHECK ((federated_provider IS NULL) = (federated_subject IS NULL))
+ck ck_staff_users_identity CHECK (username IS NOT NULL OR cognito_sub IS NOT NULL OR email IS NOT NULL)
+ck ck_staff_users_work_phone CHECK ((work_phone IS NULL OR work_phone ~ '^\+[1-9][0-9]{7,14}$') AND (work_phone_verified_at IS NULL OR work_phone IS NOT NULL))
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+n Phase 1 maps a unique violation on {{ux_staff_users_username_lower}} to an error by name ({{services/admin.py:490}}); the code must accept the new name {{ux_staff_users_tenant_username}} before migration {{0005}} renames it.
+
+T roles | clinic | M | T1 | RC-CFG | none | New
+d A tenant's roles, seeded from [[role_templates]] and editable by the tenant's admin.
+c code | text | N | | {{^[a-z0-9_]{2,40}$}}
+c name | text | N | |
+c description | text | N | '' |
+c is_system | boolean | N | false | seeded roles cannot be deleted
+c template_code | text | Y | | the [[role_templates]] code it came from
+uq uq_roles_tenant_id_code (tenant_id, code)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T role_permissions | clinic | X | T1 | RC-CFG | none | New
+d The permission codes a role grants. Codes come from the code catalogue; the service rejects unknown codes.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c role_id | uuid | N | |
+c permission_code | text | N | | for example {{appointments.overbook}}, {{prescriptions.sign}}
+c created_at | timestamptz | N | now() |
+pk pk_role_permissions (role_id, permission_code)
+fk tenant_id, role_id -> roles(tenant_id, id) cascade
+
+T memberships | clinic | M | T1 | RC-ID | personal | New
+d Grants a role to a staff user, for the whole tenant or scoped to one branch or one department (ADR-206 "memberships, roles, scopes").
+c staff_user_id | uuid | N | |
+c role_id | uuid | N | |
+c branch_id | uuid | Y | | NULL means every branch
+c department_id | uuid | Y | | NULL means every department; a department without a branch means that department in every branch
+c status | text | N | 'active' | {{active}}, {{suspended}}, {{ended}}
+c valid_from | timestamptz | N | now() |
+c valid_to | timestamptz | Y | |
+c idp_group_mapping_id | uuid | Y | | set when the membership comes from an [[idp_group_mappings]] row; the sign-in sync creates, updates and ends only these, never a membership an admin granted by hand (P3-S04-AC3)
+uq uq_memberships_scope UNIQUE NULLS NOT DISTINCT (tenant_id, staff_user_id, role_id, branch_id, department_id)
+ix ix_memberships_tenant_id_staff_user_id (tenant_id, staff_user_id) WHERE status = 'active'
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, role_id -> roles(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, idp_group_mapping_id -> idp_group_mappings(tenant_id, id) restrict
+
+T idp_group_mappings | clinic | M | T1 | RC-CFG | none | New
+d Maps a group asserted by a chain's own identity provider to a role and scope in the tenant (P3-S04-AC3: group {{SH-FrontDesk-Whitefield}} becomes Front-desk executive at Whitefield). At each federated sign-in the identity service reads the user's groups and creates, updates or ends the [[memberships]] that came from these rows; a user with no mapped group gets no membership. Group names are directory labels, not personal data.
+c idp_connection_id | uuid | N | | the [[idp_connections]] row (platform, cross-cluster: no foreign key, checked by the service)
+c group_name | text | N | | as the IdP sends it (SAML attribute value or OIDC {{groups}} claim entry), 1-256 characters, compared exactly
+c role_id | uuid | N | |
+c branch_id | uuid | Y | | NULL means every branch
+c department_id | uuid | Y | | NULL means every department
+c status | text | N | 'active' | {{active}}, {{disabled}}
+uq uq_idp_group_mappings_scope UNIQUE NULLS NOT DISTINCT (tenant_id, idp_connection_id, group_name, role_id, branch_id, department_id)
+ck ck_idp_group_mappings_group_name CHECK (char_length(group_name) BETWEEN 1 AND 256)
+ix ix_idp_group_mappings_lookup (tenant_id, idp_connection_id, group_name) WHERE status = 'active'
+fk tenant_id, role_id -> roles(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+n Created in {{0010}} with the other identity tables, born final although P3-S04 ships in R3; its branch and department keys are added NOT VALID and validated in {{0011}}, which creates those tables (rule M-15).
+
+T staff_sessions | platform | X | T6 (enabled, not forced) + ops_all; runtime roles only through definer functions | RC-TMP | personal | New in {{platform}}; replaces Phase 1 {{clinic.staff_sessions}} ({{0001_baseline.py:68-81}})
+d Server-side staff sessions behind the cookie, with CSRF derived from the token as in Phase 1 ({{services/staff_auth.py:103-108}}). They live on the shared cluster because the staff console's host is shared: the API must find the session, and with it the tenant, before any tenant context exists (sections <a href="#s2-2">2.2</a> and <a href="#s2-4">2.4</a>). The table holds staff work identities and session metadata only, as the {{platform}} schema allows.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | | the tenant chosen at sign-in; switching tenant creates a new session
+c staff_user_id | uuid | N | | the [[staff_users]] row in the tenant's cluster; no foreign key (section <a href="#s3-1">3.1</a>)
+c cognito_sub | text | Y | | NULL only for a legacy password session during the move (P3-S03)
+c token_hash | bytea | N | | SHA-256 of the cookie token; the raw token is never stored
+c auth_method | text | N | | {{cognito}}, {{cognito_federated}}, {{password_legacy}}
+c mfa_at | timestamptz | Y | | when MFA was last proven
+c reauth_at | timestamptz | Y | | last MFA step-up; high-risk actions need one within 5 minutes, otherwise 401 {{step_up_required}} (P3-S09-AC1, AC2)
+c active_branch_id | uuid | Y | | branch the user is working in
+c created_at | timestamptz | N | now() |
+c expires_at | timestamptz | N | | absolute expiry
+c last_seen_at | timestamptz | N | now() | drives the idle timeout
+c created_ip | inet | Y | |
+c user_agent | text | Y | | at most 300 characters
+c revoked_at | timestamptz | Y | |
+c revoke_reason | text | Y | | {{logout}}, {{idle}}, {{admin}}, {{mfa_reset}}, {{offboarded}}, {{tenant_suspended}}
+pk pk_staff_sessions (id)
+uq uq_staff_sessions_token_hash (token_hash)
+ix ix_staff_sessions_tenant_user (tenant_id, staff_user_id) WHERE revoked_at IS NULL -- list and revoke a user's sessions (P3-S06, P3-S07)
+ix ix_staff_sessions_expires_at (expires_at)
+fk tenant_id -> platform.tenants(id) restrict
+n Runtime roles have no table privilege. They call {{platform.resolve_staff_session(token_hash)}}, {{create_staff_session(...)}} and {{revoke_staff_session(...)}} (section <a href="#s2-5">2.5</a>, T6) and {{list_staff_sessions(staff_user_id)}}; revoke and list take the tenant from the caller's context, so an admin sees and revokes only their own tenant's sessions. An MFA reset or deprovisioning revokes every session of the user in the same request (P3-S02-AC3, P3-S07). Rows are deleted 30 days after expiry or revocation; sign-in and sign-out events stay in the tenant's [[audit_log]].
+n Phase 1's {{clinic.staff_sessions}} keeps serving legacy password sign-in until every staff member has moved to Cognito (P3-S03); contract migration {{0028}} then drops it. While both exist they share a name in two schemas, the one exception to the unique-name rule of section <a href="#s1-1">1.1</a>.
+
+T login_failures | clinic | X | T1 | RC-TMP | none | Phase 1 ({{0003_login_failures.py:37-46}}), retired in contract {{0028}}
+d Lockout state for legacy password sign-in with unknown user names, keyed by an HMAC of the user name. Not used once every tenant signs in through Cognito.
+c username_hash | bytea | N | | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c failed_attempts | smallint | N | 0 | Phase 1
+c first_failed_at | timestamptz | Y | | Phase 1
+c locked_until | timestamptz | Y | | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+pk pk_login_failures (username_hash) -- kept: {{services/staff_auth.py:227}} uses it as the {{ON CONFLICT}} target
+fk tenant_id -> organisations(tenant_id) restrict
+
+T patient_sessions | clinic | X | T1 | RC-TMP | personal | New
+d Short sessions for the patient web app (P8): 30 minutes idle (P8-S03-AC3, Proposed) and 2 hours absolute (frontend LLD), with an OTP step-up before documents or payments. The cookie is bound to the tenant and the account holder.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c account_holder_id | uuid | N | |
+c token_hash | bytea | N | |
+c verified_by | text | N | | {{otp_sms}}, {{otp_whatsapp}}, {{channel_link}}
+c created_at | timestamptz | N | now() |
+c expires_at | timestamptz | N | | absolute
+c last_seen_at | timestamptz | N | now() |
+c step_up_at | timestamptz | Y | |
+c step_up_expires_at | timestamptz | Y | | 10 minutes after step-up (Proposed)
+c created_ip | inet | Y | |
+c user_agent | text | Y | |
+c revoked_at | timestamptz | Y | |
+pk pk_patient_sessions (id)
+uq uq_patient_sessions_token_hash (token_hash)
+uq uq_patient_sessions_tenant_id_id (tenant_id, id)
+ix ix_patient_sessions_expires_at (expires_at)
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) cascade
+n Deleted 7 days after expiry.
+
+T otp_challenges | clinic | X | T1 | RC-TMP | personal | New
+d One-time codes sent to a patient's verified phone for sign-in, document access, ABHA linking and erasure confirmation.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c account_holder_id | uuid | Y | | NULL when signing in with a number not yet known
+c destination_bidx | bytea | N | | blind index of the E.164 number (section <a href="#s5-6">5.6</a>)
+c destination_last4 | text | N | | for display only
+c channel | text | N | | {{sms}}, {{whatsapp}}
+c purpose | text | N | | {{patient_login}}, {{document_access}}, {{abha_link}}, {{erasure_confirm}}, {{payment_step_up}}, {{profile_claim}} (an adult dependant claims their own profile, E06-S06), {{family_consent}} (the holder approves adding a member at the desk, E06-S09), {{family_change}} (the holder approves a date-of-birth change of a member, E06-S08); one CHECK on this list, born final in {{0010}}
+c code_hash | bytea | N | | HMAC-SHA256 of the 6-digit code with a per-challenge salt
+c salt | bytea | N | | 16 random bytes
+c attempts | smallint | N | 0 |
+c max_attempts | smallint | N | 3 | backlog value; see KNOWN-CONFLICTS item 3
+c expires_at | timestamptz | N | | 5 minutes after creation
+c locked_until | timestamptz | Y | | 15 minutes after the last failed attempt
+c consumed_at | timestamptz | Y | |
+c created_ip | inet | Y | |
+c created_at | timestamptz | N | now() |
+pk pk_otp_challenges (id)
+ck ck_otp_challenges_attempts CHECK (attempts BETWEEN 0 AND max_attempts)
+ix ix_otp_challenges_destination (tenant_id, destination_bidx, created_at DESC) -- per-number rate limit checks
+fk tenant_id, account_holder_id -> account_holders(tenant_id, id) cascade
+n Deleted 24 hours after expiry. At most 5 codes per number per hour (P8-S03-AC2): the service counts rows on {{ix_otp_challenges_destination}} inside the transaction; Valkey limits per IP (ADR-210). Codes and full numbers are never logged (NFR-PRIV-8).
+
+T staff_invitations | clinic | M | T1 | RC-TMP | personal | New
+d A single-use invitation link for a new staff member, valid for 7 days; after that an admin can resend it (P3-S03-AC2, Proposed there).
+c staff_user_id | uuid | N | |
+c token_hash | bytea | N | | SHA-256 of the link token
+c email | text | N | | lower case
+c expires_at | timestamptz | N | |
+c consumed_at | timestamptz | Y | |
+c revoked_at | timestamptz | Y | |
+uq uq_staff_invitations_token_hash (token_hash)
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) cascade
+n Consumed with one conditional {{UPDATE ... WHERE consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()}}; deleted 30 days after expiry.
+
+T access_reviews | clinic | M | T1 | RC-AUDIT | none | New
+d A quarterly access review for one branch scope, or tenant-wide roles (E02-S12).
+c branch_id | uuid | Y | | NULL for tenant-wide roles
+c period_label | text | N | | for example {{2027-Q2}}
+c status | text | N | 'open' | {{open}}, {{completed}}, {{overdue}}
+c due_date | date | N | |
+c completed_by | uuid | Y | |
+c completed_at | timestamptz | Y | |
+uq uq_access_reviews_scope UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, period_label)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, completed_by -> staff_users(tenant_id, id) restrict
+
+T access_review_items | clinic | M | T1 | RC-AUDIT | personal | New
+d One staff member's roles, scopes, last sign-in and MFA status as listed for a review, and the reviewer's decision.
+c access_review_id | uuid | N | |
+c staff_user_id | uuid | N | |
+c snapshot_doc | jsonb | N | | roles, scopes, last sign-in and MFA factor at listing time
+c decision | text | N | 'pending' | {{pending}}, {{confirmed}}, {{revoked}}, {{changed}}
+c decided_by | uuid | Y | |
+c decided_at | timestamptz | Y | |
+uq uq_access_review_items_once (tenant_id, access_review_id, staff_user_id)
+ck ck_access_review_items_not_self CHECK (decided_by IS NULL OR decided_by <> staff_user_id)
+fk tenant_id, access_review_id -> access_reviews(tenant_id, id) cascade
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) restrict
+fk tenant_id, decided_by -> staff_users(tenant_id, id) restrict
+
+## s3-4 | 3.4 Org: the tenant root, branches, departments, doctors, rosters, fees and tenant configuration
+p Every tenant's data hangs off its [[organisations]] row. Branches are HFR facilities (the backlog's "facilities"); departments are a tenant-wide catalogue that each branch switches on; doctors are linked to the branches they work at and have rosters per branch (F1, F9). Configuration tables in this section are owned by the {{platform}} context, which the backend LLD makes responsible for tenant settings, branch overrides and branding.
+erd Org tables. Arrows point from the referencing table to the referenced one.
+                    ┌──────────────────────┐
+                    │ organisations        │◀── clinic_settings (1:1), tenant_branding (1:1), tenant_counters,
+                    │ PK tenant_id         │    feature_switches, translation_strings, onboarding_imports
+                    └──────────▲───────────┘
+                               │
+┌────────────────┐     ┌───────┴────────┐      ┌──────────────────┐
+│ branch_settings│────▶│ branches       │◀─────│ holidays         │   onboarding_checklists ─▶ branches
+└────────────────┘     │ hfr_id         │◀─────│ branch_          │─────▶ departments (tenant catalogue)
+                       └───────▲────────┘      │ departments      │
+                               │               └──────────────────┘
+                       ┌───────┴────────┐      ┌──────────────────┐      ┌──────────────┐
+                       │ doctor_branches│─────▶│ doctors          │◀─────│ doctor_      │─────▶ departments
+                       └───────▲────────┘      │ hpr_id           │      │ departments  │
+                               │               └──────────────────┘      └──────────────┘
+                       ┌───────┴──────────────────────────────────────────────────────────┐
+                       │ doctor_schedules (doctor_branches, department, weekday, times)    │
+                       │ doctor_leaves (all branches), fee_schedules (central or branch)  │
+                       └──────────────────────────────────────────────────────────────────┘
+end
+
+T organisations | clinic | X | T1 (policy on tenant_id) | RC-CFG | none | New
+d The tenant's root row in its own cluster, so every root table can have a real foreign key without reaching into {{platform}} (section <a href="#s1-2">1.2</a>).
+c tenant_id | uuid | N | | same value as [[tenants]] {{id}}
+c legal_name | text | N | |
+c display_name | text | N | |
+c kind | text | N | | {{clinic}}, {{hospital}}, {{chain}}
+c created_at | timestamptz | N | now() |
+c updated_at | timestamptz | N | now() |
+c version | integer | N | 1 |
+pk pk_organisations (tenant_id)
+n Inserted by onboarding as {{clinic_maintenance}} under the new tenant's context, in the same job that creates the [[tenants]] row on the shared cluster (two transactions; the job is idempotent and retried until both exist).
+
+T clinic_settings | clinic | X | T1 | RC-CFG | personal | Phase 1 ({{0001_baseline.py:83-109}}), extended | platform
+d Tenant-wide settings. Name kept from Phase 1; one row per tenant. Branch overrides live in [[branch_settings]].
+c id | smallint | N | 1 | Phase 1; no longer a key; dropped in contract {{0029}}
+c tenant_id | uuid | N | clinic.current_tenant_id() | new; primary key from {{0011}}
+c clinic_name | text | N | | Phase 1
+c phone | text | N | | Phase 1; the clinic's public number
+c address | text | N | | Phase 1
+c staff_hours_text | text | N | | Phase 1
+c timezone | text | N | | Phase 1; IANA name
+c emergency_number | text | N | | Phase 1
+c emergency_phrases | text[] | N | '{}' | Phase 1
+c cutoff_minutes | integer | N | 120 | Phase 1
+c booking_window_days | integer | N | 30 | Phase 1
+c max_upcoming_per_patient | integer | N | 3 | Phase 1
+c max_per_doctor_per_day | integer | N | 1 | Phase 1
+c morning_end | time | N | '12:00' | Phase 1
+c afternoon_end | time | N | '17:00' | Phase 1
+c updated_by | uuid | Y | | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c default_locale | text | N | 'en' | new
+c enabled_locales | text[] | N | '{en}' | new; limited by entitlement {{F10.regional}}
+c settings_doc | jsonb | N | '{"schema_version": 1}' | new; versioned settings read whole, each key validated by a Pydantic model: reminder schedule and waitlist rules (E14-S09), pay-to-confirm hold minutes (default 15, E19-S09), relationship list and family size 1-6 (E06-S10), match thresholds 0.70-0.99 and token identifiers (E07-S10), token format and update caps (E13-S09), survey delay (E18-S09), estimate validity (E20-S09), handoff hours (E10-S12), quiet hours (P4), {{share_patient_record_across_branches}} (default off, E01-S07-AC5); the keys stories name are in the grid below
+c version | integer | N | 1 | new
+pk pk_clinic_settings (tenant_id) -- from {{0011}}; Phase 1 key was {{(id)}} with {{ck_clinic_settings_single_row}} ({{0001_baseline.py:100-101}})
+fk tenant_id -> organisations(tenant_id) restrict
+fk tenant_id, updated_by -> staff_users(tenant_id, id) restrict
+n The Phase 1 checks on cutoff, window, limits and day parts stay ({{0001_baseline.py:102-107}})
+n Phase 1 reads the row by {{id = 1}}. That keeps working after the key changes, because every tenant's row keeps {{id = 1}} and RLS returns only the tenant's own row.
+grid Keys of {{settings_doc}} that stories name (Pydantic-validated JSON, no DDL; a branch may override a key marked "branch" in [[branch_settings]] {{overrides_doc}}). Defaults are the backlog's where it gives one, otherwise Proposed. A save takes effect within the 30-second settings cache. The owner context is the backend package whose settings model validates the key; the row itself is stored by {{platform}}.
+| Key | Type and range | Default | Scope | Owner context | Story |
+| {{family.relationships}} | per code of the seven fixed [[family_links]] {{relationship}} codes: offered or not, and English and Hindi labels | all seven offered, default labels | tenant | {{patients}} | E06-S10-AC1 |
+| {{family.max_members}} | integer 1-6 (ABDM limit) | 6 | tenant | {{patients}} | E06-S10 |
+| {{identity.review_threshold}} | number 0.70-0.99 | 0.85 | tenant | {{patients}} | E07-S10-AC1, AC2 |
+| {{identity.token_identifiers}} | list from {{full_name}}, {{date_of_birth}}, {{uhid}}, {{abha_address}}, {{abha_number}}; must include the first two | name and date of birth | tenant | {{patients}} | E07-S02, E07-S10-AC1 |
+| {{identity.matcher}} | field weights and a version ID | Proposed weights of the matcher release | tenant | {{patients}} | E07-S05 |
+| {{identity.placeholder_mobiles}} | list of E.164 numbers that score zero (added to the platform list) | empty | tenant | {{patients}} | E07-S05 |
+| {{queue.token_prefix}} | 1-4 letters or digits | Proposed {{OPD}} | branch | {{scheduling}} | E13-S09-AC1 |
+| {{queue.interleave_ratio}} | booked patients between walk-ins, 1-5 (range Proposed) | 2 | branch | {{scheduling}} | E13-S01 |
+| {{queue.recall_minutes}} | 1-30 (range Proposed) | 3 | branch | {{scheduling}} | E13-S02 |
+| {{queue.delay_alert_minutes}} | 10-120 | 30 | branch | {{scheduling}} | E13-S06, E13-S09-AC1 |
+| {{queue.update_cap}} | 1-6 messages per visit | 4 | branch | {{scheduling}} | E13-S05-AC2, E13-S09-AC1 |
+| {{queue.update_position}}, {{queue.update_eta_shift_minutes}} | positions 1-10; minutes 5-60 (ranges Proposed) | 3; 15 | branch | {{scheduling}} | E13-S05-AC2 |
+| {{queue.sms_updates}} | boolean | false | branch | {{scheduling}} | E13-S05-AC4 |
+| {{reminders.offsets}} | 1-4 offsets from 15 minutes to 7 days, stored as [[reminders]] {{type}} codes ({{15m}}, {{2h}}) | {{24h}}, {{2h}} (Phase 1) | tenant, branch | {{engagement}} | E14-S01-AC1, E14-S09-AC1 |
+| {{waitlist.batch_size}} | 1-10 (range Proposed) | 3 | tenant, branch | {{scheduling}} | E14-S04-AC1 |
+| {{waitlist.offer_expiry_minutes}} | 5-60 | 15 | tenant, branch | {{scheduling}} | E14-S04-AC1, E14-S09-AC1 |
+| {{waitlist.min_notice_minutes}} | 30-1,440 (range Proposed) | 180 | tenant, branch | {{scheduling}} | E14-S04-AC1 |
+| {{waitlist.cutoff_minutes}} | 15-240 (range Proposed) | 60 | tenant, branch | {{scheduling}} | E14-S04-AC3 |
+| {{waitlist.max_active_entries}} | 1-10 per patient (range Proposed) | 3 | tenant | {{scheduling}} | E14-S03-AC2 |
+| {{waitlist.confirm_hold_minutes}} | 5-30 | Proposed 10 | tenant, branch | {{scheduling}} | settled rule: after Accept the slot stays held while the chat asks for the two-identifier Confirm ([[slot_holds]]) |
+| {{noshow.risk_bands}} | thresholds for {{medium}} and {{high}}, 0-1, ascending | Proposed from the first model card | tenant | {{scheduling}} | E14-S05, E14-S09 |
+| {{payments.hold_minutes}} | 15-30 | 15 | tenant; per department in [[branch_departments]] {{payment_hold_minutes}} | {{payments}} | E19-S02-AC1, E19-S09-AC1 |
+| {{payments.refund_tiers}} | list of hours-before-slot and percent 0-100 | none until the hospital sets them | tenant | {{payments}} | E19-S09-AC1 |
+| {{payments.fallback_mode}} | {{pay_at_counter}}, {{pause}} | Proposed {{pay_at_counter}} | tenant | {{payments}} | E19-S10-AC2, AC3 |
+| {{payments.counter_qr_expiry_minutes}} | 5-60 (range Proposed) | 15 | branch | {{payments}} | E19-S05 |
+| {{estimates.validity_days}} | 1-90 | 7 | tenant | {{estimates}} | E20-S02, E20-S09 |
+| {{complaints.ack_hours}}, {{complaints.resolve_days}} | at least 1 hour; at least 1 day; hospital-editable | 24 hours; 7 days (E18-S04-AC1; the 48 hours and 10 days of E18-S09-AC1 are an example of a change) | tenant, branch | {{engagement}} | E18-S02-AC1, E18-S04-AC1, E18-S09 |
+| {{complaints.escalation_matrix}} | levels of role and hours after the deadline | Proposed: branch head, then quality head | tenant | {{engagement}} | E18-S04, E18-S09 |
+| {{scorecards.min_responses}} | 5-100 (range Proposed) | 20 | tenant | {{engagement}} | E18-S07 |
+| {{ratings.public_summaries}} | boolean, set only with the four checklist answers true | false | branch | {{engagement}} | E18-S08 |
+| {{knowledge.withdraw_on_expiry}} | boolean | false | tenant | {{knowledge}} | E21-S03-AC3, E21-S10 |
+| {{knowledge.owner_answer_target_days}} | 1-10 working days (range Proposed) | 2 | tenant | {{knowledge}} | E21-S08-AC1 |
+| {{analytics.min_cell_count}} | 3-50 (range Proposed) | Proposed 5 | tenant | {{analytics}} | E22-S10 ("small-number suppression threshold") |
+| {{teleconsult.doctor_join_grace_minutes}}, {{teleconsult.patient_join_grace_minutes}}, {{teleconsult.rejoin_minutes}} | 5-30 (range Proposed) | 15; 10; 10 | tenant | {{care}} | E16-S07-AC1 to AC3, E16-S08 |
+| {{teleconsult.no_show_refund_percent}} | 0-100 | Proposed 0 | tenant | {{care}} | E16-S07-AC3, E16-S08 |
+| {{alerts.on_call_doctor_staff_user_id}} | a [[staff_users]] ID with a doctor link, named by the branch admin in report settings | none; without it the branch admin is alerted too and the report stays held | branch | {{care}} | E15-S07-AC2, E17-S07-AC2 |
+| {{contact_centre.attribution_window_days}} | 1-90 | Proposed 30 | tenant | {{channels}} | E12-S06-AC3 |
+| {{contact_centre.enquiry_sources}}, {{contact_centre.lost_reasons}}, {{contact_centre.dispositions}} | lists of codes with labels | Proposed lists ({{booked}}, {{information_given}}, {{call_back}}, {{not_interested}} for dispositions) | tenant | {{channels}} | E12-S02-AC3, E12-S06, E12-S12 |
+| {{voice.outbound_flag_threshold}} | flag count 1-5 within a window of 10-30 days, only stricter than the default (Proposed range) | 5 in 10 days | tenant | {{channels}} | E11-S07-AC6 |
+| {{emergency.casualty_number}}, {{voice.transfer_number}} | E.164 Indian numbers, tested by a call | none (voice cannot be enabled without a casualty number) | branch | {{channels}} | E10-S12, E11-S11-AC1, AC3 |
+| {{surveys.delay_hours}} | hours after the visit is completed, 1-72 (range Proposed); stored on the active [[surveys]] row's {{delay_hours}} column, per survey version, not in {{settings_doc}} | 2 | tenant | {{engagement}} | E18-S01, E18-S09 |
+| {{care.signature_tier}} | {{image_signature}}, {{dsc}}, {{esign}}; copied to [[prescriptions]] {{signature_tier}} at signing (legal sufficiency Not verified) | Proposed {{image_signature}} | tenant, branch | {{care}} | E15-S02-AC3, E15-S11 |
+| {{care.delivery_mode}} | {{otp_link}}, {{pdf}}; copied to [[document_deliveries]] {{delivery_mode}} | {{otp_link}} | tenant, branch | {{care}} | E15-S11 |
+| {{knowledge.default_review_cycle_months}} | 1-36 (6, 12 and 24 offered); copied to [[knowledge_documents]] {{review_cycle_months}} for new documents | 12 | tenant | {{knowledge}} | E21-S01, E21-S10-AC1 |
+| {{emergency.escalation_minutes}} | 1-30 (range Proposed): an unacknowledged emergency alert escalates by SMS to the branch's escalation contacts | Proposed 2 | tenant, branch | {{channels}} | E01-S06-AC3 |
+| {{handoff.central_queue_id}} | a [[work_queues]] ID with {{branch_id}} NULL; handoffs from a chat with no branch go there, marked "Branch not chosen" | the central queue created at onboarding (Proposed) | tenant | {{channels}} | E01-S06-AC2 |
+| {{roster.travel_buffer_minutes}} | 0-240 (range Proposed); minimum gap between a doctor's sessions at different branches, checked by the roster service (409 {{travel_buffer_too_short}}) | Proposed 30 | tenant | {{org}} | E01-S04-AC2 |
+| {{usage.overage_policy}} | {{cap}}, {{allow}}: at 100% of a capped allowance (AI voice minutes, AI conversations) {{cap}} stops new metered use (calls forward to the hospital's number, chat switches to menus) and {{allow}} bills overage | Proposed {{allow}} | tenant | {{platform}} | E05-S08-AC3, E10-S11-AC4 |
+end
+
+T branch_settings | clinic | M | T1 | RC-CFG | none | New | platform
+d Per-branch overrides of [[clinic_settings]]; same document schema, only the keys that differ.
+c branch_id | uuid | N | |
+c overrides_doc | jsonb | N | '{"schema_version": 1}' |
+uq uq_branch_settings_tenant_id_branch_id (tenant_id, branch_id)
+fk tenant_id, branch_id -> branches(tenant_id, id) cascade
+
+T branches | clinic | M | T1 | RC-CFG | none | New
+d A hospital, clinic or satellite site of the tenant; each is a facility in the ABDM Health Facility Registry when registered.
+c code | text | N | | {{^[a-z0-9_]{2,20}$}}
+c name | text | N | |
+c kind | text | N | | {{hospital}}, {{clinic}}, {{satellite}}, {{diagnostic_centre}}
+c hfr_id | text | Y | | ABDM facility ID
+c address | text | N | |
+c city | text | N | |
+c state_code | char(2) | N | |
+c pincode | text | N | | {{^[1-9][0-9]{5}$}}
+c phone | text | N | | E.164
+c timezone | text | Y | | NULL means the tenant's; validated as an IANA name by the service (E01-S01-AC2)
+c status | text | N | 'setup' | {{setup}}, {{active}}, {{inactive}}; {{active}} only after the go-live checklist passes (E01-S02, E05-S03)
+c patient_channels_paused | boolean | N | false | the go-live pause switch (E05-S03)
+c legal_entity_code | text | N | 'default' | branches in another legal-entity group keep separate patient records while {{share_patient_record_across_branches}} is off (E01-S07-AC5)
+c slot_master | text | N | 'slotsense' | {{slotsense}}, {{his}}; with {{his}}, rosters are read-only and edits return 409 {{managed_by_his}} (E01-S04-AC6)
+c price_master | text | N | 'slotsense' | {{slotsense}}, {{his}} (E01-S05-AC4)
+c went_live_at | timestamptz | Y | |
+c latitude | numeric(9,6) | Y | | WGS 84; for distance ordering of cross-branch results (E01-S08-AC1, E09-S03-AC1); not a patient's location
+c longitude | numeric(9,6) | Y | |
+c map_url | text | Y | | {{https://}} link shown in confirmations and reminders (E01-S09-AC3)
+c external_id | text | Y | | the branch's ID in the spreadsheet or HIS it was imported from; re-imports match on it, so a second run changes nothing (E05-S02-AC4)
+uq uq_branches_tenant_id_code (tenant_id, code)
+uq ux_branches_tenant_external (tenant_id, external_id) WHERE external_id IS NOT NULL
+ck ck_branches_geo CHECK ((latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)))
+ck ck_branches_map_url CHECK (map_url IS NULL OR map_url LIKE 'https://%')
+uq ux_branches_tenant_hfr (tenant_id, hfr_id) WHERE hfr_id IS NOT NULL
+fk tenant_id -> organisations(tenant_id) restrict
+n Migration {{0011}} creates one branch, code {{main}}, for tenant 1 from [[clinic_settings]], and points every Phase 1 roster, appointment, handoff ticket and emergency alert at it and links every doctor to it, with row counts checked before and after (E01-S01-AC1).
+
+T departments | clinic | M | T1 | RC-CFG | none | New
+d The tenant's department catalogue (E01-S03), which replaces Phase 1's free-text {{doctors.specialty}}. Branches switch departments on through [[branch_departments]]; queues, rosters, fees and complaints can be scoped to a department.
+c code | text | N | | {{^[a-z0-9_]{2,40}$}}
+c name | text | N | |
+c specialty_code | text | Y | | a [[specialties]] code; checked by the service
+c is_emergency | boolean | N | false | an emergency department can never be pay-to-confirm (422 {{emergency_not_gated}}, E19-S02-AC6)
+c status | text | N | 'active' | {{active}}, {{inactive}}; deactivating one in use returns 409 {{department_in_use}}
+uq uq_departments_tenant_id_code (tenant_id, code)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T branch_departments | clinic | M | T1 | RC-CFG | none | New
+d Which departments each branch offers, with the branch-level switches for pay-to-confirm (E19-S09) and video (E16-S08).
+c branch_id | uuid | N | |
+c department_id | uuid | N | |
+c status | text | N | 'active' | {{active}}, {{inactive}}
+c pay_to_confirm | boolean | N | false |
+c video_enabled | boolean | N | false |
+c payment_hold_minutes | smallint | Y | | pay-to-confirm hold for this department at this branch, 15-30 (E19-S09-AC1); NULL uses the tenant's {{payments.hold_minutes}}
+c is_sensitive | boolean | N | false | departments whose patients are never shown on waiting-hall displays (E13-S09); a column, not a list in JSON, so the display feed filters in SQL
+ck ck_branch_departments_hold CHECK (payment_hold_minutes IS NULL OR payment_hold_minutes BETWEEN 15 AND 30)
+uq uq_branch_departments_tenant_id_branch_id_department_id (tenant_id, branch_id, department_id)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+tr branch_departments_emergency_guard -- BEFORE INSERT OR UPDATE; rejects {{pay_to_confirm}} when the department {{is_emergency}}, because the rule spans two tables
+n The per-department payment rules of E19-S09 (the task name {{department_payment_rules}}) are this table's {{pay_to_confirm}} and {{payment_hold_minutes}}: one row per branch and department already exists, and the emergency guard already sits on it. Refund tiers, the fallback mode and the counter QR expiry are tenant settings ({{payments.*}}, grid under [[clinic_settings]]).
+
+T doctors | clinic | X | T1 | RC-CFG | personal | Phase 1 ({{0001_baseline.py:111-122}}), extended
+d Doctors and their patient-facing profile (F9). The profile shows facts and an approved bio only; there is no ranking, sponsorship or paid-placement column by design.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c name | text | N | | Phase 1
+c specialty | text | N | | Phase 1; free text, kept for display
+c active | boolean | N | true | Phase 1
+c specialty_code | text | Y | | new; a [[specialties]] code
+c hpr_id | text | Y | | new; ABDM Healthcare Professionals Registry ID
+c registration_council | text | Y | | new; medical council of registration
+c registration_number | text | Y | | new
+c qualifications | text | Y | | new; at most 300 characters
+c languages | text[] | N | '{}' | new; BCP 47 tags
+c consult_modes | text[] | N | '{in_person}' | new; {{in_person}}, {{video}}
+c bio | text | Y | | new; at most 1,500 characters
+c bio_status | text | N | 'draft' | new; {{draft}}, {{pending_approval}}, {{approved}}
+c bio_approved_by | uuid | Y | | new
+c bio_approved_at | timestamptz | Y | | new
+c photo_object_key | text | Y | | new; S3 key
+c bio_ai_assisted | boolean | N | false | new; the current bio started as an AI draft (E09-S05); patient responses carry an {{ai_assisted}} label
+c profile_status | text | N | 'draft' | new; {{draft}}, {{pending_approval}}, {{published}}, {{unpublished}}; patients see a profile only when {{published}} (E09-S01-AC1)
+c profile_submitted_by | uuid | Y | | new; the staff user who last edited and submitted the profile
+c profile_submitted_at | timestamptz | Y | | new
+c profile_published_by | uuid | Y | | new; a second staff member with {{profile.publish}}, never the submitter
+c profile_published_at | timestamptz | Y | | new
+c registration_checked_by | uuid | Y | | new; the second staff member with {{profile.publish}} who checked the HPR ID and council registration number on the council's public register; never the submitter (E09-S01-AC3)
+c registration_checked_at | timestamptz | Y | | new; the badge "Registration checked by the hospital" is shown only when set. SlotSense AI does not verify HPR IDs automatically, so there is no automatic verification column (task name {{hpr_verified_at}})
+c registration_check_register | text | Y | | new; which public register was consulted, for example the state medical council's register or the NMC Indian Medical Register, at most 200 characters
+c slug | text | Y | | new; URL handle of the public profile, {{^[a-z0-9-]{3,80}$}}, unique per tenant; required to publish
+c roster_role | text | N | 'consultant' | new; {{consultant}}, {{resident}}, {{junior_doctor}}; only a consultant's start stops the KPI 22 clock (E13-S02-AC2)
+c video_follow_up_window_days | smallint | Y | | new; video follow-up allowed this many days after an in-person visit, 1-180 (TPG: within 6 months, E16-S08-AC1)
+c external_id | text | Y | | new; ID in the spreadsheet or HIS the doctor was imported from (E05-S02-AC4)
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c created_by | uuid | Y | | new
+c updated_by | uuid | Y | | new
+c version | integer | N | 1 | new
+pk pk_doctors (id)
+uq uq_doctors_tenant_id_id (tenant_id, id)
+uq ux_doctors_tenant_hpr (tenant_id, hpr_id) WHERE hpr_id IS NOT NULL
+ck ck_doctors_bio_approval CHECK (bio_status <> 'approved' OR (bio_approved_by IS NOT NULL AND bio_approved_at IS NOT NULL))
+ck ck_doctors_profile_published CHECK (profile_status <> 'published' OR (profile_published_by IS NOT NULL AND profile_published_at IS NOT NULL AND slug IS NOT NULL AND profile_published_by IS DISTINCT FROM profile_submitted_by)) -- the second-person rule of E09-S01-AC1 as a backstop
+ck ck_doctors_slug CHECK (slug IS NULL OR slug ~ '^[a-z0-9-]{3,80}$')
+ck ck_doctors_registration_check CHECK ((registration_checked_by IS NULL) = (registration_checked_at IS NULL) AND (registration_checked_by IS NULL) = (registration_check_register IS NULL) AND (registration_checked_by IS NULL OR registration_checked_by IS DISTINCT FROM profile_submitted_by))
+ck ck_doctors_roster_role CHECK (roster_role IN ('consultant', 'resident', 'junior_doctor'))
+ck ck_doctors_video_window CHECK (video_follow_up_window_days IS NULL OR video_follow_up_window_days BETWEEN 1 AND 180)
+uq ux_doctors_tenant_slug (tenant_id, slug) WHERE slug IS NOT NULL
+uq ux_doctors_tenant_external (tenant_id, external_id) WHERE external_id IS NOT NULL
+fk tenant_id, profile_submitted_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, profile_published_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, registration_checked_by -> staff_users(tenant_id, id) restrict
+ix ix_doctors_tenant_id_active (tenant_id, active) -- replaces {{ix_doctors_active}}
+fk tenant_id -> organisations(tenant_id) restrict
+fk tenant_id, bio_approved_by -> staff_users(tenant_id, id) restrict
+n The Phase 2 columns are added in {{0011}}, nullable or with constant defaults (metadata-only), and the two unique indexes are built {{CONCURRENTLY}} there. The HIS's own doctor ID is not a column here: it is a [[connector_mappings]] row (entity {{doctor}}), which also serves a chain with two HIS systems (task name {{doctors.his_ref}}).
+
+T doctor_branches | clinic | X | T1 | RC-CFG | none | New
+d The branches a doctor works at (E01-S01 notes). A roster row must use a linked branch, because [[doctor_schedules]] references this table.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c doctor_id | uuid | N | |
+c branch_id | uuid | N | |
+c status | text | N | 'active' | {{active}}, {{ended}}
+c created_at | timestamptz | N | now() |
+pk pk_doctor_branches (doctor_id, branch_id)
+uq uq_doctor_branches_tenant_id_doctor_id_branch_id (tenant_id, doctor_id, branch_id)
+ix ix_doctor_branches_tenant_branch (tenant_id, branch_id)
+fk tenant_id, doctor_id -> doctors(tenant_id, id) cascade
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T doctor_departments | clinic | X | T1 | RC-CFG | none | New
+d Which departments a doctor belongs to.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c doctor_id | uuid | N | |
+c department_id | uuid | N | |
+c is_primary | boolean | N | false |
+c created_at | timestamptz | N | now() |
+pk pk_doctor_departments (doctor_id, department_id)
+uq ux_doctor_departments_primary (tenant_id, doctor_id) WHERE is_primary
+fk tenant_id, doctor_id -> doctors(tenant_id, id) cascade
+fk tenant_id, department_id -> departments(tenant_id, id) cascade
+
+T doctor_schedules | clinic | X | T1 | RC-CFG | none | Phase 1 ({{0001_baseline.py:124-140}}), extended
+d Weekly roster rows: a doctor's sessions per weekday at a branch, as local times (section <a href="#s1-3">1.3</a>).
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c doctor_id | uuid | N | | Phase 1
+c weekday | smallint | N | | Phase 1; 0-6
+c start_time | time | N | | Phase 1
+c end_time | time | N | | Phase 1
+c slot_minutes | smallint | N | 15 | Phase 1
+c branch_id | uuid | N | | new; backfilled to tenant 1's {{main}} branch in {{0011}}
+c department_id | uuid | Y | | new
+c consult_mode | text | N | 'in_person' | new; {{in_person}}, {{video}}
+c valid_from | date | Y | | new
+c valid_to | date | Y | | new
+c source | text | N | 'local' | new; {{local}}, {{his}}, {{import}}
+c synced_at | timestamptz | Y | | new; last HIS sync, shown on read-only rosters (E01-S04-AC6)
+c overbook_limit | smallint | N | 0 | new; approved extra bookings allowed in one session of this roster row, 0-10 (E14-S07, E14-S09; the upper bound is Proposed); 0 means overbooking is off (409 {{overbooking_disabled}})
+c external_id | text | Y | | new; ID in the spreadsheet it was imported from (E05-S02-AC4); an HIS-synced roster row is found through [[connector_mappings]] (entity {{schedule}})
+c created_at | timestamptz | N | now() | Phase 1
+c updated_at | timestamptz | N | now() | Phase 1
+c version | integer | N | 1 | new
+pk pk_doctor_schedules (id)
+uq uq_doctor_schedules_tenant_id_id (tenant_id, id)
+ix ix_doctor_schedules_tenant_doctor_weekday (tenant_id, doctor_id, weekday) -- replaces {{ix_doctor_schedules_doctor_id_weekday}}
+ex ex_doctor_schedules_no_overlap EXCLUDE USING gist (tenant_id WITH =, doctor_id WITH =, weekday WITH =, tsrange(date '2000-01-03' + start_time, date '2000-01-03' + end_time) WITH &&, daterange(valid_from, valid_to, '[]') WITH &&) -- E01-S04-AC1: one session at a time across all branches, answered as 409 {{roster_overlap}}; the fixed date only turns local times into comparable ranges. Every function in the expression is immutable (checked on the dev project: {{date + time}} is {{datetime_pl}}, and {{tsrange}} and {{daterange}} are immutable)
+fk tenant_id, doctor_id, branch_id -> doctor_branches(tenant_id, doctor_id, branch_id) restrict -- a roster only at a linked branch
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+n The travel buffer between sessions at different branches ({{roster.travel_buffer_minutes}}, Proposed 30 minutes; E01-S04-AC2, 409 {{travel_buffer_too_short}}) is checked by the service in the same transaction, because it depends on two rows' branches. A change that removes sessions with bookings sets {{appointments.staff_attention_reason = 'roster_change'}} on them after confirmation; nothing is cancelled automatically (E01-S04-AC4).
+n Phase 1 checks on weekday, hours and slot minutes stay ({{0001_baseline.py:134-136}}); new {{ck_doctor_schedules_validity CHECK (valid_to IS NULL OR valid_to >= valid_from)}}, {{ck_doctor_schedules_overbook CHECK (overbook_limit BETWEEN 0 AND 10)}} and {{ux_doctor_schedules_tenant_external (tenant_id, external_id) WHERE external_id IS NOT NULL}} (built {{CONCURRENTLY}} in {{0011}})
+
+T doctor_leaves | clinic | X | T1 | RC-CFG | none | Phase 1 ({{0001_baseline.py:142-154}}), extended
+d Days, or parts of days, when a doctor is unavailable.
+c id | uuid | N | gen_random_uuid() | Phase 1
+c tenant_id | uuid | N | clinic.current_tenant_id() | new
+c doctor_id | uuid | N | | Phase 1
+c leave_date | date | N | | Phase 1
+c reason | text | N | '' | Phase 1; at most 200 characters; no health details
+c created_by | uuid | Y | | Phase 1
+c created_at | timestamptz | N | now() | Phase 1
+c branch_id | uuid | Y | | new; NULL means every branch
+c from_time | time | Y | | new; both NULL means the whole day
+c to_time | time | Y | | new
+pk pk_doctor_leaves (id)
+uq uq_doctor_leaves_tenant_id_id (tenant_id, id)
+uq ux_doctor_leaves_full_day (tenant_id, doctor_id, leave_date) WHERE from_time IS NULL -- replaces {{uq_doctor_leaves_doctor_id_leave_date}}
+ck ck_doctor_leaves_part_day CHECK ((from_time IS NULL) = (to_time IS NULL) AND (to_time IS NULL OR to_time > from_time))
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+fk tenant_id, created_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T holidays | clinic | M | T1 | RC-CFG | none | New
+d Branch or tenant-wide closures and reduced-hours days.
+c branch_id | uuid | Y | | NULL means every branch
+c holiday_date | date | N | |
+c name | text | N | |
+c kind | text | N | 'closed' | {{closed}}, {{reduced_hours}}
+c open_from | time | Y | | for {{reduced_hours}}
+c open_to | time | Y | |
+uq uq_holidays_day UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, holiday_date)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T fee_schedules | clinic | M | T1 | RC-FIN | none | New
+d The consultation fee master (E09-S02): a central price per visit type, optionally narrowed to a department or doctor, with branch overrides and effective dates (E01-S05). The assistant reads fees only through SQL tools from this table, never from retrieved text (ADR-215; E01-S05-AC1).
+c branch_id | uuid | Y | | NULL is the central price; a branch row overrides it
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | | the most specific matching row wins
+c visit_type | text | N | | {{new}}, {{follow_up}}, {{teleconsult}}, {{procedure}}
+c fee_paise | bigint | N | | CHECK {{>= 0}}
+c currency | char(3) | N | 'INR' |
+c tax_rate_bp | smallint | N | 0 |
+c follow_up_window_days | smallint | Y | | free or reduced follow-up window
+c effective_from | date | N | | a business date in the branch's time zone (section <a href="#s1-3">1.3</a>); bookings before this date keep the old fee (E01-S05-AC3). The task names {{effective_from_at}} and {{effective_to_at}} mean these two columns: the UTC instant E09-S02-AC1 asks for is local midnight of this date in the branch's zone, computed when shown, so no second copy is stored
+c effective_to | date | Y | |
+c source | text | N | 'local' | {{local}}, {{his}}; {{his}} rows are read-only and shown as "From HIS" (E01-S05-AC4)
+c synced_at | timestamptz | Y | |
+ix ix_fee_schedules_lookup (tenant_id, visit_type, branch_id, doctor_id, department_id, effective_from DESC)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id, department_id -> departments(tenant_id, id) restrict
+fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
+n A booking records the row it was priced from in [[appointments]] {{fee_schedule_id}} with the {{fee_paise}} snapshot (E09-S02-AC3, AC5).
+n Overlapping validity for the same scope is rejected by an exclusion constraint {{ex_fee_schedules_no_overlap EXCLUDE USING gist (tenant_id WITH =, coalesce(branch_id, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, visit_type WITH =, coalesce(department_id, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, coalesce(doctor_id, '00000000-0000-0000-0000-000000000000'::uuid) WITH =, daterange(effective_from, effective_to) WITH &&)}}.
+
+T feature_switches | clinic | M | T1 | RC-CFG | none | New | platform
+d What the tenant's admin has turned on, per tenant or branch. A switch can be on only when the plan entitles it; the service checks [[tenant_entitlements]] (ADR-227).
+c feature_code | text | N | |
+c branch_id | uuid | Y | | NULL means tenant-wide
+c enabled | boolean | N | false |
+c config_doc | jsonb | Y | | per-feature settings with {{schema_version}}
+uq uq_feature_switches_scope UNIQUE NULLS NOT DISTINCT (tenant_id, feature_code, branch_id)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T tenant_branding | clinic | X | T1 | RC-CFG | none | New | platform
+d White-label look of the patient web app and messages: logo and colours, approved after the contrast check.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c logo_object_key | text | Y | | re-encoded image in S3, served from our origin
+c logo_sha256 | bytea | Y | |
+c primary_colour | text | N | '#0b5cad' | CHECK {{~ '^#[0-9a-f]{6}$'}}
+c accent_colour | text | N | '#0f766e' |
+c contrast_checked_at | timestamptz | Y | |
+c status | text | N | 'draft' | {{draft}}, {{approved}}
+c approved_by | uuid | Y | |
+c updated_at | timestamptz | N | now() |
+c version | integer | N | 1 |
+pk pk_tenant_branding (tenant_id)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T translation_strings | clinic | M | T1 | RC-CFG | none | New | platform
+d Staff-approved text per locale: overrides of interface and message strings, approved phrases for medicine schedules, approved answers. Machine translation may only create drafts (F10, F15).
+c kind | text | N | | {{ui_override}}, {{message_phrase}}, {{medicine_phrase}}, {{answer}}
+c message_key | text | N | |
+c locale | text | N | | BCP 47 tag
+c text_value | text | N | | at most 2,000 characters; no patient data
+c status | text | N | 'draft' | {{draft}}, {{machine_draft}}, {{approved}}, {{retired}}
+c approved_by | uuid | Y | |
+c approved_at | timestamptz | Y | |
+uq ux_translation_strings_approved (tenant_id, kind, message_key, locale) WHERE status = 'approved'
+ck ck_translation_strings_approval CHECK (status <> 'approved' OR approved_by IS NOT NULL)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T onboarding_checklists | clinic | M | T1 | RC-CFG | none | New | platform
+d Go-live checklist per branch and item, recomputed after each configuration change; includes the WhatsApp INR billing item due by 31 December 2026 (brief section 4).
+c branch_id | uuid | Y | | NULL for tenant-wide items
+c item_code | text | N | |
+c status | text | N | 'pending' | {{pending}}, {{done}}, {{blocked}}, {{waived}}
+c detail | text | Y | |
+c due_date | date | Y | |
+c checked_at | timestamptz | Y | |
+uq uq_onboarding_checklists_item UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, item_code)
+fk tenant_id, branch_id -> branches(tenant_id, id) cascade
+fk tenant_id -> organisations(tenant_id) restrict
+
+T onboarding_imports | clinic | M | T1 | RC-INT | none | New | platform
+d A bulk import of reference data (CSV upload or connector pull) with its dry run, errors and outcome (E05-S02). The file sits in S3; the row holds counts only. Onboarding never imports patients (frontend LLD decision); patient data arrives only through a connector's [[sync_runs]] (E04-S07).
+c kind | text | N | | {{branches}}, {{departments}}, {{doctors}}, {{schedules}}, {{fees}}, {{faq}}
+c source | text | N | | {{csv}}, {{connector}}
+c object_key | text | Y | | uploaded file; deleted 30 days after apply or discard
+c sync_run_id | uuid | Y | |
+c status | text | N | 'uploaded' | {{uploaded}}, {{validating}}, {{previewed}}, {{applied}}, {{failed}}, {{discarded}}
+c counts_doc | jsonb | N | '{}' | rows read, valid, warnings, errors
+c errors_object_key | text | Y | | row-level error report in S3
+c applied_by | uuid | Y | |
+c applied_at | timestamptz | Y | |
+fk tenant_id, sync_run_id -> sync_runs(tenant_id, id) restrict
+fk tenant_id -> organisations(tenant_id) restrict
+
+T tenant_counters | clinic | X | T1 | RC-CFG | none | New | shared
+d Per-tenant sequences for human-readable references, so one tenant cannot infer another's volume (section <a href="#s1-2">1.2</a>).
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c counter | text | N | | {{appointment}}, {{complaint}}, {{estimate}}, {{rights_request}}, {{breach}}, {{insurance_case}}, {{enquiry}}, {{referral}}, {{prescription}}, {{capa}}
+c prefix | text | N | | {{APT}}, {{CMP}}, {{EST}}, {{DSR}}, {{BRC}}, {{INS}}, {{ENQ}}, {{REF}}, {{RX}}, {{CAPA}}
+c next_value | bigint | N | 1 |
+c updated_at | timestamptz | N | now() |
+pk pk_tenant_counters (tenant_id, counter)
+fk tenant_id -> organisations(tenant_id) restrict
+n Taken with {{UPDATE tenant_counters SET next_value = next_value + 1 WHERE tenant_id = $1 AND counter = $2 RETURNING next_value - 1}} inside the business transaction: no gaps, and the row lock is held only for that short transaction. Migration {{0004}} seeds tenant 1's {{appointment}} counter from {{appointment_ref_seq}}.

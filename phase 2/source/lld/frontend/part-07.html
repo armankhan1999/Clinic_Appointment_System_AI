@@ -1,0 +1,116 @@
+
+<section id="s13" aria-labelledby="s13-h">
+<h2 id="s13-h">13. Ten end-to-end sequences show every write, every wait and every failure path</h2>
+<p class="section-sub">Each sequence names the processes involved (section 6 process types), the order of calls, what happens when a step fails, and which tables change. Endpoint shapes belong to section 7, events and queues to section 8, adapters to section 10 and table specifications to section 3.</p>
+
+<h3 id="s13-1">13.1 Conventions used in the diagrams</h3>
+<ul>
+<li>Columns are participants. <code>──►</code> is a call or message; <code>◄──</code> is its answer. Steps are numbered in the list under each diagram, not inside it.</li>
+<li><strong>gateway</strong> is the webhook process (verifies signatures, writes <a href="#tbl-webhook_inbox"><code>webhook_inbox</code></a> with a unique provider event id, acknowledges fast; ADR-209). <strong>worker</strong> consumes SQS. <strong>scheduler</strong> runs timed jobs under one leader. <strong>api</strong> serves the apps. All four share one image (ADR-201).</li>
+<li>Every database write runs in a tenant-scoped transaction (<code>SET LOCAL app.tenant_id</code>, ADR-204). Every business write also appends to <a href="#tbl-audit_log"><code>audit_log</code></a> and, when others must react, to <a href="#tbl-outbox_events"><code>outbox_events</code></a> in the same transaction (ADR-208). These two tables are listed once here and not repeated in each "data written" list unless the step is special.</li>
+<li>Patient-facing text from an AI draft is never sent before a person approves it, except the database-grounded booking flow with its Confirm gate (brief section 7).</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>Sequence index</caption>
+<thead><tr><th scope="col">Sequence</th><th scope="col">Features</th><th scope="col">Main risk it controls</th></tr></thead>
+<tbody>
+<tr><td><a href="#seq-whatsapp-booking">13.2 WhatsApp booking with family picker</a></td><td>F3, F6, F7, F10</td><td>Booking for the wrong family member</td></tr>
+<tr><td><a href="#seq-pay-to-confirm">13.3 Pay-to-confirm</a></td><td>F19</td><td>Confirming unpaid slots; double charging; held slots never released</td></tr>
+<tr><td><a href="#seq-abha-scan-share">13.4 ABHA verification and Scan &amp; Share</a></td><td>F8</td><td>Missing ABDM's response window; storing Aadhaar data</td></tr>
+<tr><td><a href="#seq-voice-call">13.5 AI voice call, warm transfer and emergency</a></td><td>F11, F12</td><td>Emergencies handled by a bot; dropped transfers</td></tr>
+<tr><td><a href="#seq-staff-sso-login">13.6 Staff SSO login with MFA and tenant selection</a></td><td>F1, P3</td><td>Cross-tenant access; stolen tokens</td></tr>
+<tr><td><a href="#seq-tenant-onboarding">13.7 Tenant onboarding branch by branch</a></td><td>F5, F3, F4</td><td>Going live with bad data or an undeliverable WhatsApp number</td></tr>
+<tr><td><a href="#seq-dpdp-erasure">13.8 DPDP erasure request</a></td><td>F2</td><td>Personal data left in vectors, checkpoints, traces or files</td></tr>
+<tr><td><a href="#seq-his-hold-confirm">13.9 HIS slot hold-and-confirm</a></td><td>F4</td><td>Our booking and the HIS disagreeing</td></tr>
+<tr><td><a href="#seq-waitlist-autofill">13.10 Waitlist auto-fill</a></td><td>F14</td><td>Two patients getting one slot; a date of birth on a shared phone; booking before two identifiers are confirmed</td></tr>
+<tr><td><a href="#seq-prescription-delivery">13.11 Prescription draft, sign and deliver</a></td><td>F15, F16</td><td>Unsigned AI text reaching a patient; forged prescriptions</td></tr>
+</tbody></table></div>
+
+<h3 id="s13-2">13.2 WhatsApp booking asks "who is this for?" and confirms two identifiers</h3>
+<figure id="seq-whatsapp-booking"><pre class="diagram">
+ Caregiver      Meta Cloud API     gateway            SQS (agent turns,    worker: assistant graph       Postgres
+ (WhatsApp)                                           FIFO per conversation) + patients / scheduling
+    │ "Book for my mother"                                                                                 │
+    │──────────────►│ POST webhook ───►│ verify signature; tenant from receiving number                    │
+    │               │                  │── insert webhook_inbox (unique message id) ──────────────────────►│
+    │               │◄── 200 (fast) ───│── send turn ──────►│                                               │
+    │               │                  │                    │──── receive ─────►│ emergency filter (rules)  │
+    │               │                  │                    │                   │ supervisor ─► identity    │
+    │               │                  │                    │                   │── read account holder, ───►│
+    │               │                  │                    │                   │   patients, family_links   │
+    │◄── list: "Who is this for?"  Sunita Sharma (Mother) / Ravi Sharma (Self) / Someone else ─────────────│
+    │ taps "Sunita Sharma (Mother)"  (reply carries the person's list-row id, not free text)               │
+    │──────────────►│──────────────────►│ (same intake as above) ──────────────►│ booking subgraph          │
+    │               │                  │                    │                   │── slots (SQL tool) ──────►│
+    │◄── buttons: Fri 12 Dec 10:30 / 11:00 / More times ─────────────────────────│                           │
+    │ taps 10:30    │                  │                    │                   │                           │
+    │◄── "Confirm: Sunita Sharma, born 14 Mar 1958, Dr Rao, Fri 12 Dec 10:30, Andheri branch"  [Confirm]   │
+    │ taps Confirm  │                  │                    │                   │── book (Idempotency-Key) ►│
+    │               │                  │                    │                   │   appointments, outbox,   │
+    │               │                  │                    │                   │   audit (one transaction) │
+    │◄── "Booked. Ref APT-004211. Reminder the day before." ◄── outbox relay ─── notifications ────────────│
+</pre><figcaption>WhatsApp booking for a family member. Staff consoles learn about the booking through the event stream (12.12).</figcaption></figure>
+<ol>
+<li>Meta delivers the message to the gateway. The gateway verifies the signature, finds the tenant from the receiving number in <a href="#tbl-channel_accounts"><code>channel_accounts</code></a> (never from message text), writes <a href="#tbl-webhook_inbox"><code>webhook_inbox</code></a>, queues the turn on a FIFO queue grouped by conversation, and answers 200 within the provider's limit.</li>
+<li>The worker loads the conversation and checkpoint (thread key <code>tenant_id:conversation_id</code>), runs the deterministic emergency filter, then the supervisor routes to the identity subgraph.</li>
+<li>Identity reads the account holder for this number and the persons linked in <a href="#tbl-family_links"><code>family_links</code></a>, and sends an interactive list. Rows show name and relationship; the person is taken only from the tapped row id (F6: "patients are never selected from free text").</li>
+<li>"Someone else" opens a WhatsApp Flow form: full name, full date of birth, sex, relationship and the account holder's consent, which creates <a href="#tbl-patients"><code>patients</code></a>, <a href="#tbl-family_links"><code>family_links</code></a> and <a href="#tbl-consent_records"><code>consent_records</code></a>. The duplicate matcher runs afterwards; likely duplicates go to staff review in <a href="#tbl-merge_candidates"><code>merge_candidates</code></a>; nothing merges automatically (F7).</li>
+<li>The booking subgraph reads slots only through the SQL tool (ADR-215) and offers buttons.</li>
+<li>The confirmation message shows both identifiers, full name and full date of birth, with doctor, time and branch (NABH two-identifier rule, F7). Only the Confirm button books.</li>
+<li>Booking runs in one transaction: <a href="#tbl-appointments"><code>appointments</code></a> row (person, account holder, channel, source), outbox event, audit entry. The unique index <code>ux_appointments_slot_active</code> and the exclusion constraint <code>ex_appointments_no_overlap</code> (section 3, migration <code>0018</code>, replacing Phase 1's <code>ux_appt_doctor_start_booked</code> at <code>apps/backend/src/clinic/db/models.py:177-182</code>) prevent two slot-occupying appointments for one doctor and time. The idempotency key is derived from the conversation turn, so a retried turn cannot book twice.</li>
+<li>The outbox relay sends the confirmation, creates <a href="#tbl-reminders"><code>reminders</code></a> in the tenant's time zone, publishes <code>appointment.changed</code> for staff screens, and records message usage in <a href="#tbl-usage_events"><code>usage_events</code></a>.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Meta retries the same webhook</td><td>Unique message id in <code>webhook_inbox</code> rejects the duplicate; the gateway still answers 200; no second turn runs.</td></tr>
+<tr><td>Patient types a name instead of tapping</td><td>The identity subgraph sends the list again with "Please choose from the list"; it never guesses a person from text.</td></tr>
+<tr><td>Slot taken between offer and Confirm</td><td><code>SLOT_TAKEN</code> with alternatives; new buttons; the person choice is kept.</td></tr>
+<tr><td>Model slow or unavailable</td><td>Fixed menu (Book, My appointments, Talk to staff) from the deterministic fallback; the turn still completes.</td></tr>
+<tr><td>Emergency words at any step</td><td>Emergency path: fixed reply with the tenant's emergency number, <a href="#tbl-emergency_alerts"><code>emergency_alerts</code></a> row, alert on staff screens; booking stops.</td></tr>
+<tr><td>Family member limit reached (tenant setting, at most six)</td><td>Explains the limit and offers a handoff to the front desk.</td></tr>
+<tr><td>Customer-service window closed before Confirm</td><td>The hold is not created; the next message uses an approved utility template to restart.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>webhook_inbox</code>, <a href="#tbl-conversations"><code>conversations</code></a>, <a href="#tbl-messages"><code>messages</code></a>, <a href="#tbl-checkpoints"><code>checkpoints</code></a>, <code>patients</code>, <code>family_links</code>, <code>consent_records</code> (new member only), <code>appointments</code>, <code>reminders</code>, <a href="#tbl-notifications"><code>notifications</code></a>, <code>usage_events</code>.</p>
+
+<h3 id="s13-3">13.3 Pay-to-confirm books only when the signed webhook arrives</h3>
+<figure id="seq-pay-to-confirm"><pre class="diagram">
+ Patient          api / worker            Hospital's gateway      gateway (webhooks)     scheduler        Postgres
+ (WhatsApp, /pay)  (payments, scheduling)  (e.g. Razorpay)
+    │ Confirm ───────►│ hold slot 15 min; appointment = pending_payment ────────────────────────────────────►│
+    │                 │ payment_intent (amount in paise from fee master) ───────────────────────────────────►│
+    │                 │── create payment link (ref = intent id, expiry = hold end) ─►│                        │
+    │                 │◄── link id ──────────────────────────│                       │                        │
+    │◄── "Pay Rs 500 to confirm" [Pay] (opens /pay/{id}) ────│                       │                        │
+    │ /pay/{id}: amount, purpose, hospital ─► continue to gateway page ─────────────►│                        │
+    │ pays by UPI ───────────────────────────────────────────►│                       │                        │
+    │◄── redirect to /pay/{id}: "Waiting for confirmation" (polls status every 3 s)  │                        │
+    │                 │                    │── signed webhook ────────────────────►│ verify signature       │
+    │                 │                    │◄── 200 ───────────────────────────────│── webhook_inbox ───────►│
+    │                 │◄── payments queue (FIFO per intent) ────────────────────────│                        │
+    │                 │ lock intent; amount ok; hold valid ─► intent paid, appointment booked, hold closed ─►│
+    │◄── "Paid and booked. Receipt attached." (outbox) ───────│                       │                        │
+    │                 │                    │                       │  at hold end, if still unpaid:          │
+    │                 │                    │                       │── expire hold, cancel link ───────────►│
+</pre><figcaption>Pay-to-confirm for an OPD slot (F19). The browser redirect never confirms anything; only the verified webhook does (ADR-218).</figcaption></figure>
+<ol>
+<li>Confirm in a department with pay-to-confirm creates a <a href="#tbl-slot_holds"><code>slot_holds</code></a> row (15 minutes by default, a tenant setting <span class="pill">Proposed</span>) and an <code>appointments</code> row in <code>pending_payment</code>. Phase 1's double-booking index covers only <code>status = 'booked'</code> (<code>apps/backend/src/clinic/db/models.py:177-182</code>); section 3 widens the guard to every slot-occupying status (<code>pending_payment</code>, <code>pending_his</code>, <code>booked</code>, <code>booked_pay_at_counter</code>) with <code>ux_appointments_slot_active</code> and <code>ex_appointments_no_overlap</code> in the expand-and-contract migration <code>0018</code>, so a pending slot cannot be booked twice. The hold cannot be shorter than 15 minutes, because the gateway's payment link cannot expire sooner; tenants choose 15-30 minutes (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E19-S09">E19-S09</a> AC1).</li>
+<li>The payments context creates a <a href="#tbl-payment_intents"><code>payment_intents</code></a> row with the amount in paise from the fee master and asks the hospital's own gateway account for a payment link, using the intent id as the gateway reference and the hold end as expiry. Credentials are decrypted per tenant (ADR-212); the call has a timeout and a circuit breaker.</li>
+<li>The patient gets a message with a button to <code>/pay/{id}</code>, which shows amount, purpose and hospital and then navigates to the gateway's hosted page (FE-02).</li>
+<li>After paying, the gateway redirects back. The page shows "Waiting for confirmation" and polls the intent status every 3 seconds for up to 2 minutes, then says "We'll message you when the payment is confirmed".</li>
+<li>The gateway's webhook reaches the gateway process, which verifies the signature with that tenant's webhook secret, writes <code>webhook_inbox</code> (unique provider event id), answers 200 within 2 seconds at p99 (the gateway's own window is 5 seconds, E19-S03-AC1) and queues the event.</li>
+<li>The worker locks the intent row. If it is still pending, the amount and currency match and the hold is valid, it marks the intent paid, writes <a href="#tbl-payment_events"><code>payment_events</code></a>, moves the appointment to <code>booked</code> and closes the hold in one transaction. The outbox sends the confirmation and receipt and, where a connector exists, posts the receipt to the HIS.</li>
+</ol>
+<div class="table-wrap"><table class="data"><caption>Failure branches</caption>
+<thead><tr><th scope="col">When</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td>Same webhook delivered twice, or two event types for one payment</td><td>The unique event id stops the second inbox row; the intent state machine treats paid-to-paid as a no-op. One confirmation message only.</td></tr>
+<tr><td>Signature invalid</td><td>401, no inbox row, security log entry; a burst raises an alert.</td></tr>
+<tr><td>Amount or currency differs from the intent</td><td>The booking is not confirmed: the intent is not marked paid, the appointment stays <code>pending_payment</code> until its hold ends, and an <code>amount_mismatch</code> reconciliation item is raised for finance (E19-S03-AC5); the cashier sees it in <code>/payments</code>. No automatic booking.</td></tr>
+<tr><td>Hold ends unpaid</td><td>The scheduler expires the hold (<code>slot_holds</code> <code>expired</code>), sets the appointment to <code>hold_expired</code> and the intent to <code>expired</code>, cancels the link at the gateway and tells the patient the booking was not completed, with a "Book again" button (E19-S02-AC4).</td></tr>
+<tr><td>Webhooks stop arriving (the gateway disables a webhook after 24 hours of failures)</td><td>The payment status poller runs every 15 minutes, fetches every open intent's status from the gateway and applies captures through the same state machine and inbox dedupe; on-call is alerted when a tenant has open intents but no verified webhook for 1 hour (E19-S03-AC7). The poller confirms nothing that the gateway does not report as captured.</td></tr>
+<tr><td>Payment arrives after the hold ended</td><td>If the slot is still free, the booking is confirmed. If it is taken, a full refund to the original method starts automatically by rule (a <a href="#tbl-refunds"><code>refunds</code></a> row; no AI and no manual approval needed for a full refund of an unfulfilled booking), the patient is told and offered other slots, and the case appears in reconciliation (E19-S03-AC4).</td></tr>
+<tr><td>Gateway slow or down when creating the link</td><td>A 10-second timeout; creation is retried with the same idempotency key and reference up to 3 times; if it still fails (or the circuit is open), the hold is released (the appointment ends as <code>hold_expired</code>) and the patient is told to try again; audit <code>payment.intent_create</code> records each attempt (E19-S02-AC7).</td></tr>
+<tr><td>Patient closes the page before the redirect</td><td>Nothing changes: the webhook still confirms and the WhatsApp confirmation still goes out.</td></tr>
+</tbody></table></div>
+<p><strong>Data written:</strong> <code>slot_holds</code>, <code>appointments</code>, <code>payment_intents</code>, <code>webhook_inbox</code>, <code>payment_events</code>, <code>refunds</code> (late-payment case), <a href="#tbl-reconciliation_items"><code>reconciliation_items</code></a> (amount mismatch, late payment), <code>notifications</code>.</p>
+<div class="callout warn"><span class="label">Not verified</span><p>Razorpay's <code>X-Razorpay-Signature</code> header (HMAC-SHA256 of the raw body with the webhook secret), the <code>x-razorpay-event-id</code> header (unique per event), the 5-second response window and the 24 hours of retries were verified in the security research (<code>research/security-compliance-integrations.md:387-393</code>). Still not verified: the event names (payment-link paid versus payment captured), the link-cancel API, and Cashfree and PayU schemes; section 10 owns them. <span class="pill unverified">Not verified</span></p></div>

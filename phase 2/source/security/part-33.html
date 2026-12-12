@@ -1,0 +1,98 @@
+<h3 id="s12-5">12.5 Timeline of a personal-data breach</h3>
+<figure><pre class="diagram">
+ T0  SlotSense notices (alert, report, vendor notice)
+  │   triage: security flag? personal data? which tenants?        Sev 1 first response ≤ 15 min (Proposed)
+  ▼
+ T0  incident declared ─► breach record opened, all clocks start at T0 (E02-S08)
+  │
+  ├── contain (12.8): revoke sessions, rotate secrets, tenant kill switch, pause branch, block sources
+  ├── preserve evidence before changing anything (12.7)
+  │
+  ├── T0+4h  ─ alert DPO, security lead, chain admin if no CERT-In filing recorded; again at T0+5h
+  ├── T0+6h  ─ CERT-In report filed (platform incident) ─────────────────── SlotSense
+  │           each affected hospital notified (Proposed DPA term) ───────── SlotSense
+  │
+  ├── without delay ─ Board intimation (a) and patient notices ──────────── Hospital, through the console
+  ├── T0+48h, T0+66h ─ alerts if no Board report recorded
+  ├── T0+72h ─ detailed Board report (b) ────────────────────────────────── Hospital, with our facts
+  │
+  └── resolved + 5 working days ─ post-incident review (12.10); threat model updated (11.2)
+</pre><figcaption>Calendar hours, counted from the time SlotSense noticed. Alert points are from <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a>. Drafts are produced by the breach console; a person approves every filing and notice before it leaves.</figcaption></figure>
+
+<h3 id="s12-6">12.6 What the hospital and SlotSense AI each do</h3>
+<div class="table-wrap"><table class="data"><caption>Responsibilities by step</caption>
+<thead><tr><th scope="col">Step</th><th scope="col">SlotSense AI (processor and service provider)</th><th scope="col">Hospital (fiduciary)</th></tr></thead>
+<tbody>
+<tr><td>Detect</td><td>Monitors the platform (<a href="#CTL-59">CTL-59</a>, <a href="#CTL-60">CTL-60</a>); acts on reports from hospitals, patients, researchers and vendors</td><td>Monitors its IdP, devices, network and HIS; reports anything touching SlotSense to its account owner at once</td></tr>
+<tr><td>Assess</td><td>Decides severity and whether personal data is involved; identifies tenants, data categories and counts from the audit log</td><td>Decides, as fiduciary, whether the event is a personal data breach under the Act, using our facts</td></tr>
+<tr><td>Contain</td><td>Everything inside the platform (<a href="#s12-8">12.8</a>)</td><td>Its own IdP accounts, devices, staff and HIS credentials</td></tr>
+<tr><td>CERT-In</td><td>Files for incidents on our platform within 6 hours</td><td>Files for its own systems; decides whether our incident also needs its own report</td></tr>
+<tr><td>Tell the other party</td><td>Notifies each affected tenant within 6 hours; each tenant sees only its own record and counts (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a>)</td><td>Tells us about hospital-side incidents that could reach the platform</td></tr>
+<tr><td>Board and patients</td><td>Supplies facts and drafts in each patient's language; sends approved patient notices through the tenant's channels</td><td>Approves and files the Board intimation and 72-hour report; approves patient notices</td></tr>
+<tr><td>Evidence</td><td>Preserves platform evidence (<a href="#s12-7">12.7</a>) and answers CERT-In and Board requests through the hospital</td><td>Preserves its own evidence</td></tr>
+<tr><td>Review</td><td>Runs the review; shares a summary with affected tenants</td><td>Reviews its side; joins the review where it contributed</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-7">12.7 Forensics and log preservation</h3>
+<p>Evidence is copied, with hashes, to a restricted bucket before anything is changed (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S09">P7-S09</a>). The evidence bucket uses S3 Object Lock in compliance mode, under which no user, including the root user, can delete or overwrite a locked version before its retention ends; a legal hold keeps an object beyond that while an investigation or dispute is open (<a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html">S3 Object Lock</a>). A chain-of-custody log records who collected what, when (UTC with zone) and its hash. Retention and erasure jobs are suspended for records under investigation through legal holds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S05">E02-S05</a>), and erasure resumes after release.</p>
+<div class="table-wrap"><table class="data"><caption>Evidence sources</caption>
+<thead><tr><th scope="col">Source</th><th scope="col">Where it lives</th><th scope="col">Kept</th><th scope="col">How we preserve it</th></tr></thead>
+<tbody>
+<tr><td>CloudTrail (organization trail)</td><td>Log-archive account, <code>ap-south-1</code></td><td>At least 365 days</td><td>Already in the archive; export the window and hash it</td></tr>
+<tr><td>WAF, ALB, CloudFront and VPC flow logs</td><td>CloudWatch Logs and S3, <code>ap-south-1</code></td><td>365 days (<a href="#CTL-58">CTL-58</a>)</td><td>Export the window to the evidence bucket</td></tr>
+<tr><td>Application and security logs (OpenTelemetry)</td><td>CloudWatch Logs, <code>ap-south-1</code></td><td>365 days</td><td>Export by tenant and time window</td></tr>
+<tr><td>Audit log with hash chain</td><td>Postgres; daily anchors in S3 Object Lock</td><td>Tenant retention; anchors 365 days</td><td>Export with the offline verifier (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S09">E02-S09</a>); chain verification proves no tampering</td></tr>
+<tr><td>Supabase platform and Postgres logs</td><td>Supabase, stored in the EU</td><td>By plan: 28 days on Team, 90 on Enterprise (<a href="https://supabase.com/pricing">Supabase pricing</a>)</td><td>Request an export early; a log drain to S3 in <code>ap-south-1</code> keeps a copy, though the logs have already passed through the EU (<a href="#RR-01">RR-01</a>)</td></tr>
+<tr><td>Cognito sign-in events</td><td>Cognito and CloudTrail</td><td>Exporting user activity logs needs the Plus plan (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-sign-in-feature-plans.html">Cognito plans</a>); our own session and login audit is the primary record</td><td>Export CloudTrail events and our session table</td></tr>
+<tr><td>Langfuse traces</td><td>Self-hosted ClickHouse and S3, Mumbai</td><td>Our retention job</td><td>Hold the affected trace IDs; suspend their deletion</td></tr>
+<tr><td>Webhook inbox, outbox and dead-letter queues</td><td>Postgres and SQS</td><td>Per retention class; SQS at most 14 days</td><td>Snapshot rows and redrive messages into the evidence bucket before replay</td></tr>
+<tr><td>EC2 hosts (LiveKit, Open Integration Engine)</td><td>EBS volumes</td><td>As snapshotted</td><td>EBS snapshot before isolation</td></tr>
+<tr><td>ECS Fargate tasks</td><td>No host access</td><td>None after the task stops</td><td>Evidence is logs, image digest, task definition and role session records (inference: Fargate gives no host to image)</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-8">12.8 Containment playbooks</h3>
+<div class="table-wrap"><table class="data"><caption>First actions by scenario</caption>
+<thead><tr><th scope="col">Scenario</th><th scope="col">First actions</th><th scope="col">Controls used</th></tr></thead>
+<tbody>
+<tr><td>Cross-tenant exposure from a code or policy bug</td><td>Switch off the affected feature or endpoint; pause affected branches if patients are exposed (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S03">E05-S03</a>); list affected rows from the audit log; add the failing case to the isolation suite before the fix ships</td><td><a href="#CTL-15">CTL-15</a>, <a href="#CTL-16">CTL-16</a>, <a href="#CTL-17">CTL-17</a>, <a href="#CTL-57">CTL-57</a></td></tr>
+<tr><td>Leaked secret or token</td><td>Rotate at once; revoke Razorpay OAuth tokens at the revoke endpoint; rotate the Meta app secret and tenant business tokens; rotate the ABDM client secret; Cognito app clients hold two secrets, so rotation needs no downtime; search logs for use of the old value</td><td><a href="#CTL-40">CTL-40</a>, <a href="#CTL-32">CTL-32</a></td></tr>
+<tr><td>Compromised staff account</td><td>Revoke the user's sessions (effective within 60 s, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S06">P3-S06</a>); reset MFA; ask the hospital to disable the IdP account; review that actor's audit trail</td><td><a href="#CTL-09">CTL-09</a>, <a href="#CTL-11">CTL-11</a></td></tr>
+<tr><td>Compromised platform operator</td><td>Close all grants; disable the account in the operator pool; review every break-glass session; tell affected tenants (their audit already shows the access)</td><td><a href="#CTL-14">CTL-14</a>, <a href="#CTL-67">CTL-67</a></td></tr>
+<tr><td>AI incident: injection succeeded, unsafe advice or disclosure through the model</td><td>Tenant kill switch (effective within 60 s, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S08">P6-S08</a>) or platform-wide if several tenants are hit; roll the prompt back to the last accepted version; disable the tool involved; add the attack to the red-team suite</td><td><a href="#CTL-50">CTL-50</a>, <a href="#CTL-51">CTL-51</a>, <a href="#CTL-48">CTL-48</a></td></tr>
+<tr><td>Forged webhooks or payment anomaly</td><td>Rotate the webhook secret; pause pay-to-confirm for the tenant; reconcile every open intent against the gateway; refund only through the normal maker-checker path</td><td><a href="#CTL-28">CTL-28</a>, <a href="#CTL-29">CTL-29</a>, <a href="#CTL-35">CTL-35</a></td></tr>
+<tr><td>Destructive attack or ransomware</td><td>Freeze CI/CD and revoke pipeline roles; revoke operator sessions; restore from PITR or the cross-Region logical backups</td><td><a href="#CTL-68">CTL-68</a>, <a href="#CTL-64">CTL-64</a>, <a href="#CTL-66">CTL-66</a></td></tr>
+<tr><td>Sub-processor incident (Supabase, AWS, Google, Meta, telco, gateway)</td><td>Get facts in writing; assess our exposure; our clocks start when we are told</td><td><a href="#CTL-72">CTL-72</a></td></tr>
+<tr><td>Layer 7 flood</td><td>Tighten WAF rate rules and geo rules; raise per-tenant throttles; Shield Advanced only if bought (<a href="#Q-SEC-08">Q-SEC-08</a>)</td><td><a href="#CTL-01">CTL-01</a>, <a href="#CTL-02">CTL-02</a></td></tr>
+<tr><td>Lost or stolen engineer laptop</td><td>Remote wipe; rotate that person's credentials; confirm no patient data was stored on it</td><td><a href="#CTL-73">CTL-73</a></td></tr>
+</tbody></table></div>
+
+<h3 id="s12-9">12.9 Communication templates (outline)</h3>
+<p>Templates live in the breach console and the runbook. They are drafts: a person approves every filing and notice (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S08">E02-S08</a>). The current CERT-In and Board report formats are <span class="pill unverified">Not verified</span>; drafts use plain fields until they are confirmed (<a href="#OI-07">OI-07</a>).</p>
+<div class="table-wrap"><table class="data"><caption>Templates and their fields</caption>
+<thead><tr><th scope="col">Template</th><th scope="col">Fields</th></tr></thead>
+<tbody>
+<tr><td>CERT-In incident report</td><td>Organisation and point of contact; Annexure I incident type; time of occurrence and time noticed, with time zone; systems affected; description; actions taken; logs available</td></tr>
+<tr><td>Processor-to-hospital notice</td><td>What happened; when we noticed; this tenant's data categories and estimated count; systems; containment so far; what the hospital should do now; our contact; time of next update</td></tr>
+<tr><td>Board intimation, stage (a)</td><td>Nature, extent, timing, location and likely impact (Rule 7(2)(a))</td></tr>
+<tr><td>Board report, 72 hours (b)</td><td>Updated details; facts and reasons; mitigation; findings about the person who caused it; remedial measures; report on notices given (Rule 7(2)(b))</td></tr>
+<tr><td>Patient notice</td><td>What happened; likely consequences for them; what was done; what they can do; whom to contact (Rule 7(1)); in the patient's language; no clinical detail; sent from the hospital's verified channel</td></tr>
+<tr><td>Status page update</td><td>Component, impact, start time, next update; never personal data or tenant names</td></tr>
+</tbody></table></div>
+
+<h3 id="s12-10">12.10 Post-incident review</h3>
+<p>A blameless review within 5 working days of resolution, with a timeline, cause, contributing factors and actions that each have an owner and a due date (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P5-S06">P5-S06</a>). Every security review updates this document (new or changed threat rows, <a href="#s11-2">11.2</a>) and adds a regression test: an isolation case, an authorization-matrix row, a webhook case or a red-team scenario. Affected hospitals get a written summary.</p>
+
+<h3 id="s12-11">12.11 Tabletop exercises</h3>
+<p>Twice a year (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#NFR-PRIV-4">NFR-PRIV-4</a>, <a href="#CTL-69">CTL-69</a>). Pass criteria from <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S09">P7-S09</a>: the team produces a draft CERT-In report and notifies the affected test hospital within 6 hours of the simulated notice time, and every gap becomes a tracked action. At least one exercise a year includes a pilot hospital's DPO (Proposed).</p>
+<div class="table-wrap"><table class="data"><caption>Scenario rotation</caption>
+<thead><tr><th scope="col">Scenario</th><th scope="col">Tests</th></tr></thead>
+<tbody>
+<tr><td>An API bug returns tenant B's appointments to tenant A</td><td>Detection from cross-tenant denial alerts; per-tenant notices; isolation-suite gap</td></tr>
+<tr><td>A hospital's Razorpay OAuth token leaks and refunds go to a wrong account</td><td>Token revocation; refund controls; finance reconciliation</td></tr>
+<tr><td>Prompt injection makes the assistant reveal a family member's appointments</td><td>Kill switch; prompt rollback; patient notice drafting in Hindi</td></tr>
+<tr><td>Supabase reports a platform security incident</td><td>Vendor escalation; clocks starting from the vendor's notice; facts we can and cannot get</td></tr>
+<tr><td>Destructive deletion of S3 objects and backups with a stolen CI credential</td><td>Pipeline freeze; restore from the cross-Region copy; Object Lock evidence</td></tr>
+<tr><td>A chain admin's IdP account is phished</td><td>Hospital-side containment; session revocation; audit review of that actor</td></tr>
+<tr><td>A platform operator browses patient data without a ticket</td><td>Detection; tenant-visible audit; HR and legal steps</td></tr>
+</tbody></table></div>
+</section>

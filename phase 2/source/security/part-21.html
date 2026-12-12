@@ -1,0 +1,39 @@
+<h3 id="s6-2">6.2 A06 to A10</h3>
+<div class="table-wrap"><table class="data"><caption>OWASP Top 10:2025, A06 to A10</caption>
+<thead><tr><th scope="col">Category</th><th scope="col">Risks in this product</th><th scope="col">Controls</th><th scope="col">Threats</th><th scope="col">How it is tested</th></tr></thead>
+<tbody>
+<tr id="map-A06"><td class="id">A06:2025 Insecure Design</td><td><ul>
+<li>A booking confirmed by the browser's payment redirect instead of the verified webhook; an amount taken from the browser, a URL or the model.</li>
+<li>Slot hoarding through holds, pending pay-to-confirm bookings and waitlist claims; fake bookings that poison no-show statistics.</li>
+<li>The wrong family member chosen on a shared phone; two different people merged by the duplicate matcher.</li>
+<li>AI allowed to decide money, identity, slots, tax or clinical matters (the design brief forbids it).</li>
+<li>Tenant resolved from client input rather than the session or channel binding; drifting into holding patient money (an RBI payment-aggregator activity).</li>
+</ul></td><td><a href="#CTL-35">CTL-35</a>, <a href="#CTL-24">CTL-24</a>, <a href="#CTL-26">CTL-26</a>, <a href="#CTL-12">CTL-12</a>, <a href="#CTL-49">CTL-49</a>, <a href="#CTL-17">CTL-17</a>, <a href="#CTL-65">CTL-65</a></td><td><a href="#TH-15">TH-15</a>, <a href="#TH-19">TH-19</a>, <a href="#TH-35">TH-35</a>, <a href="#TH-68">TH-68</a>, <a href="#TH-70">TH-70</a>, <a href="#TH-72">TH-72</a></td><td>Per-epic threat review (<a href="#s11-2">11.2</a>); abuse tests (<a href="#s13-5">13.5</a>); Phase 1 parallel-booking tests extended to every slot-occupying status; E19 acceptance tests</td></tr>
+<tr id="map-A07"><td class="id">A07:2025 Authentication Failures</td><td><ul>
+<li>Credential stuffing against local Cognito users; phishing of a hospital IdP admin that Cognito threat protection does not see (<a href="#RR-06">RR-06</a>).</li>
+<li>Cross-tenant single sign-on through the fixed 1-hour managed-login cookie; replay of revoked Cognito JWTs, which still verify offline.</li>
+<li>Leavers keeping a live session; a console left open on a shared front-desk PC.</li>
+<li>Patient side: OTP guessing, recycled mobile numbers, spoofed caller ID, look-alike sites that harvest OTPs.</li>
+<li>Login CSRF on the OIDC callback.</li>
+</ul></td><td><a href="#CTL-07">CTL-07</a>, <a href="#CTL-08">CTL-08</a>, <a href="#CTL-09">CTL-09</a>, <a href="#CTL-10">CTL-10</a>, <a href="#CTL-11">CTL-11</a>, <a href="#CTL-12">CTL-12</a>, <a href="#CTL-13">CTL-13</a>, <a href="#CTL-14">CTL-14</a>, <a href="#CTL-36">CTL-36</a>, <a href="#CTL-02">CTL-02</a>, <a href="#CTL-75">CTL-75</a></td><td><a href="#TH-06">TH-06</a> to <a href="#TH-08">TH-08</a>, <a href="#TH-10">TH-10</a>, <a href="#TH-12">TH-12</a>, <a href="#TH-13">TH-13</a>, <a href="#TH-16">TH-16</a>, <a href="#TH-17">TH-17</a>, <a href="#TH-59">TH-59</a>, <a href="#TH-101">TH-101</a>, <a href="#TH-102">TH-102</a></td><td>Authorization matrix with step-up cases (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P3-S09">P3-S09</a>, <a href="#s13-2">13.2</a>); OTP and login limit tests (<a href="#s13-5">13.5</a>); E2E login with and without MFA; red-team voice scenarios (<a href="#s13-6">13.6</a>)</td></tr>
+<tr id="map-A08"><td class="id">A08:2025 Software or Data Integrity Failures</td><td><ul>
+<li>Forged or replayed webhooks change bookings or payments; signature checks broken by verifying re-serialised JSON.</li>
+<li>Our single Meta App Secret signs every tenant's WhatsApp webhooks; a leak lets anyone forge them.</li>
+<li>Forged ABDM callbacks; forged Razorpay connect callbacks binding the wrong merchant account.</li>
+<li>Unsigned images, audit-log tampering, knowledge-base or evaluation-set poisoning, unreviewed prompt changes.</li>
+</ul></td><td><a href="#CTL-28">CTL-28</a>, <a href="#CTL-29">CTL-29</a>, <a href="#CTL-30">CTL-30</a>, <a href="#CTL-31">CTL-31</a>, <a href="#CTL-62">CTL-62</a>, <a href="#CTL-64">CTL-64</a>, <a href="#CTL-57">CTL-57</a>, <a href="#CTL-51">CTL-51</a>, <a href="#CTL-52">CTL-52</a>, <a href="#CTL-24">CTL-24</a></td><td><a href="#TH-14">TH-14</a>, <a href="#TH-38">TH-38</a> to <a href="#TH-40">TH-40</a>, <a href="#TH-48">TH-48</a>, <a href="#TH-67">TH-67</a>, <a href="#TH-85">TH-85</a>, <a href="#TH-100">TH-100</a>, <a href="#TH-104">TH-104</a>, <a href="#TH-105">TH-105</a></td><td>Webhook tests (<a href="#s13-3">13.3</a>); signature verification before deploy (<a href="#s11-5">11.5</a>); daily hash-chain verification and tamper test (<a href="#s13-9">13.9</a>); evaluation gate (<a href="#s11-10">11.10</a>)</td></tr>
+<tr id="map-A09"><td class="id">A09:2025 Security Logging and Alerting Failures</td><td><ul>
+<li>No record of who read a patient's record; repudiation of refunds and exports.</li>
+<li>Logs that carry phone numbers, OTPs or clinical text, or that leave India: Supabase platform logs are stored in the EU (<a href="#RR-01">RR-01</a>).</li>
+<li>Logs kept less than a year (DPDP Rule 6(1)(e)) or outside India (CERT-In direction (iv)).</li>
+<li>No alert on cross-tenant denials, OTP spikes or break-glass use; operator access invisible to the hospital.</li>
+</ul></td><td><a href="#CTL-57">CTL-57</a>, <a href="#CTL-58">CTL-58</a>, <a href="#CTL-59">CTL-59</a>, <a href="#CTL-60">CTL-60</a>, <a href="#CTL-14">CTL-14</a>, <a href="#CTL-67">CTL-67</a>, <a href="#CTL-23">CTL-23</a></td><td><a href="#TH-14">TH-14</a>, <a href="#TH-26">TH-26</a>, <a href="#TH-78">TH-78</a>, <a href="#TH-89">TH-89</a>, <a href="#TH-91">TH-91</a></td><td>Audit-row contract tests and redaction corpus (<a href="#s13-9">13.9</a>); detection tests with synthetic events; monthly alert drill; retention configuration checks</td></tr>
+<tr id="map-A10"><td class="id">A10:2025 Mishandling of Exceptional Conditions</td><td><ul>
+<li>Fail-open paths: no tenant context set, Valkey down during login or OTP, Presidio failing before an LLM call, a signature check that throws.</li>
+<li>A Vertex outage that retries across tenants or fails over to an endpoint outside India.</li>
+<li>A HIS timeout reported to the patient as a confirmed booking; webhooks that stop after 24 hours of failures while payments are open.</li>
+<li>Stack traces or object-existence hints in errors (Phase 1 returns a generic 500, <code>apps/backend/src/clinic/api/app.py:152-159</code>).</li>
+<li>Partial erasure reported as complete.</li>
+</ul></td><td><a href="#CTL-27">CTL-27</a>, <a href="#CTL-17">CTL-17</a>, <a href="#CTL-02">CTL-02</a>, <a href="#CTL-46">CTL-46</a>, <a href="#CTL-50">CTL-50</a>, <a href="#CTL-53">CTL-53</a>, <a href="#CTL-29">CTL-29</a>, <a href="#CTL-43">CTL-43</a></td><td><a href="#TH-02">TH-02</a>, <a href="#TH-22">TH-22</a>, <a href="#TH-37">TH-37</a>, <a href="#TH-56">TH-56</a></td><td>Fault injection (<a href="#s13-8">13.8</a>); no-context and Valkey-down cases (<a href="#s13-1">13.1</a>, <a href="#s13-5">13.5</a>); Razorpay poller test in E19</td></tr>
+</tbody></table></div>
+</section>

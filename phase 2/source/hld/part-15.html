@@ -1,0 +1,76 @@
+<section id="s10" aria-labelledby="s10-h">
+<h2 id="s10-h">10. The assistant drafts, finds and suggests; code checks every step and people approve what matters</h2>
+<p class="section-sub">The agent graph, guards and human approval, retrieval, Vertex AI settings, model routing and cost, redaction and tracing, evaluation gates, the voice pipeline, and the regulatory line.</p>
+
+<h3 id="s10-1">10.1 A LangGraph supervisor routes each turn to one specialist subgraph</h3>
+<p>Phase 1 runs one tool-calling loop with at most 5 tool calls, 8 seconds per model call and 25 seconds per turn (<code>docs/security/threat-model.md:37</code>; <code>clinic/config.py:43-47</code>). Phase 2 keeps those guard rails and splits the work into a supervisor and specialist subgraphs, all in-process in the <code>assistant</code> context (<a href="#ADR-214">ADR-214</a>; design in <a href="SlotSense-AI-Phase-2-LLD.html#s9">LLD section 9</a>).</p>
+<figure><pre class="diagram">
+ inbound message (tenant context set, patient resolved, rate limit passed)
+   ▼
+ ┌ input guard (code, no model) ─────────────────────────────────────────────────────────────┐
+ │ emergency phrases → fixed emergency reply + staff alert, END (0 model calls)               │
+ │ redact identifiers the assistant never needs (Aadhaar, PAN, card numbers)                  │
+ │ injection heuristics on text and on retrieved content; language detection                  │
+ └────────────────────────────────────────────────────────────────────────────────────────────┘
+   ▼
+ supervisor (gemini-3.5-flash-lite, structured output: intent + confidence)
+   ├─► booking ───────── slots, fees, doctors only from SQL tools ─► Confirm gate (patient taps)
+   ├─► change / cancel ─ ownership re-checked in SQL ──────────────► Confirm gate
+   ├─► knowledge ─────── hybrid retrieval over the tenant's approved documents, cites sources
+   ├─► payments status ─ read-only SQL; links come from the payment service, never from the model
+   ├─► reports ───────── OTP check (code) ─► document link (code); the model never reads reports
+   ├─► staff copilot ─── drafts replies, summaries, complaint responses ─► interrupt: staff approve
+   └─► handoff ───────── low confidence, repeated failure, patient asks, policy topic ─► staff inbox
+   ▼
+ ┌ output guard (code) ───────────────────────────────────────────────────────────────────────┐
+ │ grounding: every time, date, fee, doctor and link in the reply appears in a tool result     │
+ │ policy: no diagnosis, dosage or treatment advice; no other patient's data; tone and length  │
+ │ on failure: one regeneration, then a safe fallback with the hospital's phone number         │
+ └────────────────────────────────────────────────────────────────────────────────────────────┘
+   ▼
+ reply row + outbox row + usage event + audit row (one transaction) ─► channel adapter
+</pre><figcaption>Agent graph for one patient turn. Subgraph names are illustrative; the LLD fixes the state schema and tool contracts.</figcaption></figure>
+<ul>
+<li><b>State and memory.</b> Conversation state is checkpointed in Postgres so any worker can continue a conversation and staff can see where it stands. Checkpoint rows carry <code>tenant_id</code> under forced RLS. <span class="pill unverified">Not verified</span> whether the LangGraph Postgres checkpointer's tables can carry a tenant column and RLS as shipped; if not, we write a small checkpointer against our own tables (LLD decides).</li>
+<li><b>Tools</b> are typed service-layer calls with JSON-schema inputs, tenant context from the transaction (never from model arguments), and result size limits. Tools that change data return a pending action that needs the patient's Confirm tap or a staff approval; the model cannot commit a change itself.</li>
+<li><b>Per-turn limits</b> carry over from Phase 1: at most 5 tool calls, a per-call timeout and a whole-turn budget. Phase 2 targets at most 2 model calls on a typical turn to meet the 5-second reply target (13.5).</li>
+</ul>
+
+<h3 id="s10-2">10.2 Code decides money, identity, slots and clinical boundaries; the model never does</h3>
+<div class="table-wrap"><table class="data"><caption>Who decides what (the brief's AI rule applied)</caption>
+<thead><tr><th scope="col">Action</th><th scope="col">Model's role</th><th scope="col">Decided by</th></tr></thead>
+<tbody>
+<tr><td>Book, change or cancel an appointment</td><td>Understands the request, proposes options from tool results</td><td>SQL availability and rules; the patient's Confirm tap (Phase 1's gate, kept)</td></tr>
+<tr><td>Who the patient is</td><td>None</td><td>Channel identity, family picker, two identifiers, OTP (7.5)</td></tr>
+<tr><td>Prices, fees, estimates, tax</td><td>Phrases what the tariff service returns</td><td>Tariff and estimate services; the grounding guard blocks any number not in a tool result</td></tr>
+<tr><td>Payments and refunds</td><td>None</td><td>Gateway webhook or reconciliation; refunds by staff with step-up (9.6)</td></tr>
+<tr><td>Clinical questions</td><td>Recognises them and hands off; may share hospital-approved preparation instructions from documents</td><td>Doctors and nurses; the policy guard blocks advice</td></tr>
+<tr><td>Emergencies</td><td>None: detected by code before any model call (Phase 1 T-05, <code>docs/security/threat-model.md:34</code>)</td><td>Fixed reply with the emergency number; staff alert</td></tr>
+<tr><td>Messages drafted for patients by the staff copilot (complaint replies, report notes, follow-ups)</td><td>Drafts</td><td>A staff member approves or edits before sending (LangGraph interrupt)</td></tr>
+<tr><td>Merging duplicate patient records</td><td>May flag likely duplicates</td><td>Registration staff with step-up (F7)</td></tr>
+</tbody></table></div>
+
+<h3 id="s10-3">10.3 Retrieval combines vectors and full-text search over approved documents only</h3>
+<ul>
+<li><b>What is indexed</b> (<a href="#ADR-215">ADR-215</a>): each tenant's FAQs, policies, preparation instructions, visiting rules, SOPs. Prices, slots and fees are never answered from documents; they come from SQL tools. Only the current approved version of a document is searchable; retiring a version removes its chunks (NABH document control, F21).</li>
+<li><b>Ingestion</b>: upload to S3 quarantine → malware scan → parse → chunk with headings → embed → store chunk, <code>tenant_id</code>, document version, and the embedding model name and version on every vector (<a href="#ADR-230">ADR-230</a>), so a model change can re-embed in the background and queries never mix vectors from two models.</li>
+<li><b>Query</b>: <code>halfvec</code> HNSW nearest neighbours and Postgres full-text search, merged by reciprocal-rank fusion, filtered by tenant and by branch where a document applies to one branch. The answer must cite the chunks it used; with no relevant chunk the assistant says it does not know and offers a handoff.</li>
+<li><b>Retrieved text is untrusted</b>: chunks are passed as quoted data with an instruction boundary, scanned by the input guard for injection patterns, and can never trigger a tool call by themselves (OWASP LLM01, LLM08).</li>
+</ul>
+<div class="table-wrap"><table class="data"><caption>Embedding models (<a href="#ADR-230">ADR-230</a>)</caption>
+<thead><tr><th scope="col">Model</th><th scope="col">India processing</th><th scope="col">Languages</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><td><code>text-embedding-005</code> (Vertex AI)</td><td>Committed for <code>asia-south1</code></td><td>English and code only; up to 768 dimensions</td><td>English documents without personal data, until it retires on 1 Apr 2027 (<a href="https://docs.cloud.google.com/gemini/platform/models/model-versions">model versions</a>)</td></tr>
+<tr><td><code>gemini-embedding-001</code>, <code>text-multilingual-embedding-002</code></td><td>No India commitment (<a href="https://docs.cloud.google.com/gemini/platform/resources/data-residency">data residency</a>)</td><td>Multilingual</td><td>Not used</td></tr>
+<tr><td>Self-hosted multilingual model on our compute in Mumbai</td><td>Yes, by construction</td><td>Must cover English, Hindi and the tenant's regional languages</td><td>Everything else, and the replacement for <code>text-embedding-005</code> before April 2027. Model choice is OD-13, after a retrieval evaluation in Hindi and two regional languages. <span class="pill unverified">Not verified</span>: candidate models, their licences and CPU or GPU cost</td></tr>
+</tbody></table></div>
+
+<h3 id="s10-4">10.4 Vertex AI runs in Mumbai with caching off, and the in-India guarantee needs SZPT</h3>
+<ul>
+<li><b>Endpoint and auth</b> (<a href="#ADR-213">ADR-213</a>): the <code>asia-south1</code> regional endpoint only, never the global endpoint, which has no residency guarantee; workload identity federation from ECS with no stored key (7.6).</li>
+<li><b>Models</b>: <code>gemini-3.5-flash-lite</code> by default and <code>gemini-3.5-flash</code> for hard turns. Both have an India ML-processing commitment. The Gemini 2.5 models listed a retirement date of 20 Oct 2026, which has passed. Listed retirements: 3.5-flash-lite on 21 Jul 2027 or later, 3.5-flash on 19 May 2027 or later (<a href="https://docs.cloud.google.com/gemini/platform/models/model-versions">model versions</a>). Model IDs are configuration per assistant version, so a replacement is a tested configuration change.</li>
+<li><b>Guarantee</b>: in-region ML processing outside the US and EU is guaranteed for listed capabilities (chat, function calling, structured output, system instructions, thinking budget, batch inference) only on Single Zone Provisioned Throughput; standard pay-as-you-go and regular provisioned throughput are not guaranteed, nor are thought summaries (<a href="https://docs.cloud.google.com/gemini/platform/resources/supported-capabilities">supported capabilities</a>). SZPT processes overflow in the purchased Region at pay-as-you-go rates, has no latency SLO, and is bought through Google sales (<a href="https://docs.cloud.google.com/gemini/platform/models/consumption-options/provisioned-throughput/szpt">SZPT</a>). One GSU gives 3,360 tokens per second on 3.5-flash-lite and 675 on 3.5-flash. Production tenants whose contracts require the guarantee run on SZPT (OD-3); thought summaries are never requested.</li>
+<li><b>Settings</b>: implicit caching turned off once per Google Cloud project with the <code>cacheConfig</code> <code>disableCache: true</code> call (it applies to all Regions); <code>store=false</code> on APIs that store interactions by default; request-response logging off; Google Search grounding off on every patient flow; abuse-monitoring prompt logging waived only under a Google Cloud Master Agreement (<a href="https://docs.cloud.google.com/gemini/platform/models/safety/abuse-monitoring">abuse monitoring</a>; <a href="https://docs.cloud.google.com/gemini/platform/resources/zero-data-retention">zero data retention</a>).</li>
+<li><b>Live API</b>: not on the guaranteed list, so no India processing guarantee; Gemini Live is not used for patient calls until a residency sign-off (10.8; <a href="#ADR-217">ADR-217</a>).</li>
+<li><b>Failure path</b>: if Vertex AI in <code>asia-south1</code> fails or exceeds its timeout, the assistant falls back to deterministic menus, WhatsApp Flows and staff handoff. It never falls back to another Region or another model provider, because that would move patient data.</li>
+</ul>

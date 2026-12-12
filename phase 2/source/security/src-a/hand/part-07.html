@@ -1,0 +1,38 @@
+<h3 id="s3-3">3.3 Data flow (b): the staff console and the Cognito login</h3>
+<p>Cognito proves who a staff member is; our database decides what they may do ({{ADR-206}}). The browser holds only our session cookie, and the backend keeps no Cognito token after sign-in (LLD decision FE-04), because a revoked Cognito JWT still passes offline signature and expiry checks (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/token-revocation.html">AWS</a>).</p>
+<figure><pre class="diagram">
+ Staff browser (hospital PC or laptop)                         Chain identity provider (SAML 2.0 or OIDC)
+   │ b1 open app.* (or the chain's console host)                 hospital-managed; MFA enforced there
+   ▼                                                                       ▲ b3 federation (one app client per IdP)
+ ┌─────────────────────────────┐  b2 redirect: code flow with PKCE,       │
+ │ CloudFront + WAF            │     state, nonce                ┌────────┴─────────────────────────┐
+ │ apps/web (Next.js 16)       │────────────────────────────────►│ Cognito managed login, ap-south-1 │
+ │ static assets, same-origin  │◄────────────────────────────────│ local users: passkey, or password │
+ │ /api/* routed at the edge   │  b4 authorisation code           │ + email OTP; no TOTP, no SMS;     │
+ └──────────────┬──────────────┘     to our callback              │ 1-hour managed-login cookie       │
+ ═══ TB-01 / TB-02 ═══════════════════════════════ TB-05 ════════ └────────────────┬─────────────────┘
+                │ b6 every later request: clinic_session cookie,                    │ b5 code exchange,
+                │    X-CSRF-Token on writes                                         │    server to server
+                ▼                                                                   ▼
+ ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │ api (OIDC client): validate ID token once → find membership (tenant, role, scope) in our DB →    │
+ │ create opaque session, store SHA-256 of the token → Set-Cookie clinic_session                    │
+ │ (HttpOnly, Secure, SameSite=Lax) and return the CSRF token (HMAC of the session token)           │
+ │ every request: session lookup (60 min idle, 12 h absolute) → CSRF on writes → authorize(actor,   │
+ │ action, resource) → step-up check for high-risk actions (fresh MFA within 5 minutes)             │
+ └──────────────────────────────────────────────┬─────────────────────────────────────────────────┘
+ ════ TB-06 (authenticated principal) ══════ TB-07 (tenant from the membership, never from input) ═══
+                                                ▼
+                 Postgres: staff_sessions (token hash), memberships, roles and scopes, audit_log (RLS)
+</pre><figcaption>Staff sign-in. Cognito authenticates; the backend creates and owns the session and every authorization decision.</figcaption></figure>
+<div class="table-wrap"><table class="data"><caption>Staff login flows and their checks</caption>
+<thead><tr><th scope="col">Flow</th><th scope="col">What moves</th><th scope="col">Boundaries</th><th scope="col">Check</th><th scope="col">Controls</th></tr></thead>
+<tbody>
+<tr><td class="id">b1</td><td>Console pages and assets</td><td>[[TB-01]], [[TB-02]]</td><td>WAF; CSP and security headers (Phase 1 headers at <code>apps/web/next.config.ts:26-49</code>)</td><td>[[CTL-01]], [[CTL-22]]</td></tr>
+<tr><td class="id">b2</td><td>Redirect to managed login</td><td>[[TB-05]]</td><td>Authorisation-code flow with PKCE; single-use <code>state</code> and <code>nonce</code> bound to a login-CSRF cookie (LLD: <code>__Host-oidc_bind</code>)</td><td>[[CTL-09]], [[CTL-07]]</td></tr>
+<tr><td class="id">b3</td><td>Federation to the chain's IdP</td><td>[[TB-05]]</td><td>One app client per chain IdP, mapped 1:1 as AWS recommends (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/multi-tenancy-security-recommendations.html">AWS</a>); federated users matched by provider and subject; a user of another tenant's domain is refused ({{P3-S04}}). Cognito Plus threat protection does not evaluate these users (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-threat-protection.html">AWS</a>)</td><td>[[CTL-07]], [[CTL-59]]</td></tr>
+<tr><td class="id">b4</td><td>Authorisation code to our callback</td><td>[[TB-05]]</td><td>Mismatched state or nonce, or a reused code, fails with 400 and logs <code>login.callback_rejected</code> ({{P3-S01}})</td><td>[[CTL-09]]</td></tr>
+<tr><td class="id">b5</td><td>Code exchange and ID token</td><td>[[TB-05]]</td><td>Server to server with the client secret from Secrets Manager; ID token validated once; tenant, role and scope come only from our tables, never from token claims; no app client can write a custom attribute ({{P3-S01}})</td><td>[[CTL-08]], [[CTL-15]]</td></tr>
+<tr><td class="id">b6</td><td>Every API call</td><td>[[TB-06]], [[TB-07]]</td><td>Session cookie plus CSRF on writes (Phase 1 <code>apps/backend/src/clinic/api/deps.py:51-67</code>); background polls do not refresh idle time (<code>deps.py:55-57</code>); revocation effective within 60 s ({{NFR-SEC-2}})</td><td>[[CTL-09]], [[CTL-10]], [[CTL-15]]</td></tr>
+</tbody></table></div>
+<div class="callout warn"><span class="label">Watch: managed-login single sign-on across app clients</span><p>The Cognito managed-login cookie lasts 1 hour, cannot be changed and signs a local user into every app client in the pool (<a href="https://docs.aws.amazon.com/cognito/latest/developerguide/multi-tenant-application-best-practices.html">AWS</a>). A person with memberships in two tenants is legitimate, but our backend must never infer the tenant from the Cognito session: it reads the membership and requires an explicit tenant switch, which issues a new session context and CSRF token ({{P2-S02}}). See [[TH-08]].</p></div>

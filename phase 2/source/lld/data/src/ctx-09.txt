@@ -1,0 +1,340 @@
+## s3-16 | 3.16 Analytics: roll-up tables under RLS, KPI targets, branch groups and scheduled exports
+p ADR-226 asks for materialized views refreshed by the scheduler. Postgres row-level security applies to tables, and a materialized view cannot carry a policy <span class="pill unverified">Not verified</span> (check in the isolation suite before relying on it). The roll-ups are therefore ordinary tables in the {{analytics}} schema with template T1, refreshed per tenant by the scheduler in one transaction per tenant ({{DELETE}} the refreshed date range, then {{INSERT ... SELECT}}). Reads go to the read replica where the plan has one (section <a href="#s2-6">2.6</a>). Small-number suppression is applied when a report is read, using the tenant's threshold (E22 settings). Embedded BI (E22-S11) reads the same tables through the {{clinic_analytics_ro}} role with the tenant context set server-side.
+erd Analytics tables. Arrows point from the referencing table to the referenced one.
+ clinic schema (configuration and jobs)                analytics schema (roll-ups, T1)
+┌──────────────────┐   ┌──────────────────┐          ┌──────────────────────┐   ┌──────────────────────┐
+│ kpi_targets      │   │ branch_groups    │◀── branch_│ kpi_daily            │   │ fact_opd_visits      │
+└──────────────────┘   └──────────────────┘   group_  │ metric per day and   │   │ KPI 22 timestamps    │
+┌──────────────────┐   ┌──────────────────┐   members │ branch, department,  │   └──────────────────────┘
+│ export_schedules │◀──│ export_recipients│           │ doctor, channel      │   ┌──────────────────────┐
+└────────▲─────────┘   └──────────────────┘          └──────────────────────┘   │ fact_bookings        │
+┌────────┴─────────┐                                                             │ fact_conversations   │
+│ export_jobs      │──▶ documents (file in S3)                                   └──────────────────────┘
+└──────────────────┘
+end
+
+T kpi_targets | clinic | M | T1 | RC-CFG | none | New
+d The tenant's KPI targets, tenant-wide or per branch, shown as target lines (E22-S10, E22-S04).
+c kpi_code | text | N | | for example {{nabh_kpi_22}}, {{no_show_rate}}, {{slot_utilisation}}
+c branch_id | uuid | Y | |
+c target_value | numeric(12,4) | N | |
+c direction | text | N | | {{higher_is_better}}, {{lower_is_better}}
+c effective_from | date | N | |
+uq uq_kpi_targets_scope UNIQUE NULLS NOT DISTINCT (tenant_id, kpi_code, branch_id, effective_from)
+fk tenant_id, branch_id -> branches(tenant_id, id) restrict
+
+T branch_groups | clinic | M | T1 | RC-CFG | none | New
+d Groupings of branches for league tables and chain views (E22-S08, E22-S10).
+c name | text | N | |
+c kind | text | N | | {{region}}, {{cluster}}, {{legal_entity}}, {{custom}}
+uq uq_branch_groups_tenant_id_name (tenant_id, name)
+fk tenant_id -> organisations(tenant_id) restrict
+
+T branch_group_members | clinic | X | T1 | RC-CFG | none | New
+d Which branches belong to a group.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c branch_group_id | uuid | N | |
+c branch_id | uuid | N | |
+c created_at | timestamptz | N | now() |
+pk pk_branch_group_members (branch_group_id, branch_id)
+fk tenant_id, branch_group_id -> branch_groups(tenant_id, id) cascade
+fk tenant_id, branch_id -> branches(tenant_id, id) cascade
+
+T export_schedules | clinic | M | T1 | RC-CFG | none | New
+d A report sent on a schedule to named staff only (E22-S09).
+c name | text | N | |
+c report_code | text | N | |
+c params_doc | jsonb | N | '{"schema_version": 1}' | filters; no personal data
+c format | text | N | 'csv' | {{csv}}, {{xlsx}}, {{pdf}}
+c frequency | text | N | | {{daily}}, {{weekly}}, {{monthly}}
+c run_at_local | time | N | '07:00' | in the tenant's time zone
+c status | text | N | 'active' | {{active}}, {{paused}}
+c owner_staff_user_id | uuid | N | |
+fk tenant_id, owner_staff_user_id -> staff_users(tenant_id, id) restrict
+
+T export_recipients | clinic | X | T1 | RC-CFG | personal | New
+d The named staff members who receive a scheduled export. A deprovisioned staff member stops receiving it at once, because delivery joins on an active account.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c export_schedule_id | uuid | N | |
+c staff_user_id | uuid | N | |
+c created_at | timestamptz | N | now() |
+pk pk_export_recipients (export_schedule_id, staff_user_id)
+fk tenant_id, export_schedule_id -> export_schedules(tenant_id, id) cascade
+fk tenant_id, staff_user_id -> staff_users(tenant_id, id) cascade
+
+T export_jobs | clinic | M | T1 | RC-TMP | personal | New
+d One export file: a report, a scheduled export, a patient's access-request export (E02-S04-AC4), the audit export (E02-S09) or the tenant's data export after termination (E05-S05-AC5). The file is a [[documents]] row; the link needs OTP or a staff session and expires.
+c kind | text | N | | {{report}}, {{scheduled_report}}, {{rights_access}}, {{audit_export}}, {{tenant_data_export}}
+c report_code | text | Y | |
+c export_schedule_id | uuid | Y | |
+c requested_by | uuid | Y | | NULL for scheduled and system exports
+c params_doc | jsonb | N | '{}' |
+c status | text | N | 'queued' | {{queued}}, {{running}}, {{ready}}, {{delivered}}, {{failed}}, {{expired}}
+c document_id | uuid | Y | |
+c row_count | bigint | Y | |
+c suppressed_cells | integer | N | 0 | cells hidden by small-number suppression
+c expires_at | timestamptz | Y | |
+ix ix_export_jobs_status (tenant_id, status, created_at)
+fk tenant_id, export_schedule_id -> export_schedules(tenant_id, id) restrict
+fk tenant_id, requested_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, document_id -> documents(tenant_id, id) restrict
+n The S3 object of an export is deleted 7 days after {{ready}} (Proposed); the row stays for the audit trail.
+
+T kpi_daily | analytics | X | T1 | RC-BOOK | none | New
+d One metric per day and dimension: funnel steps (E22-S02), utilisation, no-shows and waitlist backfill (E22-S03), NABH KPI 22 and 23 per branch (E22-S04), revenue by channel (E22-S05), AI containment and cost per booking (E22-S06), consent, rights-request SLAs, complaints and ABHA linkage (E22-S07). Ratios are stored as numerator and denominator so roll-ups add up exactly.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c metric_date | date | N | | tenant-local day
+c metric_code | text | N | |
+c branch_id | uuid | Y | | NULL for the tenant total
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c channel | text | Y | |
+c numerator | bigint | N | |
+c denominator | bigint | Y | | NULL for counts and sums
+c amount_paise | bigint | Y | | for money metrics
+c availability | text | N | 'available' | {{available}}, {{not_available}}: for example KPI 23 at a branch with no diagnostic-start events is shown as not available, never estimated (E22-S04)
+c refreshed_at | timestamptz | N | now() |
+pk pk_kpi_daily (id)
+uq uq_kpi_daily_cell UNIQUE NULLS NOT DISTINCT (tenant_id, metric_date, metric_code, branch_id, department_id, doctor_id, channel)
+ix ix_kpi_daily_metric (tenant_id, metric_code, metric_date)
+fk tenant_id -> clinic.organisations(tenant_id) restrict
+n No foreign keys to branches, departments or doctors: roll-ups are rebuilt from source and must not block a deactivation. The exact NABH definition of KPI 23 is <span class="pill unverified">Not verified</span> here; the backlog defines it through diagnostic-start events (E22-S04).
+
+T fact_opd_visits | analytics | X | T1 | RC-BOOK | personal | New
+d One OPD visit with the timestamps behind NABH KPI 22 (waiting time to the consultant's start), copied from [[queue_tokens]] and, for booked patients, the appointment's start (E13-S08, E22-S04). The patient appears only as a pseudonymous ID.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c queue_token_id | uuid | N | |
+c service_date | date | N | |
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | Y | |
+c patient_pseudo_id | bytea | N | | HMAC of the patient ID with the tenant's blind-index key (section <a href="#s5-6">5.6</a>)
+c visit_kind | text | N | | {{appointment}}, {{walk_in}}, {{priority}}
+c scheduled_start | timestamptz | Y | | the appointment's start for a booked patient; NULL for walk-ins (E13-S08-AC1)
+c arrived_opd_at | timestamptz | N | |
+c consultant_started_at | timestamptz | Y | |
+c wait_seconds | integer | Y | | from {{greatest(arrived_opd_at, scheduled_start)}} for a booked patient (scheduled 10:00, arrived 09:50, started 10:25 counts 25 minutes; started before the scheduled time counts 0), from {{arrived_opd_at}} for a walk-in (E13-S08-AC1; the late-arrival case is Proposed, for the quality coordinator to confirm)
+c excluded_reason | text | Y | | why a visit is left out of KPI 22, shown with the counts
+c refreshed_at | timestamptz | N | now() |
+pk pk_fact_opd_visits (tenant_id, queue_token_id)
+ix ix_fact_opd_visits_branch_date (tenant_id, branch_id, service_date)
+
+T fact_bookings | analytics | X | T1 | RC-BOOK | personal | New
+d One appointment with its channel, outcome, waitlist origin, risk band and fee, for the funnel, utilisation, no-show and revenue-by-channel views (E22-S02, E22-S03, E22-S05).
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c appointment_id | uuid | N | |
+c booked_at | timestamptz | N | |
+c service_date | date | N | |
+c branch_id | uuid | N | |
+c department_id | uuid | Y | |
+c doctor_id | uuid | N | |
+c patient_pseudo_id | bytea | N | |
+c booking_channel | text | Y | |
+c final_status | text | N | |
+c from_waitlist | boolean | N | false |
+c risk_band | text | Y | |
+c fee_paise | bigint | Y | |
+c paid_paise | bigint | Y | |
+c refreshed_at | timestamptz | N | now() |
+pk pk_fact_bookings (tenant_id, appointment_id)
+ix ix_fact_bookings_branch_date (tenant_id, branch_id, service_date)
+
+T fact_conversations | analytics | X | T1 | RC-BOOK | none | New
+d One conversation or call with its outcome and AI cost, for containment, handoff rate and cost per booking (E22-S06).
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c conversation_id | uuid | N | |
+c channel | text | N | |
+c branch_id | uuid | Y | |
+c started_date | date | N | |
+c ai_contained | boolean | N | | ended without a handoff
+c handed_off | boolean | N | |
+c booked | boolean | N | |
+c ai_cost_micros | bigint | N | 0 |
+c refreshed_at | timestamptz | N | now() |
+pk pk_fact_conversations (tenant_id, conversation_id)
+ix ix_fact_conversations_date (tenant_id, started_date)
+
+T fact_enquiries | analytics | X | T1 | RC-BOOK | none | New
+d The enquiry-to-revenue funnel pre-aggregated per tenant-local day, source, service type and branch, refreshed hourly from [[enquiries]], [[enquiry_links]] and the [[payments]] recorded in SlotSense AI (E12-S07). Counts and paise only, no person. A month of 50,000 enquiries reads in under 3 s because the report sums at most a few thousand cells (E12-S07-AC5). Stages follow the enquiry statuses (E12-S06-AC2); converted means booked.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c metric_date | date | N | | tenant-local day the enquiry was created
+c branch_id | uuid | Y | | NULL when the enquiry has no branch yet
+c source | text | N | | the enquiry's source code from the tenant list ({{contact_centre.enquiry_sources}})
+c service_type | text | N | | {{opd}}, {{surgery}}, {{health_check_package}}, {{other}}; derived from the enquiry's service or tariff code by the roll-up (the derivation rule is Proposed)
+c enquiries | integer | N | 0 |
+c contacted | integer | N | 0 |
+c qualified | integer | N | 0 |
+c converted | integer | N | 0 | booked within the attribution window
+c revenue_collected_paise | bigint | N | 0 | payments recorded in SlotSense AI for the converted bookings, minus processed refunds (E12-S07-AC1)
+c converted_unpaid | integer | N | 0 | converted enquiries whose booking has no recorded payment yet; their revenue is shown as pending, never added to collected (E12-S07-AC2)
+c revenue_pending_paise | bigint | N | 0 | the fee snapshot ([[appointments]] {{fee_paise}}) of those unpaid bookings, labelled pending
+c refreshed_at | timestamptz | N | now() |
+pk pk_fact_enquiries (id)
+uq uq_fact_enquiries_cell UNIQUE NULLS NOT DISTINCT (tenant_id, metric_date, branch_id, source, service_type) -- the upsert key of the hourly refresh
+ck ck_fact_enquiries_counts CHECK (enquiries >= 0 AND contacted >= 0 AND qualified >= 0 AND converted >= converted_unpaid AND converted_unpaid >= 0 AND revenue_collected_paise >= 0 AND revenue_pending_paise >= 0)
+ix ix_fact_enquiries_report (tenant_id, metric_date, branch_id)
+fk tenant_id -> clinic.organisations(tenant_id) restrict
+n No foreign key to branches, as for [[kpi_daily]]. Branch admins see their branch's cells only; the service filters by scope (E12-S07-AC3). The CSV export is built from these cells, so it holds no name or number (AC4).
+
+## s3-17 | 3.17 Shared kernel: outbox, webhook inbox, consumer dedupe, idempotency keys, scheduled jobs and dead letters
+p These tables belong to the {{shared}} package (brief section 5; backend LLD section 6). Every one of them is tenant data under template T1, because each row carries a tenant's event or message. The platform-side equivalents are [[platform_outbox_events]], [[unrouted_webhooks]] and [[job_runs]] (section <a href="#s3-2">3.2</a>), and per-tenant reference numbers come from [[tenant_counters]] (section <a href="#s3-4">3.4</a>).
+erd Shared kernel tables and the flow between them.
+ business transaction ──writes──▶ outbox_events ──relay (worker)──▶ SQS ──▶ consumer ──▶ consumed_events (dedupe)
+                                        │                                       │ fails N times
+                                        └──▶ outbound_webhook_deliveries         ▼
+ provider ──signed webhook──▶ gateway ──▶ webhook_inbox (unique provider event) ──▶ worker      dead_letters ──replay──▶ SQS
+ API POST + Idempotency-Key ──▶ idempotency_keys (request hash, stored response)
+ scheduler ──due_at <= now()──▶ scheduled_jobs (claimed once, idempotency key)
+end
+
+T outbox_events | clinic | X | T1 | RC-TMP | none | New
+d The transactional outbox (ADR-208, P4-S01): a domain event is written in the same transaction as the change, so it is never lost and never sent for a change that rolled back. The relay publishes it to SQS with its idempotency key. Payloads hold IDs and codes, never free-text clinical data.
+c id | uuid | N | gen_random_uuid() | the event ID consumers deduplicate on
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c event_type | text | N | | for example {{appointment.booked}}; names from the event catalogue (section <a href="#s8">8</a>)
+c event_version | smallint | N | 1 |
+c aggregate_type | text | N | |
+c aggregate_id | uuid | N | |
+c payload | jsonb | N | | IDs, codes, amounts; CHECK on size (section <a href="#s1-8">1.8</a>)
+c idempotency_key | text | N | |
+c fifo_group | text | Y | | message group for FIFO queues where per-entity order matters
+c trace_context | text | Y | | W3C {{traceparent}}
+c occurred_at | timestamptz | N | now() |
+c published_at | timestamptz | Y | |
+c attempts | smallint | N | 0 |
+c next_attempt_at | timestamptz | N | now() |
+c last_error | text | Y | |
+pk pk_outbox_events (id)
+uq uq_outbox_events_tenant_id_id (tenant_id, id)
+uq uq_outbox_events_idempotency (tenant_id, idempotency_key)
+ix ix_outbox_events_unpublished (next_attempt_at) WHERE published_at IS NULL
+n Not partitioned (Proposed, a deviation from HLD section 8.8): the idempotency key must be unique across all time, and a unique key on a partitioned table must include the partition key, so a retry that crossed a month boundary would slip through. Rows are deleted after publication instead, which keeps the table small. The relay reads unpublished rows with {{FOR UPDATE SKIP LOCKED}} in a short transaction per tenant batch. Published rows are deleted after 7 days unless an outbound delivery is still pending. Phase 1's {{notifications}} drain becomes a consumer of these events (P4-S01).
+
+T webhook_inbox | clinic | X | T1; INSERT by clinic_gateway | RC-INT | sensitive health | New
+d Every verified inbound webhook (ADR-209, P4-S04): WhatsApp, Telegram, payment gateways, ABDM callbacks and HIS webhooks. The gateway verifies the signature, resolves the tenant through [[channel_routes]], inserts the row and answers; a worker processes it. The unique key on the provider's event ID makes a redelivery a no-op.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c provider | text | N | | {{whatsapp}}, {{telegram}}, {{razorpay}}, {{cashfree}}, {{payu}}, {{abdm}}, {{his}}, {{telephony}}
+c provider_event_id | text | N | | the provider's event or message ID; for a provider without one, the SHA-256 of the raw body
+c event_type | text | Y | |
+c received_at | timestamptz | N | now() |
+c payload_ct | bytea | Y | | raw body, encrypted with the tenant's data key; NULL after {{purge_after}}
+c enc_key_version | smallint | Y | |
+c payload_sha256 | bytea | N | |
+c status | text | N | 'received' | {{received}}, {{processing}}, {{processed}}, {{failed}}, {{ignored}}
+c attempts | smallint | N | 0 |
+c processed_at | timestamptz | Y | |
+c last_error | text | Y | | an error code only
+c purge_after | timestamptz | N | | 30 days after receipt (Proposed)
+pk pk_webhook_inbox (id)
+uq uq_webhook_inbox_tenant_id_id (tenant_id, id)
+uq uq_webhook_inbox_provider_event (tenant_id, provider, provider_event_id)
+ix ix_webhook_inbox_pending (received_at) WHERE status IN ('received', 'failed')
+ix ix_webhook_inbox_purge (purge_after) WHERE payload_ct IS NOT NULL
+n Not partitioned (Proposed, a deviation from HLD section 8.8): providers redeliver for up to 7 days (WhatsApp) and the dedupe key must hold across a month boundary, which a partitioned table's unique key cannot do without the partition key. Payloads are cleared after 30 days and rows deleted after 90 days (Proposed), which keeps the table small. The gateway writes with {{INSERT ... ON CONFLICT (tenant_id, provider, provider_event_id) DO NOTHING}} and answers within the provider's limit either way (Razorpay: 5 seconds). An ABHA OTP entered in a WhatsApp Flow is stripped before the row is written (frontend LLD decision). Duplicates are counted in the {{webhook_duplicates_total}} metric (P4-S04).
+
+T consumed_events | clinic | X | T1 | RC-TMP | none | New
+d Consumer-side deduplication for at-least-once SQS delivery (backend LLD section 8.1): a handler inserts its row in the same transaction as its effect, so a redelivered message changes nothing.
+c consumer | text | N | | handler name
+c event_id | uuid | N | | the [[outbox_events]] ID
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c consumed_at | timestamptz | N | now() |
+pk pk_consumed_events (consumer, event_id)
+ix ix_consumed_events_consumed_at (consumed_at)
+n Deleted one day after the source queue's message retention period ends, when no redelivery can arrive.
+
+T idempotency_keys | clinic | X | T1 | RC-TMP | personal | New
+d Stored results of POST requests that carry an {{Idempotency-Key}} (ADR-222): bookings, payments and other creating calls. A repeat with the same key and the same request returns the stored response; the same key with a different request returns 409 {{idempotency_conflict}}.
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c scope | text | N | | the operation, for example {{POST /v1/appointments}}
+c key | text | N | | at most 255 characters
+c actor | text | N | | {{staff:<id>}}, {{patient_session:<id>}}, {{agent}}
+c request_hash | bytea | N | | SHA-256 of the canonical request body
+c status | text | N | 'in_progress' | {{in_progress}}, {{completed}}
+c response_status | smallint | Y | |
+c response_ct | bytea | Y | | stored response, encrypted because it can contain personal data
+c enc_key_version | smallint | Y | |
+c resource_type | text | Y | |
+c resource_id | uuid | Y | |
+c created_at | timestamptz | N | now() |
+c expires_at | timestamptz | N | | 24 hours after creation (Proposed)
+pk pk_idempotency_keys (tenant_id, scope, key)
+ix ix_idempotency_keys_expires_at (expires_at)
+n The first request inserts {{in_progress}} with {{ON CONFLICT DO NOTHING}}; a concurrent duplicate that finds {{in_progress}} gets 409 and retries later.
+
+T scheduled_jobs | clinic | X | T1 | RC-TMP | none | New
+d One-off timers: work due at one moment for one item, with the due time in UTC computed from the branch's time zone (P4-S08, P2-S09). The row is written in the same transaction as the business change that starts the clock and cancelled when the subject is resolved; the {{timers.fire_due}} job fires due rows oldest first, so items that fell due while the scheduler was down fire once on recovery (backend LLD 8.5). Recurring work (reminders, hold expiry, waitlist batches, journeys, surveys, reconciliation and the other jobs of 8.5) is driven by those jobs and recorded in [[job_runs]], not here.
+c id | uuid | N | gen_random_uuid() |
+c tenant_id | uuid | N | clinic.current_tenant_id() |
+c job_kind | text | N | | {{handoff_sla}}, {{callback_sla}}, {{interrupt_expiry}}, {{complaint_ack_deadline}}, {{complaint_resolve_deadline}}, {{journey_flag_response}}, {{journey_checkin_unanswered}}, {{rights_request_deadline}}, {{breach_certin_clock}}, {{breach_board_clock}}, {{irdai_preauth_1h}}, {{irdai_discharge_3h}}, {{delivery_fallback}}, {{teleconsult_doctor_not_joined}}, {{teleconsult_video_meter_fallback}}, {{waitlist_offer_expiry}}, {{knowledge_question_response}} (E21-S08-AC3) (the timer list of backend LLD 8.5); CHECK on this list
+c branch_id | uuid | Y | |
+c subject_type | text | N | |
+c subject_id | uuid | N | |
+c due_at | timestamptz | N | |
+c idempotency_key | text | N | |
+c status | text | N | 'scheduled' | {{scheduled}}, {{claimed}}, {{done}}, {{cancelled}}, {{failed}}
+c claimed_at | timestamptz | Y | |
+c attempts | smallint | N | 0 |
+c last_error | text | Y | |
+pk pk_scheduled_jobs (id)
+uq uq_scheduled_jobs_idempotency (tenant_id, idempotency_key)
+ix ix_scheduled_jobs_due (due_at) WHERE status = 'scheduled'
+n The scheduler claims due rows per tenant with {{UPDATE ... SET status = 'claimed' WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED LIMIT n)}} in the same transaction that enqueues them, and publishes a queue message per row; {{done}} and {{cancelled}} rows are deleted after 7 days. Backlog P4-S08 also places reminder due times in "a {{scheduled_jobs}} table"; in this design a reminder's due time is computed at booking and claimed through [[reminders]] by the {{reminders.enqueue_due}} job, which gives the same once-only firing after downtime.
+
+T dead_letters | clinic | M | T1 | RC-INT | sensitive health | New
+d Messages that failed after their retries: from an SQS dead-letter queue, an integration connector or the webhook inbox, kept for diagnosis and safe replay after a fix (P4-S06, E04-S09).
+c source | text | N | | {{sqs}}, {{connector}}, {{webhook_inbox}}, {{outbound_webhook}}
+c queue_name | text | Y | |
+c connector_id | uuid | Y | |
+c message_id | text | N | | the original message or event ID, reused on replay so consumers deduplicate
+c payload_ct | bytea | N | |
+c enc_key_version | smallint | N | |
+c error_code | text | N | |
+c error_class | text | N | 'transient' | {{transient}}, {{permanent}}, {{schema}} (an unexpected vendor field or type, E04-S05-AC4), {{auth}}, {{mapping}}, {{patient_unmatched}}, {{malformed}}
+c error_detail | text | Y | | no personal data and no SQL text
+c correlation_id | text | Y | | the request or trace ID that links the failure to logs and traces (E04-S09-AC1)
+c payload_object_key | text | Y | | S3 key of a payload too large for the row (over 256 KB), encrypted under the tenant prefix; {{payload_ct}} then holds an empty marker
+c held_until | timestamptz | Y | | the purge skips the row until then (E04-S09-AC5)
+c held_by | uuid | Y | |
+c first_failed_at | timestamptz | N | |
+c attempts | smallint | N | |
+c status | text | N | 'open' | {{open}}, {{replayed}}, {{discarded}}
+c replayed_at | timestamptz | Y | |
+c replayed_by | uuid | Y | |
+c discard_reason | text | Y | |
+uq uq_dead_letters_message (tenant_id, source, message_id)
+ck ck_dead_letters_error_class CHECK (error_class IN ('transient', 'permanent', 'schema', 'auth', 'mapping', 'patient_unmatched', 'malformed'))
+ck ck_dead_letters_hold CHECK ((held_until IS NULL) = (held_by IS NULL))
+ix ix_dead_letters_purge (tenant_id, first_failed_at) WHERE held_until IS NULL
+ix ix_dead_letters_open (tenant_id, source, first_failed_at) WHERE status = 'open'
+fk tenant_id, connector_id -> connectors(tenant_id, id) restrict
+fk tenant_id, replayed_by -> staff_users(tenant_id, id) restrict
+fk tenant_id, held_by -> staff_users(tenant_id, id) restrict
+n A message without a tenant (backlog P2-S03-AC4, reason {{missing_tenant}}) never reaches this table: it stays in the SQS dead-letter queue and raises an alert, because no tenant context exists to write it under.
+
+## s3-18 | 3.18 Names used by other documents, and the tables they mean
+p Other LLD sections, the backlog and the sequences sometimes use, or used, a different name for a table specified here. Each name below has its own anchor, so old links resolve, and points at the one table engineers should create. No table is created under these names. Since the consistency review (12 Dec 2026) the backend LLD uses the table names, not these; the column below says where a name came from.
+aliases-begin Other names and their tables
+alias agent_checkpoints | checkpoints | Frontend LLD sections 13.2 and 13.8. The LangGraph checkpointer creates {{checkpoints}}, {{checkpoint_blobs}} and {{checkpoint_writes}} in schema {{agent_state}}; these names come from the library and cannot change.
+alias persons | patients | Frontend LLD. The person who receives care stays in Phase 1's {{patients}} table to avoid renaming every query.
+alias mpi_match_candidates | merge_candidates | Frontend LLD. Same table; the backend LLD already uses {{merge_candidates}}.
+alias role_assignments | memberships | Backend LLD section 6.1. A membership is the assignment of a role to a staff user with a scope.
+alias staff_memberships | memberships | Frontend LLD.
+alias tenant_settings | clinic_settings | Backend LLD sections 6 and 7, frontend LLD. Phase 1's name is kept; one row per tenant, branch overrides in [[branch_settings]].
+alias tenant_texts | translation_strings | Backend LLD section 6.2.
+alias kb_documents | knowledge_documents | Backend LLD section 6.1.
+alias kb_document_versions | knowledge_document_versions | Backend LLD section 6.1.
+alias fee_items | fee_schedules | Backend LLD section 6.1 (the fee master).
+alias voice_calls | calls | Frontend LLD. One {{calls}} table serves the voice assistant and the contact centre.
+alias prescription_items | prescription_lines | Frontend LLD. The brief and section 1.6 say "lines".
+alias connector_runs | sync_runs | Frontend LLD.
+alias patient_identifiers | person_identifiers | Backend LLD sections 10 and 11. The backend and frontend LLDs' other sections say {{person_identifiers}}, which is the table's name.
+alias integration_dead_letters | dead_letters | Backend LLD sections 10 and 11. One {{dead_letters}} table holds failed messages from SQS, connectors and webhooks; integration rows have {{source = 'connector'}} and a {{connector_id}}.
+alias consent_events | consent_records | Backlog E02-S02 ("writes a {{consent_events}} row"). Same ledger.
+alias outbox | outbox_events | Backlog P4-S01 ("commits an {{outbox}} row").
+alias department_payment_rules | branch_departments | Task breakdown t6 (E19-S09). Pay-to-confirm and its hold minutes per department are {{pay_to_confirm}} and {{payment_hold_minutes}} on the branch-department row, which already carries the emergency guard; refund tiers, fallback mode and counter QR expiry are {{payments.*}} settings.
+alias ai_price_versions | provider_rate_cards | Task breakdown t1 (P6-S07). The versioned AI price table is the {{vertex_ai}} rows of the one provider rate card; [[ai_usage]] {{price_table_version}} holds their {{version_label}}.
+aliases-end
+p The backlog's E01 stories also say {{facilities}} and {{facility_id}} for a branch. In the tenant's data plane the table is [[branches]] and the column {{branch_id}}; [[facilities]] is the platform's billing mirror of each branch, so the name has a real table of its own.

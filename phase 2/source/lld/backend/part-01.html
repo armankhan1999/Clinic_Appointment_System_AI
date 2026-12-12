@@ -1,0 +1,121 @@
+<section id="s6" aria-labelledby="s6-h">
+<h2 id="s6-h">6. The backend is one package of bounded contexts whose dependencies point inward</h2>
+<p class="section-sub">This section settles the package layout of <code>apps/backend</code>, the layering inside each bounded context, the import rules CI enforces, the shared kernel every context uses (tenant context, unit of work, errors, outbox, idempotency, crypto, clock, i18n), the five process entrypoints, where each Phase 1 module goes, and how configuration is loaded.</p>
+
+<div class="callout rule"><span class="label">Rules that hold for every backend module</span>
+<ul>
+<li>One modular monolith, one container image, five process types (ADR-201, <a href="SlotSense-AI-Phase-2-HLD.html#ADR-201">HLD</a>). Contexts never call each other over HTTP; they call a context's public contract in process, or react to its domain events.</li>
+<li>No context imports another context's ORM models, repositories or <code>infra</code> package. The only cross-context imports allowed are <code>&lt;context&gt;.contracts</code> and <code>shared</code>.</li>
+<li>Every database statement runs inside a tenant-scoped unit of work that sets <code>app.tenant_id</code> for that transaction only (ADR-204). Code that has no tenant (tenant resolution, the scheduler's fan-out, platform billing) uses named platform functions, never an unscoped tenant query.</li>
+<li>The tenant comes only from a server-side source: the staff session, the verified patient-app host, the channel identity a message arrived on, or the envelope of a job written by our own code. Never from a request body, a query string, a model output or anything a patient types.</li>
+<li>No personal data in SQL text, identifiers, comments or <code>application_name</code>. Supabase platform logs are stored in the EU (brief section 11, <code>research/data-ai-infra.md</code> 1b), so parameters are always bound and <code>hide_parameters=True</code> stays on, as in Phase 1 (<code>apps/backend/src/clinic/db/session.py:56-57</code>).</li>
+</ul></div>
+
+<h3 id="s6-1">6.1 Sixteen packages under <code>clinic/</code>: fifteen bounded contexts plus a shared kernel</h3>
+<p>The package keeps the name <code>clinic</code> to avoid churn (brief section 5). Phase 1 modules move into contexts gradually (6.10); until a module moves, it stays where it is and the import contracts list it under <code>ignore_imports</code> with an owner and a removal release.</p>
+<figure><pre class="diagram">apps/backend/src/clinic/
+├── shared/                 kernel: imports nothing from any context
+│   ├── tenancy.py          TenantContext, Actor types, contextvar, require_tenant()
+│   ├── db/                 engine router (pooled or dedicated), UnitOfWork, Base, session hooks
+│   ├── errors.py           ProblemError hierarchy, code registry, RFC 9457 rendering
+│   ├── outbox.py           OutboxWriter (same transaction), event envelope
+│   ├── idempotency.py      IdempotencyStore (Postgres)
+│   ├── crypto.py           KMS envelope encryption, AES-GCM, HMAC blind index
+│   ├── clock.py            Clock protocol, UTC now, tenant time-zone conversion
+│   ├── i18n.py             message catalogue, locale negotiation, plural rules
+│   ├── http.py             outbound HTTP: timeouts, jittered retries, circuit breaker
+│   ├── ratelimit.py        Valkey token buckets and short locks (ADR-210)
+│   ├── ports.py            Protocols other contexts implement: AuditWriter, Entitlements, Notifier
+│   └── observability.py    structlog + OpenTelemetry setup (moved from clinic/observability.py)
+├── platform/   identity/   org/        patients/   scheduling/
+├── channels/   assistant/  knowledge/  care/       engagement/
+├── payments/   estimates/  integration/ compliance/ analytics/
+├── entrypoints/
+│   ├── api.py   gateway.py   worker.py   scheduler.py   voice_agent.py   migrate.py
+└── config.py               Settings, extended per process (6.11)</pre>
+<figcaption>Package layout. Context names follow brief section 5. <code>entrypoints</code> is the composition root: the only place that imports every context and wires their contracts together.</figcaption></figure>
+
+<p>Every context has the same inner layout. A context may leave out a layer it does not need (for example <code>analytics</code> has no <code>domain</code> package).</p>
+<figure><pre class="diagram">scheduling/
+├── api/            FastAPI routers per family: staff.py, patient.py, ops.py; request/response schemas
+├── app/            application services (use cases), event handlers, queue handlers, ports it needs
+├── domain/         entities, value objects, policies, domain events; pure Python, no I/O, no clock reads
+├── infra/          SQLAlchemy models and repositories, external adapters, port implementations
+├── contracts.py    the public surface: service Protocols, DTOs, event payload types
+└── jobs.py         registrations: scheduled jobs and SQS handlers this context owns</pre>
+<figcaption>Inner layout of one bounded context. Only <code>contracts.py</code> is importable from other contexts.</figcaption></figure>
+
+<div class="table-wrap"><table class="data"><caption>What each context owns (tables link to section 3)</caption>
+<thead><tr><th scope="col">Context</th><th scope="col">Owns</th><th scope="col">Main tables</th><th scope="col">Features</th></tr></thead>
+<tbody>
+<tr><td class="id"><code>platform</code></td><td>Tenant catalog, plans, entitlements and feature switches, quotas, usage metering, subscriptions, invoices, tenant settings and branch overrides, domains, branding, status page data</td><td><a href="#tbl-tenants">tenants</a>, <a href="#tbl-tenant_domains">tenant_domains</a>, <a href="#tbl-plans">plans</a>, <a href="#tbl-tenant_entitlements">tenant_entitlements</a>, <a href="#tbl-clinic_settings">clinic_settings</a>, <a href="#tbl-branch_settings">branch_settings</a>, <a href="#tbl-feature_switches">feature_switches</a>, <a href="#tbl-usage_events">usage_events</a>, <a href="#tbl-invoices">invoices</a></td><td>F5, P2</td></tr>
+<tr><td class="id"><code>identity</code></td><td>Staff sign-in through Cognito (backend as OIDC client), server-side sessions, memberships, roles and scopes, SSO connections, platform operators and access grants, patient OTP sessions</td><td><a href="#tbl-staff_users">staff_users</a>, <a href="#tbl-staff_sessions">staff_sessions</a>, <a href="#tbl-memberships">memberships</a>, <a href="#tbl-roles">roles</a>, <a href="#tbl-role_permissions">role_permissions</a>, <a href="#tbl-idp_connections">idp_connections</a>, <a href="#tbl-patient_sessions">patient_sessions</a>, <a href="#tbl-otp_challenges">otp_challenges</a>, <a href="#tbl-operator_access_grants">operator_access_grants</a></td><td>F1 (SSO), P3, P8</td></tr>
+<tr><td class="id"><code>org</code></td><td>Organisation, branches (HFR ID), departments, doctors, rosters and leave, fee master, doctor profiles</td><td><a href="#tbl-branches">branches</a>, <a href="#tbl-departments">departments</a>, <a href="#tbl-doctors">doctors</a>, <a href="#tbl-doctor_schedules">doctor_schedules</a>, <a href="#tbl-doctor_leaves">doctor_leaves</a>, <a href="#tbl-fee_schedules">fee_schedules</a></td><td>F1, F9</td></tr>
+<tr><td class="id"><code>patients</code></td><td>Account holders (contact phone), persons, family links, identifiers (UHID, ABHA), duplicate matching and merge, ABHA verification and Scan &amp; Share intake</td><td><a href="#tbl-account_holders">account_holders</a>, <a href="#tbl-patients">patients</a>, <a href="#tbl-family_links">family_links</a>, <a href="#tbl-person_identifiers">person_identifiers</a>, <a href="#tbl-merge_candidates">merge_candidates</a></td><td>F6, F7, F8</td></tr>
+<tr><td class="id"><code>scheduling</code></td><td>Slot engine, holds, appointments, waitlist and offers, OPD queue tokens and display feeds, no-show risk scores</td><td><a href="#tbl-appointments">appointments</a>, <a href="#tbl-slot_holds">slot_holds</a>, <a href="#tbl-waitlist_entries">waitlist_entries</a>, <a href="#tbl-queue_tokens">queue_tokens</a>, <a href="#tbl-display_devices">display_devices</a></td><td>F1, F13, F14</td></tr>
+<tr><td class="id"><code>channels</code></td><td>Transport-neutral message model, adapters (WhatsApp, Telegram, SMS, email, web chat, voice), channel accounts, conversations, templates, delivery status, inbox and handoff assignment, calls and callbacks</td><td><a href="#tbl-channel_accounts">channel_accounts</a>, <a href="#tbl-conversations">conversations</a>, <a href="#tbl-messages">messages</a>, <a href="#tbl-message_templates">message_templates</a>, <a href="#tbl-handoff_tickets">handoff_tickets</a>, <a href="#tbl-emergency_alerts">emergency_alerts</a>, <a href="#tbl-calls">calls</a>, <a href="#tbl-callbacks">callbacks</a>, <a href="#tbl-work_queues">work_queues</a></td><td>F3, F11, F12</td></tr>
+<tr><td class="id"><code>assistant</code></td><td>LangGraph supervisor and subgraphs, tools, guard nodes, checkpointer, interrupts, prompt registry and rollouts, model routing, AI usage metering</td><td><a href="#tbl-agent_interrupts">agent_interrupts</a>, <a href="#tbl-prompt_versions">prompt_versions</a>, <a href="#tbl-prompt_rollouts">prompt_rollouts</a>, <a href="#tbl-ai_usage">ai_usage</a>, checkpoint tables (9.7)</td><td>F10, F11, F12 (summaries)</td></tr>
+<tr><td class="id"><code>knowledge</code></td><td>Approved patient answers (Phase 1 <code>clinic_info</code>), controlled documents with versions and approvals, chunks, embeddings, hybrid search, read-and-acknowledge</td><td><a href="#tbl-knowledge_documents">knowledge_documents</a>, <a href="#tbl-knowledge_document_versions">knowledge_document_versions</a>, <a href="#tbl-knowledge_chunks">knowledge_chunks</a>, <a href="#tbl-clinic_info">clinic_info</a></td><td>F10, F21</td></tr>
+<tr><td class="id"><code>care</code></td><td>Prescriptions and templates, reports and release holds, document delivery, teleconsults, follow-up and discharge journeys, warning-sign flags</td><td><a href="#tbl-prescriptions">prescriptions</a>, <a href="#tbl-reports">reports</a>, <a href="#tbl-document_deliveries">document_deliveries</a>, <a href="#tbl-teleconsults">teleconsults</a>, <a href="#tbl-journeys">journeys</a>, <a href="#tbl-journey_steps">journey_steps</a></td><td>F15, F16, F17</td></tr>
+<tr><td class="id"><code>engagement</code></td><td>Reminder policies and sends, surveys, complaints and CAPA, enquiries, referrals and referral partners (callbacks belong to <code>channels</code>, as in the data LLD)</td><td><a href="#tbl-reminders">reminders</a>, <a href="#tbl-surveys">surveys</a>, <a href="#tbl-survey_responses">survey_responses</a>, <a href="#tbl-complaints">complaints</a>, <a href="#tbl-capa_actions">capa_actions</a>, <a href="#tbl-enquiries">enquiries</a>, <a href="#tbl-referrals">referrals</a>, <a href="#tbl-referral_partners">referral_partners</a></td><td>F12, F14, F18</td></tr>
+<tr><td class="id"><code>payments</code></td><td>Gateway adapters (each hospital's own account), payment intents and links, refunds with approval, settlements, daily reconciliation</td><td><a href="#tbl-payment_intents">payment_intents</a>, <a href="#tbl-payments">payments</a>, <a href="#tbl-refunds">refunds</a>, <a href="#tbl-settlements">settlements</a>, <a href="#tbl-reconciliation_items">reconciliation_items</a></td><td>F19</td></tr>
+<tr><td class="id"><code>estimates</code></td><td>Tariffs (HIS is master), itemised estimates, insurance cases, document checks, IRDAI clock timestamps</td><td><a href="#tbl-tariffs">tariffs</a>, <a href="#tbl-estimates">estimates</a>, <a href="#tbl-insurance_cases">insurance_cases</a></td><td>F20</td></tr>
+<tr><td class="id"><code>integration</code></td><td>Connector framework, per-tenant connector config and mappings, FHIR R4 (NRCeS), HL7 v2 through Open Integration Engine, batch import, signed outbound webhooks, dead letters and replay</td><td><a href="#tbl-connectors">connectors</a>, <a href="#tbl-connector_mappings">connector_mappings</a>, <a href="#tbl-sync_runs">sync_runs</a>, <a href="#tbl-outbound_webhook_subscriptions">outbound_webhook_subscriptions</a>, <a href="#tbl-outbound_webhook_deliveries">outbound_webhook_deliveries</a></td><td>F4</td></tr>
+<tr><td class="id"><code>compliance</code></td><td>Consent ledger and notices, rights requests and erasure orchestration, retention policies, breach console, audit hash chain and exports, sub-processor register</td><td><a href="#tbl-consent_records">consent_records</a>, <a href="#tbl-rights_requests">rights_requests</a>, <a href="#tbl-erasure_steps">erasure_steps</a>, <a href="#tbl-retention_policies">retention_policies</a>, <a href="#tbl-breach_incidents">breach_incidents</a>, <a href="#tbl-audit_log">audit_log</a>, <a href="#tbl-sub_processors">sub_processors</a></td><td>F2</td></tr>
+<tr><td class="id"><code>analytics</code></td><td>KPI queries over materialized views, exports and schedules, business metrics for the operations console</td><td>views defined in section 3; <a href="#tbl-export_jobs">export_jobs</a></td><td>F22, F5 (business numbers)</td></tr>
+<tr><td class="id"><code>shared</code></td><td>Kernel only: no business rules, no tables except kernel tables</td><td><a href="#tbl-outbox_events">outbox_events</a>, <a href="#tbl-webhook_inbox">webhook_inbox</a>, <a href="#tbl-idempotency_keys">idempotency_keys</a>, <a href="#tbl-job_runs">job_runs</a></td><td>P2, P4</td></tr>
+</tbody></table></div>
+
+<h3 id="s6-2">6.2 Layers inside a context, and import rules that CI enforces</h3>
+<p>Inside a context, <code>api</code> and <code>infra</code> sit on top, <code>app</code> in the middle and <code>domain</code> at the bottom. <code>api</code> turns HTTP into calls on application services; <code>infra</code> implements the ports the application layer declares; neither imports the other. The composition root in <code>entrypoints</code> binds ports to implementations. This keeps Phase 1's direction rule (routes call services, services call the database, nothing calls back up: <code>docs/architecture/hld-lld.md</code> A4, lines 118-158) and removes its two recorded shortcuts: the login limiter reusing the bot's <code>RateLimiter</code>, and <code>GET /doctors</code> querying the ORM model straight from the route (<code>routes_staff.py:107-116</code>; <code>hld-lld.md:156-158</code>).</p>
+<div class="table-wrap"><table class="data"><caption>What each layer may do</caption>
+<thead><tr><th scope="col">Layer</th><th scope="col">May import</th><th scope="col">May not</th><th scope="col">Typical content</th></tr></thead>
+<tbody>
+<tr><td class="id"><code>api</code></td><td>own <code>app</code>, own <code>domain</code> types, <code>shared</code>, FastAPI, Pydantic</td><td>own <code>infra</code>, SQLAlchemy, any other context except its <code>contracts</code></td><td>Routers, dependencies (session, CSRF, entitlement, idempotency, ETag), response models</td></tr>
+<tr><td class="id"><code>app</code></td><td>own <code>domain</code>, <code>shared</code>, other contexts' <code>contracts</code></td><td>own <code>infra</code>, <code>api</code>, FastAPI, SQLAlchemy ORM classes</td><td>Use cases that open a unit of work, call repositories through ports, write outbox events and audit entries</td></tr>
+<tr><td class="id"><code>domain</code></td><td>standard library, <code>shared.errors</code>, <code>shared.clock</code> types</td><td>anything with I/O; any other context</td><td>Slot arithmetic, booking policy, waitlist offer rules, duplicate-match scoring rules, state machines</td></tr>
+<tr><td class="id"><code>infra</code></td><td>own <code>app</code> ports, own <code>domain</code>, <code>shared</code>, SQLAlchemy, SDKs</td><td>own <code>api</code>; other contexts' <code>infra</code></td><td>ORM models, repositories, gateway adapters, SQS handlers' I/O</td></tr>
+</tbody></table></div>
+
+<p>The rules are checked by Import Linter in CI. The contract types used below (layers with <code>containers</code>, pipe-separated independent siblings, forbidden with wildcards) are documented by the project (<a href="https://github.com/import-linter/import-linter/blob/main/docs/contract_types/layers.md">layers</a>, <a href="https://github.com/import-linter/import-linter/blob/main/docs/contract_types/forbidden.md">forbidden</a>; both pages fetched 12 Dec 2026). Import Linter is a new development dependency <span class="pill">Proposed</span>; it needs Arman's approval before it is added (global rule on new dependencies).</p>
+<pre><code>[tool.importlinter]
+root_package = "clinic"
+
+[[tool.importlinter.contracts]]
+name = "Layers inside every bounded context"
+type = "layers"
+containers = ["clinic.platform", "clinic.identity", "clinic.org", "clinic.patients",
+              "clinic.scheduling", "clinic.channels", "clinic.assistant", "clinic.knowledge",
+              "clinic.care", "clinic.engagement", "clinic.payments", "clinic.estimates",
+              "clinic.integration", "clinic.compliance", "clinic.analytics"]
+layers = ["(api) | (infra)", "(app)", "(domain)"]
+
+[[tool.importlinter.contracts]]
+name = "The shared kernel imports no context"
+type = "forbidden"
+source_modules = ["clinic.shared"]
+forbidden_modules = ["clinic.platform", "clinic.identity", "clinic.org", "clinic.patients",
+                     "clinic.scheduling", "clinic.channels", "clinic.assistant", "clinic.knowledge",
+                     "clinic.care", "clinic.engagement", "clinic.payments", "clinic.estimates",
+                     "clinic.integration", "clinic.compliance", "clinic.analytics", "clinic.entrypoints"]
+
+[[tool.importlinter.contracts]]
+name = "No context reaches into another context's internals"
+type = "forbidden"
+source_modules = ["clinic.scheduling"]          # one contract per context, generated by a script
+forbidden_modules = ["clinic.*.infra", "clinic.*.api", "clinic.*.app", "clinic.*.domain"]
+ignore_imports = ["clinic.scheduling.** -&gt; clinic.scheduling.**"]
+
+[[tool.importlinter.contracts]]
+name = "Domain code has no I/O libraries"
+type = "forbidden"
+source_modules = ["clinic.*.domain"]
+forbidden_modules = ["sqlalchemy", "fastapi", "httpx", "boto3", "google", "langgraph"]
+# needs include_external_packages = true at the top level</code></pre>
+<div class="callout warn"><span class="label">Not verified</span><p><span class="pill unverified">Not verified</span> Whether an optional layer written as <code>(api) | (infra)</code> combines the optional-layer and independent-sibling syntaxes in one line, and whether <code>ignore_imports</code> accepts the <code>**</code> wildcard on both sides in the version we would pin. The docs show each feature separately. Verify by running <code>lint-imports</code> against a two-context spike before the contracts are merged; if the combination is rejected, split it into one layers contract per context.</p></div>
+<p>Three further rules are checked by tests rather than Import Linter, because they are about values, not imports:</p>
+<ul>
+<li>Every ORM model under <code>*/infra/</code> that maps a tenant table declares a <code>tenant_id</code> column and is registered in the RLS manifest; a test compares the manifest with <code>pg_class.relforcerowsecurity</code> in the test database (LLD section 2 owns the policy template).</li>
+<li>Every router endpoint declares its auth family, entitlement key (or <code>None</code>), idempotency mode and rate-limit class through one decorator, <code>@endpoint(...)</code>; a test walks the FastAPI route table and fails on any route without it. The catalogue in section 7 is generated from the same metadata, so the document and the code cannot drift.</li>
+<li>Every domain event type has a schema version and an entry in the event catalogue (8.2); a test fails on an unregistered type.</li>
+</ul>
