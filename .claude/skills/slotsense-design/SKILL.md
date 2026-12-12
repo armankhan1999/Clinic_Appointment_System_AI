@@ -1,7 +1,7 @@
 ---
 name: slotsense-design
 description: SlotSense AI design system and UI/UX rules (DynPro-derived brand, healthcare SaaS). Use for ANY visual or interaction work in this repo - the staff dashboard (apps/web), the public product site (apps/site), new screens, components, colours, typography, motion, copy on screens, or a UI review.
-when_to_use: "redesign", "new page", "component", "style", "theme", "colour", "font", "animation", "landing page", "homepage", "dashboard UI", "UX review", "make it look premium"
+when_to_use: '"redesign", "new page", "component", "style", "theme", "colour", "font", "animation", "landing page", "homepage", "dashboard UI", "UX review", "make it look premium"'
 ---
 
 # SlotSense AI design system
