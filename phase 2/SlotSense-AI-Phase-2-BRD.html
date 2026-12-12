@@ -1,0 +1,1041 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlotSense AI | Phase 2 BRD</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23693cf4%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c360b3%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22url%28%23g%29%22/%3E%3Cg%20fill%3D%22%23fff%22%20transform%3D%22translate%286.7%206.7%29%20scale%280.775%29%22%3E%3Crect%20x%3D%223%22%20y%3D%224%22%20width%3D%2213%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Crect%20x%3D%223%22%20y%3D%2210.4%22%20width%3D%2218%22%20height%3D%223.2%22%20rx%3D%221.6%22/%3E%3Crect%20x%3D%223%22%20y%3D%2216.8%22%20width%3D%229%22%20height%3D%223.2%22%20rx%3D%221.6%22%20opacity%3D%220.55%22/%3E%3Ccircle%20cx%3D%2219.5%22%20cy%3D%225.6%22%20r%3D%222.1%22/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #F5F6FB;
+    --panel: #ECEEF6;
+    --line: #E1E4F0;
+    --line-strong: #C9CDE6;
+    --text: #11183D;
+    --text-2: #3A4163;
+    --muted: #4E5672;
+    --accent: #693CF4;
+    --accent-text: #5B2EE6;
+    --accent-tint: #EEEBFF;
+    --accent-strong: #4A22C4;
+    --accent-line: #D5CCFF;
+    --rule-color: #0B7A67;
+    --rule-tint: #E3F6F1;
+    --rule-line: #BFE5DA;
+    --heading: "Stack Sans Headline", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    --body: "Stack Sans Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text-2);
+    font: 16px/1.6 var(--body);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 32px; }
+  a { color: var(--accent-text); text-underline-offset: 3px; }
+  a:hover { color: var(--accent-strong); }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  h1, h2, h3 { font-family: var(--heading); color: var(--text); font-weight: 500; margin: 0; }
+
+  /* Header */
+  header { padding: 64px 0 40px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--body); color: var(--text); margin-bottom: 28px; }
+  .brand-mark { width: 26px; height: 26px; flex: none; }
+  .brand .doc { color: var(--muted); font-weight: 400; }
+  h1 { font-size: clamp(32px, 4.6vw, 46px); line-height: 1.12; letter-spacing: -0.012em; max-width: 20ch; }
+  .lead { font-size: 18.5px; line-height: 1.55; max-width: 62ch; margin: 18px 0 32px; }
+  .meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin: 0; }
+  .meta div { border-top: 2px solid var(--line-strong); padding-top: 10px; }
+  .meta dt { font-size: 13px; color: var(--muted); }
+  .meta dd { margin: 2px 0 0; color: var(--text); font-size: 15px; }
+  .rule {
+    margin: 36px 0 0; padding: 18px 22px; background: var(--panel);
+    border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+    font: 18px/1.5 var(--heading); color: var(--text); max-width: 78ch;
+  }
+  .changes { margin: 16px 0 0; font-size: 15px; max-width: 86ch; }
+
+  /* Sections */
+  section { padding: 56px 0 8px; }
+  h2 { font-size: 30px; line-height: 1.2; }
+  .section-sub { margin: 8px 0 0; color: var(--muted); max-width: 70ch; }
+
+  /* Overview */
+  .glance { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 28px; margin-top: 28px; }
+  .glance-group h3 { font-size: 19px; padding-bottom: 10px; border-bottom: 1px solid var(--line-strong); }
+  .glance-group p { margin: 8px 0 10px; font-size: 14px; color: var(--muted); min-height: 3.2em; }
+  .glance ol { list-style: none; margin: 0; padding: 0; }
+  .glance li { padding: 7px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 38px 1fr auto; align-items: start; }
+  .glance li span { font: 600 13px/1.9 var(--body); color: var(--accent-text); }
+  .glance li a { color: var(--text); text-decoration: none; }
+  .glance li a:hover { color: var(--accent-text); text-decoration: underline; }
+  .glance li em { font-style: normal; font: 600 11.5px/1 var(--body); color: var(--accent-strong); background: var(--accent-tint); padding: 3px 6px; border-radius: 5px; margin: 4px 0 0 8px; }
+
+  /* Feature rows */
+  .group-head { padding-top: 8px; }
+  .feat { display: grid; grid-template-columns: 290px 1fr; gap: 40px; padding: 30px 0; border-top: 1px solid var(--line); }
+  .group-head + .feat { margin-top: 24px; }
+  .fid { font: 500 26px/1 var(--heading); color: var(--accent); }
+  .feat h3 { font-size: 21px; line-height: 1.3; margin-top: 10px; }
+  .users { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+  .badge { display: inline-block; margin: 12px 6px 0 0; font: 600 12.5px/1 var(--body); color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); padding: 6px 9px; border-radius: 6px; }
+  .badge.new { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent-strong); }
+  .rows { display: grid; grid-template-columns: 118px 1fr; column-gap: 20px; row-gap: 14px; margin: 0; }
+  .rows dt { font: 600 13.5px/1.7 var(--body); color: var(--muted); }
+  .rows dd { margin: 0; }
+  .rows ul { margin: 0; padding-left: 18px; }
+  .rows li + li { margin-top: 4px; }
+  .pain { color: var(--text); }
+  .pain strong { font-weight: 600; }
+  .src { font-size: 13px; white-space: nowrap; }
+  .tag { display: inline-block; font: 600 12.5px/1 var(--body); padding: 5px 8px; border-radius: 6px; background: var(--accent-tint); color: var(--accent-strong); margin: 0 4px 4px 0; vertical-align: 1px; }
+  .tag.rule-based { background: var(--rule-tint); color: var(--rule-color); }
+
+  /* AI architecture */
+  .arch { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 28px; }
+  .flow { display: grid; gap: 12px; }
+  .tier { display: flex; align-items: stretch; gap: 10px; }
+  .node { flex: 1; background: #fff; border: 1px solid var(--line-strong); border-radius: 8px; padding: 12px 14px; }
+  .node b { display: block; font: 500 16px/1.3 var(--heading); color: var(--text); }
+  .node small { display: block; margin-top: 4px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+  .node.core { background: var(--accent-tint); border-color: var(--accent-line); }
+  .node.guard { background: var(--rule-tint); border-color: var(--rule-line); }
+  .arrow { align-self: center; color: var(--accent); font: 18px/1 var(--body); }
+  .down { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); color: var(--accent); font: 18px/1 var(--body); }
+  .down span { justify-self: center; }
+  .down.from-right span { grid-column: 3; }
+  .down.to-left span { grid-column: 1; }
+  .tier-label { font: 600 13px/1 var(--body); color: var(--muted); margin: 4px 0 -4px; }
+  .agents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .agents .node { padding: 10px 12px; }
+  .agents .node b { font-size: 15px; }
+  aside.loops { display: grid; gap: 14px; align-content: start; }
+  .loop { background: var(--panel); border-radius: 8px; padding: 16px 18px; }
+  .loop h3 { font-size: 17px; }
+  .loop ul { margin: 8px 0 0; padding-left: 18px; font-size: 14.5px; }
+
+  /* Stack table */
+  .stack { width: 100%; border-collapse: collapse; margin-top: 24px; font-size: 15px; }
+  .stack th { text-align: left; font: 600 13px/1.4 var(--body); color: var(--muted); padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line-strong); }
+  .stack td { padding: 14px 14px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .stack td:first-child { font: 500 16px/1.4 var(--heading); color: var(--text); width: 210px; }
+  .stack td:last-child { color: var(--muted); width: 240px; }
+  .stack b { color: var(--text); font-weight: 600; }
+
+  /* Out of scope */
+  details { margin-top: 24px; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+  summary { cursor: pointer; padding: 16px 0; font: 500 19px/1.3 var(--heading); color: var(--text); }
+  .out { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 15px; }
+  .out td { padding: 10px 14px 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  .out td:first-child { color: var(--text); width: 42%; }
+
+  /* SaaS rows and commercial model */
+  .saas p { margin: 0; display: grid; grid-template-columns: 9.4em minmax(0, 1fr); column-gap: 12px; }
+  .saas p + p { margin-top: 4px; }
+  .saas span { font: 600 13.5px/1.75 var(--body); color: var(--muted); }
+  .glance ol.plain li { grid-template-columns: 1fr; }
+  .sub { margin-top: 44px; }
+  .sub h3 { font-size: 22px; line-height: 1.3; }
+  .sub > p { max-width: 80ch; margin: 10px 0 0; }
+  .sub > ul, .sub > ol { max-width: 84ch; margin: 12px 0 0; padding-left: 20px; }
+  .sub li + li { margin-top: 6px; }
+  .grid-table { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 15px; }
+  .grid-table th { text-align: left; font: 600 13px/1.4 var(--body); color: var(--muted); padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line-strong); }
+  .grid-table td { padding: 14px 14px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .grid-table td:first-child { font: 500 16px/1.4 var(--heading); color: var(--text); width: 200px; }
+  .grid-table td code { font-size: 0.86em; color: var(--text); }
+  .grid-table b, .sub b { color: var(--text); font-weight: 600; }
+
+  footer { margin-top: 64px; padding: 28px 0 56px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  footer p { margin: 0 0 6px; max-width: 90ch; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.92em; }
+
+  @media (max-width: 900px) {
+    .wrap { padding: 0 20px; }
+    .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .glance { grid-template-columns: 1fr; }
+    .glance-group p { min-height: 0; }
+    .feat { grid-template-columns: 1fr; gap: 16px; }
+    .rows { grid-template-columns: 1fr; row-gap: 4px; }
+    .rows dd { margin-bottom: 10px; }
+    .arch { grid-template-columns: 1fr; }
+    .tier { flex-direction: column; }
+    .tier .arrow { transform: rotate(90deg); align-self: center; }
+    .down { display: block; text-align: center; }
+    .note { display: block; margin-top: 2px; }
+    .agents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stack td:first-child, .stack td:last-child { width: auto; }
+    .stack thead { display: none; }
+    .stack tr { display: block; border-bottom: 1px solid var(--line); padding: 10px 0; }
+    .stack td { display: block; border: 0; padding: 2px 0; }
+    .grid-table td:first-child { width: auto; }
+    .grid-table thead { display: none; }
+    .grid-table tr { display: block; border-bottom: 1px solid var(--line); padding: 10px 0; }
+    .grid-table td { display: block; border: 0; padding: 2px 0; }
+    .saas p { grid-template-columns: 1fr; }
+  }
+  @media print {
+    body { background: #fff; font-size: 12.5px; }
+    header { padding-top: 0; }
+    .feat, .stack tr, .grid-table tr, .arch { break-inside: avoid; }
+    section { padding-top: 28px; }
+    a { color: var(--text); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#693cf4"/><stop offset="1" stop-color="#c360b3"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><g fill="#fff" transform="translate(6.7 6.7) scale(0.775)"><rect x="3" y="4" width="13" height="3.2" rx="1.6" opacity="0.55"/><rect x="3" y="10.4" width="18" height="3.2" rx="1.6"/><rect x="3" y="16.8" width="9" height="3.2" rx="1.6" opacity="0.55"/><circle cx="19.5" cy="5.6" r="2.1"/></g></svg>SlotSense AI <span class="doc">Business requirements, Phase 2</span></div>
+    <h1>From clinic receptionist to hospital-chain platform</h1>
+    <p class="lead">Twenty-two features for multispecialty hospitals and pan-India hospital chains, sold as a multi-tenant subscription SaaS. Each one fixes a pain point hospitals have today, builds on the working Phase 1 system, and states which plan includes it, what is metered and what each hospital configures.</p>
+    <dl class="meta">
+      <div><dt>Status</dt><dd>Draft version 3, for approval</dd></div>
+      <div><dt>Date</dt><dd>12 December 2026</dd></div>
+      <div><dt>Buyers</dt><dd>Multispecialty hospitals and chains</dd></div>
+      <div><dt>Delivery</dt><dd>Subscription SaaS, data hosted in India</dd></div>
+    </dl>
+    <p class="rule">Design rule: AI drafts, suggests and finds answers, and people approve. Money, identity, slots, tax and clinical decisions stay with rules and clinicians.</p>
+    <p class="changes">New in version 3: SlotSense AI is sold to many hospitals on subscription. Every feature now has a SaaS row (plan, meter, hospital settings), and a new section, <a href="#saas">How SlotSense AI is sold</a>, covers plans, the pricing model, usage costs, billing and tax, and the changes that make today's system multi-tenant. Version 2 added the AI voice receptionist, contact-centre desk, smart OPD queue, e-prescription with reports, video follow-ups, follow-up journeys, verified ratings with complaints, and the SaaS operations console; they are marked "New".</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section aria-labelledby="glance-h">
+    <h2 id="glance-h">The twenty-two features at a glance</h2>
+    <div class="glance">
+      <div class="glance-group">
+        <h3>SaaS platform foundations</h3>
+        <p>What every hospital or chain needs before go-live.</p>
+        <ol>
+          <li><span>F1</span><a href="#f1">Multi-hospital, branch and department platform</a></li>
+          <li><span>F2</span><a href="#f2">Privacy, security and compliance centre</a></li>
+          <li><span>F3</span><a href="#f3">Omnichannel front door, WhatsApp first</a></li>
+          <li><span>F4</span><a href="#f4">Integration hub for HIS and data sources</a></li>
+          <li><span>F5</span><a href="#f5">SaaS operations console</a><em>New</em></li>
+        </ol>
+      </div>
+      <div class="glance-group">
+        <h3>Patient identity</h3>
+        <p>Who the patient is, checked the way Indian hospitals do it.</p>
+        <ol>
+          <li><span>F6</span><a href="#f6">Family booking: one phone, many patients</a></li>
+          <li><span>F7</span><a href="#f7">Identity check 1: two identifiers and duplicate guard</a></li>
+          <li><span>F8</span><a href="#f8">Identity check 2: ABHA, pre-registration and Scan &amp; Share</a></li>
+        </ol>
+      </div>
+      <div class="glance-group">
+        <h3>Access and front office</h3>
+        <p>How patients reach the right doctor, by chat, phone or in person.</p>
+        <ol>
+          <li><span>F9</span><a href="#f9">Doctor profiles for patients</a></li>
+          <li><span>F10</span><a href="#f10">Multilingual AI chat assistant</a></li>
+          <li><span>F11</span><a href="#f11">AI voice receptionist</a><em>New</em></li>
+          <li><span>F12</span><a href="#f12">Contact centre and enquiry desk</a><em>New</em></li>
+          <li><span>F13</span><a href="#f13">Smart OPD queue and live wait time</a><em>New</em></li>
+          <li><span>F14</span><a href="#f14">No-show prevention and smart waitlist</a></li>
+        </ol>
+      </div>
+      <div class="glance-group">
+        <h3>Care after the consultation</h3>
+        <p>Prescriptions, reports, follow-ups and the patient's voice.</p>
+        <ol>
+          <li><span>F15</span><a href="#f15">E-prescription and reports on WhatsApp</a><em>New</em></li>
+          <li><span>F16</span><a href="#f16">Video teleconsultation for follow&#8209;ups</a><em>New</em></li>
+          <li><span>F17</span><a href="#f17">Follow-up and discharge journeys</a><em>New</em></li>
+          <li><span>F18</span><a href="#f18">Feedback, complaints and verified ratings</a><em>New</em></li>
+        </ol>
+      </div>
+      <div class="glance-group">
+        <h3>Money, knowledge and insight</h3>
+        <p>Faster payments, clear costs, current SOPs and numbers leaders trust.</p>
+        <ol>
+          <li><span>F19</span><a href="#f19">Billing and payments, UPI-first</a></li>
+          <li><span>F20</span><a href="#f20">Cost estimates and cashless-insurance companion</a></li>
+          <li><span>F21</span><a href="#f21">Staff knowledge hub for SOPs and policies</a></li>
+          <li><span>F22</span><a href="#f22">Chain analytics and NABH quality KPIs</a></li>
+        </ol>
+      </div>
+      <div class="glance-group">
+        <h3>How it is sold</h3>
+        <p>Plans, pricing, costs, tax and the move to many tenants.</p>
+        <ol class="plain">
+          <li><a href="#plans">Three plans, priced per facility</a></li>
+          <li><a href="#pricing">Pricing model and usage costs</a></li>
+          <li><a href="#billing">Billing, GST and TDS</a></li>
+          <li><a href="#multi-tenant">Today's system, made multi-tenant</a></li>
+          <li><a href="#metrics">Numbers we run the business on</a></li>
+          <li><a href="#decisions">Decisions needed before the first quote</a></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- Group 1 -->
+  <section aria-labelledby="g1-h">
+    <div class="group-head">
+      <h2 id="g1-h">SaaS platform foundations</h2>
+      <p class="section-sub">What every hospital or chain needs before go-live.</p>
+    </div>
+
+    <article class="feat" id="f1">
+      <div>
+        <div class="fid">F1</div>
+        <h3>Multi-hospital, branch and department platform</h3>
+        <p class="users">For patients, the call centre, branch and chain admins</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Patients and call-centre agents can't see doctors and slots across a chain's branches, so they phone or visit each one. Chains keep growing: 18 large chains plan <strong>34,000+ new beds</strong> by FY2030. <a class="src" href="https://www.icra.in/Research/ViewResearchReport/private-sector-investments-driving-capacity-growth-outlay-of-rs-40-000-crore-seen-over-fy2026-to-fy2030-towards-34-000-bed-additions/6779" target="_blank" rel="noopener noreferrer">ICRA</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Organisation, branch, department, doctor and roster structure. Each hospital or chain is isolated, with one patient record across a chain's branches.</li>
+          <li>Central service and price lists, with branch-level overrides.</li>
+          <li>Earliest slot for a department across all branches; staff roles scoped to a branch or department, with single sign-on.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Department guide</span> <span class="note">Suggests the right department after the emergency check. It never names a condition and always offers the front desk.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Departments in Hospital; many hospitals and branches, cross-branch search and single sign-on in Hospital chain.</p><p><span>Metered</span>Facilities: the unit each subscription is priced on.</p><p><span>Each hospital sets</span>Branches, departments, rosters, staff roles and price lists, all by configuration, never custom code.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f2">
+      <div>
+        <div class="fid">F2</div>
+        <h3>Privacy, security and compliance centre</h3>
+        <p class="users">For the hospital's data protection officer, IT security, admins and patients</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Hospitals stay liable for their software vendors. DPDP penalties reach <strong>₹250 crore</strong> and the core duties apply from <strong>13 May 2027</strong>; CERT-In already demands incident reports within 6 hours. <a class="src" href="https://static.pib.gov.in/WriteReadData/specificdocs/documents/2025/nov/doc20251117695301.pdf" target="_blank" rel="noopener noreferrer">PIB, Nov 2025</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Consent ledger with one-tap withdrawal; rights desk with a 90-day timer; retention and erasure rules per hospital.</li>
+          <li>Breach console with 6-hour (CERT-In) and 72-hour (Data Protection Board) clocks.</li>
+          <li>Multi-factor login for staff, a tamper-evident audit log, and all data and logs kept in India.</li>
+          <li>A standard data processing agreement and sub-processor register for every hospital.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Privacy shield</span> <span class="note">Personal identifiers are removed before every AI call, and erasure also wipes AI memory and traces.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan; compliance is never an upsell. A dedicated database and customer-managed keys are a Hospital chain option.</p><p><span>Metered</span>Nothing.</p><p><span>Each hospital sets</span>Retention periods, consent wording, and data protection officer and breach contacts.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f3">
+      <div>
+        <div class="fid">F3</div>
+        <h3>Omnichannel front door, WhatsApp first</h3>
+        <p class="users">For patients</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Indian patients live on WhatsApp: Apollo 24|7 saw <strong>49% more bookings</strong> with WhatsApp Flows than with its usual chatbot (2023, vendor case study). Not every patient uses WhatsApp, and hospital tenders also ask for SMS and email. <a class="src" href="https://www.infobip.com/customer/apollo-247" target="_blank" rel="noopener noreferrer">Infobip case study</a> <a class="src" href="https://health.odisha.gov.in/sites/default/files/2026-06/RFP-Final%20C4.pdf" target="_blank" rel="noopener noreferrer">Odisha RFP 2026</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Each hospital's own branded, rupee-billed WhatsApp number, with booking and family selection as tap-through forms.</li>
+          <li>SMS and email as fallbacks, plus a booking widget and web chat for the hospital's website. Telegram stays.</li>
+          <li>Staff can take over any chat. Bot replies beyond 1,000 free service messages a month are billable, so message cost is metered per hospital.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Shared agent brain</span> <span class="note">The same agents serve every channel, tuned to finish in fewer messages.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan.</p><p><span>Metered</span>WhatsApp messages by Meta category, at Meta's rate plus a published markup; SMS.</p><p><span>Each hospital sets</span>Its own INR-billed WhatsApp number and templates, channel switches and branding.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f4">
+      <div>
+        <div class="fid">F4</div>
+        <h3>Integration hub for HIS and data sources</h3>
+        <p class="users">For hospital IT and our implementation team</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain"><strong>40% of Indian hospital CIOs</strong> say new apps are hard to integrate with legacy systems, and double entry kills adoption. <a class="src" href="https://www.ey.com/en_in/newsroom/2025/09/indian-hospitals-to-hike-it-innovation" target="_blank" rel="noopener noreferrer">EY, Sep 2025</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Configurable connectors per hospital: FHIR R4 (India profiles), vendor APIs, HL7 v2, database or CSV batch, signed webhooks.</li>
+          <li>Slots held and confirmed against the HIS, which stays the master for slots and bills. Target: live sync where the HIS has APIs, and within 15 minutes for batch sources.</li>
+          <li>Retries, replay and a connector-health page.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">No AI by design: data mappings stay predictable and auditable.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>One standard HIS connector in Hospital; more and custom connectors in Hospital chain.</p><p><span>Metered</span>Connectors, each with a one-time setup fee.</p><p><span>Each hospital sets</span>Connector type, field mappings and sync schedule. A connector built for one HIS vendor is reused by every hospital on that HIS.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f5">
+      <div>
+        <div class="fid">F5</div>
+        <h3>SaaS operations console</h3>
+        <p class="users">For hospital admins and finance, and our operations and support team</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Hospitals buy on service levels and predictable cost. A 2026 Odisha health-IT tender demands <strong>at least 99% uptime</strong>, a <strong>4-hour fix</strong> for critical incidents, and payment penalties below target. <a class="src" href="https://health.odisha.gov.in/sites/default/files/2026-06/RFP-Final%20C4.pdf" target="_blank" rel="noopener noreferrer">Odisha RFP 2026</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Guided onboarding: import branches, departments, doctors and schedules from the HIS or a spreadsheet, and go live branch by branch.</li>
+          <li>Plans and feature switches per hospital; usage metering for messages, AI and call minutes; a monthly GST invoice to each hospital.</li>
+          <li>White-label branding, a public status page with uptime against the SLA, and a support desk with response targets.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">Usage and AI cost per hospital are counted, not estimated.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan: each hospital sees its plan, usage, invoices and the status page.</p><p><span>Metered</span>This is where every meter in this document is counted, per hospital and per facility.</p><p><span>Each hospital sets</span>Feature switches within its plan, billing contacts, the GSTIN for each facility, and white-label branding.</p></dd>
+      </dl>
+    </article>
+  </section>
+
+  <!-- Group 2 -->
+  <section aria-labelledby="g2-h">
+    <div class="group-head">
+      <h2 id="g2-h">Patient identity</h2>
+      <p class="section-sub">Who the patient is, checked the way Indian hospitals do it.</p>
+    </div>
+
+    <article class="feat" id="f6">
+      <div>
+        <div class="fid">F6</div>
+        <h3>Family booking: one phone, many patients</h3>
+        <p class="users">For caregivers and the front desk</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">One phone books for the whole family, and ABDM itself allows <strong>up to 6 ABHA numbers per mobile</strong>. Today our system allows only one patient per phone number. <a class="src" href="https://docs.abdm.gov.in/docs/hiecm/v3/api/m1/errors" target="_blank" rel="noopener noreferrer">ABDM docs</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>One account holder (the phone number) with linked family members: name, full date of birth, sex, relationship and consent.</li>
+          <li>A "Who is this for?" picker; book several family members in one conversation.</li>
+          <li>Reminders go to the account holder; adult members can later take over their own profile.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Identity agent</span> <span class="note">Runs the picker and never guesses the patient from free text.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan.</p><p><span>Metered</span>Nothing.</p><p><span>Each hospital sets</span>The relationship list and how many members one phone can hold, up to ABDM's six.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f7">
+      <div>
+        <div class="fid">F7</div>
+        <h3>Identity check 1: two identifiers and duplicate-record guard</h3>
+        <p class="users">For the front desk and medical records</p>
+        <span class="badge">Required identity feature</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Mixed-up patients and duplicate hospital IDs. NABH requires <strong>at least two identifiers</strong>, and a phone number alone is not identity: the CAG found <strong>7.5 lakh PM-JAY beneficiaries</strong> linked to one number, 9999999999. <a class="src" href="https://portal.nabh.co/images/Standards/NABH%20Hospital%20Accreditation%20Standard%206th%20Edition%20January%202025.pdf" target="_blank" rel="noopener noreferrer">NABH 6th ed.</a> <a class="src" href="https://business-standard.com/india-news/nearly-750-000-recipients-of-pmjay-linked-to-same-phone-number-cag-report-123080900450_1.html" target="_blank" rel="noopener noreferrer">CAG report</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Full name and full date of birth confirmed at every booking, call and check-in, and printed on the token.</li>
+          <li>Matching on ABHA and hospital ID (UHID) first, then name sound-alike, date of birth, sex, mobile and PIN code.</li>
+          <li>Likely duplicates go to a review queue. Nothing merges automatically.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">ML match score</span><span class="tag">Human approval</span> <span class="note">Staff approve every merge, and their decisions tune the thresholds.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan; a safety feature, never an upsell.</p><p><span>Metered</span>Nothing.</p><p><span>Each hospital sets</span>Match thresholds and which identifiers print on the token.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f8">
+      <div>
+        <div class="fid">F8</div>
+        <h3>Identity check 2: ABHA verification, pre-registration and Scan &amp; Share</h3>
+        <p class="users">For patients and the registration desk</p>
+        <span class="badge">Required identity feature</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Registration queues. In a peer-reviewed study of 1,565 patients, ABDM's Scan &amp; Share cut the mean registration wait from <strong>7.2 to 1.2 minutes</strong>. <a class="src" href="https://link.springer.com/article/10.1186/s12913-026-16042-4" target="_blank" rel="noopener noreferrer">BMC HSR 2026</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Verifies the patient's ABHA by OTP during booking, or creates one through ABDM. NHA performs the Aadhaar check; we never see or store an Aadhaar number.</li>
+          <li>Pre-registration before the visit: patients upload referral letters, old reports and insurance cards on WhatsApp.</li>
+          <li>On arrival the patient scans the counter QR and gets a token pre-filled from the booking.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">Government APIs only, no AI.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Nothing billed; verifications are counted for reports.</p><p><span>Each hospital sets</span>Its facility's HFR ID and counter QR codes.</p></dd>
+      </dl>
+    </article>
+  </section>
+
+  <!-- Group 3 -->
+  <section aria-labelledby="g3-h">
+    <div class="group-head">
+      <h2 id="g3-h">Access and front office</h2>
+      <p class="section-sub">How patients reach the right doctor, by chat, phone or in person.</p>
+    </div>
+
+    <article class="feat" id="f9">
+      <div>
+        <div class="fid">F9</div>
+        <h3>Doctor profiles for patients</h3>
+        <p class="users">For patients; admins edit</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Patients choose a doctor by department, language, timing and fee. NMC's <strong>October 2026 guidelines</strong> ban testimonials, fake or paid reviews, "best doctor" claims and paid ranking. <a class="src" href="https://medicaldialogues.in/health-news/nmc/nmc-issues-ethical-advertising-public-communication-guidelines-for-doctors-hospitals-details-180731" target="_blank" rel="noopener noreferrer">NMC guidelines</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Photo, qualifications, registration number, department, languages, branches, OPD hours, fee and next free slot.</li>
+          <li>Browse by department, ranked neutrally by availability, distance and language.</li>
+          <li>A verified-visit rating summary from F18, shown only if the hospital switches it on, plus a profile card patients can share on WhatsApp.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Human approval</span> <span class="note">Optional bio drafts, labelled as AI-written and published only after staff approve them.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Every plan.</p><p><span>Metered</span>Nothing.</p><p><span>Each hospital sets</span>Which profile fields show, and whether rating summaries appear (off by default).</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f10">
+      <div>
+        <div class="fid">F10</div>
+        <h3>Multilingual AI chat assistant</h3>
+        <p class="users">For patients; the contact centre takes handoffs</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Front desks can't keep up across languages and hours. Narayana Health's bots already handle <strong>35,000+ patient interactions a day</strong>. Our own replies must get faster: today the slowest 5% take over 20 seconds, against a 5-second target. <a class="src" href="https://www.indiainfoline.com/company/narayana-hrudayalaya-ltd-share-price/management-discussions/45107" target="_blank" rel="noopener noreferrer">Narayana annual report</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Books, reschedules and cancels OPD visits, health-check packages and diagnostic tests, with preparation instructions.</li>
+          <li>Family booking, fees and estimates, and FAQs with cited answers, in English, Hindi and the hospital's regional language.</li>
+          <li>Hands off to the contact centre with a response-time target, and resumes interrupted chats.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Multi-agent</span><span class="tag">RAG</span><span class="tag">Human approval</span> <span class="note">A LangGraph supervisor routes each turn to specialist agents, with safety checks before and after every model call.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>English and Hindi in Clinic; regional languages in Hospital and Hospital chain.</p><p><span>Metered</span>AI conversations, against a monthly allowance. AI cost is counted per hospital.</p><p><span>Each hospital sets</span>Languages, approved answers, handoff hours, and the emergency number and phrases (already a per-clinic setting today).</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f11">
+      <div>
+        <div class="fid">F11</div>
+        <h3>AI voice receptionist</h3>
+        <p class="users">For patients who phone; the contact centre takes transfers</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Many patients still book by phone, and calls go unanswered at peak hours. No peer-reviewed or audited Indian figures exist, so the pilot measures answer rates first. Language decides access: a US secret-shopper study booked <strong>61% of English callers but only 19% of Mandarin callers</strong>. <a class="src" href="https://www.techtarget.com/patientengagement/news/366588456/Low-language-access-limits-patient-appointment-scheduling" target="_blank" rel="noopener noreferrer">TechTarget, on a JAMA Netw Open study</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Answers the hospital's existing number around the clock (by call forwarding) in English, Hindi and regional languages; books, reschedules, cancels and answers FAQs.</li>
+          <li>Warm transfer to a person with a summary. Emergency words go straight to the casualty desk, and the caller is told to dial 108 or 112.</li>
+          <li>Identity by caller number plus name and date of birth, and an OTP for sensitive changes; never by voice alone.</li>
+          <li>Outbound reminder calls only from each hospital's own registered numbers. Since 27 November 2026, TRAI requires hospital companies with ₹500 crore or more turnover to use the 1601 series. <a class="src" href="https://www.trai.gov.in/sites/default/files/2026-11/Direction_27112026.pdf" target="_blank" rel="noopener noreferrer">TRAI direction</a></li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Real-time voice agent</span><span class="tag">Human handoff</span> <span class="note">A real-time speech model uses the same booking tools. The target is about 1.5 seconds per reply as the caller hears it, measured in the pilot. The agent graph writes the call summary afterwards.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>AI voice minutes, against a monthly allowance per facility, then a per-minute rate. Voice is the largest usage cost.</p><p><span>Each hospital sets</span>Its numbers and call forwarding, the casualty-desk number, call hours, languages and outbound caller ID.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f12">
+      <div>
+        <div class="fid">F12</div>
+        <h3>Contact centre and enquiry desk</h3>
+        <p class="users">For call-centre agents, supervisors, and marketing and referral teams</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Enquiries arrive from Google, ads, walk-ins and referring doctors, and replies are slow. CK Birla Hospital reported <strong>6 to 8 hour response times</strong> before it tracked enquiries centrally (vendor case study). <a class="src" href="https://www.leadsquared.com/case-studies/ck-birla-hospital-increases-patient-conversions/" target="_blank" rel="noopener noreferrer">LeadSquared case study</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>One inbox for calls, WhatsApp, web chat and email, with call recording, callbacks and supervisor monitoring.</li>
+          <li>Every enquiry tracked from source to booking and revenue, including OPD visits, surgeries and health-check packages.</li>
+          <li>Referral intake from partner doctors and between branches, tracked by source with no referral commissions.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Summaries</span><span class="tag">Human review</span> <span class="note">Summarises calls and chats, tags enquiry intent, and drafts quality scores that a supervisor confirms.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Call minutes on the hospital's phone lines. Staff seats are included.</p><p><span>Each hospital sets</span>Queues, working hours, response targets, enquiry sources and referral partners.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f13">
+      <div>
+        <div class="fid">F13</div>
+        <h3>Smart OPD queue and live wait time</h3>
+        <p class="users">For patients, doctors, the front desk and the quality team</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">In a 2026 Jharkhand study, <strong>58.3% of OPD patients waited over 3 hours</strong> in total, and longer waits sharply cut satisfaction and willingness to return. <a class="src" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC13682416/" target="_blank" rel="noopener noreferrer">Cureus 2026</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>One token sequence for booked and walk-in patients, a doctor "call next" button and waiting-hall display screens.</li>
+          <li>WhatsApp updates such as "You are 3rd for room 12, about 15 minutes", and doctor delay or leave alerts with one-tap rebooking.</li>
+          <li>Measures NABH KPI 22 exactly: from the scheduled time (or arrival, for walk-ins) to the consultant starting.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">ML wait estimate</span> <span class="note">Predicts each patient's wait from the doctor's live pace.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Queue updates, as WhatsApp messages.</p><p><span>Each hospital sets</span>Token format, waiting-hall screens and delay-alert thresholds.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f14">
+      <div>
+        <div class="fid">F14</div>
+        <h3>No-show prevention and smart waitlist</h3>
+        <p class="users">For patients, the front desk and the contact centre</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">In an Indian hospital study, the top reasons for missed appointments were <strong>forgetting and getting no reminder</strong>. In a randomised trial, risk-targeted phone calls cut the odds of a no-show by 31%. <a class="src" href="https://dx.doi.org/10.18203/2394-6040.ijcmph20262291" target="_blank" rel="noopener noreferrer">IJCMPH 2026</a> <a class="src" href="https://www.uu.nl/en/research/ai-labs/ai-clinical-operations-lab/projects/no-show-prediction-model-predicting-missed-appointments-and-providing-targeted-telephone-support-in" target="_blank" rel="noopener noreferrer">UMC Utrecht trial</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Staged WhatsApp reminders with one-tap reschedule.</li>
+          <li>A waitlist that offers cancelled slots; the first patient to accept gets it.</li>
+          <li>A daily call list of high-risk bookings for the voice agent or staff, and overbooking suggestions that staff must approve.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">ML risk score</span><span class="tag">Human approval</span> <span class="note">Starts with rules, then moves to a model trained for each chain as data builds up.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Reminders and waitlist in every plan; risk scores in Hospital and Hospital chain.</p><p><span>Metered</span>Reminder messages.</p><p><span>Each hospital sets</span>The reminder schedule (today 24 hours and 2 hours before), waitlist rules and overbooking limits. Risk models learn only from that hospital's or chain's own data.</p></dd>
+      </dl>
+    </article>
+  </section>
+
+  <!-- Group 4 -->
+  <section aria-labelledby="g4-h">
+    <div class="group-head">
+      <h2 id="g4-h">Care after the consultation</h2>
+      <p class="section-sub">Prescriptions, reports, follow-ups and the patient's voice.</p>
+    </div>
+
+    <article class="feat" id="f15">
+      <div>
+        <div class="fid">F15</div>
+        <h3>E-prescription and reports on WhatsApp</h3>
+        <p class="users">For doctors, patients and families, and the lab and radiology teams</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Patients can't follow their prescriptions: in a 2025 Kolkata study 96% were legible, yet <strong>36.8% of patients understood them poorly</strong>. The Punjab &amp; Haryana High Court (August 2025) made legible prescriptions part of the right to health. <a class="src" href="https://medicaldialogues.in/medicine/news/handwritten-prescriptions-pose-barrier-to-patient-understanding-indian-study-finds-150068" target="_blank" rel="noopener noreferrer">Kolkata study</a> <a class="src" href="https://www.barandbench.com/news/doctors-handwriting-ph-high-court-declares-patients-have-fundamental-right-to-legible-medical-prescriptions" target="_blank" rel="noopener noreferrer">High Court ruling</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>A fast prescription pad for doctors (templates, favourites, generic names, registration number, e-signature), written back to the HIS. Used where the HIS has none.</li>
+          <li>Prescription PDF on WhatsApp with a verification QR and a medicine schedule in the patient's language; sent to the patient's chosen pharmacy with consent.</li>
+          <li>Lab and radiology "report ready" alerts with OTP-protected delivery, a hold on sensitive results, and family access only when the patient approves. Records link to the patient's ABHA through the HIS, or through SlotSense where the HIS can't.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Dictation draft</span><span class="tag">Doctor signs</span> <span class="note">Drafts the prescription from the doctor's dictation, and the doctor checks and signs every line. AI never prescribes, as the Telemedicine Practice Guidelines require.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Documents delivered, and storage.</p><p><span>Each hospital sets</span>Prescription templates and letterhead, rules for holding sensitive results, and partner pharmacies.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f16">
+      <div>
+        <div class="fid">F16</div>
+        <h3>Video teleconsultation for follow-ups</h3>
+        <p class="users">For patients far from the hospital, and doctors</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Follow-ups cost patients a day of travel. An eastern-India rheumatology tele-clinic saved patients a median <strong>7 hours and about ₹6,700 per visit</strong>, and India's eSanjeevani passed 50 crore teleconsultations in 2026. <a class="src" href="https://nmji.in/addressing-disparities-in-rural-and-remote-access-for-rheumatology-practice-through-a-transformative-tele-healthcare-delivery-system-experience-of-a-large-cohort-of-patients-in-eastern-india" target="_blank" rel="noopener noreferrer">NMJI study</a> <a class="src" href="https://ddnews.gov.in/en/esanjeevani-crosses-50-crore-milestone-women-account-for-57-of-utilisation/" target="_blank" rel="noopener noreferrer">DD News</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Book, pay and join from a WhatsApp link in the browser, with no app to install.</li>
+          <li>Built-in Telemedicine Practice Guidelines checks: follow-up rules, medicines allowed by consult type, recorded consent, and an adult present for minors.</li>
+          <li>E-prescription straight after the call, with video hosted in India.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">Compliance checks are fixed rules, not AI.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Video minutes.</p><p><span>Each hospital sets</span>Which doctors and departments offer video, their fees and follow-up rules.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f17">
+      <div>
+        <div class="fid">F17</div>
+        <h3>Follow-up and discharge journeys</h3>
+        <p class="users">For patients and caregivers, nurses and doctors</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Only <strong>31% of discharge notes</strong> in three Indian hospitals had all the key information, and poor discharge communication was linked to death. An Indian trial found WhatsApp reminders alone did not raise follow-up attendance (21.8% vs 19.6%). <a class="src" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7159187/" target="_blank" rel="noopener noreferrer">PLoS ONE 2020</a> <a class="src" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC11382525/" target="_blank" rel="noopener noreferrer">BMC Public Health 2024</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Discharge and visit instructions in the patient's language, from templates the hospital's doctors approve.</li>
+          <li>One-tap follow-up booking and medicine reminders taken from the e-prescription, not just reminder texts.</li>
+          <li>Symptom check-ins after discharge: warning signs go to a nurse queue with a response target.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Red-flag check</span><span class="tag">Nurse review</span> <span class="note">Fixed warning-sign rules always escalate; AI can add flags but never remove them, and never gives clinical advice.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Journey messages.</p><p><span>Each hospital sets</span>Journey templates approved by its own doctors, warning-sign rules and nurse response targets.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f18">
+      <div>
+        <div class="fid">F18</div>
+        <h3>Feedback, complaints and verified doctor ratings</h3>
+        <p class="users">For patients, the quality team, branch heads and doctors</p>
+        <span class="badge new">New</span>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain"><strong>36% of urban Indians</strong> regularly use reviews to choose healthcare, the highest of the markets YouGov surveyed (2022). NABH makes complaint redressal a core standard (PRE.7), while NMC bans paid ranking and fake or paid reviews. <a class="src" href="https://yougov.com/articles/44679-do-consumer-reviews-guide-healthcare-choice" target="_blank" rel="noopener noreferrer">YouGov</a> <a class="src" href="https://portal.nabh.co/images/Standards/NABH%20Hospital%20Accreditation%20Standard%206th%20Edition%20January%202025.pdf" target="_blank" rel="noopener noreferrer">NABH 6th ed.</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>A short WhatsApp survey after every completed visit: one verified rating per appointment, the same invitation for every patient.</li>
+          <li>Complaint tickets with the hospital's own deadline, escalation and corrective-action tracking.</li>
+          <li>Doctor and branch scorecards for management. Public rating summaries are off by default: no incentives, no hiding of negatives, method shown, no published testimonials, never paid placement.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Theme tagging</span><span class="tag">Human review</span> <span class="note">Tags each comment's topic, such as billing, waiting or staff. Staff decide severity and closure.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Surveys and complaints in every plan; doctor and branch scorecards in Hospital and Hospital chain.</p><p><span>Metered</span>Survey messages.</p><p><span>Each hospital sets</span>Survey questions, complaint deadlines and escalation, and whether public summaries appear (off by default).</p></dd>
+      </dl>
+    </article>
+  </section>
+
+  <!-- Group 5 -->
+  <section aria-labelledby="g5-h">
+    <div class="group-head">
+      <h2 id="g5-h">Money, knowledge and insight</h2>
+      <p class="section-sub">Faster payments, clear costs, current SOPs and numbers leaders trust.</p>
+    </div>
+
+    <article class="feat" id="f19">
+      <div>
+        <div class="fid">F19</div>
+        <h3>Billing and payments, UPI-first</h3>
+        <p class="users">For patients, cashiers and finance</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Billing counters add <strong>30 to 45 minutes</strong> for some patients, and online collections don't match the hospital's books. <a class="src" href="https://mcpune.bharatividyapeeth.edu/media/pdfs/journals/bvmj.in/journal/khot_2023.pdf" target="_blank" rel="noopener noreferrer">BVMJ 2023</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Pay-to-confirm OPD slots and teleconsults (optional per department) by UPI link, WhatsApp payment card or counter QR.</li>
+          <li>Digital bill and receipt on WhatsApp, posted to the HIS, which stays the GST bill of record.</li>
+          <li>Refunds to the original payment method, and a daily match of payment, appointment and HIS receipt.</li>
+          <li>Money settles straight into the hospital's own account; SlotSense never holds funds.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">No AI anywhere in the money path.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Nothing: patient money settles in the hospital's own gateway account, and SlotSense AI takes no share.</p><p><span>Each hospital sets</span>Its own gateway account (credentials encrypted per hospital), pay-to-confirm by department, and refund rules.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f20">
+      <div>
+        <div class="fid">F20</div>
+        <h3>Cost estimates and cashless-insurance companion</h3>
+        <p class="users">For patients and families, the TPA desk and billing</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Surprise bills and slow cashless discharge. Insurers give final approval within 3 hours <strong>96.7% of the time</strong>, yet only <strong>8% of surveyed patients</strong> had an instant discharge, so the delay sits in hospital paperwork. <a class="src" href="https://upstox.com/news/personal-finance/insurance/how-long-does-cashless-health-insurance-claim-authorisation-take-latest-irdai-rules-and-data/article-185553/" target="_blank" rel="noopener noreferrer">Lok Sabha reply</a> <a class="src" href="https://www.outlookmoney.com/amp/story/personal-finance/premiums-rising-fast-but-health-insurance-claims-still-test-patients-patience-localcircles-survey" target="_blank" rel="noopener noreferrer">LocalCircles survey</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>An itemised estimate from the hospital's tariff (package, room, payer, likely non-payables, patient share) as a dated PDF.</li>
+          <li>Collects the policy card and e-card before admission.</li>
+          <li>Live WhatsApp updates on pre-authorisation, queries and final approval, with timestamps that show when the IRDAI 3-hour clock started.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">Document AI</span><span class="tag">Human approval</span> <span class="note">Reads policy-card fields and checks that documents are complete. The TPA desk confirms every result.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Documents read by AI, counted as cost.</p><p><span>Each hospital sets</span>Tariffs, packages, the payer list and TPA desk contacts.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f21">
+      <div>
+        <div class="fid">F21</div>
+        <h3>Staff knowledge hub for SOPs, policies and rules</h3>
+        <p class="users">For all staff, and the quality and NABH team</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">NABH requires <strong>document control</strong>: only the current approved version at the point of use, with obsolete copies withdrawn. Staff still work from old SOPs. <a class="src" href="https://portal.nabh.co/images/Standards/NABH%20Hospital%20Accreditation%20Standard%206th%20Edition%20January%202025.pdf" target="_blank" rel="noopener noreferrer">NABH 6th ed.</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Document register with version, approver and review dates; approval workflow and review reminders.</li>
+          <li>Old versions archived automatically; read-and-acknowledge tracking by branch and department.</li>
+          <li>Staff ask in plain language and get answers that quote the current approved document and its version.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag">RAG</span><span class="tag">Feedback loop</span> <span class="note">Combines keyword and meaning search with re-ranking, and cites every answer. When unsure it declines and sends the question to the document owner.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital and Hospital chain.</p><p><span>Metered</span>Document storage and AI answers, counted as cost.</p><p><span>Each hospital sets</span>The document register, approvers and review cycles. Its documents are searchable only by its own staff.</p></dd>
+      </dl>
+    </article>
+
+    <article class="feat" id="f22">
+      <div>
+        <div class="fid">F22</div>
+        <h3>Chain analytics and NABH quality KPIs</h3>
+        <p class="users">For the COO, CFO, quality team and branch heads</p>
+      </div>
+      <dl class="rows">
+        <dt>Pain</dt>
+        <dd class="pain">Chain leaders can't compare branches. Boards track digital revenue (about <strong>29% at Max Healthcare</strong>), and NABH KPI 22 needs exact OPD waiting times. <a class="src" href="https://max-website20-images.s3.ap-south-1.amazonaws.com/November_17_2025_Investor_Presentation_75ba88ef8b.pdf" target="_blank" rel="noopener noreferrer">Max investor deck</a></dd>
+        <dt>What it does</dt>
+        <dd><ul>
+          <li>Patient funnel per branch, department and doctor: enquiry, booking, arrival, no-show, follow-up.</li>
+          <li>Waiting times and NABH KPIs, slot use, call answer rates, revenue by channel and source, AI containment and cost per booking.</li>
+          <li>Complaint closure times and ratings; branch league tables and scheduled exports.</li>
+        </ul></dd>
+        <dt>AI</dt>
+        <dd><span class="tag rule-based">Rule-based</span> <span class="note">No AI for the numbers. AI quality is reported from agent traces.</span></dd>
+        <dt>SaaS</dt>
+        <dd class="saas"><p><span>Plan</span>Hospital chain, with embedded BI (Superset or Metabase) as a paid add-on.</p><p><span>Metered</span>Nothing.</p><p><span>Each hospital sets</span>KPI targets, branch groupings and scheduled export recipients.</p></dd>
+      </dl>
+    </article>
+  </section>
+
+  <!-- SaaS commercial model -->
+  <section aria-labelledby="saas-h" id="saas">
+    <h2 id="saas-h">How SlotSense AI is sold</h2>
+    <p class="section-sub">One platform, sold to many hospitals on a yearly subscription. Each hospital or chain is a tenant: its data, settings, staff, branding and usage are its own, and a new hospital goes live by configuration, never by custom code. This section sets the commercial rules every feature above follows.</p>
+
+    <div class="sub" id="plans">
+      <h3>Three plans, priced per facility</h3>
+      <table class="grid-table">
+        <thead><tr><th scope="col">Plan</th><th scope="col">For</th><th scope="col">Includes</th><th scope="col">Usage</th></tr></thead>
+        <tbody>
+          <tr><td>Clinic</td><td>A single clinic or day-care centre</td><td>Chat booking with reminders, waitlist and emergency alerts; WhatsApp, Telegram and website chat; family booking; two-identifier checks; doctor profiles; English and Hindi; surveys and complaints; privacy centre; staff dashboard (F2, F3, F5, F6, F7, F9, F10, F14, F18). Phase 1 already runs the core of this plan on Telegram.</td><td>Monthly allowance of WhatsApp conversations per facility</td></tr>
+          <tr><td>Hospital</td><td>A multispecialty hospital</td><td>Everything in Clinic, plus departments, one standard HIS connector, ABHA and Scan &amp; Share, regional languages, the AI voice receptionist, contact centre, OPD queue, no-show risk scores, e-prescription and reports, video follow-ups, follow-up journeys, billing and payments, cost estimates and the knowledge hub (F1, F4, F8, F11 to F13, F15 to F17, F19 to F21)</td><td>Monthly allowance of WhatsApp conversations and AI voice minutes per facility</td></tr>
+          <tr><td>Hospital chain</td><td>Groups running many hospitals or branches</td><td>Everything in Hospital, plus multi-hospital and branch administration with single sign-on, the full integration hub and chain analytics (F1, F4, F22). Option: a dedicated database and customer-managed keys, priced higher.</td><td>Allowances pooled across the chain's facilities</td></tr>
+        </tbody>
+      </table>
+      <p>Add-ons on any plan where the base feature exists: extra voice minutes and WhatsApp conversations, extra HIS connectors, extra languages, embedded BI and faster support targets. The same plan names and contents appear on the product website.</p>
+    </div>
+
+    <div class="sub" id="pricing">
+      <h3>Pricing model</h3>
+      <ul>
+        <li><b>Priced per facility per year, billed annually in advance.</b> Not per bed and not per staff seat: front-desk work follows appointments and calls, not beds, and Indian hospitals already buy software per care centre or per hospital. Bed or OPD bands only place a hospital in a size band, and staff seats are included. <a class="src" href="https://healthray.com/pricing/" target="_blank" rel="noopener noreferrer">Healthray</a> <a class="src" href="https://mocdoc.com/util/hms-pricing" target="_blank" rel="noopener noreferrer">MocDoc</a></li>
+        <li><b>A one-time onboarding fee per facility</b> covers the HIS connector, WhatsApp number and templates, voice-flow tuning and data import. MocDoc charges ₹50,000 to ₹1.5 lakh by hospital size. Onboarding is kept out of recurring revenue.</li>
+        <li><b>Included usage, then published overage rates.</b> Each facility gets a monthly allowance of WhatsApp conversations and AI voice minutes, with a per-conversation and per-minute rate above it. WhatsApp messages pass through at Meta's rate plus a published markup; Indian providers charge ₹0.128 to ₹0.150 per service or utility message against Meta's ₹0.115. <a class="src" href="https://www.interakt.shop/pricing/" target="_blank" rel="noopener noreferrer">Interakt</a></li>
+        <li><b>Monthly billing</b> is available at a premium; Indian SaaS sellers give 10 to 20% off for yearly billing. Contracts carry an annual price-revision clause.</li>
+        <li><b>Chains</b> sign one master agreement, usually for three years, with usage pooled across branches. Government buyers pay against milestones (the 2026 Odisha tender pays 20% on passing the security audit and 25% at go-live) and expect a 3 + 2 year term. <a class="src" href="https://health.odisha.gov.in/sites/default/files/2026-06/RFP-Final%20C4.pdf" target="_blank" rel="noopener noreferrer">Odisha RFP 2026</a></li>
+        <li><b>Patient payments never pass through SlotSense AI.</b> They settle into each hospital's own gateway account, and the hospital pays its gateway's fee. Taking a share of patient payments is not part of Phase 2.</li>
+        <li><b>Market reference, not our price:</b> MocDoc HMS lists ₹3 to 15 lakh a year (up to 20 to 100 beds), Healthray's healthcare CRM ₹96,000 to ₹1.8 lakh per care centre a year, and Eka Clinic Pro ₹1 lakh a year after discount, all before GST. <a class="src" href="https://eka.care/practice-management/plan-pricing" target="_blank" rel="noopener noreferrer">Eka Care</a></li>
+      </ul>
+
+      <h3 class="sub" id="costs">What each unit of usage costs us</h3>
+      <p>Estimates from list prices in December 2026; the pilot measures the real figures. These set the allowances and overage rates, and the operations console (F5) compares them with what each hospital pays.</p>
+      <table class="stack">
+        <thead><tr><th scope="col">Unit</th><th scope="col">Cost to us</th><th scope="col">Basis</th></tr></thead>
+        <tbody>
+          <tr><td>WhatsApp booking chat</td><td>About <b>₹1.3 to 1.8</b> for six bot replies, a confirmation and two reminders, including AI tokens</td><td>Meta ₹0.115 per service or utility message; since 1 October 2026 bot replies are charged after 1,000 free a month per number <a class="src" href="https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing.md" target="_blank" rel="noopener noreferrer">Meta</a></td></tr>
+          <tr><td>One WhatsApp reminder</td><td><b>₹0.115</b></td><td>Meta utility rate</td></tr>
+          <tr><td>Three-minute AI phone call</td><td>About <b>₹5 to 7.5</b></td><td>₹0.38 a minute for the phone line plus ₹1.30 to 2.13 a minute for the real-time speech model <a class="src" href="https://www.plivo.com/voice/pricing/in/" target="_blank" rel="noopener noreferrer">Plivo</a> <a class="src" href="https://aistudio.google.com/docs/pricing" target="_blank" rel="noopener noreferrer">Gemini pricing</a></td></tr>
+          <tr><td>Patient payment</td><td>Paid by the hospital, not us: <b>2.36%</b> of the amount</td><td>Razorpay 2% plus 18% GST on the fee <a class="src" href="https://razorpay.com/pricing/" target="_blank" rel="noopener noreferrer">Razorpay</a></td></tr>
+        </tbody>
+      </table>
+      <p>Voice is the largest usage cost, so voice minutes get their own allowance and rate. Every hospital's WhatsApp account must be billed in rupees by <b>31 December 2026</b>: Meta stops delivering messages from non-INR accounts on 1 January 2027.</p>
+    </div>
+
+    <div class="sub" id="billing">
+      <h3>Billing, GST and TDS</h3>
+      <ul>
+        <li>Prices are quoted plus <b>18% GST</b>. The GST exemption covers health care given by hospitals, not software sold to them. <a class="src" href="https://gstcouncil.gov.in/sites/default/files/2024-05/download_4.pdf" target="_blank" rel="noopener noreferrer">Notification 11/2017</a> <a class="src" href="https://gstcouncil.gov.in/sites/default/files/2024-05/download_6_0.pdf" target="_blank" rel="noopener noreferrer">Notification 12/2017</a></li>
+        <li>Hospitals mostly make exempt supplies, so they probably cannot claim this GST back and will treat it as a real cost. Not verified: a chartered accountant must confirm.</li>
+        <li>Hospitals deduct TDS from payments above <b>₹50,000 a year</b>, so finance reconciles each invoice against the tax credit statement. The rate depends on how the fee is classified: a chartered accountant must confirm. <a class="src" href="https://www.indiabudget.gov.in/budget2025-26/doc/memo.pdf" target="_blank" rel="noopener noreferrer">Budget 2025 memo</a></li>
+        <li>E-invoices (IRN) become mandatory once our turnover passes <b>₹5 crore</b>, and must be reported within 30 days once it passes ₹10 crore. <a class="src" href="https://gstcouncil.gov.in/node/4365" target="_blank" rel="noopener noreferrer">GST Council</a></li>
+        <li>Each invoice goes to the GSTIN the customer names for that facility, with a usage breakdown per facility. Chains pay by bank transfer against invoice; smaller customers by card or UPI Autopay mandate.</li>
+      </ul>
+    </div>
+
+    <div class="sub" id="multi-tenant">
+      <h3>Today's system, made multi-tenant</h3>
+      <p>Phase 1 runs one clinic per installation: no table has a tenant column (checked in <code>apps/backend/src/clinic/db/models.py</code> on 12 December 2026). Every existing feature stays and gains a tenant boundary:</p>
+      <table class="grid-table">
+        <thead><tr><th scope="col">Existing capability</th><th scope="col">Today</th><th scope="col">As a SaaS</th></tr></thead>
+        <tbody>
+          <tr><td>Booking assistant on Telegram</td><td>One bot per installation, from <code>TELEGRAM_BOT_TOKEN</code> in the environment</td><td>Each hospital's own channels, with credentials encrypted per tenant. Every incoming message is matched to a tenant before any data is read.</td></tr>
+          <tr><td>Patients and consent</td><td>Phone number and Telegram ID are unique across the whole database</td><td>Unique within a tenant, with one record per patient across a chain's branches (F1) and linked family members (F6)</td></tr>
+          <tr><td>Clinic settings</td><td>One row (<code>clinic_settings.id = 1</code>): hours, emergency number and phrases, cut-off, booking window and limits</td><td>One settings row per tenant with branch overrides; limits from the tenant's plan are enforced in code</td></tr>
+          <tr><td>Doctors, hours, leave and slots</td><td>A unique index stops two bookings of one doctor at one time</td><td>A tenant column on every table. The index still holds because each doctor belongs to one tenant; slot search is scoped to the tenant and branch.</td></tr>
+          <tr><td>Reminders and clinic notices</td><td>One job for the installation: 24 hours before (Confirm, Reschedule, Cancel) and 2 hours before (with the address)</td><td>The same jobs serve every tenant, in each tenant's time zone and channel, and count each message against that tenant's usage</td></tr>
+          <tr><td>Emergency alerts and handoff tickets</td><td>One queue</td><td>A queue per tenant and branch; alerts reach only that hospital's staff</td></tr>
+          <tr><td>Clinic answers</td><td>One clinic's approved answers</td><td>Per tenant, later inside the knowledge hub (F21) with tenant-isolated search</td></tr>
+          <tr><td>Staff accounts and sign-in</td><td>All staff belong to the one clinic</td><td>Staff belong to a tenant, with branch or department roles, multi-factor login and single sign-on for chains</td></tr>
+          <tr><td>Activity log and weekly numbers</td><td>One log and one report for the installation</td><td>Per tenant; the log is tamper-evident and exportable for the hospital's audits, and our own staff's access to a tenant is logged too</td></tr>
+          <tr><td>AI model access</td><td>One <code>GEMINI_API_KEY</code></td><td>Vertex AI in Mumbai on our account, with tokens counted per tenant and per-tenant rate limits so one hospital cannot slow the others</td></tr>
+        </tbody>
+      </table>
+      <ul>
+        <li><b>Pooled by default.</b> Tenants share the application and database, with a tenant ID on every row and Postgres row-level security as a second lock behind the application's checks. Table owners and roles with BYPASSRLS skip those policies, so tables force row-level security and the application connects with a role that owns nothing. <a class="src" href="https://www.postgresql.org/docs/current/ddl-rowsecurity.html" target="_blank" rel="noopener noreferrer">PostgreSQL docs</a></li>
+        <li><b>The tenant is set for each transaction</b> from the signed-in staff member or the channel number a message arrived on, never from anything a patient types.</li>
+        <li><b>Dedicated option for chains:</b> their own database or deployment and customer-managed keys, sold at a higher price. <a class="src" href="https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/silo-pool-and-bridge-models.html" target="_blank" rel="noopener noreferrer">AWS SaaS Lens</a> <a class="src" href="https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/considerations/tenancy-models" target="_blank" rel="noopener noreferrer">Azure</a></li>
+        <li><b>Usage is recorded in the database as it happens</b>, never estimated from sampled monitoring data, because invoices depend on it. <a class="src" href="https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/considerations/measure-consumption" target="_blank" rel="noopener noreferrer">Azure</a></li>
+        <li><b>Reversible migrations.</b> The existing clinic becomes the first tenant, every row is backfilled with its tenant ID, and no data is deleted. Prompt and model changes roll out tenant by tenant.</li>
+      </ul>
+    </div>
+
+    <div class="sub" id="metrics">
+      <h3>Numbers we run the business on</h3>
+      <p>Shown in the operations console (F5), per tenant and per plan:</p>
+      <ul>
+        <li>Monthly recurring revenue without usage, with usage revenue shown separately; annual recurring revenue without onboarding fees. <a class="src" href="https://docs.stripe.com/billing/subscriptions/analytics/glossary" target="_blank" rel="noopener noreferrer">Stripe definitions</a></li>
+        <li>Facility churn, and net and gross revenue retention by customer cohort.</li>
+        <li>Gross margin after each tenant's metered costs: WhatsApp, phone minutes, AI tokens and minutes, and hosting.</li>
+        <li>Months to recover the cost of winning a customer, on margin-adjusted revenue, with a target under 18 months for mid-size hospitals. <a class="src" href="https://www.bvp.com/atlas/scaling-to-100-million" target="_blank" rel="noopener noreferrer">Bessemer, 2021</a></li>
+      </ul>
+    </div>
+
+    <div class="sub" id="procurement">
+      <h3>What hospitals ask for before they sign</h3>
+      <ul>
+        <li>ISO 27001, a security test (VAPT) by a CERT-In-empanelled auditor before go-live, AES-256 encryption, role-based access and multi-factor login. Government buyers also ask for a MeitY-empanelled cloud. <a class="src" href="https://www.icmr.gov.in/icmrobject/uploads/Tender/1780892101_rfpdt05-06_2026.pdf" target="_blank" rel="noopener noreferrer">ICMR RFP 2026</a></li>
+        <li>99.9% uptime, with penalties typically capped at 10% of the contract value (Odisha RFP 2026).</li>
+        <li>A data processing agreement under the DPDP Rules: the hospital is the data fiduciary and SlotSense AI the processor, with logs kept for a year and breach details to the Data Protection Board within 72 hours. CERT-In already requires incident reports within 6 hours and 180 days of logs kept in India. <a class="src" href="https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf" target="_blank" rel="noopener noreferrer">CERT-In</a></li>
+        <li>SOC 2 and customer-managed keys did not appear in the two 2026 government tenders we read. Ask the first target chains' security teams.</li>
+      </ul>
+    </div>
+
+    <div class="sub" id="decisions">
+      <h3>Decisions needed before the first quote</h3>
+      <ol>
+        <li>Price per facility for each plan, onboarding fees, included allowances and overage rates, set from the unit costs above and competitor quotes.</li>
+        <li>A chartered accountant's opinion on hospitals' GST credit, TDS classification and the service code for our invoices.</li>
+        <li>Whether a dedicated deployment is offered from day one or built for the first chain that needs it.</li>
+        <li>The ISO 27001 timeline and the first CERT-In-empanelled security test.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- AI architecture -->
+  <section aria-labelledby="ai-h">
+    <h2 id="ai-h">How the AI layer works</h2>
+    <p class="section-sub">One supervised multi-agent system serves every channel. Facts such as slots, fees and prices come from the database, never from the model. Phone calls use a fast real-time speech model with the same booking tools, and the agent graph handles summaries and follow-ups after the call. Each hospital's approved answers, settings and trained models stay inside its own tenant.</p>
+    <div class="arch">
+      <div class="flow">
+        <div class="tier">
+          <div class="node"><b>Patient message or call</b><small>WhatsApp, SMS, web chat, phone or staff console</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node guard"><b>Safety guard</b><small>Emergency check and personal-data removal</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node core"><b>Supervisor agent</b><small>LangGraph picks a specialist for each turn</small></div>
+        </div>
+        <div class="down from-right" aria-hidden="true"><span>↓</span></div>
+        <p class="tier-label">Specialist agents</p>
+        <div class="agents">
+          <div class="node"><b>Booking</b><small>OPD, tests, packages, queue</small></div>
+          <div class="node"><b>Knowledge</b><small>RAG over approved FAQs and SOPs</small></div>
+          <div class="node"><b>Identity and family</b><small>Who is this for, ABHA</small></div>
+          <div class="node"><b>Payments and estimates</b><small>Links, status, costs</small></div>
+          <div class="node"><b>Care follow-up</b><small>Reminders; warning signs go to a nurse</small></div>
+          <div class="node"><b>Handoff</b><small>Contact centre with targets</small></div>
+        </div>
+        <div class="down to-left" aria-hidden="true"><span>↓</span></div>
+        <div class="tier">
+          <div class="node"><b>Tools</b><small>Database queries for facts, vector search, ABDM, Razorpay, HIS connectors</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node guard"><b>Grounding check</b><small>Every claim must match a tool result</small></div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node"><b>Reply</b><small>Or a handoff to staff</small></div>
+        </div>
+      </div>
+      <aside class="loops">
+        <div class="loop">
+          <h3>Human in the loop</h3>
+          <ul>
+            <li>Doctors sign every e-prescription line</li>
+            <li>Warning signs in follow-ups go to a nurse</li>
+            <li>Duplicate-record merges and insurance document checks</li>
+            <li>Overbooking, refund exceptions and complaint severity</li>
+            <li>Low-confidence answers and emergencies</li>
+          </ul>
+        </div>
+        <div class="loop">
+          <h3>Feedback loop</h3>
+          <ul>
+            <li>Staff rate and correct answers</li>
+            <li>Corrections become nightly regression tests</li>
+            <li>Prompt and model changes ship only if the tests pass, then roll out tenant by tenant</li>
+            <li>Patient ratings and complaint themes reach branch heads</li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Tech stack -->
+  <section aria-labelledby="stack-h">
+    <h2 id="stack-h">Tech stack, tools and services</h2>
+    <p class="section-sub">Keeps the Phase 1 core (FastAPI, Next.js, Supabase) and adds the layers below. Versions were checked on PyPI and npm on 10 and 11 December 2026.</p>
+    <table class="stack">
+      <thead><tr><th scope="col">Layer</th><th scope="col">Tools and services</th><th scope="col">Used for</th></tr></thead>
+      <tbody>
+        <tr><td>Patient channels</td><td><b>WhatsApp Business Platform</b> (Cloud API, Flows, utility templates); SMS on DLT-registered templates; transactional email; website booking widget and web chat; <b>Telegram</b></td><td>Booking, reminders, payments, check-in, reports</td></tr>
+        <tr><td>Voice and video</td><td><b>Gemini Live API</b> (real-time speech) on Vertex AI, if a test call confirms it runs in Mumbai, otherwise <b>Sarvam</b> speech recognition and voice with Gemini Flash-Lite; <b>LiveKit Agents</b> 1.9 for phone calls and warm transfer, and LiveKit for video, self-hosted in Mumbai; <b>Exotel</b> or Tata Tele Smartflo phone lines, with Plivo as an option</td><td>Voice receptionist, contact centre, teleconsults</td></tr>
+        <tr><td>Backend</td><td><b>Python 3.14</b>, <b>FastAPI</b>, Pydantic, SQLAlchemy with asyncpg, Alembic; <b>procrastinate</b> 3.12 (Postgres job queue)</td><td>APIs, migrations, reminders, journeys, connector syncs</td></tr>
+        <tr><td>Staff web app</td><td><b>Next.js 16</b>, React 19, TypeScript, Tailwind CSS, TanStack Query; Vitest and Playwright</td><td>Dashboards, contact centre, queue screens, admin</td></tr>
+        <tr><td>Data and multi-tenancy</td><td><b>Supabase Postgres</b> in Mumbai, forced row-level security per organisation with an application role that owns no tables, SAML single sign-on, multi-factor login, materialised views; usage events recorded per tenant</td><td>Tenant isolation, usage metering, analytics</td></tr>
+        <tr><td>AI models</td><td><b>Gemini 3.5 Flash-Lite</b> (default) and <b>Gemini 3.5 Flash</b> (hard cases) on <b>Vertex AI, Mumbai region</b>; google-genai SDK 3.9</td><td>Agent reasoning, dictation drafts, document reading</td></tr>
+        <tr><td>Agents</td><td><b>LangGraph 1.3</b> (supervisor with specialist agents, human-approval pauses) with the <b>Postgres checkpointer</b> 3.2</td><td>Multi-agent assistant, resumable chats, journeys</td></tr>
+        <tr><td>RAG and vector search</td><td><b>pgvector</b> with Postgres full-text search (hybrid); <b>Gemini Embedding 2</b> for documents with no patient data; <b>Cohere Rerank 4</b> or bge-reranker-v2-m3; <b>Docling</b> 2.157 for document parsing</td><td>Knowledge hub, cited answers</td></tr>
+        <tr><td>AI quality and safety</td><td><b>Langfuse</b> 5.3, self-hosted (tracing and feedback); <b>Ragas</b> or DeepEval and promptfoo (evaluations); <b>Microsoft Presidio</b> 2.2 (Aadhaar, PAN, UHID and ABHA redaction)</td><td>Evaluations, feedback loop, privacy</td></tr>
+        <tr><td>National health stack and records</td><td><b>ABDM V3 APIs</b> (ABHA, Scan &amp; Share, registries, record linking); <b>FHIR R4</b> (NRCeS India guide v6.5.0) with PrescriptionRecord and DiagnosticReportRecord; CDCI drug codes and SNOMED CT; <b>HL7 v2</b> through Open Integration Engine; Aadhaar eSign or DSC signatures</td><td>Identity, check-in, e-prescriptions, reports, HIS connectors</td></tr>
+        <tr><td>Payments and SaaS billing</td><td><b>Razorpay</b> (payment links, UPI, WhatsApp payments) with Cashfree and PayU adapters; subscription plans, usage-based invoices with GST and e-invoicing, TDS reconciliation; Razorpay Subscriptions for card and UPI Autopay mandates</td><td>Patient collections, refunds, reconciliation, SaaS invoicing</td></tr>
+        <tr><td>Security and operations</td><td>Per-organisation encryption keys held in India, hash-chained audit log, 365 days of logs in India, clocks synced to NIC or NPL time servers; OpenTelemetry monitoring with a public status page</td><td>DPDP, CERT-In, uptime SLA</td></tr>
+        <tr><td>Analytics</td><td>Built-in dashboards; embedded <b>Apache Superset</b> or <b>Metabase</b> for a premium tier</td><td>Chain reporting</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Out of scope -->
+  <section aria-labelledby="out-h">
+    <h2 id="out-h">Kept out of Phase 2</h2>
+    <details>
+      <summary>Ten features we are deliberately not building now</summary>
+      <table class="out">
+        <tbody>
+          <tr><td>Full EMR and ambient AI scribe</td><td>Left to HIS vendors and scribe partners; we add only the prescription pad (F15).</td></tr>
+          <tr><td>GST tax invoices for patient bills</td><td>The HIS stays the bill of record; we post receipts into it.</td></tr>
+          <tr><td>NHCX claim submission and denial management</td><td>HIS or claims vendor; the data model is ready for a later phase.</td></tr>
+          <tr><td>Drug-interaction and allergy alerts</td><td>On hold until a regulatory opinion: likely medical-device software under CDSCO's 2026 guidance.</td></tr>
+          <tr><td>AI symptom triage or diagnosis</td><td>Not planned: accuracy is too low and it risks medical-device rules.</td></tr>
+          <tr><td>Aadhaar e-KYC or storing Aadhaar numbers</td><td>Never: barred by the Aadhaar Act.</td></tr>
+          <tr><td>Paid doctor ranking, sponsored listings and published testimonials</td><td>Never: banned by NMC's October 2026 guidelines (clauses 9.4 and 6.2).</td></tr>
+          <tr><td>Fetching a patient's records from other providers through ABDM (M3)</td><td>Later phase: it depends on deeper HIS integration and clinical review screens.</td></tr>
+          <tr><td>Online medicine home delivery</td><td>Later: India's e-pharmacy rules are still not notified.</td></tr>
+          <tr><td>International patient desk</td><td>Phase 3: the evidence is still thin.</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Evidence: every number above links to its source. The full research is in <code>Hospital chain SaaS phase 2 features.md</code> in this folder, and the version 2 and 3 additions are in <code>research_notes\Hospital SaaS phase 2 additions</code> (the commercial model is in <code>saas_commercial_model.md</code>).</p>
+    <p>Most outcome numbers in this market come from vendors, so the first pilot hospital measures its own baseline (no-shows, OPD waiting time, call answer rate, registration time) before features go live.</p>
+  </div>
+</footer>
+
+</body>
+</html>
