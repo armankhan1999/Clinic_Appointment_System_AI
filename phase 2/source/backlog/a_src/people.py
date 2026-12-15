@@ -360,7 +360,7 @@ NFRS = [
     nfr(
         "NFR-OBS-2",
         "Reliability problems page the on-call engineer while there is still error budget left.",
-        "Fast burn (2% of the monthly error budget used in 1 hour) pages within 5 minutes; slow burn (10% in 3 days) opens a ticket (Proposed)",
+        "Fast burn (2% of the 30-day error budget used in 1 hour) pages within 5 minutes; slow burn (10% in 3 days) opens a ticket (Proposed)",
         "Alert rules tested with synthetic error injection in staging (P5-S03)",
         "Proposed (multiwindow burn-rate alerting)",
     ),

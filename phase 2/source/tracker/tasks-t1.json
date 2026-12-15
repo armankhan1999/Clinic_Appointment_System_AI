@@ -4893,7 +4893,7 @@
       "story": "P5-S03",
       "layer": "OPS",
       "title": "Define SLIs and SLOs in code with error-budget dashboards",
-      "detail": "`infrastructure/observability/slos.yaml` rendered by Terraform into CloudWatch Application Signals SLOs or metric-math SLOs: availability 99.9%, staff read p95 < 300 ms, patient reply p95 < 5 s, webhook acknowledgement p99 < 2 s, reminders sent within 5 minutes of due 99.5% (Proposed); a dashboard showing each 30-day value and remaining budget. Done when: P5-S03-AC1 holds.",
+      "detail": "`infrastructure/observability/slos.yaml` rendered by Terraform into CloudWatch Application Signals SLOs or metric-math SLOs: availability 99.9% (staff console; patient channels with AI voice calls answered or transferred), staff read p95 < 300 ms, patient reply p95 < 5 s, webhook intake 99.95% answered without a 5xx or timeout, webhook acknowledgement p99 < 2 s, reminders sent within 5 minutes of due 99.5% (Proposed); a dashboard showing each rolling 30-day value and remaining budget. Done when: P5-S03-AC1 holds.",
       "agent": "slotsense-devops-engineer",
       "estimate_h": 8,
       "depends_on": [
@@ -4908,7 +4908,7 @@
       "story": "P5-S03",
       "layer": "OPS",
       "title": "Page on-call within 5 minutes on a fast error-budget burn",
-      "detail": "Burn-rate alarm per SLO for 2% of the monthly budget in 1 hour, routed to the on-call rota (P5-S04) with severity and runbook link. Done when: P5-S03-AC2 holds (NFR-OBS-2).",
+      "detail": "Burn-rate alarm per SLO for 2% of the 30-day error budget in 1 hour, routed to the on-call rota (P5-S04) with severity and runbook link. Done when: P5-S03-AC2 holds (NFR-OBS-2).",
       "agent": "slotsense-devops-engineer",
       "estimate_h": 3,
       "depends_on": [
@@ -4938,7 +4938,7 @@
       "story": "P5-S03",
       "layer": "DOC",
       "title": "Add the error-budget release rule to the release checklist",
-      "detail": "`docs/operations/release-checklist.md`: when a journey has used its whole monthly budget, a non-urgent release needs the engineering lead's sign-off recorded in the release notes (Proposed policy). Done when: the checklist template has the field (P5-S03-AC3).",
+      "detail": "`docs/operations/release-checklist.md`: when a journey has used its whole error budget over the rolling 30 days, a non-urgent release needs the engineering lead's sign-off recorded in the release notes (Proposed policy). Done when: the checklist template has the field (P5-S03-AC3).",
       "agent": "slotsense-devops-engineer",
       "estimate_h": 2,
       "depends_on": [],

@@ -65,7 +65,7 @@ Pipeline and Terraform details: [references/terraform-and-pipeline.md](reference
 - SLOs from the backlog NFRs (`SlotSense-AI-Phase-2-Product-Backlog.html#NFR-AVAIL-1` and so on):
   99.9% per calendar month for patient channels and the staff console (`NFR-AVAIL-1`, an error budget of
   43.2 minutes in a 30-day month); `NFR-PERF-1`..`6` latency; `NFR-OBS-2` pages on fast burn (2% of the
-  monthly budget in 1 hour) within 5 minutes and tickets slow burn (10% in 3 days); `NFR-OBS-3` synthetic
+  30-day error budget in 1 hour) within 5 minutes and tickets slow burn (10% in 3 days); `NFR-OBS-3` synthetic
   checks every minute per component. Alert on error-budget burn, not on single errors.
 - Every alert links to a runbook entry. Details:
   [references/observability-and-slos.md](references/observability-and-slos.md).

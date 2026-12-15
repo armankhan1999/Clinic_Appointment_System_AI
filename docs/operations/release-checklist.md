@@ -23,24 +23,25 @@ environment.
 
 ## Error-budget rule
 
-When a journey has used its whole monthly error budget, a non-urgent release needs the engineering lead's sign-off,
+When a journey has used its whole error budget over the rolling 30 days, a non-urgent release needs the engineering lead's sign-off,
 recorded in the release notes (P5-S03-AC3, Proposed policy).
 
 **Journeys and objectives** (P5-S03-AC1; names from HLD 12.3):
 
 | Journey | SLO (P5-S03-AC1) |
 |---|---|
-| Availability (patient channels and staff console) | 99.9% |
+| Availability (patient channels, AI voice included, and staff console) | 99.9% |
 | Staff console reads | p95 under 300 ms |
 | Patient reply time | p95 under 5 s |
-| Webhook intake | p99 acknowledgement under 2 s |
+| Webhook intake | 99.95% of deliveries answered without a 5xx or a timeout; p99 acknowledgement under 2 s |
 | Reminders | 99.5% sent within 5 minutes of their due time (Proposed) |
 
 At 99.9%, a 30-day window allows 43.2 minutes of failure (HLD 12.3).
 
 **Budget used up** means the SLO dashboard shows no remaining error budget for that journey over the current 30-day
-window (P5-S03-AC1 shows a 30-day value and remaining budget). This is Proposed: NFR-AVAIL-1 measures availability per
-calendar month while the dashboard uses 30 days; the engineering lead decides which window the rule reads.
+window (P5-S03-AC1 shows a rolling 30-day value and remaining budget). The rule reads the same rolling 30 days as the
+dashboard and the burn-rate alerts; the calendar month (NFR-AVAIL-1) is only for the SLA report and the status page
+(owner's decision, 15 December 2026, decision log D-63).
 
 **Urgent release** (Proposed; no source defines it). A release is urgent if, and only if, it does one of these, and
 the release notes say which:
@@ -133,8 +134,8 @@ tracker tasks that list the criterion in their `acs` (checked on 15 December 202
 ## Open items
 
 - Release-notes location is not decided (`<RELEASE_NOTES_LOCATION>`).
-- "Urgent release" and the budget window (30 days or calendar month) are Proposed above and need the engineering
-  lead's decision.
-- HLD 12.3 lists a sixth journey, Voice (99.5% of calls answered or transferred, Proposed), that P5-S03-AC1 does not
-  include; HLD 12.3 also sets webhook intake at 99.95% acknowledged within 2 s where P5-S03-AC1 says p99 under 2 s.
+- "Urgent release" is Proposed above and needs the engineering lead's decision. The budget window is decided:
+  rolling 30 days (D-63).
+- Voice and webhook intake are decided: AI voice counts under the patient channels at 99.9% (D-62), and webhook
+  intake has its own 99.95% availability objective next to p99 acknowledgement under 2 s (D-64), in P5-S03-AC1.
 - HLD 12.3 stops feature releases when a budget is spent; P5-S03-AC3 asks for a sign-off instead (see above).

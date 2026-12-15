@@ -52,7 +52,7 @@ https://supabase.com/sla, `phase 2/source/research/data-ai-infra.md`).
 
 Alerting rules:
 
-- Page on fast error-budget burn (`NFR-OBS-2`: 2% of the monthly budget in 1 hour pages within 5
+- Page on fast error-budget burn (`NFR-OBS-2`: 2% of the 30-day error budget in 1 hour pages within 5
   minutes, Proposed) and on user-facing symptoms (availability, latency SLO breach, webhook failures, DLQ
   growth, breaker open for a provider, scheduler leader missing).
 - Ticket (not page) on slow burn (10% in 3 days) and on capacity trends.

@@ -143,7 +143,7 @@ P5 = epic(
             "P5-S03",
             "Define SLOs and error budgets for each customer journey",
             PO,
-            "SLOs for staff console availability and latency, patient reply time, webhook acknowledgement and reminder punctuality, with error-budget dashboards and a release policy",
+            "SLOs for staff console availability and latency, patient channel availability (AI voice included), patient reply time, webhook intake availability and acknowledgement, and reminder punctuality, with error-budget dashboards and a release policy",
             "we balance speed of change against reliability with numbers",
             "Must",
             "R0",
@@ -151,17 +151,17 @@ P5 = epic(
             "OPS QA DOC",
             [
                 ac(
-                    "SLIs defined in code for availability (99.9%), staff read latency (p95 < 300 ms), patient reply (p95 < 5 s), webhook acknowledgement (p99 < 2 s) and reminders sent within 5 minutes of due time (99.5%, Proposed)",
+                    "SLIs defined in code for availability of the staff console and the patient channels (99.9%; AI voice calls count when answered by the agent or transferred), staff read latency (p95 < 300 ms), patient reply (p95 < 5 s), webhook intake availability (99.95% of provider deliveries answered without a 5xx or a timeout), webhook acknowledgement (p99 < 2 s) and reminders sent within 5 minutes of due time (99.5%, Proposed)",
                     "the SLO dashboard loads",
-                    "each shows its 30-day value and remaining error budget",
+                    "each shows its value over the rolling 30 days and its remaining error budget",
                 ),
                 ac(
-                    "the fast-burn rule (2% of the monthly budget in 1 hour)",
+                    "the fast-burn rule (2% of the 30-day error budget in 1 hour)",
                     "it is crossed",
                     "on-call is paged within 5 minutes (NFR-OBS-2)",
                 ),
                 ac(
-                    "a journey has used its whole monthly budget",
+                    "a journey has used its whole error budget over the rolling 30 days",
                     "a non-urgent release is proposed",
                     "the release checklist requires the engineering lead's sign-off, recorded in the release notes (Proposed policy)",
                 ),

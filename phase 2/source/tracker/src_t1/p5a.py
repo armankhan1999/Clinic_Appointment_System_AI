@@ -80,11 +80,13 @@ story(
     "P5-S03",
     t("OPS", "Define SLIs and SLOs in code with error-budget dashboards",
       "`infrastructure/observability/slos.yaml` rendered by Terraform into CloudWatch Application Signals SLOs or metric-math SLOs: "
-      "availability 99.9%, staff read p95 < 300 ms, patient reply p95 < 5 s, webhook acknowledgement p99 < 2 s, reminders sent within 5 "
-      "minutes of due 99.5% (Proposed); a dashboard showing each 30-day value and remaining budget. Done when: P5-S03-AC1 holds.",
+      "availability 99.9% (staff console; patient channels with AI voice calls answered or transferred), staff read p95 < 300 ms, "
+      "patient reply p95 < 5 s, webhook intake 99.95% answered without a 5xx or timeout, webhook acknowledgement p99 < 2 s, reminders "
+      "sent within 5 minutes of due 99.5% (Proposed); a dashboard showing each rolling 30-day value and remaining budget. "
+      "Done when: P5-S03-AC1 holds.",
       8, acs=[1], deps=["P5-S01-T01"]),
     t("OPS", "Page on-call within 5 minutes on a fast error-budget burn",
-      "Burn-rate alarm per SLO for 2% of the monthly budget in 1 hour, routed to the on-call rota (P5-S04) with severity and runbook "
+      "Burn-rate alarm per SLO for 2% of the 30-day error budget in 1 hour, routed to the on-call rota (P5-S04) with severity and runbook "
       "link. Done when: P5-S03-AC2 holds (NFR-OBS-2).",
       3, acs=[2], deps=["T01"]),
     t("OPS", "Store a monthly SLO report per journey and feed the status page",
@@ -93,7 +95,7 @@ story(
       "Done when: P5-S03-AC4 holds.",
       4, acs=[4], deps=["T01"]),
     t("DOC", "Add the error-budget release rule to the release checklist",
-      "`docs/operations/release-checklist.md`: when a journey has used its whole monthly budget, a non-urgent release needs the "
+      "`docs/operations/release-checklist.md`: when a journey has used its whole error budget over the rolling 30 days, a non-urgent release needs the "
       "engineering lead's sign-off recorded in the release notes (Proposed policy). Done when: the checklist template has the field "
       "(P5-S03-AC3).",
       2, acs=[3], agent=OPS_AGENT),

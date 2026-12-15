@@ -365,7 +365,7 @@
       "id": "NFR-OBS-2",
       "area": "OBS",
       "requirement": "Reliability problems page the on-call engineer while there is still error budget left.",
-      "target": "Fast burn (2% of the monthly error budget used in 1 hour) pages within 5 minutes; slow burn (10% in 3 days) opens a ticket (Proposed)",
+      "target": "Fast burn (2% of the 30-day error budget used in 1 hour) pages within 5 minutes; slow burn (10% in 3 days) opens a ticket (Proposed)",
       "verify": "Alert rules tested with synthetic error injection in staging (P5-S03)",
       "source": "Proposed (multiwindow burn-rate alerting)"
     },
@@ -2696,7 +2696,7 @@
           "id": "P5-S03",
           "title": "Define SLOs and error budgets for each customer journey",
           "as_a": "Platform operator (SlotSense engineer with audited break-glass access)",
-          "i_want": "SLOs for staff console availability and latency, patient reply time, webhook acknowledgement and reminder punctuality, with error-budget dashboards and a release policy",
+          "i_want": "SLOs for staff console availability and latency, patient channel availability (AI voice included), patient reply time, webhook intake availability and acknowledgement, and reminder punctuality, with error-budget dashboards and a release policy",
           "so_that": "we balance speed of change against reliability with numbers",
           "priority": "Must",
           "release": "R0",
@@ -2712,17 +2712,17 @@
           "plan_gate": "Internal (platform capability, every plan)",
           "acceptance": [
             {
-              "given": "SLIs defined in code for availability (99.9%), staff read latency (p95 < 300 ms), patient reply (p95 < 5 s), webhook acknowledgement (p99 < 2 s) and reminders sent within 5 minutes of due time (99.5%, Proposed)",
+              "given": "SLIs defined in code for availability of the staff console and the patient channels (99.9%; AI voice calls count when answered by the agent or transferred), staff read latency (p95 < 300 ms), patient reply (p95 < 5 s), webhook intake availability (99.95% of provider deliveries answered without a 5xx or a timeout), webhook acknowledgement (p99 < 2 s) and reminders sent within 5 minutes of due time (99.5%, Proposed)",
               "when": "the SLO dashboard loads",
-              "then": "each shows its 30-day value and remaining error budget"
+              "then": "each shows its value over the rolling 30 days and its remaining error budget"
             },
             {
-              "given": "the fast-burn rule (2% of the monthly budget in 1 hour)",
+              "given": "the fast-burn rule (2% of the 30-day error budget in 1 hour)",
               "when": "it is crossed",
               "then": "on-call is paged within 5 minutes (NFR-OBS-2)"
             },
             {
-              "given": "a journey has used its whole monthly budget",
+              "given": "a journey has used its whole error budget over the rolling 30 days",
               "when": "a non-urgent release is proposed",
               "then": "the release checklist requires the engineering lead's sign-off, recorded in the release notes (Proposed policy)"
             },
