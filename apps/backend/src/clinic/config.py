@@ -24,6 +24,13 @@ from sqlalchemy import URL
 REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
 
 
+type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+def _upper(value: object) -> object:
+    return value.upper() if isinstance(value, str) else value
+
+
 class ProcessSettings(BaseSettings):
     """Fields every process reads (backend LLD 6.11, 11.2 "Every process").
 
@@ -32,10 +39,15 @@ class ProcessSettings(BaseSettings):
     (LLD 6.10) moves the single-tenant ones out.
     """
 
-    model_config = SettingsConfigDict(env_file=REPO_ROOT_ENV, env_file_encoding="utf-8", extra="ignore")
+    # hide_input_in_errors: a ValidationError's text would otherwise quote the refused value, which may be a
+    # secret, wherever a script lets it reach the console.
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT_ENV, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     env: Literal["development", "test", "production"] = "development"
-    log_level: str = "INFO"
+    # A level name in any case; an unknown one fails validation (exit 78) instead of a KeyError at start-up.
+    log_level: Annotated[LogLevel, BeforeValidator(_upper)] = "INFO"
 
 
 MAX_ROTATING_SECRETS = 2

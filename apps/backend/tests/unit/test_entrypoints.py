@@ -130,6 +130,19 @@ def test_a_process_with_invalid_configuration_exits_naming_variables_never_value
     }
 
 
+def test_an_unknown_log_level_exits_with_the_configuration_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from clinic.config import ProcessSettings
+
+    monkeypatch.setenv("LOG_LEVEL", "VERBOSE")
+    with pytest.raises(SystemExit) as exited:
+        load_settings("worker", ProcessSettings)
+    assert exited.value.code == EXIT_CONFIG
+    [invalid] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "process_config_invalid"]
+    assert invalid["problems"] == [{"variable": "LOG_LEVEL", "type": "literal_error"}]
+
+
 def test_load_settings_reconfigures_logging_at_the_configured_level(monkeypatch: pytest.MonkeyPatch) -> None:
     import logging
 

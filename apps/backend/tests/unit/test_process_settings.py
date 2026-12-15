@@ -165,3 +165,33 @@ def test_the_env_example_values_of_the_webhook_secrets_are_refused(variable: str
     with pytest.raises(ValidationError) as caught:
         gateway_settings(**{variable.lower(): env_example_value(variable)})
     assert {error["loc"][0] for error in caught.value.errors()} == {variable.lower()}
+
+
+def test_a_validation_error_never_quotes_the_value_it_refused() -> None:
+    """Scripts call get_settings() directly, and an uncaught ValidationError prints its text (review L2)."""
+    short_secret = "made-up-short-secret-value"
+    with pytest.raises(ValidationError) as gateway_error:
+        gateway_settings(meta_app_secrets=short_secret)
+    unknown_env: dict[str, Any] = {"env": "staging-made-up-value"}
+    with pytest.raises(ValidationError) as process_error:
+        ProcessSettings(_env_file=None, **unknown_env)
+    from .test_config import make_settings
+
+    with pytest.raises(ValidationError) as settings_error:
+        make_settings(auth_secret="replace-with-at-least-32-random-characters")
+    assert short_secret not in str(gateway_error.value)
+    assert "staging-made-up-value" not in str(process_error.value)
+    assert "replace-with-at-least" not in str(settings_error.value)
+    assert [error["loc"] for error in settings_error.value.errors()] == [("auth_secret",)]
+
+
+@pytest.mark.parametrize("value", ["VERBOSE", "trace", "", "NOTSET"])
+def test_an_unknown_log_level_is_refused(value: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        ProcessSettings(_env_file=None, log_level=value)
+    assert [error["loc"] for error in caught.value.errors()] == [("log_level",)]
+
+
+@pytest.mark.parametrize(("value", "level"), [("info", "INFO"), ("Warning", "WARNING"), ("DEBUG", "DEBUG")])
+def test_log_levels_are_read_in_any_case(value: str, level: str) -> None:
+    assert ProcessSettings(_env_file=None, log_level=value).log_level == level
