@@ -97,7 +97,12 @@ story(
     t("BE", "Sign operators in through their own pool with short server-side sessions",
       "`/api/ops/v1/auth/login`, `callback`, `reauth`, `logout`, `me` (backend LLD 7.5) reusing the staff OIDC code against the operator "
       "pool; sessions in `platform.operator_sessions` with 15-minute idle and 8-hour absolute limits (Proposed), cookie "
-      "`__Host-ops_session` plus CSRF; MFA evidence required. Done when: operators sign in only through the operator pool (P3-S08-AC1).",
+      "`__Host-ops_session` plus CSRF; MFA evidence required. Built now with a password plus email OTP on the local identity adapter (D-69). "
+      "Sign-in uses its own database role and connection pool (D-71, for example `clinic_ops_signin` in `bootstrap_phase2.sql`): the only "
+      "runtime role that reads `operators.password_hash`, inserts `operator_sessions` and updates an operator's sign-in fields; the ops role "
+      "keeps none of these (platform revision `p002`). Changes to `operators` and new operator sessions are audited with `audit_row_change`, "
+      "never with the hash, and the first operator is created by the owner, not through the API. Done when: operators sign in only through the "
+      "operator pool (P3-S08-AC1), and a test proves that the ops role cannot open a session or approve its own request as a second operator.",
       6, acs=[1], deps=["P3-S01-T04"]),
     t("BE", "Request, approve and expire time-boxed read-only access grants",
       "`POST /api/ops/v1/access-grants` (tenant, reason, support ticket ID, scope read-only by default, at most 2 hours per the backlog; "
