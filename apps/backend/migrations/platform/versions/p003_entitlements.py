@@ -41,7 +41,7 @@ RUNTIME_READ_TABLES = ("features", "plans", "plan_features")
 TENANT_READ_TABLES = ("tenant_entitlements",)
 # Dropped in this order: children before the tables they reference.
 TABLES = ("tenant_entitlements", "plan_features", "plans", "features")
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _WORD = "[a-z][a-z0-9_]*"
 
 # Backend LLD 11.3: (code, kind, unit, name, description). F15.dictation is switched on only by SlotSense
@@ -196,7 +196,7 @@ def _target() -> tuple[str, SchemaSet]:
         schema_set.maintenance_role,
     )  # fmt: skip
     for name in names:
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
     return schema, schema_set
 

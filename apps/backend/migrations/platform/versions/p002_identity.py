@@ -56,7 +56,7 @@ TABLES = (
     "operator_access_grants", "operator_sessions", "operators", "oidc_login_states", "staff_sessions",
     "staff_identity_index", "idp_connections", "role_templates",
 )  # fmt: skip
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 # A permission code is dot-separated lower-case words, for example appointments.book (data LLD 3.2).
 _PERMISSION = "[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+"
 
@@ -453,7 +453,7 @@ def _target() -> tuple[str, SchemaSet]:
         schema_set.platform_ops_role, schema_set.maintenance_role,
     )  # fmt: skip
     for name in names:
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
     return schema, schema_set
 

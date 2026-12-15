@@ -44,7 +44,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 ROUTE_COLUMNS = (
     "ADD COLUMN changed_by_kind text NOT NULL DEFAULT 'system'",
@@ -101,7 +101,7 @@ def _target() -> tuple[str, SchemaSet]:
     schema: str = config.attributes["schema"]
     schema_set: SchemaSet = config.attributes["schema_set"]
     for name in (schema, schema_set.gateway_role, schema_set.platform_ops_role):
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
     return schema, schema_set
 

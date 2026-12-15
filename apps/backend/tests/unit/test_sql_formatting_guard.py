@@ -56,6 +56,11 @@ class Checked:
 
 _CHECKED_SCHEMA_SET = "_target() checks every SchemaSet name against _IDENTIFIER before any statement"
 _CHECKED_BASELINE = _CHECKED_SCHEMA_SET.replace("every SchemaSet name", "the schema and app role")
+_FULLMATCH_SCHEMA_SET = (
+    "_target() checks every SchemaSet name with _IDENTIFIER.fullmatch before any statement"
+)
+_FULLMATCH_ROLE = "{} from the SchemaSet, checked with _IDENTIFIER.fullmatch in _target()"
+_SET_ROLES = "the app, gateway and maintenance roles, each checked in _target(), joined with ', '"
 # Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
 # times the file formats each and the check that makes it a safe identifier. A new expression, an old one in
 # a new file, or one more use of an old one needs its entry added or its count raised.
@@ -80,6 +85,50 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "grantees": Checked(1, "joined role names from _function_grants(roles), each checked in _target()"),
         "settings_table": Checked(2, "built from schema_set.tenant_schema, checked in _target(), and quoted"),
         "{s}": Checked(4, "FUNCTIONS templates, formatted with s=schema, which _target() checks"),
+    },
+    "migrations/platform/versions/p002_identity.py": {
+        "_PERMISSION": Checked(
+            2, "module constant: the permission-code regex of ck_role_templates_permissions"
+        ),
+        "{s}": Checked(
+            5, "TENANT_HELPER and FUNCTIONS templates, formatted with s=schema, which _target() checks"
+        ),
+        "{t}": Checked(
+            1, "TENANT_HELPER template, formatted with t=roles.tenant_schema, which _target() checks"
+        ),
+        "schema": Checked(7, _FULLMATCH_SCHEMA_SET),
+        "app": Checked(4, _FULLMATCH_ROLE.format("roles.app_role")),
+        "ops": Checked(7, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "readers": Checked(2, _SET_ROLES),
+        "table": Checked(
+            14,
+            "loop over the constant tuples T6_TABLES, OWNER_ONLY_TABLES, FORCED_TABLES, TENANT_READ_TABLES,"
+            " RUNTIME_READ_TABLES and TABLES, and over literal tuples of table names",
+        ),
+        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "columns": Checked(1, "count subqueries built in the line above from the constant tuple TABLES"),
+    },
+    "migrations/platform/versions/p003_entitlements.py": {
+        "_WORD": Checked(3, "module constant: the lower-case word regex of ck_features_code"),
+        "table": Checked(
+            9, "loop over the constant tuples TABLES, RUNTIME_READ_TABLES and TENANT_READ_TABLES"
+        ),
+        "schema": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
+        "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "readers": Checked(2, _SET_ROLES),
+    },
+    "migrations/platform/versions/p004_channel_route_approval.py": {
+        "', '.join(ROUTE_COLUMNS)": Checked(1, "the clauses of the constant tuple ROUTE_COLUMNS"),
+        "name": Checked(2, "keys of the constant ROUTE_CONSTRAINTS mapping"),
+        "definition": Checked(1, "values of the constant ROUTE_CONSTRAINTS mapping"),
+        "roles.platform_ops_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "roles.gateway_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "', '.join(drops)": Checked(
+            1,
+            "DROP CONSTRAINT and DROP COLUMN clauses built from the constant ROUTE_CONSTRAINTS keys and"
+            " ROUTE_COLUMNS names",
+        ),
     },
     "migrations/tenant/fingerprint.py": {
         "row": Checked(
