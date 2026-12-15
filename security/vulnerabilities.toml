@@ -1,0 +1,54 @@
+# SlotSense AI vulnerability register (P7-S08). Process and field meanings: docs/security/vulnerability-register.md
+# No secrets, personal data, tenant names or exploit steps in any field.
+
+[policy]
+# Fix deadlines in calendar days from found_on (NFR-SEC-4, Proposed).
+deadline_days = { critical = 7, high = 30, medium = 90, low = 180 }
+# Longest risk acceptance or scanner suppression, in days (P7-S08-AC3, P7-S01-AC4).
+max_acceptance_days = 90
+severities = ["critical", "high", "medium", "low"]
+statuses = ["open", "fixing", "fixed", "verified", "accepted", "false-positive", "duplicate"]
+sources = [
+  "ci-sast", "ci-dependency", "ci-secret", "ci-container", "ci-iac",
+  "dast", "vapt", "wasa", "pentest", "bug-report", "advisory", "security-hub", "incident", "review",
+]
+
+[[finding]]
+id = "VULN-0001"
+title = "Tenant revision 0004 downgrade override merges other tenants' rows into the Phase 1 tables"
+source = "review"
+source_ref = "P2-S05-T05 backfill security review, finding M1"
+component = "database migrations, tenant history revision 0004"
+severity = "medium"
+severity_note = ""
+unauthenticated = false
+personal_data = true
+owner = "database engineer"
+found_on = 2026-12-15
+recorded_on = 2026-12-15
+due_on = 2027-03-15
+status = "fixing"
+fix_ref = ""
+threats = ["TH-21"]
+controls = ["CTL-16"]
+incident = ""
+
+[[finding]]
+id = "VULN-0002"
+title = "Tenant revision 0004 lets a CHECK violation on organisations print the failing row in error detail"
+source = "review"
+source_ref = "P2-S05-T05 backfill security review, finding L1"
+component = "database migrations, tenant history revision 0004"
+severity = "low"
+severity_note = ""
+unauthenticated = false
+personal_data = false
+owner = "database engineer"
+found_on = 2026-12-15
+recorded_on = 2026-12-15
+due_on = 2027-06-13
+status = "fixing"
+fix_ref = ""
+threats = []
+controls = ["CTL-23"]
+incident = ""
