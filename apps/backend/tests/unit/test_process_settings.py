@@ -6,6 +6,7 @@ never needs a Phase 1 variable such as TELEGRAM_BOT_TOKEN to start. It reaches t
 never as clinic_app; the worker and the scheduler as clinic_app (LLD 11.2), each with its own health port.
 """
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -89,6 +90,42 @@ def test_the_worker_and_the_scheduler_have_their_own_health_ports_as_the_app_rol
         with pytest.raises(ValidationError):
             made(**{field: refused})
     assert DbTarget.app(made()).role == "clinic_app"
+
+
+# --- the worker's local object store (P4-S02-T03, decision D-69) ---
+
+
+def worker_settings(**overrides: Any) -> WorkerSettings:
+    values = {"env": "test", "db_host": "db.example.test", "db_app_password": APP_DB_PASSWORD, **overrides}
+    return WorkerSettings(_env_file=None, **values)
+
+
+def test_the_local_object_directory_is_optional_and_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("LOCAL_OBJECT_DIR", raising=False)
+    assert worker_settings().local_object_dir is None
+    monkeypatch.setenv("LOCAL_OBJECT_DIR", str(tmp_path))
+    assert worker_settings(env="development").local_object_dir == tmp_path
+
+
+def test_the_local_object_directory_must_be_a_full_path_to_a_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "objects").mkdir()
+    for value in ("objects", ""):  # "" is the working folder itself
+        with pytest.raises(ValidationError, match="full path"):
+            worker_settings(local_object_dir=value)
+    with pytest.raises(ValidationError, match="local_object_dir"):
+        worker_settings(local_object_dir=tmp_path / "missing")
+
+
+def test_production_refuses_the_local_object_directory(tmp_path: Path) -> None:
+    """Its files are not encrypted."""
+    with pytest.raises(ValidationError, match="ENV=production"):
+        worker_settings(env="production", local_object_dir=tmp_path)
+    assert worker_settings(env="production").local_object_dir is None
 
 
 def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytest.MonkeyPatch) -> None:

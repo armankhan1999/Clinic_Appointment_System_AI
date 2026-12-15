@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import (
     AfterValidator,
     BeforeValidator,
+    DirectoryPath,
     Field,
     FilePath,
     SecretStr,
@@ -211,6 +212,20 @@ class WorkerSettings(AppRoleSettings):
 
     # /healthz and /readyz on 127.0.0.1 for the container health check; the worker serves no other HTTP.
     worker_health_port: ListenPort = 8082
+    # Where the local object store keeps what S3 will hold (decision D-69): the envelopes of events too large
+    # for a queue message (LLD 8.1). Unset means no local store.
+    local_object_dir: DirectoryPath | None = None
+
+    @field_validator("local_object_dir")
+    @classmethod
+    def _local_objects_are_for_development(cls, value: Path | None, info: ValidationInfo) -> Path | None:
+        if value is None:
+            return None
+        if info.data.get("env") == "production":
+            raise ValueError("local disk is not allowed when ENV=production: objects there are not encrypted")
+        if not value.is_absolute():
+            raise ValueError("must be a full path, or each program would look in its own working folder")
+        return value
 
 
 class SchedulerSettings(AppRoleSettings):

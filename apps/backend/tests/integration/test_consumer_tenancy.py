@@ -12,6 +12,7 @@ scopes what they see (data LLD 2.8).
 import json
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, time
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid7
 from zoneinfo import ZoneInfo
@@ -28,7 +29,8 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
 from clinic.shared.events import APPOINTMENT_BOOKED
-from clinic.shared.messaging.consumer import QueueConsumer
+from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.messaging.consumer import QueueConsumer, retry_ceiling_s
 from clinic.shared.messaging.envelope import TENANT_ID_ATTRIBUTE, Envelope, outbox_message
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.queue import DEAD_LETTER_REASON_ATTRIBUTE, OutgoingMessage
@@ -105,6 +107,11 @@ async def seed_outbox_row(sessions: DbRouter | Factory, tenant_id: UUID) -> Outb
         return await uow.session.get_one(OutboxEvent, event_id)
 
 
+@pytest.fixture
+def objects(tmp_path: Path) -> LocalObjectStore:
+    return LocalObjectStore(tmp_path)
+
+
 class Observation:
     """What one job saw inside its own transaction."""
 
@@ -127,14 +134,18 @@ class ObservingHandler:
 # --- P2-S03-AC5: a job for B right after a job for A sees only B's rows ---
 
 
-async def test_a_job_for_tenant_b_right_after_one_for_tenant_a_sees_only_b(router: DbRouter) -> None:
+async def test_a_job_for_tenant_b_right_after_one_for_tenant_a_sees_only_b(
+    router: DbRouter, objects: LocalObjectStore
+) -> None:
     row_a = await seed_outbox_row(router, TENANT_A)
     row_b = await seed_outbox_row(router, TENANT_B)
     queue = LocalQueue()
     await queue.send(QUEUE, outbox_message(row_a))
     await queue.send(QUEUE, outbox_message(row_b))
     handler = ObservingHandler()
-    worker = QueueConsumer(name="tests.observer", queue=QUEUE, port=queue, sessions=router, handler=handler)
+    worker = QueueConsumer(
+        name="tests.observer", queue=QUEUE, port=queue, sessions=router, objects=objects, handler=handler
+    )
 
     assert await worker.poll_once(max_messages=10, wait_seconds=0) == ["handled", "handled"]
 
@@ -155,7 +166,10 @@ async def test_a_job_for_tenant_b_right_after_one_for_tenant_a_sees_only_b(route
 
 
 async def test_a_message_without_a_tenant_attribute_is_dead_lettered_before_any_query(
-    router: DbRouter, statements: list[str], capsys: pytest.CaptureFixture[str]
+    router: DbRouter,
+    statements: list[str],
+    objects: LocalObjectStore,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     row_a = await seed_outbox_row(router, TENANT_A)
     built = outbox_message(row_a)
@@ -163,7 +177,9 @@ async def test_a_message_without_a_tenant_attribute_is_dead_lettered_before_any_
     queue = LocalQueue()
     sent = await queue.send(QUEUE, OutgoingMessage(body=built.body, attributes=attributes))
     handler = ObservingHandler()
-    worker = QueueConsumer(name="tests.observer", queue=QUEUE, port=queue, sessions=router, handler=handler)
+    worker = QueueConsumer(
+        name="tests.observer", queue=QUEUE, port=queue, sessions=router, objects=objects, handler=handler
+    )
     configure_logging("INFO")
     statements.clear()
 
@@ -182,7 +198,9 @@ async def test_a_message_without_a_tenant_attribute_is_dead_lettered_before_any_
 # --- the booking's event reaches a consumer under the booking's tenant ---
 
 
-async def test_a_booked_appointments_event_is_handled_under_its_tenant(session_factory: Factory) -> None:
+async def test_a_booked_appointments_event_is_handled_under_its_tenant(
+    session_factory: Factory, objects: LocalObjectStore
+) -> None:
     async with session_factory() as session:
         await make_clinic_settings(session)
         doctor = await make_doctor(session)
@@ -211,15 +229,23 @@ async def test_a_booked_appointments_event_is_handled_under_its_tenant(session_f
         statuses.append((uow.context.tenant_id, appointment.status))
 
     worker = QueueConsumer(
-        name="tests.reread", queue=QUEUE, port=queue, sessions=session_factory, handler=reread
+        name="tests.reread",
+        queue=QUEUE,
+        port=queue,
+        sessions=session_factory,
+        objects=objects,
+        handler=reread,
     )
     assert await worker.poll_once(max_messages=10, wait_seconds=0) == ["handled"]
     assert statuses == [(TENANT_1_ID, "booked")]
 
 
-async def test_a_failing_handler_rolls_back_its_writes_and_leaves_the_message(router: DbRouter) -> None:
+async def test_a_failing_handler_rolls_back_its_writes_and_leaves_the_message(
+    router: DbRouter, objects: LocalObjectStore
+) -> None:
     row_a = await seed_outbox_row(router, TENANT_A)
-    queue = LocalQueue(visibility_timeout_s=0)
+    now = 1000.0
+    queue = LocalQueue(clock=lambda: now)
     await queue.send(QUEUE, outbox_message(row_a))
 
     async def write_then_fail(envelope: Envelope, uow: UnitOfWork) -> None:
@@ -235,12 +261,18 @@ async def test_a_failing_handler_rolls_back_its_writes_and_leaves_the_message(ro
         raise RuntimeError("handler bug")
 
     worker = QueueConsumer(
-        name="tests.failing", queue=QUEUE, port=queue, sessions=router, handler=write_then_fail
+        name="tests.failing",
+        queue=QUEUE,
+        port=queue,
+        sessions=router,
+        objects=objects,
+        handler=write_then_fail,
     )
     assert await worker.poll_once(max_messages=10, wait_seconds=0) == ["failed"]
 
     async with UnitOfWork(router, context(TENANT_A)) as uow:
         count = await uow.session.scalar(select(func.count()).select_from(OutboxEvent))
     assert count == 1  # only the seeded row: the handler's write rolled back
+    now += retry_ceiling_s(1, 900.0)  # the longest its first retry can wait
     [again] = await queue.receive(QUEUE, max_messages=10, wait_seconds=0)
     assert again.receive_count == 2
