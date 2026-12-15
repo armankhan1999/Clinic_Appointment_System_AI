@@ -448,7 +448,7 @@
    "status": "done",
    "date": "15 Dec 2026",
    "commit": "ea2ec78",
-   "note": "clinic.entrypoints.{api,gateway,worker,scheduler,migrate}: each process starts with its own command; settings validated at start (exit 78 on a bad value, refused values never printed; 0c7a32e); worker and scheduler exit 69 until their jobs exist. Phase 1 suite: 970 passed on Mumbai. The Dockerfile part is deferred with the container work (owner's no-DevOps decision)."
+   "note": "Separate api, gateway, worker and scheduler entrypoints (clinic.entrypoints.*). Since P1-S03-T02 the worker and scheduler stay up on their health port and exit 0 on SIGTERM; they no longer exit 69. Dockerfile deferred with the cloud work."
   },
   "P4-S04-T01": {
    "status": "done",
@@ -485,6 +485,18 @@
    "date": "15 Dec 2026",
    "commit": "",
    "note": "Review done (CTL-16, CTL-17, CTL-23 hold for 0004; reports are counts and hashes only, unkeyed hashes judged safe). Open: M1 the 0004 downgrade override must refuse other-tenant rows in Phase 1 tables; L1 counts-only pre-check before the organisations CHECK. M2 closed by E05-S01-AC7 (D-65). L2 to P2-S04-T06/T09, L3 to P2-S04-T04."
+  },
+  "P1-S03-T02": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "d3d3003",
+   "note": "Every process serves /healthz and /readyz with one 5 s database budget (shared/health.py); worker and scheduler on a 127.0.0.1 health port (8082, 8083). AC2 on Mumbai: 503 in under 5.5 s for a closed port, a silent listener and an unroutable host, for api, gateway and worker/scheduler. AC5: SIGTERM finishes the in-flight request or work unit and exits 0 (in-process signal on Windows; SIGTERM from a parent process runs on Linux CI only). Full database suite green on set d (8 config unit failures came from a wrong schema option in that run; all 60 pass without it); unit 859 passed."
+  },
+  "P7-S10-T04": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "355d37b",
+   "note": "The SQL-formatting guard scans every module under src/clinic and migrations (pinned by a test) and now fails on f-string, %, .format, + or join in any argument of a call that runs SQL, keyword or not. Probe files in both trees failed the build and were removed; 3 schema-name templates found and allow-listed with reasons."
   }
  },
  "log": [
@@ -764,6 +776,33 @@
    "status": "done",
    "commit": "ca23e11",
    "note": "Register in security/vulnerabilities.toml (D-56), format and policy in docs/security/vulnerability-register.md. AC1 holds on live entries: VULN-0001 (medium, due 2027-03-15) and VULN-0002 (low, due 2027-06-13) from the P2-S05-T05 review each have severity, owner and a due date equal to found_on plus the policy deadline (checked with tomllib). Automated checks are P7-S08-T02 to T04."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S03-T02"
+   ],
+   "status": "done",
+   "commit": "d3d3003",
+   "note": "Every process serves /healthz and /readyz with one 5 s database budget (shared/health.py); worker and scheduler on a 127.0.0.1 health port (8082, 8083). AC2 on Mumbai: 503 in under 5.5 s for a closed port, a silent listener and an unroutable host, for api, gateway and worker/scheduler. AC5: SIGTERM finishes the in-flight request or work unit and exits 0 (in-process signal on Windows; SIGTERM from a parent process runs on Linux CI only). Full database suite green on set d (8 config unit failures came from a wrong schema option in that run; all 60 pass without it); unit 859 passed."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S10-T04"
+   ],
+   "status": "done",
+   "commit": "355d37b",
+   "note": "The SQL-formatting guard scans every module under src/clinic and migrations (pinned by a test) and now fails on f-string, %, .format, + or join in any argument of a call that runs SQL, keyword or not. Probe files in both trees failed the build and were removed; 3 schema-name templates found and allow-listed with reasons."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S03-T01"
+   ],
+   "status": "done",
+   "commit": "ea2ec78",
+   "note": "Separate api, gateway, worker and scheduler entrypoints (clinic.entrypoints.*). Since P1-S03-T02 the worker and scheduler stay up on their health port and exit 0 on SIGTERM; they no longer exit 69. Dockerfile deferred with the cloud work."
   }
  ]
 }
