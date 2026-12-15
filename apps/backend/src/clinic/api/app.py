@@ -1,6 +1,5 @@
 """Staff API (FastAPI). M1 provides health, readiness and the shared request conventions."""
 
-import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -32,15 +31,13 @@ from clinic.services.staff_auth import StaffAuthService
 from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
+from clinic.shared.health import Readiness, is_ready
 from clinic.shared.problems import database_error_handler, problem_handler
 
 log = structlog.get_logger(__name__)
 
-type Readiness = Callable[[], Awaitable[bool]]
-
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 LOGIN_ATTEMPTS_PER_MINUTE = 10
-READINESS_TIMEOUT_S = 5.0  # a cold TLS + SCRAM connection to the pooler took 2.7 s (2026-11-03)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -185,13 +182,8 @@ def create_app(
 
     @app.get("/readyz", include_in_schema=False, dependencies=as_tenant_one)
     async def readyz() -> JSONResponse:
-        try:
-            async with asyncio.timeout(READINESS_TIMEOUT_S):
-                is_ready = await probe()
-        except Exception as exc:  # any probe failure means "not ready"; logged, never echoed
-            log.warning("readiness_failed", error=type(exc).__name__)
-            is_ready = False
-        if is_ready:
+        # The 5 s budget every process shares (clinic.shared.health.READINESS_TIMEOUT_S).
+        if await is_ready(probe):
             return JSONResponse({"status": "ready"})
         return JSONResponse({"status": "unavailable"}, status_code=503)
 

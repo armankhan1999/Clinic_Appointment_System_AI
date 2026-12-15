@@ -13,8 +13,7 @@ from clinic.observability import configure_logging
 
 log = structlog.get_logger(__name__)
 
-# sysexits.h codes, so an orchestrator's log tells a bad configuration from a process with nothing to run.
-EXIT_UNAVAILABLE = 69  # EX_UNAVAILABLE
+# sysexits.h, so an orchestrator's log tells a bad configuration from a crash.
 EXIT_CONFIG = 78  # EX_CONFIG
 
 # Phase 1 serves on localhost only (the dashboard proxies to it); binding the task's interface comes with the

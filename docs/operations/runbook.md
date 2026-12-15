@@ -27,13 +27,17 @@ pwsh scripts/stop.ps1                  # stops every process start.ps1 started (
 
 One codebase, one command per process, run from `apps\backend`. Each validates its own settings first and
 exits 78 with `process_config_invalid` (variable names only, never values) when one is missing or malformed.
+Every process answers `/healthz` (alive) and `/readyz` (200 `ready`; 503 `unavailable` when the database does not
+answer within 5 s; 503 `draining` while the worker or scheduler shuts down). On SIGTERM a process accepts no new
+work, lets the requests or work in flight finish for up to 30 s, logs `process_stopped` and exits 0
+(P1-S03-T02). A worker or scheduler whose work is still running after 30 s logs `shutdown_incomplete` and exits 1.
 
 | Command | Today |
 |---|---|
 | `uv run python -m clinic.entrypoints.api` | The staff API; the same server as `python -m clinic.api` and `clinic-api` |
-| `uv run python -m clinic.entrypoints.gateway` | Webhook gateway on `GATEWAY_PORT` (default 8000, so set another port next to the API); needs `META_APP_SECRETS`. Serves `/healthz` only until the provider routes arrive (P4-S04-T02) |
-| `uv run python -m clinic.entrypoints.worker --queues <list>` | Logs `process_has_no_work` and exits 69: no outbox relay or queue consumer is built yet |
-| `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` and exits 69: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
+| `uv run python -m clinic.entrypoints.gateway` | Webhook gateway on `GATEWAY_PORT` (default 8000, so set another port next to the API); needs `META_APP_SECRETS` and `DB_GATEWAY_PASSWORD` (role `clinic_gateway`, which `/readyz` uses). Serves `/healthz` and `/readyz` only until the provider routes arrive (P4-S04-T02) |
+| `uv run python -m clinic.entrypoints.worker --queues <list>` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082), until SIGTERM: no outbox relay or queue consumer is built yet |
+| `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:SCHEDULER_HEALTH_PORT` (default 8083), until SIGTERM: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
 | `uv run python -m clinic.entrypoints.migrate [--schema-set dev\|test]` | Upgrades the platform history, then the tenant history, to head (human-run; see [Database](#database)) |
 
 ## First sign-in to the dashboard
@@ -70,6 +74,8 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | `reminder_job_failed`, `outbox_job_failed` | error | One scheduler run failed; the next run continues | Read the error fields; check the database |
 | `conversation_failed`, `telegram_handler_error` | error | Unexpected error while handling a message; the patient got a short apology | Investigate with the `request_id` |
 | `readiness_failed` | warning | `/readyz` could not reach the database | Network or Supabase status |
+| `shutdown_incomplete` | error | A worker or scheduler still had work running 30 s after SIGTERM; that work was cancelled and the process exited 1 (an unacknowledged message is delivered again) | Find the slow unit by `process`; check the database |
+| `health_port_unavailable` | error | The worker or scheduler could not bind its health port and exited 1 | Another process holds the port: set `WORKER_HEALTH_PORT` or `SCHEDULER_HEALTH_PORT` |
 
 Logs never contain chat text, names, phone numbers or secrets (redaction in `observability.py`).
 

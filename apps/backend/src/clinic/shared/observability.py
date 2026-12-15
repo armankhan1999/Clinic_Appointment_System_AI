@@ -62,6 +62,7 @@ SENSITIVE_KEYS = frozenset(
         # every SecretStr field in clinic.config.
         "auth_secret",
         "db_app_password",
+        "db_gateway_password",
         "db_migrator_password",
         "db_test_app_password",
         "gemini_api_key",

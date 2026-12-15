@@ -186,6 +186,8 @@ async def test_razorpay_accepts_the_previous_secret_from_configuration_during_ro
         _env_file=None,
         meta_app_secrets="meta-app-secret-made-up-0123456789",
         razorpay_webhook_secrets=f"{rzp_new},{rzp_old}",
+        db_host="db.example.test",
+        db_gateway_password="made-up-gateway-password",
     )
     configured = WebhookVerifier(
         secrets={"meta": settings.meta_app_secrets, "razorpay": settings.razorpay_webhook_secrets},

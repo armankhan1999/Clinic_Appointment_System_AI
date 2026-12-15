@@ -7,9 +7,9 @@ After backend changes during development, restart it with `pwsh scripts/restart.
 from typing import Any
 
 import structlog
-import uvicorn
 
 from clinic.config import Settings, get_settings
+from clinic.entrypoints.lifecycle import serve_http
 from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 
 log = structlog.get_logger(__name__)
@@ -33,7 +33,7 @@ def serve_options(settings: Settings) -> dict[str, Any]:
 def main() -> None:
     settings = load_settings("api", get_settings)
     log.info("process_started", process="api", port=settings.api_port)
-    uvicorn.run(APP_FACTORY, **serve_options(settings))
+    serve_http("api", APP_FACTORY, **serve_options(settings))
 
 
 if __name__ == "__main__":

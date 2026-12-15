@@ -1,7 +1,9 @@
-"""Per-process settings (backend LLD 6.11, 11.2): a shared base and the gateway's own class.
+"""Per-process settings (backend LLD 6.11, 11.2): a shared base, the database connection every process reads,
+and each process's own class.
 
 The gateway reads its webhook secrets from the environment, two values during rotation (LLD 7.6, 11.2), and
-never needs a Phase 1 variable such as TELEGRAM_BOT_TOKEN to start.
+never needs a Phase 1 variable such as TELEGRAM_BOT_TOKEN to start. It reaches the database as clinic_gateway,
+never as clinic_app; the worker and the scheduler as clinic_app (LLD 11.2), each with its own health port.
 """
 
 from typing import Any
@@ -9,36 +11,88 @@ from typing import Any
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from clinic.config import GatewaySettings, ProcessSettings, Settings
+from clinic.config import (
+    DatabaseSettings,
+    DbTarget,
+    GatewaySettings,
+    ProcessSettings,
+    SchedulerSettings,
+    Settings,
+    WorkerSettings,
+)
 
 # Made-up values; every webhook secret needs 32+ characters.
 META_NEW = "meta-app-secret-new-value-0123456789"
 META_OLD = "meta-app-secret-old-value-0123456789"
 RZP_NEW = "razorpay-webhook-secret-new-0123456789"
 RZP_OLD = "razorpay-webhook-secret-old-0123456789"
+GATEWAY_DB_PASSWORD = "made-up-gateway-password"
+APP_DB_PASSWORD = "made-up-app-password"
 
 
 def gateway_settings(**overrides: Any) -> GatewaySettings:
-    values: dict[str, Any] = {"env": "test", "meta_app_secrets": META_NEW}
+    values: dict[str, Any] = {
+        "env": "test",
+        "meta_app_secrets": META_NEW,
+        "db_host": "db.example.test",
+        "db_gateway_password": GATEWAY_DB_PASSWORD,
+    }
     values.update(overrides)
     return GatewaySettings(_env_file=None, **values)
 
 
-def test_settings_and_gateway_settings_share_the_process_base() -> None:
-    assert issubclass(Settings, ProcessSettings)
-    assert issubclass(GatewaySettings, ProcessSettings)
+def test_every_process_class_shares_the_process_base_and_the_database_connection() -> None:
     assert {"env", "log_level"} <= set(ProcessSettings.model_fields)
+    assert {"db_host", "db_port", "db_name", "db_ssl", "db_schema"} <= set(DatabaseSettings.model_fields)
+    for cls in (Settings, GatewaySettings, WorkerSettings, SchedulerSettings):
+        assert issubclass(cls, DatabaseSettings)
 
 
-def test_the_gateway_starts_without_phase_1_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "DB_HOST", "CLINIC_TIMEZONE", "AUTH_SECRET"):
+def test_the_gateway_starts_without_phase_1_variables_or_the_app_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "CLINIC_TIMEZONE", "AUTH_SECRET", "DB_APP_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("META_APP_SECRETS", META_NEW)
+    monkeypatch.setenv("DB_HOST", "db.example.test")
+    monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     settings = GatewaySettings(_env_file=None)
     assert [secret.get_secret_value() for secret in settings.meta_app_secrets] == [META_NEW]
+    target = DbTarget.gateway(settings)
+    assert (target.role, target.schema, target.password.get_secret_value()) == (
+        "clinic_gateway",
+        settings.db_schema,
+        GATEWAY_DB_PASSWORD,
+    )
+
+
+def test_the_gateway_needs_its_own_database_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DB_GATEWAY_PASSWORD", raising=False)
+    with pytest.raises(ValidationError) as caught:
+        GatewaySettings(_env_file=None, meta_app_secrets=META_NEW, db_host="db.example.test")
+    assert [error["loc"] for error in caught.value.errors()] == [("db_gateway_password",)]
+
+
+@pytest.mark.parametrize(
+    ("cls", "field", "default"),
+    [(WorkerSettings, "worker_health_port", 8082), (SchedulerSettings, "scheduler_health_port", 8083)],
+)
+def test_the_worker_and_the_scheduler_have_their_own_health_ports_as_the_app_role(
+    cls: type[WorkerSettings | SchedulerSettings], field: str, default: int
+) -> None:
+    def made(**port: Any) -> WorkerSettings | SchedulerSettings:
+        return cls(_env_file=None, db_host="db.example.test", db_app_password=APP_DB_PASSWORD, **port)
+
+    assert getattr(made(), field) == default
+    assert getattr(made(**{field: 9001}), field) == 9001
+    for refused in (80, 70000):
+        with pytest.raises(ValidationError):
+            made(**{field: refused})
+    assert DbTarget.app(made()).role == "clinic_app"
 
 
 def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     monkeypatch.setenv("META_APP_SECRETS", f"{META_NEW}, {META_OLD}")
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRETS", f"{RZP_NEW},{RZP_OLD}")
     settings = GatewaySettings(_env_file=None)
@@ -47,6 +101,7 @@ def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytes
 
 
 def test_the_meta_app_secret_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     monkeypatch.delenv("META_APP_SECRETS", raising=False)
     with pytest.raises(ValidationError) as caught:
         GatewaySettings(_env_file=None)

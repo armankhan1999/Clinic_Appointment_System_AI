@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -134,33 +134,23 @@ RotatingSecrets = Annotated[
 ]
 
 
-class GatewaySettings(ProcessSettings):
-    """The webhook gateway on the hooks host (backend LLD 6.8, 7.6, 11.2 "gateway")."""
-
-    gateway_port: int = Field(default=8000, ge=1024, le=65535)
-    # Verifies X-Hub-Signature-256 (HMAC-SHA256 with the Meta App Secret).
-    meta_app_secrets: RotatingSecrets = Field(min_length=1)
-    # Verifies X-Razorpay-Signature. Not verified whether Razorpay partner-app webhooks use one secret per
-    # partner app (this variable) or one per merchant account (stored per account, LLD 10.9); with none
-    # configured every Razorpay webhook is refused.
-    razorpay_webhook_secrets: RotatingSecrets = ()
-    webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
-
-
 # A lowercase PostgreSQL identifier of at most 63 bytes (NAMEDATALEN - 1), used with fullmatch: schema names
 # are formatted into SQL (search_path, migrations), where bind parameters cannot go.
 _SQL_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
+# A health port (worker, scheduler) or listener (api, gateway): unprivileged, so the process needs no root.
+type ListenPort = Annotated[int, Field(ge=1024, le=65535)]
 
-class Settings(ProcessSettings):
+
+class DatabaseSettings(ProcessSettings):
+    """The database connection every process reads (backend LLD 11.2 "Every process"); each process adds the
+    password of the one role it logs in as."""
+
     # Supabase pooler logins are `role.<project_ref>`; leave empty for a plain Postgres server (CI).
     supabase_project_ref: str = ""
     db_host: str
     db_port: int = 5432
     db_name: str = "postgres"
-    db_migrator_password: SecretStr
-    db_app_password: SecretStr
-    db_test_app_password: SecretStr
     db_schema: str = "clinic"
     db_test_schema: str = "clinic_test"
     # Tenant catalog and other platform tables (data LLD 2.2); shared cluster only, with a test twin.
@@ -174,6 +164,65 @@ class Settings(ProcessSettings):
     # transaction-mode pooler, where a named statement prepared on one server connection is missing on the
     # next; raise it only after a load test on a pooler that supports them (backend LLD 6.4, data LLD 2.6).
     db_statement_cache_size: int = Field(default=0, ge=0, le=1000)
+
+    @model_validator(mode="after")
+    def _separate_test_schema(self) -> Self:
+        # Test fixtures truncate the test schema; sharing it with the dev schema would wipe real data.
+        if self.db_schema == self.db_test_schema:
+            raise ValueError("DB_TEST_SCHEMA must differ from DB_SCHEMA")
+        schemas = (self.db_schema, self.db_test_schema, self.db_platform_schema, self.db_test_platform_schema)
+        if len(set(schemas)) != len(schemas):
+            raise ValueError(
+                "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
+            )
+        return self
+
+    @field_validator("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
+    @classmethod
+    def _schema_is_an_identifier(cls, value: str) -> str:
+        if not _SQL_IDENTIFIER.fullmatch(value):
+            raise ValueError("must be 1-63 of a-z, 0-9 and _, not starting with a digit")
+        return value
+
+
+class AppRoleSettings(DatabaseSettings):
+    """Processes that log in as clinic_app, the runtime role with DML rights only (api, worker, scheduler)."""
+
+    db_app_password: SecretStr
+
+
+class GatewaySettings(DatabaseSettings):
+    """The webhook gateway on the hooks host (backend LLD 6.8, 7.6, 11.2 "gateway")."""
+
+    gateway_port: ListenPort = 8000
+    # clinic_gateway: inserts inbox rows and calls route lookups only (LLD 7.6), never clinic_app.
+    db_gateway_password: SecretStr
+    # Verifies X-Hub-Signature-256 (HMAC-SHA256 with the Meta App Secret).
+    meta_app_secrets: RotatingSecrets = Field(min_length=1)
+    # Verifies X-Razorpay-Signature. Not verified whether Razorpay partner-app webhooks use one secret per
+    # partner app (this variable) or one per merchant account (stored per account, LLD 10.9); with none
+    # configured every Razorpay webhook is refused.
+    razorpay_webhook_secrets: RotatingSecrets = ()
+    webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
+
+
+class WorkerSettings(AppRoleSettings):
+    """The worker: outbox relay and queue consumers (backend LLD 6.8, 8.4, 11.2 "worker")."""
+
+    # /healthz and /readyz on 127.0.0.1 for the container health check; the worker serves no other HTTP.
+    worker_health_port: ListenPort = 8082
+
+
+class SchedulerSettings(AppRoleSettings):
+    """The scheduler: leader-elected schedules (backend LLD 6.8, 8.5, 11.2 "scheduler")."""
+
+    # /healthz and /readyz on 127.0.0.1 for the container health check.
+    scheduler_health_port: ListenPort = 8083
+
+
+class Settings(AppRoleSettings):
+    db_migrator_password: SecretStr
+    db_test_app_password: SecretStr
 
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr
@@ -189,7 +238,7 @@ class Settings(ProcessSettings):
     clinic_timezone: str
 
     # The staff API binds to 127.0.0.1 only; the dashboard reaches it through a same-origin rewrite.
-    api_port: int = Field(default=8000, ge=1024, le=65535)
+    api_port: ListenPort = 8000
 
     @model_validator(mode="after")
     def _turn_fits_a_model_call(self) -> Settings:
@@ -197,29 +246,10 @@ class Settings(ProcessSettings):
             raise ValueError("AGENT_TURN_BUDGET_SECONDS must be at least LLM_TIMEOUT_SECONDS")
         return self
 
-    @model_validator(mode="after")
-    def _separate_test_schema(self) -> Settings:
-        # Test fixtures truncate the test schema; sharing it with the dev schema would wipe real data.
-        if self.db_schema == self.db_test_schema:
-            raise ValueError("DB_TEST_SCHEMA must differ from DB_SCHEMA")
-        schemas = (self.db_schema, self.db_test_schema, self.db_platform_schema, self.db_test_platform_schema)
-        if len(set(schemas)) != len(schemas):
-            raise ValueError(
-                "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
-            )
-        return self
-
     @field_validator("auth_secret")
     @classmethod
     def _auth_secret_is_not_a_placeholder(cls, value: SecretStr) -> SecretStr:
         return _not_a_placeholder(value)
-
-    @field_validator("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
-    @classmethod
-    def _schema_is_an_identifier(cls, value: str) -> str:
-        if not _SQL_IDENTIFIER.fullmatch(value):
-            raise ValueError("must be 1-63 of a-z, 0-9 and _, not starting with a digit")
-        return value
 
     @field_validator("clinic_timezone")
     @classmethod
@@ -286,8 +316,12 @@ class DbTarget:
     password: SecretStr
 
     @classmethod
-    def app(cls, settings: Settings) -> DbTarget:
+    def app(cls, settings: AppRoleSettings) -> DbTarget:
         return cls("clinic_app", settings.db_schema, settings.db_app_password)
+
+    @classmethod
+    def gateway(cls, settings: GatewaySettings) -> DbTarget:
+        return cls("clinic_gateway", settings.db_schema, settings.db_gateway_password)
 
     @classmethod
     def test(cls, settings: Settings) -> DbTarget:
@@ -302,7 +336,7 @@ class DbTarget:
     def app_role_for_schema(settings: Settings, schema: str) -> str:
         return SchemaSet.containing(settings, schema).app_role
 
-    def url(self, settings: Settings) -> URL:
+    def url(self, settings: DatabaseSettings) -> URL:
         return URL.create(
             drivername="postgresql+asyncpg",
             username=f"{self.role}.{settings.supabase_project_ref}"

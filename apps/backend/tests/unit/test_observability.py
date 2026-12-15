@@ -53,16 +53,30 @@ def _is_secret(annotation: object) -> bool:
 
 def test_every_secret_setting_name_is_a_redacted_log_key(capsys: pytest.CaptureFixture[str]) -> None:
     """LLD 6.11 and 11.2: the redaction list is extended with the name of every secret setting."""
-    from clinic.config import GatewaySettings, ProcessSettings, Settings
+    from clinic.config import (
+        DatabaseSettings,
+        GatewaySettings,
+        ProcessSettings,
+        SchedulerSettings,
+        Settings,
+        WorkerSettings,
+    )
     from clinic.observability import SENSITIVE_KEYS
 
     names = {
         name
-        for cls in (ProcessSettings, Settings, GatewaySettings)
+        for cls in (
+            ProcessSettings,
+            DatabaseSettings,
+            Settings,
+            GatewaySettings,
+            WorkerSettings,
+            SchedulerSettings,
+        )
         for name, field in cls.model_fields.items()
         if _is_secret(field.annotation)
     }
-    assert {"auth_secret", "meta_app_secrets", "razorpay_webhook_secrets"} <= names
+    assert {"auth_secret", "meta_app_secrets", "razorpay_webhook_secrets", "db_gateway_password"} <= names
     assert names - SENSITIVE_KEYS == set()
     configure_logging("INFO")
     structlog.get_logger("test").info("oops", meta_app_secrets="made-up-meta-secret-in-a-log-line")

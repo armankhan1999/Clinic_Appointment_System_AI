@@ -1,28 +1,40 @@
 """P1-S03-T01 (backend LLD 6.8): one command per process, `python -m clinic.entrypoints.<process>`.
 
-The api keeps the Phase 1 app factory. The gateway serves its health check; its webhook routes come with
-P4-S04-T02. The worker and the scheduler start, say plainly that nothing is built for them yet and exit
-non-zero (their loops come with P4-S02, P4-S03). migrate upgrades the platform history, then the tenant one.
-Nothing here opens a database connection.
+The api keeps the Phase 1 app factory. The gateway serves its health and readiness checks; its webhook routes
+come with P4-S04-T02. The worker and the scheduler say plainly that nothing is built for them yet and serve
+only their health port (P1-S03-T02; their loops come with P4-S02, P4-S03). migrate upgrades the platform
+history, then the tenant one. Nothing here opens a database connection.
 """
 
 import json
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 import pytest
 from alembic.script import ScriptDirectory
 
-from clinic.entrypoints import api, gateway, migrate, scheduler, worker
-from clinic.entrypoints.startup import EXIT_CONFIG, EXIT_UNAVAILABLE, load_settings
+from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
+from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 
 from .test_config import make_settings
+
+# Made-up values; no test here reaches a database.
+GATEWAY_DB_PASSWORD = "made-up-gateway-password"
 
 
 def log_events(output: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+
+
+async def ready() -> bool:
+    return True
+
+
+async def not_ready() -> bool:
+    return False
 
 
 class ServerCall:
@@ -68,7 +80,7 @@ async def test_the_gateway_app_answers_its_health_check_and_exposes_no_docs(
     from clinic.observability import configure_logging
 
     configure_logging("INFO")
-    app = gateway.create_gateway_app()
+    app = gateway.create_gateway_app(readiness=ready)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://hooks.test") as c:
         health = await c.get("/healthz")
         docs = [await c.get(path) for path in ("/openapi.json", "/docs", "/redoc")]
@@ -85,7 +97,7 @@ async def test_an_unhandled_gateway_error_is_a_bare_500_without_internals(
     from clinic.observability import configure_logging
 
     configure_logging("INFO")
-    app = gateway.create_gateway_app()
+    app = gateway.create_gateway_app(readiness=ready)
 
     @app.get("/boom")
     async def boom() -> None:
@@ -102,12 +114,25 @@ async def test_an_unhandled_gateway_error_is_a_bare_500_without_internals(
     ]
 
 
+@pytest.mark.parametrize(
+    ("probe", "status", "body"), [(ready, 200, "ready"), (not_ready, 503, "unavailable")]
+)
+async def test_the_gateway_readiness_reflects_its_database(
+    probe: Callable[[], Awaitable[bool]], status: int, body: str
+) -> None:
+    app = gateway.create_gateway_app(readiness=probe)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://hooks.test") as c:
+        response = await c.get("/readyz")
+    assert (response.status_code, response.json()) == (status, {"status": body})
+
+
 def test_the_gateway_process_listens_on_its_own_port(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     server = ServerCall()
     monkeypatch.setattr("uvicorn.run", server)
     monkeypatch.setenv("META_APP_SECRETS", "made-up-meta-secret-for-start-0123456789")
+    monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     monkeypatch.setenv("GATEWAY_PORT", "8092")
     monkeypatch.setenv("FORWARDED_ALLOW_IPS", "10.0.0.0/16, 10.1.0.0/16")
     gateway.main()
@@ -117,6 +142,7 @@ def test_the_gateway_process_listens_on_its_own_port(
         ["10.0.0.0/16", "10.1.0.0/16"],
     )
     assert server.kwargs["access_log"] is False
+    assert server.kwargs["timeout_graceful_shutdown"] == lifecycle.GRACEFUL_SHUTDOWN_SECONDS
     [started] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "process_started"]
     assert (started["process"], started["port"]) == ("gateway", 8092)
 
@@ -126,6 +152,7 @@ def test_a_process_with_invalid_configuration_exits_naming_variables_never_value
 ) -> None:
     monkeypatch.setenv("META_APP_SECRETS", "first-secret-value,second-secret-value,third-secret-value")
     monkeypatch.setenv("WEBHOOK_MAX_BODY_BYTES", "12")
+    monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     with pytest.raises(SystemExit) as exited:
         gateway.main()
     assert exited.value.code == EXIT_CONFIG
@@ -176,13 +203,31 @@ def test_load_settings_reconfigures_logging_at_the_configured_level(monkeypatch:
         configure_logging("INFO")
 
 
-def test_the_worker_starts_reports_it_has_no_consumers_and_exits_non_zero(
-    capsys: pytest.CaptureFixture[str],
+class RunProcess:
+    """Stands in for `lifecycle.run_process`, run for real in test_lifecycle and test_graceful_shutdown."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, object]] = []
+
+    async def __call__(self, process: str, *, settings: object, port: int, work: object) -> int:
+        self.calls.append((process, port, work))
+        return 0
+
+
+def test_the_worker_says_it_has_no_consumers_and_serves_only_its_health_port(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert worker.main(["--queues", "inbox-messaging,inbox-payments"]) == EXIT_UNAVAILABLE
+    run = RunProcess()
+    monkeypatch.setattr(worker, "run_process", run)
+    monkeypatch.setenv("WORKER_HEALTH_PORT", "8093")
+    assert worker.main(["--queues", "inbox-messaging,inbox-payments"]) == 0
+    assert run.calls == [("worker", 8093, lifecycle.no_work)]
     events = log_events(capsys.readouterr().out)
-    assert [e["event"] for e in events] == ["process_started", "process_has_no_work"]
-    assert events[0]["queues"] == ["inbox-messaging", "inbox-payments"]
+    assert [(e["event"], e["level"]) for e in events] == [
+        ("process_started", "info"),
+        ("process_has_no_work", "warning"),
+    ]
+    assert (events[0]["queues"], events[0]["health_port"]) == (["inbox-messaging", "inbox-payments"], 8093)
     assert events[1]["process"] == "worker"
 
 
@@ -193,15 +238,32 @@ def test_the_worker_refuses_malformed_queue_names(queues: str) -> None:
     assert exited.value.code == 2
 
 
-def test_the_scheduler_starts_reports_it_has_no_schedule_and_exits_non_zero(
-    capsys: pytest.CaptureFixture[str],
+def test_the_scheduler_says_it_has_no_schedule_and_serves_only_its_health_port(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert scheduler.main([]) == EXIT_UNAVAILABLE
+    run = RunProcess()
+    monkeypatch.setattr(scheduler, "run_process", run)
+    monkeypatch.setenv("SCHEDULER_HEALTH_PORT", "8094")
+    assert scheduler.main([]) == 0
+    assert run.calls == [("scheduler", 8094, lifecycle.no_work)]
     events = log_events(capsys.readouterr().out)
-    assert [(e["event"], e["process"]) for e in events] == [
-        ("process_started", "scheduler"),
-        ("process_has_no_work", "scheduler"),
+    assert [(e["event"], e["process"], e["level"]) for e in events] == [
+        ("process_started", "scheduler", "info"),
+        ("process_has_no_work", "scheduler", "warning"),
     ]
+    assert events[0]["health_port"] == 8094
+
+
+@pytest.mark.parametrize(
+    ("module", "variable"), [(worker, "WORKER_HEALTH_PORT"), (scheduler, "SCHEDULER_HEALTH_PORT")]
+)
+def test_a_health_port_below_1024_is_refused(
+    module: Any, variable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(variable, "80")
+    with pytest.raises(SystemExit) as exited:
+        module.main([])
+    assert exited.value.code == EXIT_CONFIG
 
 
 class UpgradeRecorder:
@@ -270,15 +332,6 @@ def test_migrate_reads_each_history_from_alembic_ini(history: str) -> None:
 def test_the_platform_and_tenant_histories_are_separate() -> None:
     platform, tenant = (heads_in_versions_folder(history) for history in ("platform", "tenant"))
     assert platform != tenant
-
-
-@pytest.mark.parametrize(("module", "code"), [("worker", EXIT_UNAVAILABLE), ("scheduler", EXIT_UNAVAILABLE)])
-def test_each_process_runs_as_a_module(module: str, code: int) -> None:
-    result = subprocess.run(  # noqa: S603  # fixed argv, no shell
-        [sys.executable, "-m", f"clinic.entrypoints.{module}"], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == code
-    assert next(e["event"] for e in log_events(result.stdout)) == "process_started"
 
 
 def test_migrate_runs_as_a_module_and_prints_its_usage() -> None:

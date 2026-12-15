@@ -7,7 +7,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from clinic.config import DbTarget, Settings
+from clinic.config import DatabaseSettings, DbTarget
 
 log = structlog.get_logger(__name__)
 
@@ -16,7 +16,7 @@ class InsecureDatabaseTlsError(RuntimeError):
     """Production must verify the database certificate (CA and hostname)."""
 
 
-def database_ssl(settings: Settings) -> ssl.SSLContext | str | bool:
+def database_ssl(settings: DatabaseSettings) -> ssl.SSLContext | str | bool:
     """verify-full with the Supabase CA; unverified or disabled TLS is allowed only outside production."""
     if settings.db_ssl == "disable":
         if settings.env == "production":
@@ -42,7 +42,7 @@ POOL_TIMEOUT_S = 10
 
 
 def connect_args(
-    target: DbTarget, settings: Settings, *, statement_cache_size: int | None = None
+    target: DbTarget, settings: DatabaseSettings, *, statement_cache_size: int | None = None
 ) -> dict[str, Any]:
     args: dict[str, Any] = {
         "ssl": database_ssl(settings),
@@ -59,7 +59,11 @@ def connect_args(
 
 
 def make_engine(
-    target: DbTarget, settings: Settings, *, null_pool: bool = False, statement_cache_size: int | None = None
+    target: DbTarget,
+    settings: DatabaseSettings,
+    *,
+    null_pool: bool = False,
+    statement_cache_size: int | None = None,
 ) -> AsyncEngine:
     """`statement_cache_size=None` keeps the drivers' defaults, as every Phase 1 engine does."""
     options: dict[str, Any] = {
