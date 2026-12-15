@@ -1,7 +1,7 @@
 # SlotSense AI vulnerability register: format and policy (P7-S08).
 # Process and field meanings: docs/security/vulnerability-register.md
-# This template holds no findings. Record live findings in the register file at the location the owner
-# chooses (recommended default, Proposed: security/vulnerabilities.toml in this private repository).
+# This template holds no findings. Record live findings in security/vulnerabilities.toml in this private
+# repository (the owner's decision, 15 December 2026).
 
 [policy]
 # Fix deadlines in calendar days from found_on (NFR-SEC-4, Proposed).
