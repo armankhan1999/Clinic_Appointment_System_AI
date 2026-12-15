@@ -132,6 +132,12 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
     # without a phrase no patient message would be recognised as an emergency (E5-S3-AC1)
     ("PATCH", "/api/v1/settings", {"emergency_phrases": []}, {"/emergency_phrases": "too_short"}),
     ("PATCH", "/api/v1/settings", {"emergency_phrases": [" ", ""]}, {"/emergency_phrases": "too_short"}),
+    (
+        "PATCH",
+        "/api/v1/settings",
+        {"emergency_phrases": ["-", "...", "'", "\N{ZERO WIDTH SPACE}", "!?"]},
+        {"/emergency_phrases": "too_short"},
+    ),
     # ranges
     (
         "PUT",
@@ -307,7 +313,10 @@ async def test_the_accepted_values_reach_the_service_with_their_types() -> None:
     api = strict_api()
     await send(api, "POST", "/api/v1/appointments", BOOKING)
     await send(
-        api, "PATCH", "/api/v1/settings", {"morning_end": "12:00", "emergency_phrases": [" fits ", " "]}
+        api,
+        "PATCH",
+        "/api/v1/settings",
+        {"morning_end": "12:00", "emergency_phrases": [" fits ", " ", "..."]},
     )
     await send(api, "GET", f"/api/v1/audit?from=2030-01-07&action=faq.save&patient_id={ANY_ID}&page=2")
     [(_, _, booking), (_, (_, changes), _), (_, audit, _)] = api.calls

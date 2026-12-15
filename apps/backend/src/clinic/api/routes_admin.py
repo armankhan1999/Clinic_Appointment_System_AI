@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response
 from pydantic import Field, field_validator
 from pydantic_core import PydanticKnownError
 
+from clinic.agent.guardrails import normalise
 from clinic.api.deps import Admin, Api
 from clinic.db.models import ClinicInfo
 from clinic.domain.messages import MAX_MESSAGE_CHARS
@@ -97,7 +98,8 @@ class SettingsPatch(PatchBody):
     def _phrases(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        phrases = [phrase for phrase in value if phrase]
+        # Judged as the emergency check compares them: a phrase of punctuation only could never match.
+        phrases = [phrase for phrase in value if normalise(phrase)]
         if not phrases:  # with no phrase, no message would ever be recognised as an emergency
             raise PydanticKnownError("too_short", {"field_type": "List", "min_length": 1, "actual_length": 0})
         return phrases
