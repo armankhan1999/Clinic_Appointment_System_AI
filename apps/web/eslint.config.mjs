@@ -18,6 +18,8 @@ const eslintConfig = defineConfig([
       "no-implied-eval": "error",
       "no-new-func": "error",
       "react/jsx-no-script-url": "error",
+      "no-script-url": "error",
+      "react/jsx-no-target-blank": "error",
       // P7-S10-AC3: untrusted text renders as plain text. Raw HTML is allowed only in the one reviewed sanitiser
       // component, which does not exist yet; it will add itself here as the single exception.
       // "*" also checks custom components, which can pass the prop through to a DOM element.
@@ -46,6 +48,11 @@ const eslintConfig = defineConfig([
         },
       ],
     },
+  },
+  // Tests hold javascript: URLs as attack payloads to prove they are refused; app code stays checked.
+  {
+    files: ["tests/**"],
+    rules: { "no-script-url": "off" },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([
