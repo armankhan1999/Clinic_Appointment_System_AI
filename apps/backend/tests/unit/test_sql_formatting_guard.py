@@ -1,16 +1,28 @@
-"""P1-S08-T05 (P1-S08-AC4, data LLD 4.1 rule M-14): SQL text is never built by string formatting.
+"""P1-S08-T05 and P7-S10-T04 (P1-S08-AC4, P7-S10-AC4; data LLD 4.1 rule M-14): SQL text is never built by
+string formatting, anywhere in the backend.
 
-Values reach the database only as bound parameters. This test fails on SQL text built with an f-string, `%`,
-`.format()` (including a SQL template with `{name}` fields formatted elsewhere) or `+` in the application
-(`src`), its scripts and the migrations, unless every formatted expression is an identifier that the code
-checks against a fixed pattern or constant set and that is named, with the check and the number of times the
-file formats it, in CHECKED_IDENTIFIERS. The count makes a new use of the same expression text elsewhere in
-the file fail until someone reads it and raises the count.
+Values reach the database only as bound parameters. The scan covers every module under `src` (every package
+of `clinic`), `scripts` and `migrations`; CI runs it with the unit tests, so a finding fails the build. It
+fails on:
+
+- SQL text built with an f-string, `%`, `.format()` (including a SQL template with `{name}` fields formatted
+  elsewhere) or `+`, wherever the text goes;
+- any text built with an f-string, `%`, `.format()`, `+` or `str.join` in the SQL argument of a call that runs
+  SQL (SQL_SINKS: `text()`, `exec_driver_sql()`, `execute()` and `executemany()` of SQLAlchemy, alembic's
+  `op.execute` and asyncpg, and asyncpg's `fetch()`, `fetchrow()`, `fetchval()` and `fetchmany()`), even a
+  fragment with no statement keyword. Text the first rule already counted is not counted twice.
+
+The allow-list, CHECKED_IDENTIFIERS, holds identifiers only, never values: names from a module constant, names
+from configuration that the code checks against a fixed pattern before any statement, and SQL fragments built
+only from those. Each entry names the file (relative to apps/backend), the expression as written, how many
+times the file formats it into SQL and the check that makes it safe. The count makes a new use of the same
+expression in that file fail until someone reads it and raises the count; an entry no file uses any more fails
+`test_every_checked_identifier_entry_is_still_used`. An entry allows the expression in its own file only.
 
 ruff's S608 (enabled through the `S` rule set) catches DML built this way but not DDL, GRANT or SET
 (probed with ruff 0.17.3 on 15 Dec 2026), which is where migrations format identifiers; this guard covers
-both. Not detected, as with S608: SQL text that reaches a query through a variable assembled elsewhere
-(`sql = base; sql += name`), `str.join` of fragments, and fragments without a statement keyword.
+both. Not detected: SQL text assembled into a variable away from the call that runs it from pieces that carry
+no statement keyword (`sql = verb; sql += name; text(sql)`), and `str.join` of such pieces outside that call.
 """
 
 import ast
@@ -27,6 +39,11 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCANNED_ROOTS = (BACKEND / "src", BACKEND / "scripts", BACKEND / "migrations")
+# Calls whose first argument (or the keyword argument named in SQL_ARGUMENT_NAMES) is SQL text.
+SQL_SINKS = frozenset(
+    {"text", "exec_driver_sql", "execute", "executemany", "fetch", "fetchrow", "fetchval", "fetchmany"}
+)
+SQL_ARGUMENT_NAMES = frozenset({"text", "statement", "sqltext", "query"})
 
 
 @dataclass(frozen=True)
@@ -56,7 +73,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         ),
         "roles.platform_ops_role": Checked(5, _CHECKED_SCHEMA_SET),
         "roles.maintenance_role": Checked(2, _CHECKED_SCHEMA_SET),
-        "schema": Checked(3, _CHECKED_SCHEMA_SET),
+        "schema": Checked(
+            4, _CHECKED_SCHEMA_SET + "; once of the 4 into the FUNCTIONS templates (ddl.format)"
+        ),
         "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
         "grantees": Checked(1, "joined role names from _function_grants(roles), each checked in _target()"),
         "settings_table": Checked(2, "built from schema_set.tenant_schema, checked in _target(), and quoted"),
@@ -91,7 +110,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     },
     "migrations/tenant/versions/0004_tenant_foundation.py": {
         "{s}": Checked(8, "HELPER and TABLE_DDL templates, formatted with s=schema, which _target() checks"),
-        "schema": Checked(5, _CHECKED_SCHEMA_SET),
+        "schema": Checked(
+            7, _CHECKED_SCHEMA_SET + "; twice of the 7 into the HELPER and TABLE_DDL templates"
+        ),
         "roles.app_role": Checked(1, _CHECKED_SCHEMA_SET),
         "roles.gateway_role": Checked(2, _CHECKED_SCHEMA_SET),
         "roles.maintenance_role": Checked(1, _CHECKED_SCHEMA_SET),
@@ -189,6 +210,43 @@ def _template_fields(text: str) -> list[str]:
     return [f"{{{name}}}" for _, name, _, _ in parsed if name and (name.isidentifier() or name.isdigit())]
 
 
+def _runs_sql(node: ast.Call) -> str | None:
+    """The name of the call when it runs SQL text: `text()`, `exec_driver_sql()`, any `execute()` or
+    `executemany()` (SQLAlchemy sessions and connections, alembic's `op.execute`, asyncpg) and asyncpg's
+    `fetch*()`."""
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+    return name if name in SQL_SINKS else None
+
+
+def _sql_argument(node: ast.Call) -> ast.expr | None:
+    if node.args:
+        return node.args[0]
+    return next((keyword.value for keyword in node.keywords if keyword.arg in SQL_ARGUMENT_NAMES), None)
+
+
+def _built(node: ast.expr) -> tuple[str, list[str]] | None:
+    """How `node` builds text, and the expressions it puts in; None for a literal, a name or another call."""
+    if isinstance(node, ast.JoinedStr):
+        return ("f-string", _fields(node)) if _fields(node) else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        operands = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        return "%", [ast.unparse(item) for item in operands]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        formatted = [expression for part in _concatenated(node) for expression in _formatted_in(part)]
+        return ("+", formatted) if formatted else None
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"format", "join"}
+    ):
+        form = ".format()" if node.func.attr == "format" else "str.join"
+        return form, [
+            ast.unparse(item) for item in (*node.args, *(keyword.value for keyword in node.keywords))
+        ]
+    return None
+
+
 def _docstrings(tree: ast.Module) -> set[int]:
     nodes: set[int] = set()
     for node in ast.walk(tree):
@@ -213,16 +271,19 @@ def sql_built_by_formatting(source: str) -> list[Finding]:
         id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values
     }
     findings: set[Finding] = set()
+    flagged: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr) and _fields(node):
             text = _literal_text(node)
             if text is not None and looks_like_sql(text):
                 findings.add(Finding(node.lineno, "f-string", tuple(_fields(node))))
+                flagged.add(id(node))
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
             text = _literal_text(node.left)
             if text is not None and looks_like_sql(text):
                 operands = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
                 findings.add(Finding(node.lineno, "%", tuple(ast.unparse(item) for item in operands)))
+                flagged.add(id(node))
         elif (
             isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format"
         ):
@@ -232,6 +293,7 @@ def sql_built_by_formatting(source: str) -> list[Finding]:
                 findings.add(
                     Finding(node.lineno, ".format()", tuple(ast.unparse(item) for item in arguments))
                 )
+                flagged.add(id(node))
         elif (
             isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and id(node) not in nested_additions
         ):
@@ -240,6 +302,7 @@ def sql_built_by_formatting(source: str) -> list[Finding]:
             formatted = [expression for part in parts for expression in _formatted_in(part)]
             if formatted and looks_like_sql(joined):
                 findings.add(Finding(node.lineno, "+", tuple(formatted)))
+                flagged.add(id(node))
         elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
@@ -249,6 +312,17 @@ def sql_built_by_formatting(source: str) -> list[Finding]:
             and looks_like_sql(node.value)
         ):
             findings.add(Finding(node.lineno, "format template", tuple(dict.fromkeys(fields))))
+    # Text built inside the call that runs it, unless the rule above already counted that text.
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and (sink := _runs_sql(node))
+            and (argument := _sql_argument(node)) is not None
+            and id(argument) not in flagged
+            and (built := _built(argument))
+        ):
+            form, expressions = built
+            findings.add(Finding(argument.lineno, f"{form} passed to {sink}()", tuple(expressions)))
     return sorted(findings, key=lambda finding: (finding.line, finding.form))
 
 
@@ -324,9 +398,91 @@ SAFE = {
 }
 
 
+# P7-S10-AC4: text built in the argument of a call that runs SQL fails even when it has no statement keyword,
+# because the call shows it is SQL.
+UNSAFE_AT_SINKS = {
+    "f-string into text()": (
+        "from sqlalchemy import text\n\ndef q(verb: str, table: str):\n    return text(f'{verb} {table}')\n"
+    ),
+    "% into op.execute": (
+        "from alembic import op\n\n"
+        "def q(template: str, name: str) -> None:\n    op.execute(template % name)\n"
+    ),
+    "+ into exec_driver_sql": (
+        "async def q(conn, verb: str, table: str) -> None:\n"
+        "    await conn.exec_driver_sql(verb + ' ' + table)\n"
+    ),
+    ".format() into session execute": (
+        "async def q(session, clause: str) -> None:\n    await session.execute(CLAUSE.format(c=clause))\n"
+    ),
+    "f-string into executemany": (
+        "async def q(conn, table: str, rows) -> None:\n    await conn.executemany(f'{table}', rows)\n"
+    ),
+    ".format() into asyncpg fetch": (
+        "async def q(conn, table: str):\n    return await conn.fetch(QUERY.format(t=table))\n"
+    ),
+    "str.join into asyncpg fetchrow": (
+        "async def q(conn, parts: list[str]):\n    return await conn.fetchrow(' '.join(parts))\n"
+    ),
+    "f-string into asyncpg fetchval": (
+        "async def q(conn, column: str):\n    return await conn.fetchval(f'{column} AS n')\n"
+    ),
+    "+ into asyncpg fetchmany": (
+        "async def q(conn, head: str, tail: str):\n    return await conn.fetchmany(head + tail, [])\n"
+    ),
+    "keyword argument": (
+        "from alembic import op\n\ndef q(name: str) -> None:\n    op.execute(sqltext=f'{name}')\n"
+    ),
+}
+
+SAFE_AT_SINKS = {
+    "statement object": (
+        "async def q(session, user_id: int):\n"
+        "    return await session.execute(select(User).where(User.id == user_id))\n"
+    ),
+    "named query and bound values": (
+        "async def q(conn, tenant):\n    return await conn.fetch(QUERY, tenant)\n"
+    ),
+    "literal statements": (
+        "from alembic import op\nfrom sqlalchemy import text\n\ndef q() -> None:\n"
+        "    op.execute('ALTER TABLE t ENABLE ROW LEVEL SECURITY')\n    text('select 1')\n"
+    ),
+    "a builder function's result": "def q(schema: str):\n    return text(table_sql(schema))\n",
+    "not a call that runs SQL": (
+        "def m(parts: list[str], n: int) -> None:\n    log.info(' '.join(parts), n=f'{n}')\n"
+    ),
+}
+
+
 @pytest.mark.parametrize("source", UNSAFE.values(), ids=UNSAFE.keys())
 def test_the_guard_finds_sql_built_by_formatting(source: str) -> None:
     assert sql_built_by_formatting(source)
+
+
+@pytest.mark.parametrize("source", UNSAFE_AT_SINKS.values(), ids=UNSAFE_AT_SINKS.keys())
+def test_the_guard_finds_text_built_in_a_call_that_runs_sql(source: str) -> None:
+    assert sql_built_by_formatting(source)
+
+
+@pytest.mark.parametrize("source", SAFE_AT_SINKS.values(), ids=SAFE_AT_SINKS.keys())
+def test_the_guard_allows_statements_names_and_literals_in_calls_that_run_sql(source: str) -> None:
+    assert sql_built_by_formatting(source) == []
+
+
+def test_a_formatted_query_in_a_call_that_runs_sql_is_counted_once() -> None:
+    source = "from alembic import op\n\ndef q(table: str) -> None:\n    op.execute(f'DROP TABLE {table}')\n"
+    assert sql_built_by_formatting(source) == [Finding(4, "f-string", ("table",))]
+
+
+def test_a_module_formatting_text_into_a_call_that_runs_sql_fails_the_check(tmp_path: Path) -> None:
+    module = tmp_path / "src" / "clinic" / "fixture_fetch.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(UNSAFE_AT_SINKS[".format() into asyncpg fetch"], encoding="utf-8")
+    assert scan((tmp_path / "src",), tmp_path) == {
+        "src/clinic/fixture_fetch.py": [
+            "src/clinic/fixture_fetch.py:2 SQL built with .format() passed to fetch() from ['table']"
+        ]
+    }
 
 
 @pytest.mark.parametrize("source", SAFE.values(), ids=SAFE.keys())
@@ -391,6 +547,16 @@ def test_ruff_keeps_s608_on_for_application_scripts_and_migrations() -> None:
     for pattern, codes in config.get("per-file-ignores", {}).items():
         if not pattern.startswith("tests/"):
             assert not {"S", "S6", "S60", "S608"} & set(codes), pattern
+
+
+def test_every_module_of_the_application_and_the_migrations_is_scanned() -> None:
+    """P7-S10-AC4: every package under src/clinic and every migrations module, not a chosen list."""
+    scanned = {path for root in SCANNED_ROOTS for path in root.rglob("*.py")}
+    application = set((BACKEND / "src" / "clinic").rglob("*.py"))
+    migrations = set((BACKEND / "migrations").rglob("*.py"))
+    assert application
+    assert migrations
+    assert application | migrations <= scanned
 
 
 def test_sql_is_never_built_by_formatting_except_from_checked_identifiers() -> None:

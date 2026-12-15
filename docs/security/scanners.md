@@ -215,7 +215,9 @@ with evidence that the code path is unreachable.
   - `ruff rule --all --output-format json` lists 73 `S` rules: 58 stable, 13 preview and 2 removed. Preview is off,
     so the 58 stable rules are active.
   - CI fails on any finding (`uv run ruff check`, `.github/workflows/ci.yml:59`).
-  - The SQL formatting guard also covers DDL, GRANT and SET built as text, which S608 does not (D-57).
+  - The SQL formatting guard also covers DDL, GRANT and SET built as text, which S608 does not (D-57), and any
+    text built by formatting inside `text()`, `execute()`, `exec_driver_sql()` or asyncpg's `fetch*()`, even a
+    fragment with no SQL keyword (P7-S10-T04).
 - **TypeScript.** `npm run lint` uses the `eslint-config-next` presets (16.5.1) for Next.js core web vitals and
   TypeScript. It has no security plugin.
   - `npx eslint --print-config app/layout.tsx` in `apps/web` showed these rules off: `react/no-danger`,
