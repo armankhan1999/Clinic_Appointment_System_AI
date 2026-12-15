@@ -339,7 +339,7 @@ def due_date(policy: Policy, severity: str, found_on: date) -> date:
     return found_on + timedelta(days=policy.deadline_days[severity])
 
 
-def _read_acceptance(
+def read_acceptance(
     raw: Mapping[str, object], where: str, max_days: int
 ) -> tuple[date | None, list[Violation]]:
     """P7-S08-AC3: a reason, an approver and an expiry of at most max_days. Returns the expiry."""
@@ -402,7 +402,7 @@ def _read_finding(position: int, raw: object, policy: Policy) -> tuple[Finding |
     expires_on: date | None = None
     acceptance = fields.get("acceptance")
     if isinstance(acceptance, dict):
-        expires_on, problems = _read_acceptance(acceptance, where, policy.max_acceptance_days)
+        expires_on, problems = read_acceptance(acceptance, where, policy.max_acceptance_days)
         fields.violations.extend(problems)
     elif acceptance is not None:
         fields.flag("acceptance", "must be a table")
@@ -734,7 +734,7 @@ def _report_command(arguments: argparse.Namespace, today: date) -> int:
     return 1 if find_overdue(findings, today) else 0
 
 
-def _iso_date(value: str) -> date:
+def iso_date(value: str) -> date:
     # fromisoformat also takes forms such as 20261215 and 2026-W51-2.
     if not _ISO_DATE.fullmatch(value):
         raise argparse.ArgumentTypeError("expected YYYY-MM-DD")
@@ -750,7 +750,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--register", type=Path, default=REGISTER_PATH, help="the register file")
-    common.add_argument("--today", type=_iso_date, help="YYYY-MM-DD (default: today's date in UTC)")
+    common.add_argument("--today", type=iso_date, help="YYYY-MM-DD (default: today's date in UTC)")
 
     check = commands.add_parser("check", parents=[common], help="validate the register and the suppressions")
     check.add_argument("--suppressions", type=Path, help="default: suppressions.toml next to the register")
