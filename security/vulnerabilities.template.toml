@@ -1,0 +1,41 @@
+# SlotSense AI vulnerability register: format and policy (P7-S08).
+# Process and field meanings: docs/security/vulnerability-register.md
+# This template holds no findings. Record live findings in security/vulnerabilities.toml in this private
+# repository (the owner's decision, 15 December 2026).
+
+[policy]
+# Fix deadlines in calendar days from found_on (NFR-SEC-4, Proposed).
+deadline_days = { critical = 7, high = 30, medium = 90, low = 180 }
+# Longest risk acceptance or scanner suppression, in days (P7-S08-AC3, P7-S01-AC4).
+max_acceptance_days = 90
+severities = ["critical", "high", "medium", "low"]
+statuses = ["open", "fixing", "fixed", "verified", "accepted", "false-positive", "duplicate"]
+sources = [
+  "ci-sast", "ci-dependency", "ci-secret", "ci-container", "ci-iac",
+  "dast", "vapt", "wasa", "pentest", "bug-report", "advisory", "security-hub", "incident", "review",
+]
+
+# One [[finding]] table per finding. Shape (all values are placeholders):
+#
+# [[finding]]
+# id = "VULN-0001"
+# title = "<component and weakness, no secrets, personal data, tenant names or exploit steps>"
+# source = "ci-dependency"
+# source_ref = "<scanner rule ID, report reference, CVE or GHSA ID>"
+# component = "<bounded context, app or infrastructure>"
+# cvss_score = 0.0                      # optional, as reported
+# cvss_vector = "<as reported>"         # optional
+# severity = "high"
+# severity_note = ""                    # required when severity differs from the source's
+# unauthenticated = false
+# personal_data = false
+# owner = "<role or GitHub handle>"
+# found_on = 2026-01-01
+# recorded_on = 2026-01-01
+# due_on = 2026-01-31                   # found_on + deadline_days[severity]
+# status = "open"
+# fix_ref = ""                          # commit or pull request, when fixed
+# threats = []                          # e.g. ["TH-20"]
+# controls = []                         # e.g. ["CTL-15"]
+# incident = ""
+# acceptance = { reason = "", approver = "", accepted_on = 2026-01-01, expires_on = 2026-03-31 }  # only when accepted

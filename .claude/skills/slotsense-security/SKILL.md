@@ -25,7 +25,7 @@ to prove, afterwards, what happened.
 
 | Document | Read |
 |---|---|
-| `SlotSense-AI-Phase-2-Security-Architecture.html` | Threat catalogue `TH-nn` (section 4) and control catalogue CTL-01..CTL-73 (section 5); link as `#CTL-28` |
+| `SlotSense-AI-Phase-2-Security-Architecture.html` | Threat catalogue `TH-nn` (section 4) and control catalogue CTL-01..CTL-75 (section 5); link as `#CTL-28` |
 | `SlotSense-AI-Phase-2-Product-Backlog.html` | P3 (staff identity), P7 (security assurance), NFR-SEC-1..6, NFR-PRIV-1..8, NFR-OBS-4..5; link as `#P3-S02` or `#NFR-SEC-4` |
 | `SlotSense-AI-Phase-2-HLD.html` | Section 6 (tenancy), 7 (identity), 9 (external exchanges), 11 (security layers); ADR-204, ADR-206, ADR-209, ADR-211, ADR-212, ADR-225, ADR-228 |
 | `SlotSense-AI-Phase-2-LLD.html` | Section 2 (roles, grants, RLS templates), 5 (data protection), 7 (API rules), 12 (BFF and session flow) |

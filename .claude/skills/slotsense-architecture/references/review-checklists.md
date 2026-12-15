@@ -26,6 +26,9 @@ Answer every line with Yes, No (with the fix) or N/A (with why). Cite the eviden
 - [ ] Threats mapped (`TH-nn`) and controls named (`CTL-nn`): OWASP Top 10:2025, API Security Top 10 2023,
       LLM Top 10 2025 and Agentic Top 10 2026 where AI is involved, ASVS 5.0.0 level (L2; L3 for identity,
       payments, compliance).
+- [ ] The threat model of every context the epic touches (`docs/security/threat-model/<context>.md`, plus
+      `cross-cutting.md` for infrastructure, pipeline, sub-processor or operator changes) is updated and linked
+      from the epic's design-review record (P7-S04-AC1; steps in `docs/security/threat-model/index.md`).
 - [ ] Authentication and object-level authorization on every endpoint; function-level role checks.
 - [ ] Personal data minimised; no personal data in SQL text, logs, URLs, traces, metric labels or errors.
 - [ ] Secrets in Secrets Manager or KMS-encrypted in Postgres (ADR-212), never in code or env files in git.
