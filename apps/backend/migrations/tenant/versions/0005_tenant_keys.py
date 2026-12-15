@@ -42,6 +42,7 @@ from typing import Literal
 
 from alembic import op
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import IntegrityError
 
 from fingerprint import PHASE1_TABLES
 
@@ -75,7 +76,9 @@ GLOBAL_CONSTRAINTS = (
     ("uq_appointments_ref", "appointments", "(ref)"),
 )
 GLOBAL_INDEXES = (("ux_staff_users_username_lower", "staff_users", "(lower(username))"),)
-# Counted before the downgrade: a value two tenants hold blocks the global key (rule M-12).
+# Counted before the downgrade: a value two tenants hold blocks the global key (rule M-12). The double-booking
+# key needs no count: ex_appt_no_overlap (0001_baseline.py:221-223), global in every revision, already allows
+# one booked appointment per doctor and time across all tenants.
 SHARED_VALUES = {
     "patients.phone": "SELECT phone FROM patients WHERE phone IS NOT NULL GROUP BY phone",
     "patients.telegram_user_id": (
@@ -150,7 +153,16 @@ class _Run:
 
     def execute(self, statement: str, label: str) -> None:
         started = time.monotonic()
-        op.execute(statement)
+        try:
+            op.execute(statement)
+        except IntegrityError as exc:
+            # The counts are the detector (rule M-14). A row written after them can still break a key here,
+            # and the driver's message carries its values in the DETAIL: keep the step and the SQLSTATE only.
+            sqlstate = getattr(exc.orig, "sqlstate", None)
+            raise RuntimeError(
+                f"{revision} {self.step} stopped at {label!r} (SQLSTATE {sqlstate}): a row written after its "
+                f"checks breaks a key. Run the {self.step} again; it counts such rows and resumes."
+            ) from None
         self.done.append((label, round((time.monotonic() - started) * 1000)))
 
     def lock_timeout(self, value: str) -> None:

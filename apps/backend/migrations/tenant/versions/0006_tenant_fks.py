@@ -40,6 +40,7 @@ from typing import Literal
 
 from alembic import op
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import IntegrityError
 
 revision: str = "0006"
 down_revision: str | None = "0005"
@@ -148,7 +149,16 @@ class _Run:
 
     def execute(self, statement: str, label: str) -> None:
         started = time.monotonic()
-        op.execute(statement)
+        try:
+            op.execute(statement)
+        except IntegrityError as exc:
+            # The counts are the detector (rule M-14). A row written after them can still break a key here,
+            # and the driver's message carries its values in the DETAIL: keep the step and the SQLSTATE only.
+            sqlstate = getattr(exc.orig, "sqlstate", None)
+            raise RuntimeError(
+                f"{revision} {self.step} stopped at {label!r} (SQLSTATE {sqlstate}): a row written after its "
+                f"checks breaks a key. Run the {self.step} again; it counts such rows and resumes."
+            ) from None
         self.done.append((label, round((time.monotonic() - started) * 1000)))
 
     def foreign_keys(self) -> dict[str, KeyState]:

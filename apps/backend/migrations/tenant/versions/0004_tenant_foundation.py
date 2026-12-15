@@ -13,18 +13,22 @@ in one transaction (rule M-2) under lock_timeout = '3s' (rule M-3):
    forced, and one tenant_isolation policy of template T1.
 3. Where the Phase 1 data lives (the single clinic_settings row), insert tenant 1's organisations row (names
    from clinic_name, kind 'clinic') and its appointment counter (prefix APT) at the value appointment_ref_seq
-   would issue next, under tenant 1's context. Elsewhere tenant 1 is onboarded like any other tenant.
+   would issue next, under tenant 1's context. Elsewhere tenant 1 is onboarded like any other tenant. A
+   clinic_name the organisations name checks would reject is counted and refused first, because a failing
+   check's error carries the row in its DETAIL (rule M-14).
 4. Add tenant_id with the tenant-1 constant default to the 15 Phase 1 tables, and version to the 8 mutable
    ones that section 3 lists. Constant defaults are stored once in the catalog: no rewrite and no UPDATE,
-   so audit_log's append-only trigger never fires (rule M-7). NOT NULL follows in 0005, the default from the
-   context in 0009; until then the Phase 1 tables keep app_access and are not forced, so Phase 1 code, which
-   sets no tenant, keeps working and writes tenant 1's rows.
+   so audit_log's append-only trigger never fires (rule M-7). NOT NULL follows in 0005. The Phase 1 tables
+   keep app_access until 0008 drops it, and 0009 forces them and takes the default from the context (data
+   LLD 4.5); until 0008, Phase 1 code, which sets no tenant, keeps working and writes tenant 1's rows.
 5. Fingerprint again. Unless every count and hash is unchanged and no row reads another tenant, raise, which
    rolls the revision back. The report (counts and hashes only, rule M-14) is printed as one JSON line.
 
-Downgrade (rule M-12): refuses, printing counts only, while rows this revision did not create exist (another
-tenant's organisation, counter or Phase 1 row, or any shared-kernel row), unless run with
--x allow_data_loss=0004. Otherwise it moves appointment_ref_seq past tenant 1's counter, drops version,
+Downgrade (rule M-12): refuses, printing counts only, while rows this revision did not create exist. Another
+tenant's Phase 1 rows always refuse it: without tenant_id they would merge into tenant 1's data, so no flag
+overrides that; move or erase that tenant first. Rows in this revision's own tables (another tenant's
+organisation or counter, any shared-kernel row) refuse it unless run with -x allow_data_loss=0004, which
+drops them with the tables. Otherwise it moves appointment_ref_seq past tenant 1's counter, drops version,
 tenant_id, the new tables and the helper (catalog changes), and checks the Phase 1 fingerprints are equal.
 
 Known follow-ups, by design: the T1 policies name the roles that exist today (the schema set's app, gateway
@@ -349,6 +353,20 @@ def _insert_tenant_1() -> None:
     bind = op.get_bind()
     if bind.execute(text("SELECT count(*) FROM clinic_settings")).scalar_one() != 1:
         return
+    # Counted first: a failing CHECK would print the row in its DETAIL (rule M-14).
+    unnamed = bind.execute(
+        text(
+            "SELECT count(*) FROM clinic_settings WHERE NOT ("
+            "char_length(left(clinic_name, 200)) BETWEEN 2 AND 200 "
+            "AND char_length(left(clinic_name, 120)) BETWEEN 2 AND 120)"
+        )
+    ).scalar_one()
+    if unnamed:
+        raise RuntimeError(
+            f"{revision} upgrade refused: {unnamed} clinic_settings row has a clinic_name that cannot name "
+            "tenant 1's organisation (2 to 200 characters as legal_name, 2 to 120 as display_name). Correct "
+            "the clinic name, then upgrade again; the revision is rolled back."
+        )
     # Both tables are forced, so the owner writes under tenant 1's context like any other role.
     bind.execute(text("SELECT set_config('app.tenant_id', :tenant_id, true)"), {"tenant_id": TENANT_1_ID})
     # Values come from the rows themselves, so no name appears in the SQL text (rule M-14).
@@ -430,10 +448,16 @@ def upgrade() -> None:
 
 
 def _refuse_data_loss(schema: str) -> None:
-    """Rule M-12: drop only what this revision created; anything else is a tenant's data or evidence."""
-    if context.get_x_argument(as_dictionary=True).get("allow_data_loss") == revision:
-        return
+    """Rule M-12: drop only what this revision created; anything else is a tenant's data or evidence.
+
+    Another tenant's Phase 1 rows (a NULL tenant_id counts) always refuse: without tenant_id they would merge
+    into tenant 1's data. -x allow_data_loss=0004 covers rows in this revision's own tables only."""
     bind = op.get_bind()
+    merged = {
+        f"{table} (other tenants)": count
+        for table, count in other_tenant_rows(bind, schema, TENANT_1_ID, tuple(PHASE1_TABLES)).items()
+        if count
+    }
     tenant_1 = {"t1": TENANT_1_ID}
     found = {
         "organisations": bind.execute(
@@ -449,10 +473,15 @@ def _refuse_data_loss(schema: str) -> None:
     }
     for table in KERNEL_TABLES:
         found[table] = bind.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()  # noqa: S608  # checked
-    for table, count in other_tenant_rows(bind, schema, TENANT_1_ID, tuple(PHASE1_TABLES)).items():
-        found[f"{table} (other tenants)"] = count
     found = {name: count for name, count in found.items() if count}
-    if found:
+    if merged:
+        also = f" and in this revision's own tables {found}" if found else ""
+        raise RuntimeError(
+            f"0004 downgrade refused: other tenants' rows are in the Phase 1 tables {merged}{also}. Without "
+            "tenant_id they would merge into tenant 1's data, so no flag overrides this (data LLD 4.1 rule "
+            "M-12): move or erase those tenants first."
+        )
+    if found and context.get_x_argument(as_dictionary=True).get("allow_data_loss") != revision:
         raise RuntimeError(
             f"0004 downgrade refused: rows this revision did not create exist {found}. They are tenants' "
             "data (data LLD 4.1 rule M-12); with an approved change record run again with "
