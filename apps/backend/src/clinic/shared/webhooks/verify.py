@@ -10,9 +10,11 @@ lowercase hex digest in a header:
 
 The body is read with a size cap (413 above it). A missing, malformed or wrong signature answers 401 with an
 empty body, nothing is stored, and the security event `security.webhook_signature_invalid` is logged with the
-provider, the source address and the reason only: never the body, the header value or a secret. Every
-configured secret is compared, in constant time, so the current and the previous secret both verify during a
-rotation.
+provider, the source address and the reason only: never the body, the header value or a secret. That one
+event name is fixed by LLD 11.1; `reason` tells a configuration gap (`provider_not_configured`: no secret, or
+only empty ones, which anyone could use as a key) from a forged or broken delivery (`missing_signature`,
+`malformed_signature`, `signature_mismatch`). Every configured secret is compared, in constant time, so the
+current and the previous secret both verify during a rotation.
 
 The source address is the client address uvicorn reports: the TCP peer, or, when the peer is one of the
 proxies in FORWARDED_ALLOW_IPS (`ProcessSettings.forwarded_allow_ips`, passed to uvicorn explicitly), the
@@ -46,6 +48,11 @@ SECURITY_EVENT = "security.webhook_signature_invalid"
 _LOWER_HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+def _usable(secrets: Sequence[SecretStr]) -> list[SecretStr]:
+    """The configured secrets that can key an HMAC: an empty value is no secret, since anyone can use it."""
+    return [secret for secret in secrets if secret.get_secret_value()]
+
+
 class Rejection(StrEnum):
     MISSING_SIGNATURE = "missing_signature"
     MALFORMED_SIGNATURE = "malformed_signature"
@@ -76,6 +83,7 @@ class SignatureScheme:
         self, body: bytes, header_values: Sequence[str], secrets: Sequence[SecretStr]
     ) -> Rejection | None:
         """None when one of `secrets` signed `body` as the header says; otherwise the reason it did not."""
+        secrets = _usable(secrets)
         if not secrets:
             return Rejection.PROVIDER_NOT_CONFIGURED
         received = self.received_signature(header_values)
@@ -120,7 +128,8 @@ class _BodyTooLargeError(Exception):
 
 async def _read_capped(request: Request, max_bytes: int) -> bytes:
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > max_bytes:
+    # isdigit() alone accepts digits such as "\u00b2" that int() refuses; the stream count is the real cap.
+    if declared.isascii() and declared.isdigit() and int(declared) > max_bytes:
         raise _BodyTooLargeError
     chunks: list[bytes] = []
     size = 0
@@ -145,7 +154,7 @@ class WebhookVerifier:
         Read the body only through this call: it consumes the request stream.
         """
         scheme = PROVIDERS[provider]
-        secrets = self.secrets.get(provider, ())
+        secrets = _usable(self.secrets.get(provider, ()))
         header_values = request.headers.getlist(scheme.header)
         # Refuse an unusable header before reading a body that could never verify.
         early = Rejection.PROVIDER_NOT_CONFIGURED if not secrets else scheme.received_signature(header_values)

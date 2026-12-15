@@ -58,6 +58,16 @@ SENSITIVE_KEYS = frozenset(
         "api_key",
         "authorization",
         "cookie",
+        # The secret settings by field name (backend LLD 6.11, 11.2); a unit test keeps this in step with
+        # every SecretStr field in clinic.config.
+        "auth_secret",
+        "db_app_password",
+        "db_migrator_password",
+        "db_test_app_password",
+        "gemini_api_key",
+        "meta_app_secrets",
+        "razorpay_webhook_secrets",
+        "telegram_bot_token",
     }
 )
 # httpx logs full request URLs at INFO; Telegram URLs embed the bot token.

@@ -91,6 +91,14 @@ def test_signature_failures_are_rejected_with_a_reason(
     assert PROVIDERS[scheme_name].check(body, headers, secrets(*configured)) is reason
 
 
+def test_an_empty_secret_is_never_used_as_a_key() -> None:
+    """HMAC with an empty key is computable by anyone, so an empty value counts as no secret (review L3)."""
+    assert RAZORPAY.check(BODY, [sign("", BODY)], secrets("")) is Rejection.PROVIDER_NOT_CONFIGURED
+    assert RAZORPAY.check(BODY, [sign("", BODY)], secrets("", "")) is Rejection.PROVIDER_NOT_CONFIGURED
+    assert RAZORPAY.check(BODY, [sign("", BODY)], secrets("", K)) is Rejection.SIGNATURE_MISMATCH
+    assert RAZORPAY.check(BODY, [sign(K, BODY)], secrets("", K)) is None
+
+
 def test_the_current_and_the_previous_secret_both_verify_during_rotation() -> None:
     rotating = secrets("new-secret", "old-secret")
     assert RAZORPAY.check(BODY, [sign("old-secret", BODY)], rotating) is None
@@ -212,6 +220,45 @@ async def test_a_provider_without_a_configured_secret_is_refused(capsys: pytest.
     assert (response.status_code, stored) == (401, [])
     [event] = [e for e in log_events(capsys.readouterr().out) if e["event"] == SECURITY_EVENT]
     assert (event["provider"], event["reason"]) == ("razorpay", "provider_not_configured")
+
+
+async def test_a_provider_configured_with_only_an_empty_secret_is_refused_as_not_configured(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO")
+    stored: list[tuple[str, bytes]] = []
+    empty = WebhookVerifier(
+        secrets={"meta": secrets("meta-secret"), "razorpay": secrets("")}, max_body_bytes=1024
+    )
+    body = b"{}"
+    async with client(gateway_like_app(empty, stored)) as c:
+        response = await c.post(
+            "/v1/payments/razorpay/acc-1", content=body, headers={"X-Razorpay-Signature": sign("", body)}
+        )
+    assert (response.status_code, stored) == (401, [])
+    [event] = [e for e in log_events(capsys.readouterr().out) if e["event"] == SECURITY_EVENT]
+    # One event name (LLD 11.1); the reason tells a configuration gap from a forged or broken signature.
+    assert (event["provider"], event["reason"]) == ("razorpay", "provider_not_configured")
+
+
+async def test_a_non_ascii_digit_content_length_is_ignored_and_the_body_still_capped() -> None:
+    """str.isdigit() accepts "\u00b2", which int() refuses; the declared length is only a hint (review I2)."""
+    body = b'{"object":"x"}'
+    received = [{"type": "http.request", "body": body, "more_body": False}]
+
+    async def receive() -> dict[str, object]:
+        return received.pop(0)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/whatsapp",
+        "headers": [
+            (b"content-length", "\u00b2".encode("latin-1")),
+            (b"x-hub-signature-256", f"sha256={sign('meta-secret', body)}".encode("ascii")),
+        ],
+    }
+    assert await verifier().verified_body(Request(scope, receive), "meta") == body
 
 
 async def test_a_body_over_the_cap_answers_413_and_is_never_verified_or_stored() -> None:

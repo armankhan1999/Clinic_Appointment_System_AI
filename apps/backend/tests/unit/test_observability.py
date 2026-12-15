@@ -43,6 +43,33 @@ def test_sensitive_keys_are_redacted(capsys: pytest.CaptureFixture[str]) -> None
     assert event["token"] == "[redacted]"
 
 
+def _is_secret(annotation: object) -> bool:
+    from typing import get_args
+
+    from pydantic import SecretStr
+
+    return annotation is SecretStr or any(_is_secret(argument) for argument in get_args(annotation))
+
+
+def test_every_secret_setting_name_is_a_redacted_log_key(capsys: pytest.CaptureFixture[str]) -> None:
+    """LLD 6.11 and 11.2: the redaction list is extended with the name of every secret setting."""
+    from clinic.config import GatewaySettings, ProcessSettings, Settings
+    from clinic.observability import SENSITIVE_KEYS
+
+    names = {
+        name
+        for cls in (ProcessSettings, Settings, GatewaySettings)
+        for name, field in cls.model_fields.items()
+        if _is_secret(field.annotation)
+    }
+    assert {"auth_secret", "meta_app_secrets", "razorpay_webhook_secrets"} <= names
+    assert names - SENSITIVE_KEYS == set()
+    configure_logging("INFO")
+    structlog.get_logger("test").info("oops", meta_app_secrets="made-up-meta-secret-in-a-log-line")
+    event = _last_json_line(capsys.readouterr().out)
+    assert event["meta_app_secrets"] == "[redacted]"
+
+
 def test_http_client_loggers_cannot_leak_bot_token_urls() -> None:
     configure_logging("DEBUG")
     for name in ("httpx", "httpcore"):
