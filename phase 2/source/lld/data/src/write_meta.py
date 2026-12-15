@@ -109,7 +109,7 @@ proposed_b = [
     "DATA-B-20 Blind indexes with domain separation, per-tenant index key, dual-version lookup during rotation; no KMS HMAC keys (5.6)",
     "DATA-B-21 Audit chain built by a per-minute sealer job audit.chain with a 2-minute margin; JCS canonical rows with bigint as strings; daily anchor job audit.anchor at 00:30 IST dated by UTC, S3 Object Lock compliance mode for 8 years (5.7; backend 8.5 lists both jobs)",
     "DATA-B-22 Offboarding: export 30 days, whole-tenant deletion per cluster, knowledge_chunks partition detached and dropped, KMS key deletion with a 30-day wait, tenant replay entry (5.9)",
-    "DATA-B-23 Tables R0 stories need move into R0 revisions: platform_audit_log, platform_outbox_events, unrouted_webhooks, plans, features, plan_features, tenant_entitlements and job_runs to p001; prompt_versions and prompt_rollouts to p002; tenant_identifier_patterns to tenant revision 0011 (4.6, 4.9)",
+    "DATA-B-23 Tables R0 stories need move into R0 revisions: platform_audit_log and platform_outbox_events to p001; unrouted_webhooks, plans, features, plan_features, tenant_entitlements and job_runs to the R0 platform revisions of P2-S03-T01, P2-S07-T01 and P4-S03-T02 (revision IDs in build order); prompt_versions and prompt_rollouts to p002; tenant_identifier_patterns to tenant revision 0011 (4.6, 4.9)",
     "DATA-B-24 Gap-fill additions placed per revision in the 4.6 table 'Additions for the task breakdown'; teleconsults is created by 0024 (4.6)",
     "DATA-B-25 Erasure cascade lines for the new personal data, and teleconsult_events on the clinic.erase_append_only allow-list (5.3)",
 ]

@@ -187,7 +187,7 @@ uq uq_features_code (code)
 ck ck_features_unit CHECK (kind = 'switch' OR unit IS NOT NULL)
 ck ck_features_aggregation CHECK ((kind = 'meter') = (aggregation IS NOT NULL))
 ck ck_features_billable CHECK (kind = 'meter' OR billable)
-n Moved from {{p003}} to {{p001}} with [[plans]], [[plan_features]] and [[tenant_entitlements]], because the R0 entitlement check (P2-S07) needs them (section <a href="#s4-9">4.9</a>). The meter rows are seeded by the platform revision of the story that first writes them; the catalogue follows.
+n Moved from {{p003}} to R0 with [[plans]], [[plan_features]] and [[tenant_entitlements]], created by the platform revision of P2-S07-T01, because the R0 entitlement check (P2-S07) needs them (section <a href="#s4-9">4.9</a>). The meter rows are seeded by the platform revision of the story that first writes them; the catalogue follows.
 grid The meter catalogue ({{features}} rows of kind {{meter}}). One message is one usage event: a purpose a story names (queue update, reminder, waitlist offer, survey, journey, document delivery) is an attribute of that event, never a second billable row, so no message is metered twice (settled rule; E03-S09, E05-S07). Codes in the last column are the names the stories and the backend LLD use; the codes no story names ({{meter.video_minute}}, {{meter.document_storage_mb}}, {{meter.ai_conversation}}, {{meter.ai_token}}) are Proposed.
 | Code | Unit | Aggregation | Billable | Written when (idempotency key) | Attributes (non-personal only) | Names used elsewhere |
 | {{meter.facility_day}} | {{day}} | {{sum}} | yes | daily per active facility ({{facility:<branch id>:<date>}}) | none | E01-S11 |
