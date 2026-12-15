@@ -1,5 +1,7 @@
 # Threat Model
 
+Phase 2 (multi-tenant) threat models, one per bounded context: [`threat-model/index.md`](threat-model/index.md). This file stays the as-built record of the Phase 1 single-clinic system; the Phase 2 files cross-reference its T-nn rows.
+
 Method: STRIDE per trust boundary, plus LLM-specific threats (OWASP Top 10 for LLM Applications categories, named descriptively). Scope: the system as built and described in `docs/architecture/`. Data is synthetic (A4); the model assumes real patient data might one day be used, so controls are designed for that.
 
 Updated 2026-11-05 to match the code (commit 3938155) and [`security-review.md`](security-review.md), which maps the same controls to OWASP Top 10 (2021) with file and run evidence. Paths are relative to `apps/backend/src/clinic/` unless they start with `apps/`. Test names are in `apps/backend/tests` unless marked otherwise; run IDs are in `docs/tracking/test-execution-tracker.md`.

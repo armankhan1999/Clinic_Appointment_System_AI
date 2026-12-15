@@ -4,7 +4,7 @@
 
 - The story, its acceptance criteria and the task row (`slotsense-delivery`).
 - `phase 2/SlotSense-AI-Phase-2-Security-Architecture.html`: threats `TH-nn` (section 4), controls
-  CTL-01..CTL-73 (section 5), OWASP and India mappings. If a section you need is missing, say so and use
+  CTL-01..CTL-75 (section 5), OWASP and India mappings. If a section you need is missing, say so and use
   the Phase 1 documents for that part.
 - `phase 2/SlotSense-AI-Phase-2-Product-Backlog.html`: the story's criteria (they win on behaviour), P7
   and NFR-SEC-1..6.
@@ -29,7 +29,8 @@
 7. **Map.** OWASP Top 10:2025, API Top 10 2023, LLM/Agentic IDs, and the ASVS 5.0.0 chapter, with the
    level the module targets (L2, or L3 for identity, payments and compliance).
 8. **Update the threat model** (P7-S04). When an epic reaches design review, update the threat model for
-   the contexts it touches and link it from the epic. New threat: add a row with the next ID, the
+   the contexts it touches (`docs/security/threat-model/<context>.md`; steps in its `index.md`) and link it
+   from the epic. New threat: add a row with the next ID, the
    boundary, an owner, the mapped control and a test or evidence reference. Changed control: update its
    evidence. A threat without a control blocks the release unless the security lead accepts the risk with
    an expiry date; record who accepted it and why. Phase 2 threats use the Security Architecture IDs
