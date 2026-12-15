@@ -12,7 +12,15 @@ from clinic.config import Settings
 
 from .conftest import run_alembic
 from .factories import make_clinic_settings
-from .test_platform_schema import EXPECTED_PLATFORM_TABLES, TENANT_1_ID, add_cluster, add_tenant, on_schema
+from .test_platform_schema import (
+    EXPECTED_PLATFORM_TABLES,
+    P001_TABLES,
+    P002_TABLES,
+    TENANT_1_ID,
+    add_cluster,
+    add_tenant,
+    on_schema,
+)
 from .test_schema import EXPECTED_TABLES
 
 
@@ -113,16 +121,48 @@ async def test_p001_downgrade_keeps_rows_it_did_not_create(
     async with on_schema(platform_engine, schema, autocommit=True) as conn:
         await add_tenant(conn, await add_cluster(conn), "sunrise-hospitals")
     try:
+        # The later revisions hold no rows, so they step down first; p001's refusal is what is tested.
+        run_alembic(settings, "downgrade", "p001", history="platform")
+        await platform_engine.dispose()
         with pytest.raises(subprocess.CalledProcessError) as caught:
             run_alembic(settings, "downgrade", "base", history="platform")
         assert "p001 downgrade refused" in caught.value.stderr
         assert "'other_tenants': 1" in caught.value.stderr
         assert "sunrise" not in caught.value.stderr
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+        assert await _tables(platform_engine, schema) == P001_TABLES
 
         run_alembic(settings, "-x", "allow_data_loss=p001", "downgrade", "base", history="platform")
         await platform_engine.dispose()
         assert await _tables(platform_engine, schema) == set()
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
+async def test_p002_downgrade_refuses_while_identity_rows_exist(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    """Rule M-12 and data LLD 4.9 ("drop while empty"): operators and sessions are never dropped silently."""
+    schema = settings.db_test_platform_schema
+    async with on_schema(platform_engine, schema, autocommit=True) as conn:
+        await conn.execute(
+            text(
+                "insert into operators (id, cognito_sub, email, display_name, role) "
+                "values (:id, 'sub-operator-1', 'ops.one@slotsense.example', 'Ops One', 'support')"
+            ),
+            {"id": uuid.uuid7()},
+        )
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "p001", history="platform")
+        assert "p002 downgrade refused" in caught.value.stderr
+        assert "'operators': 1" in caught.value.stderr
+        assert "ops.one" not in caught.value.stderr
+        assert await _tables(platform_engine, schema) == P001_TABLES | P002_TABLES
+
+        run_alembic(settings, "-x", "allow_data_loss=p002", "downgrade", "p001", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == P001_TABLES
     finally:
         run_alembic(settings, "upgrade", "head", history="platform")
         await platform_engine.dispose()

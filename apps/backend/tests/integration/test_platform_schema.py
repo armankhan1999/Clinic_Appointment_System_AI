@@ -1,4 +1,5 @@
-"""The tenant catalog of platform revision p001 on `platform_test` (P2-S01-T01; data LLD 2.5, 3.2, 4.9).
+"""The platform schema on `platform_test`: the tenant catalog of revision p001 (P2-S01-T01) and the catalog
+checks every later platform revision must pass (data LLD 2.5, 2.8, 3.2, 4.9).
 
 Rows are written as clinic_migrator, the owner: the ops role gets its login with the ops API (P2-S01-T02),
 so its rights are checked through the catalog. Runtime lookups run as clinic_test_app.
@@ -16,17 +17,35 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.config import SchemaSet, Settings
 
-EXPECTED_PLATFORM_TABLES = {
+P001_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "tenant_controls", "tenant_data_keys",
     "platform_audit_log", "platform_outbox_events",
 }  # fmt: skip
+P002_TABLES = {
+    "operators", "operator_sessions", "operator_access_grants", "idp_connections", "staff_identity_index",
+    "staff_sessions", "oidc_login_states", "role_templates",
+}  # fmt: skip
+EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
-T6_TABLES = {"db_clusters", "tenants", "tenant_domains", "channel_routes"}
+T6_TABLES = {
+    "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
+    "oidc_login_states",
+}  # fmt: skip
+# T6 tables without an ops_all policy: only the owner, through definer functions, reaches them.
+OWNER_ONLY_TABLES = {"oidc_login_states"}
+# Template T2 tenant_read (data LLD 2.5): the app role reads its own tenant's rows.
+TENANT_READ_TABLES = {"operator_access_grants", "idp_connections"}
+# Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
+RUNTIME_READ_TABLES = {"role_templates"}
 LOOKUP_FUNCTIONS = {
     "resolve_channel_route": {"app", "gateway"},
     "resolve_tenant_domain": {"app"},
     "tenant_runtime_config": {"app", "maintenance"},
     "list_active_tenants": {"app", "maintenance"},
+    "resolve_staff_session": {"app"},
+    "create_staff_session": {"app"},
+    "revoke_staff_session": {"app"},
+    "staff_tenants_for_sub": {"app"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 
@@ -135,10 +154,17 @@ async def test_policies_follow_the_templates(
         )
         policies = {(table, name): (cmd, set(to), qual, check) for table, name, cmd, to, qual, check in rows}
     ops = roles.platform_ops_role
-    expected: dict[tuple[str, str], tuple[str, set[str], str | None, str]] = {}
-    for table in EXPECTED_PLATFORM_TABLES:
+    helper = f"{settings.db_test_platform_schema}.current_tenant_id()"
+    tenant = f"(tenant_id = ( SELECT {helper} AS current_tenant_id))"
+    expected: dict[tuple[str, str], tuple[str, set[str], str | None, str | None]] = {}
+    for table in EXPECTED_PLATFORM_TABLES - OWNER_ONLY_TABLES:
         to = {ops} if table in T6_TABLES else {ops, "clinic_migrator"}
         expected[(table, "ops_all")] = ("ALL", to, "true", "true")
+    for table in TENANT_READ_TABLES:
+        expected[(table, "tenant_read")] = ("SELECT", {roles.app_role}, tenant, None)
+    for table in RUNTIME_READ_TABLES:
+        readers = {roles.app_role, roles.gateway_role, roles.maintenance_role}
+        expected[(table, "runtime_read")] = ("SELECT", readers, "true", None)
     expected[("platform_outbox_events", "maintenance_insert")] = (
         "INSERT",
         {roles.maintenance_role},
@@ -167,7 +193,7 @@ async def test_runtime_roles_reach_the_catalog_only_through_the_lookup_functions
                     roles.maintenance_role,
                     roles.platform_ops_role,
                 ],
-                "tables": sorted(EXPECTED_PLATFORM_TABLES),
+                "tables": sorted(P001_TABLES),
                 "privileges": list(dml),
                 "schema": schema,
             },
@@ -176,7 +202,7 @@ async def test_runtime_roles_reach_the_catalog_only_through_the_lookup_functions
     ops = roles.platform_ops_role
     expected = {
         (ops, table, privilege)
-        for table in EXPECTED_PLATFORM_TABLES - {"platform_audit_log", "platform_outbox_events"}
+        for table in P001_TABLES - {"platform_audit_log", "platform_outbox_events"}
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
     } | {
         (ops, "platform_audit_log", "SELECT"),

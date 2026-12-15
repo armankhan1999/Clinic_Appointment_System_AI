@@ -4,8 +4,7 @@
 # that is not listed here, when a column whose name looks like personal data has no entry under
 # [reviewed] saying why it is not patient data, or when this file lists a column the schema lacks.
 #
-# Each platform revision adds its own tables here in the same change. Staff work identities (p002:
-# staff_sessions, staff_identity_index) are listed under [reviewed] with their reason when they arrive.
+# Each platform revision adds its own tables here in the same change.
 
 [tables]
 db_clusters = [
@@ -45,7 +44,50 @@ platform_outbox_events = [
     "published_at", "attempts", "next_attempt_at", "last_error",
 ]
 
+# p002 (P3-S01-T02). SlotSense operators are our own staff: their work email and name are personal data of
+# SlotSense employees, not of patients (retention RC-ID).
+operators = [
+    "id", "cognito_sub", "email", "display_name", "role", "status", "last_login_at", "created_at", "updated_at",
+    "version",
+]
+operator_sessions = [
+    "id", "operator_id", "token_hash", "created_at", "expires_at", "idle_expires_at", "last_seen_at", "mfa_at",
+    "created_ip", "user_agent", "revoked_at",
+]
+# reason is free text that must hold no patient data (data LLD 3.2).
+operator_access_grants = [
+    "id", "tenant_id", "operator_id", "reason", "ticket_ref", "support_ticket_id", "scope", "status",
+    "approved_by_operator_id", "tenant_approval_required", "tenant_approved_by", "starts_at", "expires_at",
+    "revoked_at", "revoke_reason", "created_at", "updated_at", "version",
+]
+idp_connections = [
+    "id", "tenant_id", "protocol", "cognito_provider_name", "display_name", "issuer", "client_id",
+    "client_secret_ct", "enc_key_version", "saml_metadata_url", "email_domains", "status", "created_at",
+    "updated_at", "version",
+]
+# Staff work identities only (data LLD 3.3): a pseudonymous Cognito subject, the staff_users ID in the tenant's
+# cluster, and the session's IP address and user agent. Names and contact details stay in the tenant schema.
+staff_identity_index = ["id", "cognito_sub", "tenant_id", "staff_user_id", "status", "created_at", "updated_at"]
+staff_sessions = [
+    "id", "tenant_id", "staff_user_id", "cognito_sub", "token_hash", "auth_method", "mfa_at", "reauth_at",
+    "active_branch_id", "created_at", "expires_at", "last_seen_at", "created_ip", "user_agent", "revoked_at",
+    "revoke_reason",
+]
+oidc_login_states = [
+    "id", "tenant_id", "client", "state_hash", "nonce_hash", "pkce_verifier_ct", "redirect_path", "created_at",
+    "expires_at", "consumed_at",
+]
+role_templates = [
+    "id", "code", "name", "description", "permissions", "is_system", "created_at", "updated_at", "version",
+]
+
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
 "tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"
 "tenants.display_name" = "brand name of the customer organisation shown in the product; not a person"
+"operators.email" = "work email of a SlotSense operator (our own staff) for sign-in and alerts; not a patient"
+"operators.display_name" = "name of a SlotSense operator (our own staff) shown in the ops audit trail; not a patient"
+"idp_connections.cognito_provider_name" = "identifier of a hospital's identity provider in the Cognito pool; not a person"
+"idp_connections.display_name" = "label of a hospital's identity provider, for example Sunrise single sign-on; not a person"
+"idp_connections.email_domains" = "the hospital's email domains for home-realm discovery, no mailbox names; not a person"
+"role_templates.name" = "name of a default staff role, for example Front-desk executive; not a person"
