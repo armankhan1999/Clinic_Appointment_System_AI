@@ -27,6 +27,7 @@ from uuid import UUID
 
 import structlog
 from opentelemetry import trace
+from sqlalchemy.exc import DBAPIError
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 # The route template, bot handler, job or script being run; `tenant_context_missing` lines name it (gate G2).
@@ -82,6 +83,76 @@ def safe_exception_fields(exc: BaseException) -> dict[str, Any]:
         "error": type(exc).__name__,
         "where": [f"{Path(f.filename).name}:{f.lineno} in {f.name}" for f in frames][-10:],
     }
+
+
+# asyncpg's own errors and SQLAlchemy's asyncpg adapter; DBAPIError covers what SQLAlchemy raises.
+_DATABASE_ERROR_MODULES = ("asyncpg", "sqlalchemy.dialects", "sqlalchemy.connectors")
+
+
+def _is_database_error(exc: BaseException) -> bool:
+    return isinstance(exc, DBAPIError) or type(exc).__module__.startswith(_DATABASE_ERROR_MODULES)
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    """The exception and its causes, root cause first, as Python prints them."""
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and all(current is not seen for seen in chain):
+        chain.append(current)
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return chain[::-1]
+
+
+def _safe_description(exc: BaseException) -> str:
+    """A database error without its message, DETAIL or SQL: those can quote a stored row (review M3)."""
+    if not _is_database_error(exc):
+        return "".join(traceback.format_exception_only(exc)).rstrip()
+    orig = getattr(exc, "orig", None)
+    found = {
+        "sqlstate": getattr(exc, "sqlstate", None) or getattr(orig, "sqlstate", None),
+        "constraint": getattr(exc, "constraint_name", None) or getattr(orig, "constraint_name", None),
+    }
+    known = " ".join(f"{name}={value}" for name, value in found.items() if value)
+    return f"{type(exc).__module__}.{type(exc).__qualname__}: database error text removed {known}".rstrip()
+
+
+def safe_format_exception(exc: BaseException) -> str:
+    """A traceback in which database errors keep only their SQLSTATE and constraint name."""
+    return "\n\n".join(
+        "Traceback (most recent call last):\n"
+        + "".join(traceback.format_tb(each.__traceback__))
+        + _safe_description(each)
+        for each in _exception_chain(exc)
+    )
+
+
+def _logged_exception(exc_info: object) -> BaseException | None:
+    if exc_info is True:
+        return sys.exc_info()[1]
+    if isinstance(exc_info, BaseException):
+        return exc_info
+    if isinstance(exc_info, tuple) and len(exc_info) == 3 and isinstance(exc_info[1], BaseException):
+        return exc_info[1]
+    return None
+
+
+def _drop_database_error_detail(_: Any, __: str, event: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
+    """Runs before format_exc_info, which would print each error's text, DETAIL included."""
+    exc = _logged_exception(event.get("exc_info"))
+    if exc is not None and any(_is_database_error(each) for each in _exception_chain(exc)):
+        del event["exc_info"]
+        event["exception"] = safe_format_exception(exc)
+    return event
+
+
+class _SafeFormatter(logging.Formatter):
+    """The same rule for standard-library loggers, such as uvicorn's unhandled-error log."""
+
+    def formatException(self, ei: Any) -> str:  # noqa: N802  # logging.Formatter's method name
+        exc = ei[1]
+        if isinstance(exc, BaseException) and any(_is_database_error(each) for each in _exception_chain(exc)):
+            return safe_format_exception(exc)
+        return super().formatException(ei)
 
 
 class _CurrentStdoutHandler(logging.StreamHandler[TextIO]):
@@ -159,7 +230,7 @@ def _redact(_: Any, __: str, event: MutableMapping[str, Any]) -> MutableMapping[
 def configure_logging(level: str) -> None:
     numeric_level = logging.getLevelNamesMapping()[level.upper()]
     handler = _CurrentStdoutHandler()
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setFormatter(_SafeFormatter("%(message)s"))
     logging.basicConfig(level=numeric_level, handlers=[handler], force=True)
     for name in QUIET_LOGGERS:
         logging.getLogger(name).setLevel(max(numeric_level, logging.WARNING))
@@ -170,6 +241,7 @@ def configure_logging(level: str) -> None:
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             _redact,
+            _drop_database_error_detail,
             structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),
         ],

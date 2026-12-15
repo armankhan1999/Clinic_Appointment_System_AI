@@ -1,3 +1,4 @@
+import importlib
 import json
 import logging
 
@@ -123,3 +124,61 @@ def test_engine_hides_sql_parameters_in_errors() -> None:
     settings = make_settings(db_ssl="disable")
     engine = make_engine(DbTarget.test(settings), settings, null_pool=True)
     assert engine.sync_engine.hide_parameters is True
+
+
+def _database_error() -> BaseException:
+    """A CHECK violation as asyncpg raises it inside a definer function, wrapped by SQLAlchemy."""
+    from sqlalchemy.exc import IntegrityError
+
+    # asyncpg ships no type information; the module is a dependency of the engine.
+    postgres_error = importlib.import_module("asyncpg").PostgresError
+    fields = {
+        "C": "23514",
+        "M": 'new row for relation "staff_sessions" violates check constraint "ck_staff_sessions_revoked"',
+        "D": "Failing row contains (sub-asha-rao, 203.0.113.7, Mozilla/5.0 secret-row-value).",
+        "n": "ck_staff_sessions_revoked",
+    }
+    statement = "UPDATE staff_sessions SET revoke_reason = $1"
+    try:
+        try:
+            raise postgres_error.new(fields)
+        except postgres_error as error:
+            raise IntegrityError(statement, None, error) from error
+    except IntegrityError as wrapped:
+        return wrapped
+
+
+def test_database_error_detail_never_reaches_a_log_line(capsys: pytest.CaptureFixture[str]) -> None:
+    """A database error's DETAIL can quote a stored row (review M3); logs keep its code and constraint."""
+    configure_logging("INFO")
+    error = _database_error()
+    structlog.get_logger("test").error("database_failed", exc_info=error)
+    from_structlog = capsys.readouterr().out
+    logging.getLogger("uvicorn.error").error("Exception in ASGI application", exc_info=error)
+    from_stdlib = capsys.readouterr().out
+    for out in (from_structlog, from_stdlib):
+        for leaked in (
+            "Failing row",
+            "sub-asha-rao",
+            "203.0.113.7",
+            "secret-row-value",
+            "revoke_reason = $1",
+        ):
+            assert leaked not in out
+        assert "sqlstate=23514 constraint=ck_staff_sessions_revoked" in out
+        assert "test_observability.py" in out
+    assert json.loads(from_structlog)["event"] == "database_failed"
+
+
+def _fail_warm_up() -> None:
+    raise RuntimeError("cache warm-up failed")
+
+
+def test_other_exceptions_keep_their_message_in_logs(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging("INFO")
+    try:
+        _fail_warm_up()
+    except RuntimeError as error:
+        structlog.get_logger("test").error("startup_failed", exc_info=error)
+        logging.getLogger("uvicorn.error").error("startup", exc_info=error)
+    assert capsys.readouterr().out.count("RuntimeError: cache warm-up failed") == 2
