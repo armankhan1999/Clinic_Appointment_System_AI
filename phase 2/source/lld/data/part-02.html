@@ -117,20 +117,31 @@ CREATE POLICY tenant_isolation ON clinic.appointments
     WITH CHECK (tenant_id = (SELECT clinic.current_tenant_id()));</code></pre></figure>
   <p>Grants decide which commands a role may run; the policy decides which rows. Roles not listed (on Supabase, <code>anon</code>, <code>authenticated</code> and <code>service_role</code>) match no policy and see nothing; they also lack USAGE on the schema (<code>bootstrap.sql:27</code>). <code>organisations</code> uses the same policy on its key column <code>tenant_id</code>. A policy can name only roles that exist: the eight tables of revision <code>0004</code> name the app, gateway and maintenance roles and <code>clinic_migrator</code> (<code>0004_tenant_foundation.py:411-419</code>), and revision <code>0007</code> widens them to the list above when <code>clinic_analytics_ro</code> exists.</p>
   <h4>T2 Platform rows that belong to a tenant (invoices, subscriptions, usage)</h4>
-  <figure><pre><code>ALTER TABLE platform.invoices ENABLE ROW LEVEL SECURITY;
+  <figure><pre><code>-- Once, in platform revision p002 (P3-S01-T02): the tenant helper of section 2.4, called late.
+CREATE FUNCTION platform.current_tenant_id() RETURNS uuid
+    LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = ''
+AS $$
+BEGIN
+    RETURN clinic.current_tenant_id();
+END
+$$;
+REVOKE ALL ON FUNCTION platform.current_tenant_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.current_tenant_id() TO clinic_app;
+
+ALTER TABLE platform.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.invoices FORCE  ROW LEVEL SECURITY;
 CREATE POLICY tenant_read ON platform.invoices FOR SELECT TO clinic_app
-    USING (tenant_id = (SELECT clinic.current_tenant_id()));
+    USING (tenant_id = (SELECT platform.current_tenant_id()));
 CREATE POLICY ops_all ON platform.invoices FOR ALL TO clinic_platform_ops, clinic_migrator
     USING (true) WITH CHECK (true);
 -- usage_events only: the worker records usage for the tenant in context.
 CREATE POLICY tenant_insert ON platform.usage_events FOR INSERT TO clinic_app
-    WITH CHECK (tenant_id = (SELECT clinic.current_tenant_id()));</code></pre></figure>
+    WITH CHECK (tenant_id = (SELECT platform.current_tenant_id()));</code></pre><figcaption>T2 policies call <code>platform.current_tenant_id()</code>, not the tenant helper directly. The platform history deploys before the tenant history (section <a href="#s4-9">4.9</a>), so <code>clinic.current_tenant_id()</code> does not exist yet when a platform revision creates a policy. A policy expression resolves the functions it names when it is created, but PL/pgSQL resolves the call in its body only when the body runs. The wrapper is SECURITY INVOKER, so the caller's <code>app.tenant_id</code> decides, and it fails closed exactly as the helper does: SQLSTATE 42501 when no tenant context is set, and an undefined-function error before the tenant history has run. It calls the tenant schema of its own schema set (<code>clinic_test</code> in the test set). EXECUTE goes only to the app role, the one role with a <code>tenant_read</code> or <code>tenant_insert</code> policy; the T6 definer functions that act for the caller's tenant (<code>revoke_staff_session</code>) run as the owner and call it too. The <code>tenant_read</code> policies of the four <code>p001</code> tables (<code>tenant_domains</code>, <code>channel_routes</code>, <code>tenant_controls</code>, <code>tenant_data_keys</code>) were deferred for this reason (<code>p001_tenant_catalog.py:12-14</code>); a later platform revision adds them with this function.</figcaption></figure>
   <h4>T3 Platform reference data (plans, features, meters, specialties, retention classes)</h4>
   <figure><pre><code>CREATE POLICY runtime_read ON platform.plans FOR SELECT
     TO clinic_app, clinic_gateway, clinic_maintenance, clinic_analytics_ro USING (true);
 CREATE POLICY ops_all ON platform.plans FOR ALL TO clinic_platform_ops, clinic_migrator
-    USING (true) WITH CHECK (true);</code></pre></figure>
+    USING (true) WITH CHECK (true);</code></pre><figcaption>As for T1, a policy can name only roles that exist. <code>clinic_analytics_ro</code> does not exist until <code>bootstrap_phase2.sql</code> creates it (section <a href="#s4-5">4.5</a>, P2-S04), so the T3 tables of revisions <code>p002</code> (<code>role_templates</code>) and <code>p003</code> (<code>features</code>, <code>plans</code>, <code>plan_features</code>) name the schema set's app, gateway and maintenance roles and grant SELECT to those three only. The first platform revision after the role exists adds it to the policies and grants.</figcaption></figure>
   <h4>T4 Agent state keyed by thread (LangGraph checkpoints)</h4>
   <figure><pre><code>-- thread_id is '&lt;tenant_id&gt;:&lt;conversation_id&gt;' (brief section 5).
 CREATE POLICY thread_tenant ON agent_state.checkpoints FOR ALL
@@ -160,7 +171,7 @@ AS $$
      WHERE r.channel = p_channel AND r.external_key = p_external_key AND r.status = 'active'
 $$;
 REVOKE ALL ON FUNCTION platform.resolve_channel_route(text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION platform.resolve_channel_route(text, text) TO clinic_gateway, clinic_app;</code></pre><figcaption>The definer is <code>clinic_migrator</code>, the table owner. Because these tables are not forced, the owner reads them, and each function returns at most the one row that matches its key. The other lookups follow the same shape: <code>resolve_tenant_domain(host)</code>, <code>staff_tenants_for_sub(sub)</code>, <code>resolve_staff_session(token_hash)</code>, <code>create_staff_session(...)</code>, <code>revoke_staff_session(...)</code>, <code>tenant_runtime_config(tenant_id)</code>, <code>list_active_tenants()</code>.</figcaption></figure>
+GRANT EXECUTE ON FUNCTION platform.resolve_channel_route(text, text) TO clinic_gateway, clinic_app;</code></pre><figcaption>The definer is <code>clinic_migrator</code>, the table owner. Because these tables are not forced, the owner reads them, and each function returns at most the one row that matches its key. The other lookups follow the same shape: <code>resolve_tenant_domain(host)</code>, <code>staff_tenants_for_sub(sub)</code>, <code>resolve_staff_session(token_hash, idle_timeout, touch_after)</code> (section <a href="#tbl-staff_sessions">3.3</a>), <code>create_staff_session(...)</code>, <code>revoke_staff_session(...)</code>, <code>tenant_runtime_config(tenant_id)</code>, <code>list_active_tenants()</code>.</figcaption></figure>
   <p><b>Why T6 tables are not forced.</b> They hold no tenant data (routing keys, domains, session metadata for staff) and must be read before a tenant exists in the context. Forcing them would need a cross-tenant policy for the owner anyway; not forcing them and granting runtime roles nothing gives the same protection with less policy logic. This is the only exception to "FORCE on every table", and the catalog test in section <a href="#s2-8">2.8</a> lists these tables by name.</p>
 
   <h3 id="s2-6">2.6 Connections and pooling: tenant context is transaction-scoped, so it works in every pooler mode</h3>

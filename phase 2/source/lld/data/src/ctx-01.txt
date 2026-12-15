@@ -81,12 +81,16 @@ c status | text | N | 'active' | {{pending_approval}}, {{active}}, {{disabled}}
 c changed_by_kind | text | N | 'system' | {{system}} (created by onboarding, for example WhatsApp Embedded Signup) or {{operator}}
 c requested_by_operator_id | uuid | Y | |
 c approved_by_operator_id | uuid | Y | | a second operator; the change takes effect within 60 seconds of approval (P2-S03-AC6)
+c effective_at | timestamptz | Y | | when an approved operator change took effect, set with the approval (P2-S03-AC6)
 uq ux_channel_routes_active (channel, external_key) WHERE status = 'active' -- one live owner per provider identity
+ck ck_channel_routes_requested_by CHECK (changed_by_kind <> 'operator' OR requested_by_operator_id IS NOT NULL) -- an operator change names who asked for it
 ck ck_channel_routes_two_person CHECK (changed_by_kind <> 'operator' OR status <> 'active' OR (approved_by_operator_id IS NOT NULL AND approved_by_operator_id IS DISTINCT FROM requested_by_operator_id))
+ck ck_channel_routes_effective_at CHECK (changed_by_kind <> 'operator' OR status <> 'active' OR effective_at IS NOT NULL) -- an active operator change records when it took effect
 fk requested_by_operator_id -> platform.operators(id) restrict
 fk approved_by_operator_id -> platform.operators(id) restrict
 ix ix_channel_routes_tenant_id (tenant_id)
 fk tenant_id -> platform.tenants(id) restrict
+n The route-approval columns ({{changed_by_kind}}, both operator IDs and {{effective_at}}), their CHECKs (with the section <a href="#s1-5">1.5</a> enumeration CHECK {{ck_channel_routes_changed_by_kind}}) and the two foreign keys reach this existing table in the platform revision of P2-S03-T01 ({{p004}}): the columns with a constant or no default (rule M-7), the constraints {{NOT VALID}} and then validated outside the {{ALTER TABLE}} lock (rule M-5). An operator's change is a {{pending_approval}} row naming its requester; it becomes {{active}} only with a different approving operator and {{effective_at}}, and {{resolve_channel_route}} returns active rows only, so a pending change routes nothing.
 
 T tenant_controls | platform | X | T2 tenant_read + ops_all | RC-CFG | none | New
 d Emergency switches the operations team or the tenant's admin can flip without a deploy (F5): the AI kill switch, voice, outbound messaging and read-only mode for tenant moves.
@@ -176,7 +180,7 @@ uq uq_plans_code (code)
 
 T features | platform | P | T3 | RC-CFG | none | New
 d The entitlement catalogue: switches (a feature is on or off), limits (a ceiling such as branches or seats) and meters (counted usage such as WhatsApp messages, voice seconds, LLM tokens). ADR-227.
-c code | text | N | | {{F10.regional}}, {{limit.branches}}, {{meter.whatsapp_message}}
+c code | text | N | | {{F10.regional}}, {{limit.branches}}, {{meter.whatsapp_message}}; the prefix is the kind
 c name | text | N | |
 c kind | text | N | | {{switch}}, {{limit}}, {{meter}}
 c unit | text | Y | | {{message}}, {{second}}, {{minute}}, {{token}}, {{document}}, {{sms}}, {{seat}}, {{branch}}, {{day}}, {{connector}}, {{conversation}}, {{count}}, {{megabyte}}, {{gb_month}}
@@ -184,8 +188,10 @@ c aggregation | text | Y | | {{sum}}, {{max}}; meters only
 c billable | boolean | N | true | false for count-only meters that never reach an invoice line (ABHA counts, E08-S10-AC2); rating and invoice drafting skip them
 c description | text | N | '' |
 uq uq_features_code (code)
+ck ck_features_code CHECK (char_length(code) <= 64 AND code ~ '^(F[1-9][0-9]?([.][a-z][a-z0-9_]*)?|limit[.][a-z][a-z0-9_]*|meter[.][a-z][a-z0-9_]*)$' AND (kind = 'switch') = (code ~ '^F') AND (kind = 'limit') = (code ~ '^limit[.]')) -- {{F<n>}} or {{F<n>.<word>}} is a switch, {{limit.<word>}} a limit, {{meter.<word>}} a meter (backend LLD decision BE-34, Proposed)
 ck ck_features_unit CHECK (kind = 'switch' OR unit IS NOT NULL)
-ck ck_features_aggregation CHECK ((kind = 'meter') = (aggregation IS NOT NULL))
+ck ck_features_unit_value CHECK (unit IN ('message', 'second', 'minute', 'token', 'document', 'sms', 'seat', 'branch', 'day', 'connector', 'conversation', 'count', 'megabyte', 'gb_month')) -- the units listed for the column
+ck ck_features_aggregation CHECK ((kind = 'meter') = (aggregation IS NOT NULL) AND aggregation IN ('sum', 'max'))
 ck ck_features_billable CHECK (kind = 'meter' OR billable)
 n Moved from {{p003}} to R0 with [[plans]], [[plan_features]] and [[tenant_entitlements]], created by the platform revision of P2-S07-T01, because the R0 entitlement check (P2-S07) needs them (section <a href="#s4-9">4.9</a>). The meter rows are seeded by the platform revision of the story that first writes them; the catalogue follows.
 grid The meter catalogue ({{features}} rows of kind {{meter}}). One message is one usage event: a purpose a story names (queue update, reminder, waitlist offer, survey, journey, document delivery) is an attribute of that event, never a second billable row, so no message is metered twice (settled rule; E03-S09, E05-S07). Codes in the last column are the names the stories and the backend LLD use; the codes no story names ({{meter.video_minute}}, {{meter.document_storage_mb}}, {{meter.ai_conversation}}, {{meter.ai_token}}) are Proposed.
@@ -301,6 +307,8 @@ c reason | text | Y | | required for overrides
 c approved_by_operator_id | uuid | Y | | required for overrides
 uq ux_tenant_entitlements_current (tenant_id, feature_id, source) WHERE effective_to IS NULL
 ck ck_tenant_entitlements_override CHECK (source <> 'override' OR (reason IS NOT NULL AND approved_by_operator_id IS NOT NULL))
+ck ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 1 AND 500)
+fk approved_by_operator_id -> platform.operators(id) restrict -- the approving operator; [[operators]] exists because {{p002}} runs before the revision of P2-S07-T01 ({{p003}})
 fk tenant_id -> platform.tenants(id) restrict
 fk feature_id -> platform.features(id) restrict
 
@@ -632,7 +640,8 @@ c expires_at | timestamptz | Y | |
 c revoked_at | timestamptz | Y | |
 c revoke_reason | text | Y | |
 ck ck_operator_access_grants_two_person CHECK (approved_by_operator_id IS NULL OR approved_by_operator_id <> operator_id)
-ck ck_operator_access_grants_window CHECK (expires_at IS NULL OR expires_at <= starts_at + interval '2 hours') -- the 2-hour ceiling of P3-S08-AC2 (Proposed there); extending needs a new request
+ck ck_operator_access_grants_reason CHECK (char_length(reason) BETWEEN 20 AND 500) -- the length rule of {{reason}}
+ck ck_operator_access_grants_window CHECK (expires_at IS NULL OR (starts_at IS NOT NULL AND expires_at > starts_at AND expires_at <= starts_at + interval '2 hours')) -- the 2-hour ceiling of P3-S08-AC2 (Proposed there); an end time needs a start, so the ceiling cannot be skipped; extending needs a new request
 ck ck_operator_access_grants_active CHECK (status NOT IN ('approved', 'active') OR approved_by_operator_id IS NOT NULL)
 ck ck_operator_access_grants_tenant CHECK (status <> 'active' OR tenant_approved_by IS NOT NULL OR (scope = 'read_only' AND NOT tenant_approval_required)) -- write scope always needs the tenant's approval (P3-S08-AC5)
 ix ix_operator_access_grants_tenant_id_status (tenant_id, status)
