@@ -1,107 +1,111 @@
 """Admin-only endpoints (docs/api/staff-api.md: Administration). Role checked by the `Admin` dependency."""
 
 import datetime as dt
-import re
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import Field, field_validator
 
 from clinic.api.deps import Admin, Api
 from clinic.db.models import ClinicInfo
+from clinic.domain.messages import MAX_MESSAGE_CHARS
 from clinic.services.admin import Block, DoctorOut, StaffUserOut
 from clinic.services.staff_ops import AppointmentOut
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import (
+    ClockTime,
+    Identifier,
+    IsoDate,
+    PageQuery,
+    PatchBody,
+    PlainText,
+    QueryParams,
+    RequestBody,
+)
 
-router = APIRouter(tags=["admin"])
+router = APIRouter(tags=["admin"], route_class=StrictRoute)
 
-TOPIC = re.compile(r"^[a-z0-9_]{1,40}$")
-
-
-class DoctorIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=2, max_length=80)
-    specialty: str = Field(min_length=2, max_length=80)
+TOPIC = r"^[a-z0-9_]{1,40}$"
+HOUR_MINUTE = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+# Aliases and emergency phrases are compared with a patient message, so a longer one could never match.
+Phrase = Annotated[PlainText, Field(max_length=MAX_MESSAGE_CHARS)]
 
 
-class DoctorPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str | None = Field(default=None, min_length=2, max_length=80)
-    specialty: str | None = Field(default=None, min_length=2, max_length=80)
+class DoctorIn(RequestBody):
+    name: PlainText = Field(min_length=2, max_length=80)
+    specialty: PlainText = Field(min_length=2, max_length=80)
+
+
+class DoctorPatch(PatchBody):
+    name: PlainText | None = Field(default=None, min_length=2, max_length=80)
+    specialty: PlainText | None = Field(default=None, min_length=2, max_length=80)
     active: bool | None = None
 
 
-class BlockIO(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class BlockIO(RequestBody):
     weekday: int = Field(ge=0, le=6)
-    start: str = Field(pattern=r"^\d{2}:\d{2}$")
-    end: str = Field(pattern=r"^\d{2}:\d{2}$")
+    start: str = Field(pattern=HOUR_MINUTE, max_length=5)
+    end: str = Field(pattern=HOUR_MINUTE, max_length=5)
     slot_minutes: int = Field(ge=5, le=120)
 
 
-class ScheduleIO(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ScheduleIO(RequestBody):
     blocks: list[BlockIO] = Field(max_length=70)
 
 
-class LeaveDay(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    date: dt.date
+class LeaveDay(RequestBody):
+    date: IsoDate
 
 
 class LeaveIn(LeaveDay):
-    reason: str = Field(min_length=1, max_length=200)
+    reason: PlainText = Field(min_length=1, max_length=200)
     confirm_affected: bool = False
 
 
-class FaqIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    topic: str = Field(pattern=TOPIC.pattern)
-    aliases: list[str] = Field(default_factory=list, max_length=20)
-    answer: str = Field(min_length=1, max_length=2000)
+class FaqIn(RequestBody):
+    topic: str = Field(pattern=TOPIC, max_length=40)
+    aliases: list[Phrase] = Field(default_factory=list, max_length=20)
+    answer: PlainText = Field(min_length=1, max_length=2000)
 
 
-class FaqPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    topic: str | None = Field(default=None, pattern=TOPIC.pattern)
-    aliases: list[str] | None = Field(default=None, max_length=20)
-    answer: str | None = Field(default=None, min_length=1, max_length=2000)
+class FaqPatch(PatchBody):
+    topic: str | None = Field(default=None, pattern=TOPIC, max_length=40)
+    aliases: list[Phrase] | None = Field(default=None, max_length=20)
+    answer: PlainText | None = Field(default=None, min_length=1, max_length=2000)
 
 
-class SettingsPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    clinic_name: str | None = Field(default=None, min_length=2, max_length=120)
-    phone: str | None = Field(default=None, min_length=3, max_length=30)
-    address: str | None = Field(default=None, min_length=3, max_length=300)
-    staff_hours_text: str | None = Field(default=None, min_length=3, max_length=120)
-    timezone: str | None = Field(default=None, min_length=3, max_length=64)
-    emergency_number: str | None = Field(default=None, min_length=2, max_length=20)
-    emergency_phrases: list[str] | None = Field(default=None, max_length=100)
+class SettingsPatch(PatchBody):
+    clinic_name: PlainText | None = Field(default=None, min_length=2, max_length=120)
+    phone: PlainText | None = Field(default=None, min_length=3, max_length=30)
+    address: PlainText | None = Field(default=None, min_length=3, max_length=300)
+    staff_hours_text: PlainText | None = Field(default=None, min_length=3, max_length=120)
+    timezone: PlainText | None = Field(default=None, min_length=3, max_length=64)
+    emergency_number: PlainText | None = Field(default=None, min_length=2, max_length=20)
+    emergency_phrases: list[Phrase] | None = Field(default=None, max_length=100)
     cutoff_minutes: int | None = Field(default=None, ge=0, le=10080)
     booking_window_days: int | None = Field(default=None, ge=1, le=365)
     max_upcoming_per_patient: int | None = Field(default=None, ge=1, le=20)
     max_per_doctor_per_day: int | None = Field(default=None, ge=1, le=10)
-    morning_end: dt.time | None = None
-    afternoon_end: dt.time | None = None
+    morning_end: ClockTime | None = None
+    afternoon_end: ClockTime | None = None
 
     @field_validator("emergency_phrases")
     @classmethod
     def _phrases(cls, value: list[str] | None) -> list[str] | None:
-        return None if value is None else [p.strip() for p in value if p.strip()]
+        return None if value is None else [phrase for phrase in value if phrase]
 
 
-class StaffUserIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    username: str = Field(min_length=3, max_length=40)
-    display_name: str = Field(min_length=1, max_length=80)
+class StaffUserIn(RequestBody):
+    username: PlainText = Field(min_length=3, max_length=40)
+    display_name: PlainText = Field(min_length=1, max_length=80)
     role: Literal["receptionist", "admin"]
     password: str = Field(min_length=12, max_length=256)
 
 
-class StaffUserPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+class StaffUserPatch(PatchBody):
+    display_name: PlainText | None = Field(default=None, min_length=1, max_length=80)
     role: Literal["receptionist", "admin"] | None = None
     active: bool | None = None
     password: str | None = Field(default=None, min_length=12, max_length=256)
@@ -120,8 +124,16 @@ class Page[T]:
     total: int
 
 
-PageNumber = Annotated[int, Query(ge=1)]
-PageSize = Annotated[int, Query(ge=1, le=100)]
+class AuditQuery(PageQuery):
+    start: IsoDate | None = Field(default=None, alias="from")
+    end: IsoDate | None = Field(default=None, alias="to")
+    actor_type: Literal["agent", "staff", "system", "patient_button"] | None = None
+    action: PlainText | None = Field(default=None, max_length=60)
+    patient_id: Identifier | None = None
+
+
+class WeekQuery(QueryParams):
+    week_start: IsoDate
 
 
 @dataclass(frozen=True)
@@ -190,7 +202,7 @@ async def preview_leave(
 @router.post("/doctors/{doctor_id}/leaves", status_code=201)
 async def create_leave(doctor_id: UUID, body: LeaveIn, principal: Admin, api: Api) -> dict[str, Any]:
     leave, cancelled = await api.admin.create_leave(
-        principal, doctor_id, body.date, body.reason.strip(), body.confirm_affected
+        principal, doctor_id, body.date, body.reason, body.confirm_affected
     )
     return {"leave": leave, "cancelled": cancelled}
 
@@ -202,11 +214,9 @@ async def delete_leave(doctor_id: UUID, leave_id: UUID, principal: Admin, api: A
 
 
 @router.get("/faq")
-async def list_faq(
-    principal: Admin, api: Api, page: PageNumber = 1, page_size: PageSize = 50
-) -> Page[FaqOut]:
-    entries, total = await api.admin.faq(page, page_size)
-    return Page([_faq(e) for e in entries], page, page_size, total)
+async def list_faq(principal: Admin, api: Api, query: Annotated[PageQuery, Query()]) -> Page[FaqOut]:
+    entries, total = await api.admin.faq(query.page, query.page_size)
+    return Page([_faq(e) for e in entries], query.page, query.page_size, total)
 
 
 @router.post("/faq", status_code=201)
@@ -236,35 +246,23 @@ async def patch_settings(body: SettingsPatch, principal: Admin, api: Api) -> dic
 
 
 @router.get("/audit")
-async def audit(
-    principal: Admin,
-    api: Api,
-    start: Annotated[dt.date | None, Query(alias="from")] = None,
-    end: Annotated[dt.date | None, Query(alias="to")] = None,
-    actor_type: Annotated[Literal["agent", "staff", "system", "patient_button"] | None, Query()] = None,
-    action: Annotated[str | None, Query(max_length=60)] = None,
-    patient_id: Annotated[UUID | None, Query()] = None,
-    page: PageNumber = 1,
-    page_size: PageSize = 50,
-) -> Page[dict[str, Any]]:
-    filters = {"from": start, "to": end, "actor_type": actor_type, "action": action, "patient_id": patient_id}
-    items, total = await api.admin.audit(filters, page, page_size)
-    return Page(items, page, page_size, total)
+async def audit(principal: Admin, api: Api, query: Annotated[AuditQuery, Query()]) -> Page[dict[str, Any]]:
+    filters = query.model_dump(by_alias=True, exclude={"page", "page_size"})
+    items, total = await api.admin.audit(filters, query.page, query.page_size)
+    return Page(items, query.page, query.page_size, total)
 
 
 @router.get("/metrics/weekly")
-async def weekly_metrics(
-    principal: Admin, api: Api, week_start: Annotated[dt.date, Query()]
-) -> dict[str, Any]:
-    return await api.admin.weekly_metrics(week_start)
+async def weekly_metrics(principal: Admin, api: Api, query: Annotated[WeekQuery, Query()]) -> dict[str, Any]:
+    return await api.admin.weekly_metrics(query.week_start)
 
 
 @router.get("/staff-users")
 async def list_staff_users(
-    principal: Admin, api: Api, page: PageNumber = 1, page_size: PageSize = 50
+    principal: Admin, api: Api, query: Annotated[PageQuery, Query()]
 ) -> Page[StaffUserOut]:
-    users, total = await api.admin.staff_users(page, page_size)
-    return Page(users, page, page_size, total)
+    users, total = await api.admin.staff_users(query.page, query.page_size)
+    return Page(users, query.page, query.page_size, total)
 
 
 @router.post("/staff-users", status_code=201)

@@ -1,13 +1,22 @@
-"""The error envelope (docs/api/staff-api.md): `{"error": {code, message, request_id, details?}}`."""
+"""The error envelope (docs/api/staff-api.md): `{"error": {code, message, request_id, details?}}`.
 
+A 422 VALIDATION_ERROR is also RFC 9457 problem details with `errors[]` (P7-S10-AC1). It keeps `error` in the
+same body because the dashboard reads only that until it moves (frontend LLD 12.13).
+"""
+
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from clinic.domain.results import ResultCode
 from clinic.observability import request_id_var
 from clinic.services.staff_ops import OperationRefusedError
+from clinic.shared.api.validation import rejected_fields
+from clinic.shared.errors import FieldProblem, ValidationProblem
+from clinic.shared.problems import problem_response, withhold_path_values
 
 STATUS_FOR_CODE = {
     ResultCode.VALIDATION_ERROR: 422,
@@ -30,13 +39,35 @@ class ApiError(Exception):
         self.status, self.code, self.message, self.details = status, str(code), message, details or {}
 
 
-def error_response(
-    status: int, code: str, message: str, details: dict[str, Any] | None = None
-) -> JSONResponse:
+def _envelope(code: str, message: str, details: dict[str, Any] | None) -> dict[str, Any]:
     body: dict[str, Any] = {"code": code, "message": message, "request_id": request_id_var.get()}
     if details:
         body["details"] = details
-    return JSONResponse({"error": body}, status_code=status)
+    return body
+
+
+def error_response(
+    status: int, code: str, message: str, details: dict[str, Any] | None = None
+) -> JSONResponse:
+    return JSONResponse({"error": _envelope(code, message, details)}, status_code=status)
+
+
+def _validation_response(
+    request: Request, message: str, errors: Sequence[FieldProblem], details: dict[str, Any]
+) -> JSONResponse:
+    problem = ValidationProblem(message, errors)
+    return problem_response(request, problem, error=_envelope(problem.code, message, details))
+
+
+async def validation_error_handler(request: Request, exc: Exception) -> Response:
+    """A request that breaks its model: the answer and the access log name the fields, never their values."""
+    if not isinstance(exc, RequestValidationError):
+        raise exc
+    rejected = rejected_fields(exc.errors())
+    withhold_path_values(request, {str(field.path[0]) for field in rejected if field.source == "path"})
+    names = sorted({field.name for field in rejected})
+    message = f"Please check these fields: {', '.join(names)}"
+    return _validation_response(request, message, [field.problem for field in rejected], {"fields": names})
 
 
 async def api_error_handler(_: Request, exc: Exception) -> Response:
@@ -45,7 +76,10 @@ async def api_error_handler(_: Request, exc: Exception) -> Response:
     return error_response(exc.status, exc.code, exc.message, exc.details)
 
 
-async def refused_handler(_: Request, exc: Exception) -> Response:
+async def refused_handler(request: Request, exc: Exception) -> Response:
     if not isinstance(exc, OperationRefusedError):
         raise exc
+    if exc.code == ResultCode.VALIDATION_ERROR:
+        errors = [FieldProblem(pointer, "invalid_value", exc.message) for pointer in exc.pointers]
+        return _validation_response(request, exc.message, errors, exc.details)
     return error_response(STATUS_FOR_CODE.get(exc.code, 409), exc.code, exc.message, exc.details)

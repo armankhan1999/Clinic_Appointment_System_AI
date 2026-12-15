@@ -21,7 +21,14 @@ from clinic.agent.rate_limit import RateLimiter
 from clinic.agent.tools import AgentServices, ToolContext
 from clinic.conversation import registration as reg
 from clinic.conversation.appointment_actions import CHANGE, CONFIRM, PICK, AppointmentActions, summary
-from clinic.domain.messages import Button, IncomingUser, Reply, callback, plain_text
+from clinic.domain.messages import (
+    MAX_MESSAGE_CHARS,
+    Button,
+    IncomingUser,
+    Reply,
+    callback,
+    plain_text,
+)
 from clinic.domain.patients import InvalidNameError, InvalidPhoneError, normalise_name, normalise_phone
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_date_long, format_time_12h
@@ -40,7 +47,6 @@ TELEGRAM_BOT = Actor(kind="system", audit_id="telegram-bot")
 EXPIRED = "This request has expired, please ask again."
 DELETE, KEEP = "delete", "keep"
 HANDOFF = "handoff"
-MAX_MESSAGE_CHARS = 1000  # E7-S3-AC2
 # GAP-32: three consecutive results like these from one tool count as the agent failing the same task.
 FAILURE_CODES = frozenset(
     {

@@ -1,10 +1,12 @@
 """Renders `ProblemError` as RFC 9457 `application/problem+json` (backend LLD 6.5, catalogue 11.1).
 
 Every body has `type` (urn:slotsense:problem:<code in kebab case>), `title`, `status`, `detail`, `instance`
-and the extensions `code`, `request_id` and `retryable`; nothing else, so no data, SQL or stack trace can
-reach a client. Phase 1 endpoints keep their `{"error": ...}` envelope until they move (frontend 12.13).
+and the extensions `code`, `request_id` and `retryable`, plus the problem's own extensions (`errors` on a
+VALIDATION_ERROR); nothing else, so no data, SQL or stack trace can reach a client. Phase 1 endpoints keep
+their `{"error": ...}` envelope until they move (frontend 12.13); their 422 carries both shapes.
 """
 
+from collections.abc import Collection
 from typing import Any, Final
 
 import structlog
@@ -21,7 +23,8 @@ PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
 PROBLEM_TYPE_PREFIX: Final = "urn:slotsense:problem:"
 
 
-def problem_response(request: Request, problem: ProblemError) -> JSONResponse:
+def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> JSONResponse:
+    """`phase1` adds the members that clients of the Phase 1 envelope still read."""
     body: dict[str, Any] = {
         "type": PROBLEM_TYPE_PREFIX + problem.code.lower().replace("_", "-"),
         "title": problem.title,
@@ -30,10 +33,12 @@ def problem_response(request: Request, problem: ProblemError) -> JSONResponse:
     if problem.detail is not None:
         body["detail"] = problem.detail
     body.update(
-        instance=request.url.path,
+        instance=shown_path(request),
         code=problem.code,
         request_id=request_id_var.get(),
         retryable=problem.retryable,
+        **problem.extensions,
+        **phase1,
     )
     return JSONResponse(body, status_code=problem.status, media_type=PROBLEM_MEDIA_TYPE)
 
@@ -74,3 +79,19 @@ def route_label(request: Request) -> str:
     """The matched route's path template (ids stay out of the log line); the raw path before routing."""
     template = getattr(request.scope.get("route"), "path", None)
     return template if isinstance(template, str) else request.url.path
+
+
+def shown_path(request: Request) -> str:
+    """The request path as responses and logs show it: without the values `withhold_path_values` was given."""
+    shown = getattr(request.state, "shown_path", None)
+    return shown if isinstance(shown, str) else request.url.path
+
+
+def withhold_path_values(request: Request, names: Collection[str]) -> None:
+    """Show these path parameters as `{name}`: a rejected one can be anything, for example a phone number."""
+    path = request.url.path.split("/")
+    # From the right: the template has no /api/v1 prefix.
+    for position, part in enumerate(reversed(route_label(request).split("/")), start=1):
+        if part.startswith("{") and part[1:-1] in names:
+            path[-position] = part
+    request.state.shown_path = "/".join(path)

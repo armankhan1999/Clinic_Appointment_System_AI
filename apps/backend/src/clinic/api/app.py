@@ -19,7 +19,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from clinic.agent.rate_limit import RateLimiter
 from clinic.api import routes_admin, routes_auth, routes_staff
 from clinic.api.deps import ApiServices, tenant_one_request
-from clinic.api.errors import ApiError, api_error_handler, error_response, refused_handler
+from clinic.api.errors import (
+    ApiError,
+    api_error_handler,
+    error_response,
+    refused_handler,
+    validation_error_handler,
+)
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
@@ -32,7 +38,7 @@ from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
 from clinic.shared.health import Readiness, is_ready
-from clinic.shared.problems import database_error_handler, problem_handler
+from clinic.shared.problems import database_error_handler, problem_handler, shown_path
 
 log = structlog.get_logger(__name__)
 
@@ -61,16 +67,6 @@ async def _http_error(_: Request, exc: Exception) -> Response:
         raise exc
     message = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
     return error_response(exc.status_code, STATUS_CODES.get(exc.status_code, "ERROR"), message)
-
-
-async def _validation_error(_: Request, exc: Exception) -> Response:
-    if not isinstance(exc, RequestValidationError):
-        raise exc
-    # Field locations only: echoing input values could leak personal data into responses and logs.
-    fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
-    return error_response(
-        422, "VALIDATION_ERROR", f"Please check these fields: {', '.join(fields)}", {"fields": fields}
-    )
 
 
 def _probe(session_factory: async_sessionmaker[AsyncSession]) -> Readiness:
@@ -134,7 +130,7 @@ def create_app(
     )
     app.state.services = _services(settings, session_factory, clock)
     app.add_exception_handler(StarletteHTTPException, _http_error)
-    app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
     app.add_exception_handler(OperationRefusedError, refused_handler)
     # Phase 2 problem details (backend LLD 6.5). Only a missing tenant context turns a database error into a
@@ -160,7 +156,7 @@ def create_app(
                 log.error(
                     "http_unhandled_error",
                     method=request.method,
-                    path=request.url.path,
+                    path=shown_path(request),
                     **safe_exception_fields(exc),
                 )
                 response = error_response(500, "ERROR", "Something went wrong. Please try again.")
@@ -170,7 +166,7 @@ def create_app(
             log.info(
                 "http_request",
                 method=request.method,
-                path=request.url.path,
+                path=shown_path(request),
                 status=response.status_code,
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )

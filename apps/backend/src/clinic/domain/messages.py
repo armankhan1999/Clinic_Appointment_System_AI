@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 CALLBACK_PREFIX = "v1"
 MAX_CALLBACK_BYTES = 64  # Telegram Bot API limit for callback_data
+MAX_MESSAGE_CHARS = 1000  # the longest patient message that is read (E7-S3-AC2)
 
 
 @dataclass(frozen=True)

@@ -4,19 +4,20 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from clinic.api.deps import SESSION_COOKIE, Api, Staff, client_key
 from clinic.api.errors import ApiError
 from clinic.domain.results import ResultCode
 from clinic.services.staff_auth import SESSION_ABSOLUTE, StaffPrincipal, csrf_token_for
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import PlainText, RequestBody
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=StrictRoute)
 
 
-class LoginIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    username: str = Field(min_length=1, max_length=80)
+class LoginIn(RequestBody):
+    username: PlainText = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=256)
 
 

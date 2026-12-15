@@ -1,0 +1,377 @@
+"""P7-S10-T01 (P7-S10-AC1, CTL-21): every request model in the route table is strict.
+
+Walks the routes of every HTTP app and every model a request can fill: JSON bodies, query-parameter models,
+nested models, unions and lists, and path, header and cookie values. It fails with a message naming the route
+and the field when a model does not inherit the strict base, or when a text, list, number or date has no
+bounds. CI runs it with the unit tests, so a lax request model fails the build.
+
+Provider webhooks (Telegram, WhatsApp, payment gateways) are not our contract: providers add fields at any
+time, and a rejected payload would be lost. Their routes are not `StrictRoute`s; each one is listed in
+NOT_STRICT_ROUTES with the reason, and P7-S10-T02 (P7-S10-AC2) checks its payload against the provider's
+schema.
+"""
+
+import dataclasses
+import datetime as dt
+import enum
+import types
+import uuid
+from collections.abc import Iterable, Iterator
+from typing import Annotated, Any, Literal, TypeAliasType, TypedDict, Union, get_args, get_origin
+
+import pytest
+from annotated_types import Ge, GroupedMetadata, Gt, Le, Lt, MaxLen
+from fastapi import APIRouter, Body, Depends, FastAPI, Path, Query, Request
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic.fields import FieldInfo
+
+from clinic.api.app import create_app
+from clinic.entrypoints.gateway import create_gateway_app
+from clinic.entrypoints.lifecycle import Drain, health_app
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, IsoDate, PlainText, QueryParams, RequestBody, StrictModel
+
+from .test_config import make_settings
+
+_HEALTH = "health check for the load balancer: takes no input"
+_DOCS = "FastAPI's own documentation page, served only in development: takes no input"
+# Routes outside the strict rules, as "<app> <path>", each with its reason. A provider webhook route goes here
+# with "provider payload: ..." when P4-S04-T02 adds it; there is none yet.
+NOT_STRICT_ROUTES: dict[str, str] = {
+    "api /healthz": _HEALTH,
+    "api /readyz": _HEALTH,
+    "api /api/v1/openapi.json": _DOCS,
+    "api /api/v1/docs": _DOCS,
+    "api /docs/oauth2-redirect": _DOCS,
+    "gateway /healthz": _HEALTH,
+    "gateway /readyz": _HEALTH,
+    "health port /healthz": _HEALTH,
+    "health port /readyz": _HEALTH,
+}
+
+
+async def _ready() -> bool:
+    return True
+
+
+def all_apps() -> dict[str, FastAPI]:
+    return {
+        "api": create_app(make_settings(env="development"), readiness=_ready),
+        "gateway": create_gateway_app(readiness=_ready),
+        "health port": health_app(Drain(), _ready),
+    }
+
+
+# --- the walk ---
+
+_NEEDS_NO_BOUNDS = (bool, uuid.UUID, dt.time, type(None))
+_NUMBERS = {int: "int", float: "float"}
+_MOMENTS = {dt.date: "date", dt.datetime: "datetime", AwareDatetime: "datetime"}
+
+
+def _constraints(metadata: Iterable[Any]) -> Iterator[Any]:
+    for item in metadata:
+        if isinstance(item, FieldInfo):
+            yield from _constraints(item.metadata)
+        elif isinstance(item, GroupedMetadata):
+            yield from _constraints(item)
+        else:
+            yield item
+
+
+def problems_of(annotation: Any, where: str, metadata: tuple[Any, ...] = ()) -> Iterator[str]:
+    """What is not strict about a value of this type, one message per field."""
+    origin, args = get_origin(annotation), get_args(annotation)
+    bounds = tuple(type(c) for c in _constraints(metadata))
+    if isinstance(annotation, TypeAliasType):
+        yield from problems_of(annotation.__value__, where, metadata)
+    elif origin is Annotated:
+        yield from problems_of(args[0], where, (*metadata, *args[1:]))
+    elif origin in (Union, types.UnionType):
+        for arg in args:
+            yield from problems_of(arg, where, metadata)
+    elif origin is Literal:
+        return
+    elif origin is list:
+        if MaxLen not in bounds:
+            yield f"{where}: a list without max_length"
+        yield from problems_of(args[0], f"{where}[]")
+    elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        yield from _model_problems(annotation, where)
+    elif annotation in _NEEDS_NO_BOUNDS or (
+        isinstance(annotation, type) and issubclass(annotation, enum.Enum)
+    ):
+        return
+    elif annotation is str:
+        if MaxLen not in bounds:
+            yield f"{where}: text without max_length"
+    elif kind := (_NUMBERS | _MOMENTS).get(annotation):
+        if not {Ge, Gt} & set(bounds) or not {Le, Lt} & set(bounds):
+            yield f"{where}: {kind} without a lower and an upper bound"
+    else:
+        yield f"{where}: {annotation!r} is not a strict request model or a bounded value"
+
+
+def _model_problems(model: type[BaseModel], where: str) -> Iterator[str]:
+    name = model.__name__
+    if not issubclass(model, StrictModel):
+        yield f"{where}: {name} does not inherit RequestBody or QueryParams (clinic.shared.api.schemas)"
+    elif model.model_config.get("extra") != "forbid":
+        yield f"{where}: {name} turns extra='forbid' off"
+    for field_name, field in model.model_fields.items():
+        yield from problems_of(field.annotation, f"{where} {name}.{field_name}", tuple(field.metadata))
+
+
+def _flat(dependant: Dependant) -> Iterator[Dependant]:
+    yield dependant
+    for child in dependant.dependencies:
+        yield from _flat(child)
+
+
+def _model_in(annotation: Any) -> list[type[BaseModel]]:
+    parts = get_args(annotation) if get_origin(annotation) in (Union, types.UnionType) else (annotation,)
+    return [p for p in parts if isinstance(p, type) and issubclass(p, BaseModel)]
+
+
+def _route_problems(route: APIRoute, dependant: Dependant, label: str) -> Iterator[str]:
+    parts = list(_flat(dependant))
+    bodies = [f for d in parts for f in d.body_params]
+    queries = [f for d in parts for f in d.query_params]
+    if len(queries) != 1 or not any(
+        issubclass(m, QueryParams) for m in _model_in(queries[0].field_info.annotation)
+    ):
+        yield (f"{label} query: declare one QueryParams model, so unknown parameters are rejected")
+    if set(route.methods or ()) - {"GET", "HEAD", "OPTIONS"} and not bodies:
+        yield f"{label} body: an unsafe method without a body rule would ignore a body"
+    for field in bodies:
+        models = _model_in(field.field_info.annotation)
+        if not models or any(not m.model_config.get("strict") for m in models if issubclass(m, StrictModel)):
+            yield f"{label} body: {field.field_info.annotation!r} is not a RequestBody"
+    for kind in ("body", "query", "path", "header", "cookie"):
+        for d in parts:
+            for field in getattr(d, f"{kind}_params"):
+                info = field.field_info
+                yield from problems_of(info.annotation, f"{label} {kind} {field.name}", tuple(info.metadata))
+
+
+def not_strict(app_name: str, app: FastAPI) -> dict[str, list[str]]:
+    """{"<app> <path>": problems} for every route of the app that breaks a rule."""
+    found: dict[str, list[str]] = {}
+    for context in iter_route_contexts(app.routes):
+        key = f"{app_name} {context.path}"
+        route = context.original_route
+        if not isinstance(route, StrictRoute):
+            found.setdefault(key, []).append(f"{key}: not a StrictRoute, so unknown input is ignored")
+            continue
+        label = f"{app_name} {'/'.join(sorted(route.methods or ()))} {context.path}"
+        found.setdefault(key, []).extend(_route_problems(route, context.dependant, label))
+    return {key: messages for key, messages in found.items() if messages}
+
+
+# --- the real route table ---
+
+
+def test_every_request_model_in_the_route_table_inherits_the_strict_base() -> None:
+    failures = [
+        message
+        for name, app in all_apps().items()
+        for key, messages in not_strict(name, app).items()
+        if key not in NOT_STRICT_ROUTES
+        for message in messages
+    ]
+    assert failures == [], "\n" + "\n".join(failures)
+
+
+def test_every_route_outside_the_strict_rules_is_listed_with_a_reason_and_still_exists() -> None:
+    present = {key for name, app in all_apps().items() for key in not_strict(name, app)}
+    assert set(NOT_STRICT_ROUTES) - present == set(), "an entry no route uses any more"
+    assert all(reason.strip() for reason in NOT_STRICT_ROUTES.values())
+
+
+def test_the_walk_sees_all_35_phase1_endpoints() -> None:
+    app = all_apps()["api"]
+    strict = [c for c in iter_route_contexts(app.routes) if isinstance(c.original_route, StrictRoute)]
+    assert sum(len(c.methods or ()) for c in strict) == 35  # backend LLD 7.8
+    assert all((c.path or "").startswith("/api/v1/") for c in strict)
+
+
+async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_body_field() -> None:
+    from .strict_api import ANY_ID, strict_api
+
+    api = strict_api()
+    checked = 0
+    for context in iter_route_contexts(api.app.routes):
+        if not isinstance(context.original_route, StrictRoute):
+            continue
+        path = "/".join(ANY_ID if part.startswith("{") else part for part in (context.path or "").split("/"))
+        for method in context.methods or ():
+            answers = [await api.client.request(method, path, params={"nope": "1"})]
+            if method != "GET":
+                answers.append(await api.client.request(method, path, json={"nope": 1}))
+            for answer in answers:
+                assert answer.status_code == 422, f"{method} {context.path}: {answer.text}"
+                errors = {e["pointer"]: e["code"] for e in answer.json()["errors"]}
+                assert errors["/nope"] == "unknown_field", f"{method} {context.path}"
+            checked += len(answers)
+    assert checked == 35 + 22  # every endpoint, and a body on the 22 that are not a GET
+    assert api.calls == [], "nothing is written: no service method ran"
+
+
+# --- probes: each way a request could be lax is reported, with the route and the field in the message ---
+
+
+class LaxBody(BaseModel):
+    name: str = Field(max_length=10)
+
+
+class LaxButForbidding(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(max_length=10)
+
+
+class Opened(RequestBody):
+    model_config = ConfigDict(extra="ignore")
+    name: str = Field(max_length=10)
+
+
+class Good(RequestBody):
+    name: PlainText = Field(min_length=1, max_length=10)
+    day: IsoDate | None = None
+    ids: list[Identifier] = Field(default_factory=list, max_length=5)
+
+
+class NestedLax(RequestBody):
+    item: LaxBody
+
+
+class ListOfLax(RequestBody):
+    items: list[LaxBody] = Field(max_length=5)
+
+
+class UnionWithLax(RequestBody):
+    who: Good | LaxBody | None = None
+
+
+class Unbounded(RequestBody):
+    note: PlainText
+    tags: list[Annotated[PlainText, Field(max_length=5)]]
+    labels: list[PlainText] = Field(max_length=5)
+    count: int = Field(ge=0)
+    day: dt.date
+    at: AwareDatetime
+
+
+class FreeForm(RequestBody):
+    extra: dict[str, str]
+    anything: Any
+
+
+class GoodQuery(QueryParams):
+    day: IsoDate
+
+
+class LaxQuery(BaseModel):
+    day: IsoDate
+
+
+class Typed(TypedDict):
+    name: str
+
+
+@dataclasses.dataclass
+class Plain:
+    name: str
+
+
+def probe(
+    method: str, endpoint: Any, *, path: str = "/probe", route_class: type[APIRoute] = StrictRoute
+) -> list[str]:
+    router = APIRouter(route_class=route_class)
+    router.add_api_route(path, endpoint, methods=[method])
+    app = FastAPI(openapi_url=None)
+    app.include_router(router, prefix="/api/v1")
+    return [message for messages in not_strict("probe", app).values() for message in messages]
+
+
+def _endpoint(body: Any) -> Any:
+    async def endpoint(body: Any) -> None: ...
+
+    endpoint.__annotations__["body"] = body
+    return endpoint
+
+
+def test_probe_a_strict_route_passes() -> None:
+    async def endpoint(item_id: uuid.UUID, body: Good, query: Annotated[GoodQuery, Query()]) -> None: ...
+
+    async def without_input() -> None: ...
+
+    assert probe("PUT", endpoint, path="/probe/{item_id}") == []
+    assert probe("POST", without_input) == []
+    assert probe("GET", without_input) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (LaxBody, ["LaxBody does not inherit"]),
+        (LaxButForbidding, ["LaxButForbidding does not inherit"]),
+        (Opened, ["Opened turns extra='forbid' off"]),
+        (NestedLax, ["NestedLax.item: LaxBody does not inherit"]),
+        (ListOfLax, ["ListOfLax.items[]: LaxBody does not inherit"]),
+        (UnionWithLax, ["UnionWithLax.who: LaxBody does not inherit"]),
+        (Good | LaxBody, ["LaxBody does not inherit"]),
+        (
+            Unbounded,
+            [
+                "Unbounded.note: text without max_length",
+                "Unbounded.tags: a list without max_length",
+                "Unbounded.labels[]: text without max_length",
+                "Unbounded.count: int without a lower and an upper bound",
+                "Unbounded.day: date without a lower and an upper bound",
+                "Unbounded.at: datetime without a lower and an upper bound",
+            ],
+        ),
+        (FreeForm, ["FreeForm.extra: dict[str, str]", "FreeForm.anything: typing.Any"]),
+        (dict[str, Any], ["dict[str, typing.Any] is not a RequestBody", "is not a strict request model"]),
+        (Annotated[Typed, Body()], ["is not a RequestBody", "is not a strict request model"]),
+        (Annotated[Plain, Body()], ["is not a RequestBody", "is not a strict request model"]),
+        (Annotated[GoodQuery, Body()], ["is not a RequestBody"]),
+    ],
+)
+def test_probe_a_lax_body_is_reported_with_the_route_and_the_field(body: Any, expected: list[str]) -> None:
+    messages = probe("POST", _endpoint(body))
+    assert len(messages) == len(expected), messages
+    for message, part in zip(messages, expected, strict=True):
+        assert message.startswith("probe POST /api/v1/probe body"), message
+        assert part in message
+
+
+def test_probe_lax_query_and_path_parameters_are_reported() -> None:
+    async def lax_model(query: Annotated[LaxQuery, Query()]) -> None: ...
+
+    async def loose(page: int = 1, q: Annotated[str, Query(max_length=10)] = "") -> None: ...
+
+    async def through_a_dependency(_: Annotated[None, Depends(loose)]) -> None: ...
+
+    async def text_path(name: Annotated[str, Path()]) -> None: ...
+
+    one_model = "declare one QueryParams model"
+    [not_one_model, lax] = probe("GET", lax_model)
+    assert one_model in not_one_model
+    assert "LaxQuery does not inherit" in lax
+    for endpoint in (loose, through_a_dependency):
+        [not_one_model, unbounded] = probe("GET", endpoint)
+        assert one_model in not_one_model
+        assert "query page: int without a lower and an upper bound" in unbounded
+    [unbounded] = probe("GET", text_path, path="/probe/{name}")
+    assert "path name: text without max_length" in unbounded
+
+
+def test_probe_a_route_outside_the_strict_rules_must_be_listed() -> None:
+    async def webhook(request: Request) -> None: ...
+
+    assert probe("POST", webhook, route_class=APIRoute) == [
+        "probe /api/v1/probe: not a StrictRoute, so unknown input is ignored"
+    ]

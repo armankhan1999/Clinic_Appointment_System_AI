@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import Discriminator, Field, Tag
 from sqlalchemy import select
 
 from clinic.api.deps import Api, Staff
@@ -18,9 +18,12 @@ from clinic.services.staff_ops import (
     NewPatient,
     PatientRefOut,
 )
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, Instant, IsoDate, PlainText, QueryParams, RequestBody
+from clinic.shared.api.validation import union_tag
 from clinic.shared.db import tenant_session
 
-router = APIRouter(tags=["daily"])
+router = APIRouter(tags=["daily"], route_class=StrictRoute)
 
 
 @dataclass(frozen=True)
@@ -54,38 +57,57 @@ class AvailabilityOut:
     slots: list[SlotOut]
 
 
-class PatientById(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: UUID
+class PatientById(RequestBody):
+    id: Identifier
 
 
-class PatientNewIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    full_name: str = Field(min_length=1, max_length=60)
-    phone: str = Field(min_length=3, max_length=30)
+class PatientNewIn(RequestBody):
+    full_name: PlainText = Field(min_length=1, max_length=60)
+    phone: PlainText = Field(min_length=3, max_length=30)
     verbal_consent: bool
 
 
-class BookIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    doctor_id: UUID
-    start: AwareDatetime
-    patient: PatientById | PatientNewIn
+KNOWN, NEW = union_tag("known"), union_tag("new")
 
 
-class CancelIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    reason: str = Field(min_length=1, max_length=200)
+def _patient_kind(value: object) -> str:
+    """Only the chosen shape is validated, so the errors are about the fields the client meant to send."""
+    known = "id" in value if isinstance(value, dict) else isinstance(value, PatientById)
+    return KNOWN if known else NEW
 
 
-class AttendanceIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class BookIn(RequestBody):
+    doctor_id: Identifier
+    start: Instant
+    patient: Annotated[
+        Annotated[PatientById, Tag(KNOWN)] | Annotated[PatientNewIn, Tag(NEW)], Discriminator(_patient_kind)
+    ]
+
+
+class CancelIn(RequestBody):
+    reason: PlainText = Field(min_length=1, max_length=200)
+
+
+class AttendanceIn(RequestBody):
     status: Literal["completed", "no_show"]
 
 
+class ScheduleQuery(QueryParams):
+    date: IsoDate
+
+
+class DoctorsQuery(QueryParams):
+    active: bool | None = None
+
+
+class AvailabilityQuery(QueryParams):
+    doctor_id: Identifier
+    date: IsoDate
+
+
 @router.get("/schedule")
-async def schedule(principal: Staff, api: Api, date: Annotated[dt.date, Query()]) -> ScheduleOut:
-    return ScheduleOut(date, await api.ops.schedule(date))
+async def schedule(principal: Staff, api: Api, query: Annotated[ScheduleQuery, Query()]) -> ScheduleOut:
+    return ScheduleOut(query.date, await api.ops.schedule(query.date))
 
 
 @dataclass(frozen=True)
@@ -106,28 +128,25 @@ async def attention(principal: Staff, api: Api) -> AttentionPanelOut:
 
 
 @router.get("/doctors")
-async def doctors(
-    principal: Staff, api: Api, active: Annotated[bool | None, Query()] = None
-) -> Items[DoctorOut]:
+async def doctors(principal: Staff, api: Api, query: Annotated[DoctorsQuery, Query()]) -> Items[DoctorOut]:
     async with tenant_session(api.session_factory) as session:
-        query = select(Doctor).order_by(Doctor.name)
-        if active is not None:
-            query = query.where(Doctor.active.is_(active))
-        rows = (await session.scalars(query)).all()
+        statement = select(Doctor).order_by(Doctor.name)
+        if query.active is not None:
+            statement = statement.where(Doctor.active.is_(query.active))
+        rows = (await session.scalars(statement)).all()
     return Items([DoctorOut(d.id, d.name, d.specialty, d.active) for d in rows])
 
 
 @router.get("/availability")
 async def availability(
-    principal: Staff, api: Api, doctor_id: Annotated[UUID, Query()], date: Annotated[dt.date, Query()]
+    principal: Staff, api: Api, query: Annotated[AvailabilityQuery, Query()]
 ) -> AvailabilityOut:
-    slots = await api.ops.free_slots(doctor_id, date)
-    return AvailabilityOut(date, [SlotOut(s["start"], s["time_label"]) for s in slots])
+    slots = await api.ops.free_slots(query.doctor_id, query.date)
+    return AvailabilityOut(query.date, [SlotOut(s["start"], s["time_label"]) for s in slots])
 
 
-class PhoneLookupIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    phone: str = Field(min_length=3, max_length=30)
+class PhoneLookupIn(RequestBody):
+    phone: PlainText = Field(min_length=3, max_length=30)
 
 
 @router.post("/patients/lookup")
@@ -154,7 +173,7 @@ async def book(body: BookIn, principal: Staff, api: Api) -> AppointmentOut:
 
 @router.post("/appointments/{appointment_id}/cancel")
 async def cancel(appointment_id: UUID, body: CancelIn, principal: Staff, api: Api) -> AppointmentOut:
-    return await api.ops.cancel(principal, appointment_id, body.reason.strip())
+    return await api.ops.cancel(principal, appointment_id, body.reason)
 
 
 @router.post("/appointments/{appointment_id}/attendance")

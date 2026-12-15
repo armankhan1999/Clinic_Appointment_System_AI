@@ -107,24 +107,27 @@ class StaffUserOut:
     locked_until: datetime | None
 
 
-def _refuse(message: str, **details: Any) -> OperationRefusedError:
-    return OperationRefusedError(ResultCode.VALIDATION_ERROR, message, details)
+def _refuse(message: str, *pointers: str, **details: Any) -> OperationRefusedError:
+    return OperationRefusedError(ResultCode.VALIDATION_ERROR, message, details, pointers=pointers)
 
 
 def validate_blocks(blocks: Sequence[Block]) -> None:
     """E6-S3-AC2: end after start, slot length 5-120 minutes, no overlapping blocks on one weekday."""
-    for block in blocks:
+    for index, block in enumerate(blocks):
+        at = f"/blocks/{index}"
         if not 0 <= block.weekday <= 6:
-            raise _refuse("Weekday must be 0 (Monday) to 6 (Sunday).")
+            raise _refuse("Weekday must be 0 (Monday) to 6 (Sunday).", f"{at}/weekday")
         if block.end <= block.start:
-            raise _refuse("Each block must end after it starts.", weekday=block.weekday)
+            raise _refuse("Each block must end after it starts.", f"{at}/end", weekday=block.weekday)
         if not 5 <= block.slot_minutes <= 120:
-            raise _refuse("Slot length must be between 5 and 120 minutes.", weekday=block.weekday)
+            raise _refuse(
+                "Slot length must be between 5 and 120 minutes.", f"{at}/slot_minutes", weekday=block.weekday
+            )
     for weekday in range(7):
         day = sorted((b for b in blocks if b.weekday == weekday), key=lambda b: b.start)
         for earlier, later in pairwise(day):
             if later.start < earlier.end:
-                raise _refuse("Blocks on the same day must not overlap.", weekday=weekday)
+                raise _refuse("Blocks on the same day must not overlap.", "/blocks", weekday=weekday)
 
 
 class AdminService:
@@ -379,10 +382,13 @@ class AdminService:
             try:
                 ZoneInfo(merged["timezone"])
             except (ZoneInfoNotFoundError, ValueError) as exc:
-                raise _refuse("Unknown time zone.", fields=["timezone"]) from exc
+                raise _refuse("Unknown time zone.", "/timezone", fields=["timezone"]) from exc
             if merged["morning_end"] >= merged["afternoon_end"]:
                 raise _refuse(
-                    "Morning must end before the afternoon ends.", fields=["morning_end", "afternoon_end"]
+                    "Morning must end before the afternoon ends.",
+                    "/morning_end",
+                    "/afternoon_end",
+                    fields=["morning_end", "afternoon_end"],
                 )
             for name, value in changes.items():
                 setattr(row, name, value)
@@ -492,7 +498,8 @@ class AdminService:
                 actor_id=principal.user_id,
             )
         except (WeakPasswordError, InvalidUsernameError) as exc:
-            raise _refuse(str(exc)) from exc
+            field = "/password" if isinstance(exc, WeakPasswordError) else "/username"
+            raise _refuse(str(exc), field) from exc
         except IntegrityError as exc:
             if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
                 raise
@@ -507,7 +514,7 @@ class AdminService:
             try:
                 new_hash = await hash_password(changes["password"])
             except WeakPasswordError as exc:
-                raise _refuse(str(exc)) from exc
+                raise _refuse(str(exc), "/password") from exc
         async with tenant_session(self._session_factory) as session:
             user = await session.get(StaffUser, user_id, with_for_update=True)
             if user is None:

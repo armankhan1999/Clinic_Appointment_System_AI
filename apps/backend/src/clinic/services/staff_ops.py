@@ -37,13 +37,24 @@ DEFAULT_PHONE_REGION = "IN"
 
 
 class OperationRefusedError(Exception):
-    """A staff operation was refused; the API maps `code` to an HTTP status and the error envelope."""
+    """A staff operation was refused; the API maps `code` to an HTTP status and the error envelope.
 
-    def __init__(self, code: ResultCode | str, message: str, details: dict[str, Any] | None = None) -> None:
+    `pointers` are the request fields a VALIDATION_ERROR is about, as JSON Pointers; "" is the whole request.
+    """
+
+    def __init__(
+        self,
+        code: ResultCode | str,
+        message: str,
+        details: dict[str, Any] | None = None,
+        *,
+        pointers: Sequence[str] = ("",),
+    ) -> None:
         super().__init__(message)
         self.code = str(code)
         self.message = message
         self.details = details or {}
+        self.pointers = tuple(pointers)
 
 
 @dataclass(frozen=True)
@@ -268,7 +279,7 @@ class StaffOpsService:
             normalised = normalise_phone(phone, DEFAULT_PHONE_REGION)
         except InvalidPhoneError as exc:
             raise OperationRefusedError(
-                ResultCode.VALIDATION_ERROR, "That is not a valid phone number."
+                ResultCode.VALIDATION_ERROR, "That is not a valid phone number.", pointers=["/phone"]
             ) from exc
         async with tenant_session(self._session_factory) as session:
             patients = (
@@ -331,13 +342,18 @@ class StaffOpsService:
     async def _create_walk_in(self, principal: StaffPrincipal, new: NewPatient) -> UUID:
         if not new.verbal_consent:
             raise OperationRefusedError(
-                ResultCode.VALIDATION_ERROR, "Record the patient's verbal consent first."
+                ResultCode.VALIDATION_ERROR,
+                "Record the patient's verbal consent first.",
+                pointers=["/patient/verbal_consent"],
             )
         try:
             full_name = normalise_name(new.full_name)
             phone = normalise_phone(new.phone, DEFAULT_PHONE_REGION)
         except (InvalidNameError, InvalidPhoneError) as exc:
-            raise OperationRefusedError(ResultCode.VALIDATION_ERROR, str(exc)) from exc
+            field = "full_name" if isinstance(exc, InvalidNameError) else "phone"
+            raise OperationRefusedError(
+                ResultCode.VALIDATION_ERROR, str(exc), pointers=[f"/patient/{field}"]
+            ) from exc
         async with tenant_session(self._session_factory) as session:
             if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
                 raise OperationRefusedError(

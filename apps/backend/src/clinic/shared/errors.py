@@ -4,7 +4,9 @@ Pure Python on purpose: domain code may import this module (LLD 6.2), so the HTT
 `clinic.shared.problems` and nothing here pulls in a web framework.
 """
 
-from typing import ClassVar, Literal
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from typing import Any, ClassVar, Literal
 
 type MissingContextSource = Literal["process", "database"]
 
@@ -13,6 +15,7 @@ class ProblemError(Exception):
     """A failure with a stable, upper snake case wire code.
 
     `detail` is plain English for staff; it never holds personal data, SQL, stack traces or provider bodies.
+    `extensions` are extra members of the problem body and follow the same rule.
     """
 
     code: ClassVar[str]
@@ -20,9 +23,30 @@ class ProblemError(Exception):
     title: ClassVar[str]
     retryable: ClassVar[bool] = False
 
-    def __init__(self, detail: str | None = None) -> None:
+    def __init__(self, detail: str | None = None, **extensions: Any) -> None:
         super().__init__(detail or self.title)
         self.detail = detail
+        self.extensions = extensions
+
+
+@dataclass(frozen=True)
+class FieldProblem:
+    """One entry of `errors[]`: never the rejected value, which can be personal data or a password."""
+
+    pointer: str  # JSON Pointer into the body, /name for a query or path parameter, "" for the whole body
+    code: str  # stable, lower snake case
+    message: str
+
+
+class ValidationProblem(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """A request that breaks its declared rules; nothing was written (P7-S10-AC1)."""
+
+    code = "VALIDATION_ERROR"
+    status = 422
+    title = "Invalid request"
+
+    def __init__(self, detail: str, errors: Sequence[FieldProblem]) -> None:
+        super().__init__(detail, errors=[asdict(error) for error in errors])
 
 
 class MissingTenantContext(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.3 and P2-S02-T01
