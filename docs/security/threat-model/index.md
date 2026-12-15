@@ -54,6 +54,40 @@ Every context with tables or endpoints inherits these, so they are listed once h
 The tests that prove them are the cross-tenant isolation suite and the authorization matrix (Security Architecture
 13.1, 13.2; P2-S10), which must cover every new table and route a context adds (NFR-SEC-6).
 
+## The register
+
+[`security/threats.toml`](../../../security/threats.toml) (P7-S04-AC2) lists all 106 threats with their owners, mapped
+controls, and the tests or tracker tasks that prove the controls. The tracker task calls it `security/threats.yaml`; it is
+TOML for the reason in decision D-56 (the standard library reads it, so no new dependency).
+
+| Where | What it is the record of |
+|---|---|
+| Security Architecture, section 4 | Threat ids, text, ratings and control lists |
+| The context files here | The STRIDE view per context, the owner of each context, gaps and the review log |
+| `security/threats.toml` | The owners and the evidence of each threat. It repeats the control list so that the check can compare the two |
+
+Check it after every change, from `apps/backend`:
+
+```powershell
+uv run python scripts/threat_register.py check
+```
+
+It exits 0 when clean, 1 when a rule is broken and 2 when a file cannot be read. It fails when a threat has no owner,
+control or evidence, when the ids or control lists differ from the Security Architecture, when a cited file or test does
+not exist, and when a planned task is not in the tracker. `tests/unit/test_threat_register.py` runs it on the live
+register, so the backend test run fails too.
+
+- **Owners.** A threat in one context has that context's owner. A threat in several contexts lists the owner of each. The
+  nine threats in Security Architecture 14.2 have the one owner named there.
+- **Evidence.** A test counts when it is in the default pytest or vitest run. Agent evaluations are run by hand until the
+  evaluation gate exists (P6-S06), so they do not count yet. The check proves that a test exists, not that it passes or
+  that it is the right test; that is for the reviewer.
+- **Planned.** Open tracker tasks that will prove the rest. When one is done, replace it with the tests it added.
+- **State.** Verified means evidence and nothing planned; partly verified means both; planned means no evidence yet. On
+  15 December 2026: 0 verified, 41 partly verified, 65 planned.
+
+Which test or task proves which threat is a judgement, like the assignment to contexts. Challenge it at design review.
+
 ## Update at every epic design review
 
 P7-S04-AC1: when an epic reaches design review, the threat model for the affected contexts is updated and linked
@@ -67,9 +101,10 @@ section "Security and privacy") requires it. Steps:
    personal data (Security Architecture 11.2). Name a concrete attacker and path.
 3. A new threat gets the next free id in the Security Architecture catalogue (TH-107 and up on 15 December 2026; ids
    are append-only, section 1.4), its L and I ratings, mapped controls, owner and a test or evidence reference. Add
-   the row to the catalogue and to each affected context file in the same change. A new control gets the next free
-   `CTL` id (CTL-76 and up).
-4. Changed controls: update the "How it is tested" evidence. Close or keep each candidate in "Gaps and open items".
+   the row to the catalogue, to each affected context file and to the [register](#the-register) in the same change. A new
+   control gets the next free `CTL` id (CTL-76 and up).
+4. Changed controls: update the "How it is tested" evidence and the threat's entry in the register. Close or keep each
+   candidate in "Gaps and open items".
 5. Update the STRIDE view and the standards mapping of the file.
 6. Add a review-log row: date, epic, reviewer roles, what changed, and the link to the epic's design-review record.
 7. Link every updated context file from the epic's design-review record.
@@ -86,8 +121,8 @@ security-relevant fact, and at least once a quarter.
 - Where an epic's design-review record lives is not defined by any Phase 2 document: backlog epics have no link
   field, and the Security Architecture (11.2) says only that the review "is linked from the epic". Until the product
   owner decides, the review-log row in each context file carries the link.
-- Security Architecture 11.2 says "This document is the threat model"; this folder now holds the per-context models,
-  and P7-S04-T02 adds `security/threats.yaml` as the machine-readable register. Until the coordinator settles which
-  one is the record, the catalogue in the Security Architecture holds the ids, ratings and control lists, and these
-  files hold the per-context STRIDE view, ownership, gaps and review log. Both change in the same commit.
+- Security Architecture 11.2 says "This document is the threat model" and that each threat row has an owner and a
+  test or evidence reference, but the rows in its section 4 have neither column. The
+  [register](#the-register) holds both. Until the coordinator settles which document is the record of each part, the
+  split in that section applies.
 - The upkeep guide (mapping lists, how acceptances expire) is P7-S04-T04, `README.md` in this folder.
