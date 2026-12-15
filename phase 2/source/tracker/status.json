@@ -235,10 +235,10 @@
    "note": "Deferred on 15 Dec 2026 at the user's request: no cloud accounts, CI/CD, containers or Mumbai move at this stage; Phase 2 runs locally on the current dev Supabase project with local adapters."
   },
   "P1-S08-T03": {
-   "status": "deferred",
+   "status": "doing",
    "date": "15 Dec 2026",
-   "commit": "",
-   "note": "Deferred on 15 Dec 2026 at the user's request: no cloud accounts, CI/CD, containers or Mumbai move at this stage; Phase 2 runs locally on the current dev Supabase project with local adapters."
+   "commit": "ff8af3b",
+   "note": "Fingerprint helper done (migrations/tenant/fingerprint.py: frozen Phase 1 columns, fixed session settings, range hashing over 1M rows); 10 unit and 4 integration tests passed; used to prove dev clinic unchanged by p001. Remaining: db_move.py, deferred with the data move."
   },
   "P1-S08-T04": {
    "status": "deferred",
@@ -353,6 +353,24 @@
    "date": "15 Dec 2026",
    "commit": "",
    "note": "Deferred on 15 Dec 2026 at the user's request: no cloud accounts, CI/CD, containers or Mumbai move at this stage; Phase 2 runs locally on the current dev Supabase project with local adapters."
+  },
+  "P2-S01-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "ff8af3b",
+   "note": "Alembic split into tenant and platform histories (alembic.ini [tenant]/[platform], shared env.py, -x schema_set, one transaction per revision); p001 tenant catalog with T6 lookups, platform_audit_log (append-only), platform_outbox_events, tenant 1 under its fixed id. Verified: 53 database tests passed on clinic_test/platform_test; applied to dev platform (p001 head), tenant 1 active on shared-1; dev clinic fingerprint identical before and after (0003, 15 tables, 1567 rows); Supabase security advisors: none."
+  },
+  "P2-S01-T04": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "ff8af3b",
+   "note": "scripts/lint_platform_schema.py with migrations/platform/column_allowlist.toml (TOML via stdlib, no new dependency); 34 unit tests and 3 integration tests passed; dev run: 8 tables, 98 columns, 0 findings. CI step deferred with CI/CD."
+  },
+  "P1-S08-T02": {
+   "status": "doing",
+   "date": "15 Dec 2026",
+   "commit": "ff8af3b",
+   "note": "Local part done: log_statement=none for clinic_migrator, clinic_app, clinic_test_app (bootstrap.sql) and the six Phase 2 roles (bootstrap_phase2.sql); role attributes and timeouts verified by test_db_roles; pgaudit not enabled. Remaining: the same on the Mumbai dev project after the move."
   }
  },
  "log": [
@@ -422,6 +440,42 @@
    "status": "deferred",
    "commit": "",
    "note": "Deferred on 15 Dec 2026 at the user's request: no cloud accounts, CI/CD, containers or Mumbai move at this stage; Phase 2 runs locally on the current dev Supabase project with local adapters."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S01-T01"
+   ],
+   "status": "done",
+   "commit": "ff8af3b",
+   "note": "Alembic split into tenant and platform histories (alembic.ini [tenant]/[platform], shared env.py, -x schema_set, one transaction per revision); p001 tenant catalog with T6 lookups, platform_audit_log (append-only), platform_outbox_events, tenant 1 under its fixed id. Verified: 53 database tests passed on clinic_test/platform_test; applied to dev platform (p001 head), tenant 1 active on shared-1; dev clinic fingerprint identical before and after (0003, 15 tables, 1567 rows); Supabase security advisors: none."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S01-T04"
+   ],
+   "status": "done",
+   "commit": "ff8af3b",
+   "note": "scripts/lint_platform_schema.py with migrations/platform/column_allowlist.toml (TOML via stdlib, no new dependency); 34 unit tests and 3 integration tests passed; dev run: 8 tables, 98 columns, 0 findings. CI step deferred with CI/CD."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S08-T02"
+   ],
+   "status": "doing",
+   "commit": "ff8af3b",
+   "note": "Local part done: log_statement=none for clinic_migrator, clinic_app, clinic_test_app (bootstrap.sql) and the six Phase 2 roles (bootstrap_phase2.sql); role attributes and timeouts verified by test_db_roles; pgaudit not enabled. Remaining: the same on the Mumbai dev project after the move."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S08-T03"
+   ],
+   "status": "doing",
+   "commit": "ff8af3b",
+   "note": "Fingerprint helper done (migrations/tenant/fingerprint.py: frozen Phase 1 columns, fixed session settings, range hashing over 1M rows); 10 unit and 4 integration tests passed; used to prove dev clinic unchanged by p001. Remaining: db_move.py, deferred with the data move."
   }
  ]
 }
