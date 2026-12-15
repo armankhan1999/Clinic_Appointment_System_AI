@@ -5,21 +5,66 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, FilePath, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BeforeValidator, Field, FilePath, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
 REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
 
 
-class Settings(BaseSettings):
+class ProcessSettings(BaseSettings):
+    """Fields every process reads (backend LLD 6.11, 11.2 "Every process").
+
+    Each process validates its own subclass at start-up, so a gateway never fails because a variable only the
+    API or the bot reads is absent. `Settings` keeps its Phase 1 name and fields until the config split
+    (LLD 6.10) moves the single-tenant ones out.
+    """
+
     model_config = SettingsConfigDict(env_file=REPO_ROOT_ENV, env_file_encoding="utf-8", extra="ignore")
 
     env: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
 
+
+MAX_ROTATING_SECRETS = 2
+# Meta's webhook payloads can be up to 3 MB (backend LLD 7.6); a lower cap would refuse real deliveries.
+MIN_WEBHOOK_BODY_BYTES = 3 * 1024 * 1024
+
+
+def _rotating_secrets(value: object) -> object:
+    """Comma-separated values from the environment; an empty value means none configured."""
+    if not isinstance(value, str):
+        return value
+    if not value.strip():
+        return ()
+    parts = [part.strip() for part in value.split(",")]
+    if not all(parts) or len(parts) > MAX_ROTATING_SECRETS:
+        raise ValueError(f"expected 1 to {MAX_ROTATING_SECRETS} comma-separated non-empty values")
+    return tuple(parts)
+
+
+# Current value first, then the previous one while a rotation is in progress (backend LLD 7.6, 11.2). NoDecode
+# keeps pydantic-settings from reading the comma-separated value as JSON.
+RotatingSecrets = Annotated[tuple[SecretStr, ...], NoDecode, BeforeValidator(_rotating_secrets)]
+
+
+class GatewaySettings(ProcessSettings):
+    """The webhook gateway on the hooks host (backend LLD 6.8, 7.6, 11.2 "gateway")."""
+
+    gateway_port: int = Field(default=8000, ge=1024, le=65535)
+    # Verifies X-Hub-Signature-256 (HMAC-SHA256 with the Meta App Secret).
+    meta_app_secrets: RotatingSecrets = Field(min_length=1)
+    # Verifies X-Razorpay-Signature. Not verified whether Razorpay partner-app webhooks use one secret per
+    # partner app (this variable) or one per merchant account (stored per account, LLD 10.9); with none
+    # configured every Razorpay webhook is refused.
+    razorpay_webhook_secrets: RotatingSecrets = ()
+    webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
+
+
+class Settings(ProcessSettings):
     # Supabase pooler logins are `role.<project_ref>`; leave empty for a plain Postgres server (CI).
     supabase_project_ref: str = ""
     db_host: str
@@ -54,7 +99,6 @@ class Settings(BaseSettings):
     agent_turn_budget_seconds: float = 25.0
 
     clinic_timezone: str
-    log_level: str = "INFO"
 
     # The staff API binds to 127.0.0.1 only; the dashboard reaches it through a same-origin rewrite.
     api_port: int = Field(default=8000, ge=1024, le=65535)
