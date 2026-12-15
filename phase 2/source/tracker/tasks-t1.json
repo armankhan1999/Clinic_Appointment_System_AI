@@ -1617,7 +1617,8 @@
       "depends_on": [
         "P2-S04-T06",
         "P2-S04-T07",
-        "P2-S04-T08"
+        "P2-S04-T08",
+        "P2-S04-T10"
       ],
       "acs": [
         "P2-S04-AC1",
@@ -1625,6 +1626,59 @@
         "P2-S04-AC3",
         "P2-S04-AC4",
         "P2-S04-AC5",
+        "P2-S04-AC6"
+      ]
+    },
+    {
+      "id": "P2-S04-T10",
+      "story": "P2-S04",
+      "layer": "BE",
+      "title": "Allocate appointment references per tenant: tenant 1 from the Phase 1 sequence, other tenants from `tenant_counters`",
+      "detail": "Data LLD 4.3 (reference numbers during the switch) and 4.2 (row R0.1): one allocation function in the shared kernel (`apps/backend/src/clinic/shared/db/counters.py`; `tenant_counters` belongs to the shared context, data LLD 3.4) used by every path that inserts `appointments` (`services/booking.py:240` book, `:430` reschedule, `scripts/seed.py:218`), so no insert relies on the column default. Tenant 1 keeps drawing `format_appointment_ref(nextval('appointment_ref_seq'))`, the same source as the Phase 1 default, so the previous release and this one never issue the same number; every other tenant takes `UPDATE tenant_counters SET next_value = next_value + 1 WHERE tenant_id = :tenant AND counter = 'appointment' RETURNING prefix, next_value - 1` inside the booking transaction and formats it like Phase 1 (prefix, hyphen, at least six digits). A missing counter row fails the booking and is never inserted here (onboarding creates it, E05-S01-T02); `ux_appointments_tenant_ref` (revision 0005) stays the backstop. Needed before the onboarding service may create a second tenant (gate G3, data LLD 4.2). Done when: P2-S04-AC3 holds for references in `apps/backend/tests/integration/test_appointment_refs.py`: a second tenant's first booking gets `APT-000001` while tenant 1 continues its Phase 1 series, and 20 concurrent bookings in each tenant get distinct numbers with no gap in the second tenant's series.",
+      "agent": "slotsense-backend-engineer",
+      "estimate_h": 6,
+      "depends_on": [
+        "P2-S04-T02",
+        "P2-S05-T01",
+        "P2-S02-T02"
+      ],
+      "acs": [
+        "P2-S04-AC3"
+      ]
+    },
+    {
+      "id": "P2-S04-T11",
+      "story": "P2-S04",
+      "layer": "BE",
+      "title": "Prepare the release before contract 0029: no insert uses the reference default and no code uses `clinic_settings.id`",
+      "detail": "The release that precedes contract 0029 (data LLD 4.6 row 0029: it runs after every Phase 1 path uses the counters; rule M-1: a contract removes only what no running code uses). Remove the `server_default` of `Appointment.ref` (`apps/backend/src/clinic/db/models.py:224`) so every insert takes its number from the allocator of T10; key the `ClinicSettings` model by `tenant_id` (revision 0011, P2-S06-T01), replace the id-1 reads and writes (`services/admin.py:366, :373`, `services/clinic_settings.py:56`, `scripts/seed.py:124-125`) and drop `id` from the model. Open point for the solution architect before this task starts: data LLD 4.3 and 4.6 say that 0029 re-seeds tenant 1's counter and switches tenant 1 to it, but not how the running release follows that switch without issuing a number twice or failing once the sequence is gone; the chosen mechanism goes into data LLD 4.3 and is built here. Done when: the backend suite passes against the current schema and against a test schema without the `appointments.ref` default, `appointment_ref_seq`, `format_appointment_ref` and `clinic_settings.id` (P2-S04-AC6: the contract step waits for this release).",
+      "agent": "slotsense-backend-engineer",
+      "estimate_h": 4,
+      "depends_on": [
+        "P2-S04-T10",
+        "P2-S06-T01",
+        "P2-S06-T02",
+        "P2-S06-T03"
+      ],
+      "acs": [
+        "P2-S04-AC3",
+        "P2-S04-AC6"
+      ]
+    },
+    {
+      "id": "P2-S04-T12",
+      "story": "P2-S04",
+      "layer": "DB",
+      "title": "Write contract revision 0029: tenant 1 onto its counter, then drop the reference sequence and `clinic_settings.id`",
+      "detail": "Tenant revision `0029` with `PHASE = \"contract\"` (data LLD 4.3, 4.6 row 0029; Phase D in 4.2): after the pre-contract logical dump of `tenant_counters`, `appointments` and `clinic_settings` to S3 (rule M-12), re-seed tenant 1's `appointment` counter from the next value of `appointment_ref_seq` (as revision 0004 did) and switch tenant 1 to it by the mechanism T11 fixed; drop the `appointments.ref` default, `appointment_ref_seq` and `format_appointment_ref`; drop `clinic_settings.id`. The migration gate (P1-S06-T03) holds it until the release of T11 has run for 7 days. Downgrade restores structure: the sequence re-created at the counter's value, the function, the default and the `id` column (rule M-12; values come from the dump). Done when: P2-S04-AC6 holds for this contract and `apps/backend/tests/integration/test_migrations.py` proves the round trip: after the upgrade tenant 1's next booking continues its series with no number reused, and after the downgrade the restored default issues the next number.",
+      "agent": "slotsense-database-engineer",
+      "estimate_h": 4,
+      "depends_on": [
+        "P2-S04-T11",
+        "P2-S06-T01"
+      ],
+      "acs": [
+        "P2-S04-AC3",
         "P2-S04-AC6"
       ]
     },
@@ -2942,6 +2996,41 @@
         "P3-S03-AC3",
         "P3-S03-AC4",
         "P3-S03-AC5"
+      ]
+    },
+    {
+      "id": "P3-S03-T08",
+      "story": "P3-S03",
+      "layer": "BE",
+      "title": "Remove the Phase 1 password sign-in path after the 30-day rollback window, before contract 0028",
+      "detail": "The release that precedes contract 0028 (data LLD 4.6 row 0028: 30 days after local login is switched off, P3-S03-AC3; rule M-1). Once the 30-day rollback window has closed, `POST /api/v1/auth/login` returns 410 `LEGACY_LOGIN_DISABLED` whatever the flag says, and the Phase 1 staff-user writes end as backend LLD 7.8 states (`POST /api/v1/staff-users` and `POST /api/v1/staff-users/{id}/unlock` return 410 after cut-over; the Phase 1 staff-user aliases read roles from role assignments). Remove every read and write of `staff_users.password_hash`, `role`, `failed_attempts`, `first_failed_at` and `locked_until`, of `login_failures` and of `clinic.staff_sessions` (Phase 1 users: `services/staff_auth.py`, `services/admin.py`, `api/routes_auth.py`) and their mappings in `db/models.py` (`StaffUser` columns, `LoginFailure`, `StaffSession`). The AC3 rollback case of T07 applies to the first 30 days; from this release it asserts 410 with the flag in either state. Done when: P3-S03-AC3's rollback window is closed in code and the backend suite passes against a test schema without those columns and tables.",
+      "agent": "slotsense-backend-engineer",
+      "estimate_h": 6,
+      "depends_on": [
+        "P3-S03-T03",
+        "P3-S03-T04",
+        "P3-S01-T04",
+        "P3-S05-T02"
+      ],
+      "acs": [
+        "P3-S03-AC3"
+      ]
+    },
+    {
+      "id": "P3-S03-T09",
+      "story": "P3-S03",
+      "layer": "DB",
+      "title": "Write contract revision 0028: drop Phase 1 password columns, `login_failures` and `clinic.staff_sessions`",
+      "detail": "Tenant revision `0028` with `PHASE = \"contract\"` (data LLD 4.6 row 0028): after the pre-contract logical dump of the affected tables to S3 (rule M-12), drop `staff_users.password_hash`, `role`, `failed_attempts`, `first_failed_at` and `locked_until`, and the tables `login_failures` and `clinic.staff_sessions` (staff sessions live in `platform.staff_sessions`, revision p002, data LLD 3.3). The migration gate (P1-S06-T03) holds it until `LEGACY_PASSWORD_LOGIN=false` has been in force for 30 days and the release of T08 has run for 7 days. Downgrade restores structure only, nullable as revision 0010 left them; password hashes are not restored (staff sign in through Cognito). Done when: the revision round-trips in `apps/backend/tests/integration/test_migrations.py`, the tenancy lint passes, and P3-S03-AC3's 30-day window has closed before it can run.",
+      "agent": "slotsense-database-engineer",
+      "estimate_h": 4,
+      "depends_on": [
+        "P3-S03-T08",
+        "P3-S01-T02",
+        "P3-S01-T03"
+      ],
+      "acs": [
+        "P3-S03-AC3"
       ]
     },
     {

@@ -2522,6 +2522,38 @@
       ]
     },
     {
+      "id": "E10-S12-T09",
+      "story": "E10-S12",
+      "layer": "BE",
+      "title": "List the temporary key `uq_clinic_info_topic_t` as topic taken, one release before revision 0021",
+      "detail": "Rule M-10 (data LLD 3.9 and 4.6 row 0021): while revision 0021 runs, a duplicate topic in `clinic_info` can name either the interim key `uq_clinic_info_topic` or the new key built under the temporary name `uq_clinic_info_topic_t`, so `TOPIC_TAKEN_CONSTRAINTS` in `apps/backend/src/clinic/services/admin.py:68` lists both names and every writer of answers maps either one to the same 409 `CONFLICT`. Ships one release before 0021. Done when: a duplicate topic under either name returns 409, never 500, in `apps/backend/tests/integration/test_staff_api_admin.py`.",
+      "agent": "slotsense-backend-engineer",
+      "estimate_h": 2,
+      "depends_on": [
+        "P2-S04-T01"
+      ],
+      "acs": [
+        "E10-S12-AC4"
+      ]
+    },
+    {
+      "id": "E10-S12-T10",
+      "story": "E10-S12",
+      "layer": "DB",
+      "title": "Write revision 0021: approved answers in `clinic_info` per branch and language",
+      "detail": "Tenant revision `0021` (expand, R1; data LLD 3.9 and 4.6 row 0021): add to `clinic_info` the nullable `branch_id` (NULL means every branch; composite key to `branches` added NOT VALID, then validated), `locale` NOT NULL DEFAULT 'en' and `version` NOT NULL DEFAULT 1; build the new key UNIQUE NULLS NOT DISTINCT (`tenant_id`, `branch_id`, `topic`, `locale`) concurrently under the temporary name `uq_clinic_info_topic_t`, drop the interim per-tenant key `uq_clinic_info_topic` of revision 0005, and rename the new key to `uq_clinic_info_topic`. Downgrade restores the interim key and stops, printing counts, if one topic exists twice in a tenant (rule M-12). RLS template T1 with FORCE stays on, and the P2-S10 cross-tenant suite gets a case for the table. Done when: one topic holds an approved answer per branch and language for E10-S12-AC4, and the round trip and the duplicate-topic stop pass in `apps/backend/tests/integration/test_migrations.py`.",
+      "agent": "slotsense-database-engineer",
+      "estimate_h": 6,
+      "depends_on": [
+        "E10-S12-T09",
+        "E01-S01-T01",
+        "P2-S04-T05"
+      ],
+      "acs": [
+        "E10-S12-AC4"
+      ]
+    },
+    {
       "id": "E11-S01-T01",
       "story": "E11-S01",
       "layer": "OPS",

@@ -469,6 +469,10 @@
       "Approved-answer versions use `translation_strings` rows of kind `answer` (draft, approved, retired) so the old version is kept, and E10-S12-T01 creates `translation_strings` because no other part's task does; approval copies the text into `clinic_info` through `POST /api/v1/answers/{answer_id}/approve` (now in LLD 7.3)."
     ],
     [
+      "E10-S12",
+      "Appended E10-S12-T09 (rule M-10 key name, one release before revision 0021) and E10-S12-T10 (revision 0021, approved answers per branch and language), because no task wrote 0021. E10-S12-T03 cannot depend on T10 (a later task of its story), so it builds on the interim per-tenant key and gains branch and language once T10 has run."
+    ],
+    [
       "E11-S01",
       "Added a DB task (the story lists none) for AC5's call-record constraints; the `calls` table is created in R1 by E10-S07-T01 (revision 0015), and data LLD 3.7 names the fields `did_number`, `remote_number_ct`, `remote_number_bidx` and `failure_class`."
     ],

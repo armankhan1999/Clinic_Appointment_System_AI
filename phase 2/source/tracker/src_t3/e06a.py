@@ -113,6 +113,37 @@ S01 = story(
         [1, 2, 3, 4, 5],
         ["T03", "T04"],
     ),
+    T(
+        "BE",
+        "Stop the dual write and every read of `patients.phone` and `patients.telegram_user_id` before contract 0027",
+        "The release that reads only `account_holders` (data LLD 4.4 and 4.6 row 0027; rule M-1: contract 0027 runs at "
+        "least 7 days after it). End the dual write of T03, move the remaining Phase 1 readers of the plaintext columns to "
+        "the holder's `phone_bidx` and Telegram id (`Patient.phone` and `Patient.telegram_user_id` are read in "
+        "`services/patients.py`, `services/staff_ops.py`, `services/reminders.py` and `services/notifications.py`), and "
+        "remove both attributes from `apps/backend/src/clinic/db/models.py:194-195`. Logs keep counts only. "
+        "Done when: E06-S01-AC4 holds with contacts read only as ciphertext plus blind index, and the backend suite passes "
+        "against a test schema without the two columns.",
+        6,
+        [4],
+        ["T03", "E03-S08-T03"],
+    ),
+    T(
+        "DB",
+        "Write contract revision 0027: drop plaintext `patients.phone` and `patients.telegram_user_id`",
+        "Tenant revision `0027` with `PHASE = \"contract\"` (data LLD 4.4 contract 0027, 4.6 row 0027): after the "
+        "pre-contract dump of `patients` to S3 (rule M-12), drop `patients.phone`, which drops `ux_patients_tenant_phone`, "
+        "and `patients.telegram_user_id`, which drops `ux_patients_tenant_telegram`; both drops remove "
+        "`ck_patients_deleted_anonymised`, and nothing is re-added because `ck_patients_phone_enc` already requires "
+        "`phone_ct` to be NULL on an anonymised row; `phone_ct` stays. The migration gate (P1-S06-T03) holds it until the "
+        "release of T08 has run for 7 days. Downgrade restores the columns, keys and check without values (structure only; "
+        "values come from the dump). "
+        "Done when: E06-S01-AC4 holds with no plaintext contact column left on `patients`, the revision round-trips in "
+        "`apps/backend/tests/integration/test_migrations.py`, and the family-model case of P2-S04-T09 (two family members "
+        "share a phone) runs instead of being skipped.",
+        4,
+        [4],
+        ["T08", "T02"],
+    ),
 )
 
 S02 = story(

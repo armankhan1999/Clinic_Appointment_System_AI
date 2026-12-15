@@ -166,6 +166,28 @@ story(
        "resend works (AC2); `LEGACY_PASSWORD_LOGIN=false` gives 410 `LEGACY_LOGIN_DISABLED` and `true` restores sign-in within 5 minutes (AC3); inactive accounts are skipped and "
        "listed (AC4); one audit row per user and correct counts in the report (AC5). Done when: all pass.",
        8, deps=["T05", "T06"]),
+    t("BE", "Remove the Phase 1 password sign-in path after the 30-day rollback window, before contract 0028",
+      "The release that precedes contract 0028 (data LLD 4.6 row 0028: 30 days after local login is switched off, P3-S03-AC3; rule "
+      "M-1). Once the 30-day rollback window has closed, `POST /api/v1/auth/login` returns 410 `LEGACY_LOGIN_DISABLED` whatever the "
+      "flag says, and the Phase 1 staff-user writes end as backend LLD 7.8 states (`POST /api/v1/staff-users` and "
+      "`POST /api/v1/staff-users/{id}/unlock` return 410 after cut-over; the Phase 1 staff-user aliases read roles from role "
+      "assignments). Remove every read and write of `staff_users.password_hash`, `role`, `failed_attempts`, `first_failed_at` and "
+      "`locked_until`, of `login_failures` and of `clinic.staff_sessions` (Phase 1 users: `services/staff_auth.py`, "
+      "`services/admin.py`, `api/routes_auth.py`) and their mappings in `db/models.py` (`StaffUser` columns, `LoginFailure`, "
+      "`StaffSession`). The AC3 rollback case of T07 applies to the first 30 days; from this release it asserts 410 with the flag in "
+      "either state. Done when: P3-S03-AC3's rollback window is closed in code and the backend suite passes against a test schema "
+      "without those columns and tables.",
+      6, acs=[3], deps=["T03", "T04", "P3-S01-T04", "P3-S05-T02"]),
+    t("DB", "Write contract revision 0028: drop Phase 1 password columns, `login_failures` and `clinic.staff_sessions`",
+      "Tenant revision `0028` with `PHASE = \"contract\"` (data LLD 4.6 row 0028): after the pre-contract logical dump of the affected "
+      "tables to S3 (rule M-12), drop `staff_users.password_hash`, `role`, `failed_attempts`, `first_failed_at` and `locked_until`, and "
+      "the tables `login_failures` and `clinic.staff_sessions` (staff sessions live in `platform.staff_sessions`, revision p002, "
+      "data LLD 3.3). The migration gate (P1-S06-T03) holds it until `LEGACY_PASSWORD_LOGIN=false` has been in force for 30 days and "
+      "the release of T08 has run for 7 days. Downgrade restores structure only, nullable as revision 0010 left them; password hashes "
+      "are not restored (staff sign in through Cognito). Done when: the revision round-trips in "
+      "`apps/backend/tests/integration/test_migrations.py`, the tenancy lint passes, and P3-S03-AC3's 30-day window has closed before "
+      "it can run.",
+      4, acs=[3], deps=["T08", "P3-S01-T02", "P3-S01-T03"]),
 )
 
 story(

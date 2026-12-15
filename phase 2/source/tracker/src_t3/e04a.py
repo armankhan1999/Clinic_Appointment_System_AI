@@ -343,7 +343,7 @@ S04 = story(
         "`apps/backend/tests/integration/test_slot_guard_pending_his.py`.",
         4,
         [3, 5],
-        ["E04-S01-T01", "E14-S04-T01"],
+        ["E04-S01-T01", "E14-S04-T01", "E14-S04-T09"],
     ),
     T(
         "BE",

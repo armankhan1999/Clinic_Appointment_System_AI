@@ -23,7 +23,8 @@ be = s.t("BE", BE, 8, "Create tenants with legal details and a plan-driven check
     f"{EP('PUT /api/ops/v1/tenants/{tenant_id}/assignments')} by the ops lead are audited, and an engineer opening an unassigned tenant gets 404 "
     f"(AC5). Every checklist change is audited and the chain admin sees progress at {EP('GET /api/v1/tenant/onboarding')} (AC6). Done when: AC1 and "
     f"AC3-AC6 pass in `apps/backend/tests/integration/platform/test_onboarding.py`.",
-    acs=[1, 3, 4, 5, 6], deps=[db, "P2-S01-T02", "P3-S08-T03", ref("E02-S10", "be"), ref("E02-S01", "chk")], tag="be")
+    acs=[1, 3, 4, 5, 6], deps=[db, "P2-S01-T02", "P3-S08-T03", ref("E02-S10", "be"), ref("E02-S01", "chk"), "P2-S04-T10"],
+    tag="be")
 wa = s.t("BE", BE, 4, "Pass the WhatsApp checklist step only with INR-billing evidence",
     f"The WhatsApp item passes on an API check of the connected account's billing currency where E03-S01 can read it, otherwise on a screenshot "
     f"uploaded through a presigned S3 POST, malware-scanned, and approved by a second operator who is not the uploader, an uploader's own approval returning 403 {P('segregation_of_duties')} (AC2); Meta stops delivering "

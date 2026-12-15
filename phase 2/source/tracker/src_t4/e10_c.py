@@ -200,3 +200,26 @@ def s12() -> None:
          "romanised script and present as an eval case, branch casualty number in the emergency reply, two-person "
          "answer approval with the old version kept, audit rows, and Playwright "
          "`apps/web/tests/e2e/assistant-settings.spec.ts` with axe-core and keyboard-only runs in English, plus the NVDA and TalkBack manual pass recorded for the release. Done when: all six pass.")
+    judgement("E10-S12", "Appended E10-S12-T09 (rule M-10 key name, one release before revision 0021) and E10-S12-T10 "
+              "(revision 0021, approved answers per branch and language), because no task wrote 0021. E10-S12-T03 "
+              "cannot depend on T10 (a later task of its story), so it builds on the interim per-tenant key and "
+              "gains branch and language once T10 has run.")
+    s.task("BE", BE, 2, "List the temporary key `uq_clinic_info_topic_t` as topic taken, one release before revision 0021",
+           f"Rule M-10 (data LLD 3.9 and 4.6 row 0021): while revision 0021 runs, a duplicate topic in "
+           f"{tb('clinic_info')} can name either the interim key `uq_clinic_info_topic` or the new key built under the "
+           f"temporary name `uq_clinic_info_topic_t`, so `TOPIC_TAKEN_CONSTRAINTS` in "
+           f"`apps/backend/src/clinic/services/admin.py:68` lists both names and every writer of answers maps either "
+           f"one to the same 409 `CONFLICT`. Ships one release before 0021. Done when: a duplicate topic under either "
+           f"name returns 409, never 500, in `apps/backend/tests/integration/test_staff_api_admin.py`.",
+           acs=[4], deps=["P2-S04-T01"])
+    s.task("DB", DBE, 6, "Write revision 0021: approved answers in `clinic_info` per branch and language",
+           f"Tenant revision `0021` (expand, R1; data LLD 3.9 and 4.6 row 0021): add to {tb('clinic_info')} the "
+           f"nullable `branch_id` (NULL means every branch; composite key to {tb('branches')} added NOT VALID, then "
+           f"validated), `locale` NOT NULL DEFAULT 'en' and `version` NOT NULL DEFAULT 1; build the new key UNIQUE NULLS "
+           f"NOT DISTINCT (`tenant_id`, `branch_id`, `topic`, `locale`) concurrently under the temporary name "
+           f"`uq_clinic_info_topic_t`, drop the interim per-tenant key `uq_clinic_info_topic` of revision 0005, and "
+           f"rename the new key to `uq_clinic_info_topic`. Downgrade restores the interim key and stops, printing "
+           f"counts, if one topic exists twice in a tenant (rule M-12). {RLS}. Done when: one topic holds an approved "
+           f"answer per branch and language for E10-S12-AC4, and the round trip and the duplicate-topic stop pass in "
+           f"`apps/backend/tests/integration/test_migrations.py`.",
+           acs=[4], deps=["T09", "E01-S01-T01", "P2-S04-T05"])

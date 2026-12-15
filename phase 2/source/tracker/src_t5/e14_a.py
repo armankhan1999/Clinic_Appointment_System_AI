@@ -233,7 +233,7 @@ def s04() -> Story:
          "reminder schedule; AC6 failed recipient skipped, expiry unchanged; AC7 Not me and a lapsed confirm window "
          "book nothing, move the slot on, and Not me opens a work item. "
          "Done when: all seven criteria pass in CI (AC4 in the R2 suite).",
-         ["int", "sec", "be-notme"])
+         ["int", "sec", "be-notme", "db-appt", "db-guard"])
     s.t("be-notme", "BE", "be", 4,
         "Release the slot on Not me or a lapsed confirm window and open a desk work item",
         "New criterion E14-S04-AC7: Not me on the Confirm summary, or no Confirm within `waitlist.confirm_hold_minutes` "
@@ -244,6 +244,36 @@ def s04() -> Story:
         "settings model of E14-S09-T02. "
         "Done when: E14-S04-AC7 passes in `test_waitlist_fill.py` for both the Not me tap and the lapsed window.",
         [7], ["be-accept", "E14-S09:be", "P4-S08-T02"])
+    s.t("db-appt", "DB", "db", 4,
+        "Add the payment-hold and overbooking columns of `appointments` in revision 0017",
+        "The `appointments` part of revision 0017 that the guard of revision 0018 needs (data LLD 3.6, 4.6 row 0017, 4.7 "
+        "step 0): `hold_expires_at timestamptz` null, `is_overbook boolean NOT NULL DEFAULT false`, `overbook_approved_by` "
+        "(composite key to `staff_users`, added NOT VALID, then validated) and `overbook_reason`; `ck_appointments_hold` "
+        "(a `pending_payment` row has `hold_expires_at`) and `ck_appointments_overbook` (an overbooking has approver and "
+        "reason) added NOT VALID, then validated; `ix_appointments_hold_expiry` built concurrently. Constant defaults or "
+        "nullable only (rule M-7), so the previous release keeps working; the other new `appointments` columns of data LLD "
+        "3.6 are not part of this task. Downgrade drops the new columns while no row uses them. "
+        "Done when: E14-S04-AC2 and AC4 have their storage and the 0017 round trip passes in `test_migrations.py`.",
+        [2, 4], ["db", "P2-S04-T02"])
+    s.t("db-guard", "DB", "db", 8,
+        "Write revision 0018: one double-booking guard over every slot-occupying status",
+        "Tenant revision `0018` (expand, R1; data LLD 4.7 and 3.6), in order: (1) `ux_appointments_slot_active` on "
+        "(`tenant_id`, `doctor_id`, `start_time`) where status is `pending_payment`, `pending_his`, `booked` or "
+        "`booked_pay_at_counter` and not `is_overbook`, built CONCURRENTLY in an autocommit block; (2) "
+        "`ex_appointments_no_overlap` with the same predicate, its lock measured on staging at 10 times tenant 1's rows "
+        "and kept under 1 s (rule M-3), otherwise run in the maintenance window; (3) `ck_appointments_status_v2` with the "
+        "nine statuses added NOT VALID, validated, the old check dropped and the new one renamed; (4) "
+        "`ix_appointments_active_start` built concurrently, then `ix_appointments_booked_start_time` dropped concurrently; "
+        "(5) `ux_appt_doctor_start_booked` and `ex_appt_no_overlap` dropped. The code prerequisite is met: "
+        "`DOUBLE_BOOKING_CONSTRAINTS` (`services/booking.py:35-42`) lists the old and new names (P2-S04-T01, rule M-10), and "
+        "the release before 0018 writes only Phase 1 statuses. Downgrade stops, printing counts, if a row has a status "
+        "outside the Phase 1 list or `is_overbook` is true (rule M-12); otherwise it rebuilds the old guard first. "
+        "Done when: the data LLD 4.7 tests pass in `" + BE_TESTS + "/integration/test_slot_guard.py` (concurrent "
+        "`pending_payment` and `booked` inserts on one slot leave one row and the other gets SLOT_TAKEN, an overlap fails "
+        "through the exclusion constraint, an approved overbooking succeeds, `cancelled`, `hold_expired` and "
+        "`his_rejected` rows block nothing, the Phase 1 double-booking tests pass unchanged); this is the booked-slot index "
+        "E14-S04-AC2 relies on and the widened index P2-S04-AC4 names.",
+        [2, 4], ["db-appt", "P2-S04-T01", "P2-S04-T02"])
     return s
 
 

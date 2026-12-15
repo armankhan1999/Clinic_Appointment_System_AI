@@ -37,6 +37,9 @@ JUDGEMENT_CALLS = [
      "because each story still lists a DB layer."),
     ("E14-S04", "New criterion AC7 is built by the appended task E14-S04-T07 (Not me, lapsed confirm window, "
      "front-desk work item) and covered by E14-S04-T04 (button), T05 (SEC) and the QA task T06."),
+    ("E14-S04", "Appended E14-S04-T08 (the payment-hold and overbooking columns of `appointments` in revision 0017) and "
+     "T09 (revision 0018), because no task wrote revision 0018 and data LLD 4.6 places it in R1 (E14); the guard backs "
+     "AC2 and the pay-to-confirm hold of AC4. E04-S04-T01 (R2) now depends on T09."),
     ("E16-S02", "Appended E16-S02-T06 creates `teleconsults` (no task in any part did); E16-S02-T01, E16-S03-T01 and "
      "E16-S06-T01 depend on it."),
     ("E15-S09", "The dictation eval set is platform-wide (it gates the switch for every tenant) yet AC2 names the "

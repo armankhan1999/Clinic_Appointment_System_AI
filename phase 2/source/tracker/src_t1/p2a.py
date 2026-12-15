@@ -291,5 +291,42 @@ story(
        "revisions exist (AC3, family-model part); index lint including the tenant-leading double-booking guard (AC4); query "
        "replay report within 10% (AC5); downgrade of 0009-0005 on a staging copy restores Phase 1 policies and constraints with equal "
        "fingerprints, and refuses with two tenants (AC6). Done when: all pass.",
-       8, deps=["T06", "T07", "T08"]),
+       8, deps=["T06", "T07", "T08", "T10"]),
+    t("BE", "Allocate appointment references per tenant: tenant 1 from the Phase 1 sequence, other tenants from `tenant_counters`",
+      "Data LLD 4.3 (reference numbers during the switch) and 4.2 (row R0.1): one allocation function in the shared kernel "
+      "(`apps/backend/src/clinic/shared/db/counters.py`; `tenant_counters` belongs to the shared context, data LLD 3.4) used by every "
+      "path that inserts `appointments` (`services/booking.py:240` book, `:430` reschedule, `scripts/seed.py:218`), so no insert relies "
+      "on the column default. Tenant 1 keeps drawing `format_appointment_ref(nextval('appointment_ref_seq'))`, the same source as the "
+      "Phase 1 default, so the previous release and this one never issue the same number; every other tenant takes `UPDATE "
+      "tenant_counters SET next_value = next_value + 1 WHERE tenant_id = :tenant AND counter = 'appointment' RETURNING prefix, "
+      "next_value - 1` inside the booking transaction and formats it like Phase 1 (prefix, hyphen, at least six digits). A missing "
+      "counter row fails the booking and is never inserted here (onboarding creates it, E05-S01-T02); `ux_appointments_tenant_ref` "
+      "(revision 0005) stays the backstop. Needed before the onboarding service may create a second tenant (gate G3, data LLD 4.2). "
+      "Done when: P2-S04-AC3 holds for references in `apps/backend/tests/integration/test_appointment_refs.py`: a second tenant's first "
+      "booking gets `APT-000001` while tenant 1 continues its Phase 1 series, and 20 concurrent bookings in each tenant get distinct "
+      "numbers with no gap in the second tenant's series.",
+      6, acs=[3], deps=["T02", "P2-S05-T01", "P2-S02-T02"]),
+    t("BE", "Prepare the release before contract 0029: no insert uses the reference default and no code uses `clinic_settings.id`",
+      "The release that precedes contract 0029 (data LLD 4.6 row 0029: it runs after every Phase 1 path uses the counters; rule M-1: a "
+      "contract removes only what no running code uses). Remove the `server_default` of `Appointment.ref` "
+      "(`apps/backend/src/clinic/db/models.py:224`) so every insert takes its number from the allocator of T10; key the `ClinicSettings` "
+      "model by `tenant_id` (revision 0011, P2-S06-T01), replace the id-1 reads and writes (`services/admin.py:366, :373`, "
+      "`services/clinic_settings.py:56`, `scripts/seed.py:124-125`) and drop `id` from the model. Open point for the solution "
+      "architect before this task starts: data LLD 4.3 and 4.6 say that 0029 re-seeds tenant 1's counter and switches tenant 1 to it, "
+      "but not how the running release follows that switch without issuing a number twice or failing once the sequence is gone; the "
+      "chosen mechanism goes into data LLD 4.3 and is built here. Done when: the backend suite passes against the current schema and "
+      "against a test schema without the `appointments.ref` default, `appointment_ref_seq`, `format_appointment_ref` and "
+      "`clinic_settings.id` (P2-S04-AC6: the contract step waits for this release).",
+      4, acs=[3, 6], deps=["T10", "P2-S06-T01", "P2-S06-T02", "P2-S06-T03"]),
+    t("DB", "Write contract revision 0029: tenant 1 onto its counter, then drop the reference sequence and `clinic_settings.id`",
+      "Tenant revision `0029` with `PHASE = \"contract\"` (data LLD 4.3, 4.6 row 0029; Phase D in 4.2): after the pre-contract logical "
+      "dump of `tenant_counters`, `appointments` and `clinic_settings` to S3 (rule M-12), re-seed tenant 1's `appointment` counter "
+      "from the next value of `appointment_ref_seq` (as revision 0004 did) and switch tenant 1 to it by the mechanism T11 fixed; drop "
+      "the `appointments.ref` default, `appointment_ref_seq` and `format_appointment_ref`; drop `clinic_settings.id`. The migration "
+      "gate (P1-S06-T03) holds it until the release of T11 has run for 7 days. Downgrade restores structure: the sequence re-created "
+      "at the counter's value, the function, the default and the `id` column (rule M-12; values come from the dump). Done when: "
+      "P2-S04-AC6 holds for this contract and `apps/backend/tests/integration/test_migrations.py` proves the round trip: after the "
+      "upgrade tenant 1's next booking continues its series with no number reused, and after the downgrade the restored default "
+      "issues the next number.",
+      4, acs=[3, 6], deps=["T11", "P2-S06-T01"]),
 )

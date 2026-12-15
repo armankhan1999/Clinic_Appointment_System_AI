@@ -1822,7 +1822,9 @@
       "depends_on": [
         "E14-S04-T04",
         "E14-S04-T05",
-        "E14-S04-T07"
+        "E14-S04-T07",
+        "E14-S04-T08",
+        "E14-S04-T09"
       ],
       "acs": [
         "E14-S04-AC1",
@@ -1849,6 +1851,41 @@
       ],
       "acs": [
         "E14-S04-AC7"
+      ]
+    },
+    {
+      "id": "E14-S04-T08",
+      "story": "E14-S04",
+      "layer": "DB",
+      "title": "Add the payment-hold and overbooking columns of `appointments` in revision 0017",
+      "detail": "The `appointments` part of revision 0017 that the guard of revision 0018 needs (data LLD 3.6, 4.6 row 0017, 4.7 step 0): `hold_expires_at timestamptz` null, `is_overbook boolean NOT NULL DEFAULT false`, `overbook_approved_by` (composite key to `staff_users`, added NOT VALID, then validated) and `overbook_reason`; `ck_appointments_hold` (a `pending_payment` row has `hold_expires_at`) and `ck_appointments_overbook` (an overbooking has approver and reason) added NOT VALID, then validated; `ix_appointments_hold_expiry` built concurrently. Constant defaults or nullable only (rule M-7), so the previous release keeps working; the other new `appointments` columns of data LLD 3.6 are not part of this task. Downgrade drops the new columns while no row uses them. Done when: E14-S04-AC2 and AC4 have their storage and the 0017 round trip passes in `test_migrations.py`.",
+      "agent": "slotsense-database-engineer",
+      "estimate_h": 4,
+      "depends_on": [
+        "E14-S04-T01",
+        "P2-S04-T02"
+      ],
+      "acs": [
+        "E14-S04-AC2",
+        "E14-S04-AC4"
+      ]
+    },
+    {
+      "id": "E14-S04-T09",
+      "story": "E14-S04",
+      "layer": "DB",
+      "title": "Write revision 0018: one double-booking guard over every slot-occupying status",
+      "detail": "Tenant revision `0018` (expand, R1; data LLD 4.7 and 3.6), in order: (1) `ux_appointments_slot_active` on (`tenant_id`, `doctor_id`, `start_time`) where status is `pending_payment`, `pending_his`, `booked` or `booked_pay_at_counter` and not `is_overbook`, built CONCURRENTLY in an autocommit block; (2) `ex_appointments_no_overlap` with the same predicate, its lock measured on staging at 10 times tenant 1's rows and kept under 1 s (rule M-3), otherwise run in the maintenance window; (3) `ck_appointments_status_v2` with the nine statuses added NOT VALID, validated, the old check dropped and the new one renamed; (4) `ix_appointments_active_start` built concurrently, then `ix_appointments_booked_start_time` dropped concurrently; (5) `ux_appt_doctor_start_booked` and `ex_appt_no_overlap` dropped. The code prerequisite is met: `DOUBLE_BOOKING_CONSTRAINTS` (`services/booking.py:35-42`) lists the old and new names (P2-S04-T01, rule M-10), and the release before 0018 writes only Phase 1 statuses. Downgrade stops, printing counts, if a row has a status outside the Phase 1 list or `is_overbook` is true (rule M-12); otherwise it rebuilds the old guard first. Done when: the data LLD 4.7 tests pass in `apps/backend/tests/integration/test_slot_guard.py` (concurrent `pending_payment` and `booked` inserts on one slot leave one row and the other gets SLOT_TAKEN, an overlap fails through the exclusion constraint, an approved overbooking succeeds, `cancelled`, `hold_expired` and `his_rejected` rows block nothing, the Phase 1 double-booking tests pass unchanged); this is the booked-slot index E14-S04-AC2 relies on and the widened index P2-S04-AC4 names.",
+      "agent": "slotsense-database-engineer",
+      "estimate_h": 8,
+      "depends_on": [
+        "E14-S04-T08",
+        "P2-S04-T01",
+        "P2-S04-T02"
+      ],
+      "acs": [
+        "E14-S04-AC2",
+        "E14-S04-AC4"
       ]
     },
     {
