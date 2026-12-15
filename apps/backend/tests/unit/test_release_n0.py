@@ -23,7 +23,7 @@ import pytest
 from sqlalchemy import ForeignKey, create_engine, delete, event, func, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from telegram.ext import ContextTypes
@@ -325,6 +325,26 @@ def test_each_transaction_needs_its_own_context_statement(guarded: tuple[Engine,
         conn.execute(text("select 2"))
         conn.commit()
     assert misses == ["unknown", "unknown"]
+
+
+def test_a_connection_lost_in_a_transaction_keeps_its_own_error(guarded: tuple[Engine, list[str]]) -> None:
+    """Callers answer an outage by its type (503, pause the worker), so the rollback must not replace it."""
+    engine, misses = guarded
+    lost = OperationalError("select 1", None, Exception("connection closed"), connection_invalidated=True)
+
+    def lose_the_connection() -> None:
+        with engine.begin() as conn:
+            conn.execute(SET_CONTEXT, set_context_parameters())
+            conn.invalidate()
+            raise lost
+
+    with pytest.raises(OperationalError) as caught:
+        lose_the_connection()
+    assert caught.value is lost
+
+    with engine.begin() as conn:  # the new connection does not inherit the mark
+        conn.execute(text("select 1"))
+    assert misses == ["unknown"]
 
 
 def test_an_engine_is_guarded_once() -> None:
