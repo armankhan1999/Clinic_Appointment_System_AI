@@ -22,7 +22,8 @@ tenant_domains = [
 ]
 channel_routes = [
     "id", "tenant_id", "branch_id", "channel", "external_key", "channel_account_id", "status", "created_at",
-    "updated_at", "version",
+    "updated_at", "version", "changed_by_kind", "requested_by_operator_id", "approved_by_operator_id",
+    "effective_at",
 ]
 tenant_controls = [
     "tenant_id", "ai_enabled", "ai_disabled_reason", "voice_enabled", "outbound_messaging_enabled",
@@ -93,6 +94,10 @@ tenant_entitlements = [
     "id", "tenant_id", "feature_id", "source", "enabled", "limit_value", "effective_from", "effective_to",
     "reason", "approved_by_operator_id", "created_at", "updated_at", "version",
 ]
+
+# p004 (P2-S03-T01). Nothing about the sender of an unrouted webhook: our own account's key, the provider's
+# event type and the signature result only (P2-S03-AC2).
+unrouted_webhooks = ["id", "provider", "external_key", "event_type", "signature_valid", "received_at"]
 
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"

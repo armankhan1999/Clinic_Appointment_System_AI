@@ -16,6 +16,7 @@ from .test_platform_schema import (
     EXPECTED_PLATFORM_TABLES,
     P001_TABLES,
     P002_TABLES,
+    P004_TABLES,
     TENANT_1_ID,
     add_cluster,
     add_tenant,
@@ -183,7 +184,8 @@ async def test_p003_downgrade_drops_only_the_features_it_seeded(
             run_alembic(settings, "downgrade", "p002", history="platform")
         assert "p003 downgrade refused" in caught.value.stderr
         assert "'plans': 1" in caught.value.stderr
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+        # p004 held no rows, so it stepped down before p003 refused.
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES
 
         run_alembic(settings, "-x", "allow_data_loss=p003", "downgrade", "p002", history="platform")
         await platform_engine.dispose()
@@ -192,6 +194,43 @@ async def test_p003_downgrade_drops_only_the_features_it_seeded(
         run_alembic(settings, "downgrade", "p002", history="platform")
         await platform_engine.dispose()
         assert await _tables(platform_engine, schema) == P001_TABLES | P002_TABLES
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
+async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    """Rule M-12: unrouted records and route approvals are not dropped silently; counts only."""
+    schema = settings.db_test_platform_schema
+    async with on_schema(platform_engine, schema, autocommit=True) as conn:
+        await conn.execute(
+            text(
+                "insert into unrouted_webhooks (provider, external_key, event_type, signature_valid) "
+                "values ('whatsapp', '5550001111', 'messages', true)"
+            )
+        )
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "p003", history="platform")
+        assert "p004 downgrade refused" in caught.value.stderr
+        assert "'unrouted_webhooks': 1" in caught.value.stderr
+        assert "5550001111" not in caught.value.stderr
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+
+        run_alembic(settings, "-x", "allow_data_loss=p004", "downgrade", "p003", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES
+        async with platform_engine.connect() as conn:
+            columns = await conn.execute(
+                text(
+                    "select column_name from information_schema.columns "
+                    "where table_schema = :schema and table_name = 'channel_routes'"
+                ),
+                {"schema": schema},
+            )
+            assert {"changed_by_kind", "effective_at"}.isdisjoint(columns.scalars())
     finally:
         run_alembic(settings, "upgrade", "head", history="platform")
         await platform_engine.dispose()

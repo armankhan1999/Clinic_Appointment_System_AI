@@ -26,7 +26,8 @@ P002_TABLES = {
     "staff_sessions", "oidc_login_states", "role_templates",
 }  # fmt: skip
 P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES
+P004_TABLES = {"unrouted_webhooks"}
+EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
@@ -166,6 +167,7 @@ async def test_policies_follow_the_templates(
     for table in RUNTIME_READ_TABLES:
         readers = {roles.app_role, roles.gateway_role, roles.maintenance_role}
         expected[(table, "runtime_read")] = ("SELECT", readers, "true", None)
+    expected[("unrouted_webhooks", "gateway_insert")] = ("INSERT", {roles.gateway_role}, None, "true")
     expected[("platform_outbox_events", "maintenance_insert")] = (
         "INSERT",
         {roles.maintenance_role},
