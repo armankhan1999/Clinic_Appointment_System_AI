@@ -641,6 +641,12 @@
    "date": "16 Dec 2026",
    "commit": "4f0197f",
    "note": "Versions, dead letters, stored payloads and FIFO groups against the local adapters (D-69); the S3 and SSE-KMS half of AC5 comes with P4-S02-T04. Unit 1425 and database 4 passed."
+  },
+  "P3-S08-T02": {
+   "status": "done",
+   "date": "16 Dec 2026",
+   "commit": "3cca053",
+   "note": "npm workspaces, shared UI and API client packages, and the operations console shell, closed until operator sign-in exists (P3-S08-T03). Ops 43 unit and 13 browser tests; dashboard browser suite 27 passed, 1 skipped."
   }
  },
  "log": [
@@ -1067,6 +1073,15 @@
    "status": "done",
    "commit": "4f0197f",
    "note": "Versions, dead letters, stored payloads and FIFO groups against the local adapters (D-69); the S3 and SSE-KMS half of AC5 comes with P4-S02-T04. Unit 1425 and database 4 passed."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P3-S08-T02"
+   ],
+   "status": "done",
+   "commit": "3cca053",
+   "note": "npm workspaces, shared UI and API client packages, and the operations console shell, closed until operator sign-in exists (P3-S08-T03). Ops 43 unit and 13 browser tests; dashboard browser suite 27 passed, 1 skipped."
   }
  ]
 }
