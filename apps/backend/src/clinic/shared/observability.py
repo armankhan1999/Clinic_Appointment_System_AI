@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import textwrap
 import traceback
 import uuid
 from collections.abc import Iterator, MutableMapping
@@ -93,11 +94,37 @@ def _is_database_error(exc: BaseException) -> bool:
     return isinstance(exc, DBAPIError) or type(exc).__module__.startswith(_DATABASE_ERROR_MODULES)
 
 
-def _exception_chain(exc: BaseException) -> list[BaseException]:
-    """The exception and its causes, root cause first, as Python prints them."""
+# traceback.TracebackException's own limits for exception groups.
+_MAX_GROUP_DEPTH = 10
+_MAX_GROUP_WIDTH = 15
+
+
+def _contains_database_error(exc: BaseException) -> bool:
+    """Searches every cause, context and exception-group member; an exception seen before ends that path.
+
+    asyncio.TaskGroup and anyio raise exception groups, and Python prints each member's text.
+    """
+    seen: set[int] = set()
+    pending = [exc]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if _is_database_error(current):
+            return True
+        pending.extend(linked for linked in (current.__cause__, current.__context__) if linked is not None)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+    return False
+
+
+def _chain(exc: BaseException, seen: set[int]) -> list[BaseException]:
+    """`exc` and the causes Python prints before it, root cause first, skipping exceptions already shown."""
     chain: list[BaseException] = []
     current: BaseException | None = exc
-    while current is not None and all(current is not seen for seen in chain):
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
         chain.append(current)
         current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return chain[::-1]
@@ -116,14 +143,39 @@ def _safe_description(exc: BaseException) -> str:
     return f"{type(exc).__module__}.{type(exc).__qualname__}: database error text removed {known}".rstrip()
 
 
+def _safe_blocks(exc: BaseException, seen: set[int], depth: int) -> list[str]:
+    blocks = []
+    for each in _chain(exc, seen):
+        block = (
+            "Traceback (most recent call last):\n"
+            + "".join(traceback.format_tb(each.__traceback__))
+            + _safe_description(each)
+        )
+        if isinstance(each, BaseExceptionGroup):
+            block += _safe_members(each, seen, depth + 1)
+        blocks.append(block)
+    return blocks
+
+
+def _safe_members(group: BaseExceptionGroup[BaseException], seen: set[int], depth: int) -> str:
+    """A group's members, numbered and indented as Python prints them, each rendered by the same rule."""
+    if depth > _MAX_GROUP_DEPTH:
+        return "\n| ... (max_group_depth is 10)"
+    parts = [
+        f"+---------------- {number} ----------------\n"
+        + textwrap.indent("\n\n".join(_safe_blocks(member, seen, depth)), "| ", lambda _: True)
+        for number, member in enumerate(group.exceptions[:_MAX_GROUP_WIDTH], start=1)
+    ]
+    if len(group.exceptions) > _MAX_GROUP_WIDTH:
+        parts.append(
+            f"+---------------- ... ----------------\nand {len(group.exceptions) - _MAX_GROUP_WIDTH} more"
+        )
+    return "\n" + "\n".join(parts)
+
+
 def safe_format_exception(exc: BaseException) -> str:
-    """A traceback in which database errors keep only their SQLSTATE and constraint name."""
-    return "\n\n".join(
-        "Traceback (most recent call last):\n"
-        + "".join(traceback.format_tb(each.__traceback__))
-        + _safe_description(each)
-        for each in _exception_chain(exc)
-    )
+    """A traceback in which database errors keep only their SQLSTATE and constraint name, groups included."""
+    return "\n\n".join(_safe_blocks(exc, set(), 0))
 
 
 def _logged_exception(exc_info: object) -> BaseException | None:
@@ -139,7 +191,7 @@ def _logged_exception(exc_info: object) -> BaseException | None:
 def _drop_database_error_detail(_: Any, __: str, event: MutableMapping[str, Any]) -> MutableMapping[str, Any]:
     """Runs before format_exc_info, which would print each error's text, DETAIL included."""
     exc = _logged_exception(event.get("exc_info"))
-    if exc is not None and any(_is_database_error(each) for each in _exception_chain(exc)):
+    if exc is not None and _contains_database_error(exc):
         del event["exc_info"]
         event["exception"] = safe_format_exception(exc)
     return event
@@ -150,7 +202,7 @@ class _SafeFormatter(logging.Formatter):
 
     def formatException(self, ei: Any) -> str:  # noqa: N802  # logging.Formatter's method name
         exc = ei[1]
-        if isinstance(exc, BaseException) and any(_is_database_error(each) for each in _exception_chain(exc)):
+        if isinstance(exc, BaseException) and _contains_database_error(exc):
             return safe_format_exception(exc)
         return super().formatException(ei)
 

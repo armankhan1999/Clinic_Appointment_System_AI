@@ -1,6 +1,7 @@
 import importlib
 import json
 import logging
+import threading
 
 import pytest
 import structlog
@@ -182,3 +183,90 @@ def test_other_exceptions_keep_their_message_in_logs(capsys: pytest.CaptureFixtu
         structlog.get_logger("test").error("startup_failed", exc_info=error)
         logging.getLogger("uvicorn.error").error("startup", exc_info=error)
     assert capsys.readouterr().out.count("RuntimeError: cache warm-up failed") == 2
+
+
+_LEAKS = ("Failing row", "sub-asha-rao", "203.0.113.7", "secret-row-value")
+_KEPT = "sqlstate=23514 constraint=ck_staff_sessions_revoked"
+
+
+def _raised[E: BaseException](error: E, cause: BaseException | None = None) -> E:
+    """`error` as an except block receives it: with a traceback and, when given, its cause."""
+    try:
+        raise error from cause
+    except type(error) as caught:
+        caught.__suppress_context__ = cause is not None
+        return caught
+
+
+def _postgres_error(cause: BaseException | None = None) -> Exception:
+    """asyncpg's error for a CHECK violation, its DETAIL quoting the stored row."""
+    postgres_error = importlib.import_module("asyncpg").PostgresError
+    fields = {
+        "C": "23514",
+        "M": 'new row for relation "staff_sessions" violates check constraint "ck_staff_sessions_revoked"',
+        "D": "Failing row contains (sub-asha-rao, 203.0.113.7, Mozilla/5.0 secret-row-value).",
+        "n": "ck_staff_sessions_revoked",
+    }
+    error: Exception = _raised(postgres_error.new(fields), cause)
+    return error
+
+
+def _log_both_ways(error: BaseException) -> None:
+    structlog.get_logger("test").error("task_group_failed", exc_info=error)
+    logging.getLogger("uvicorn.error").error("Exception in ASGI application", exc_info=error)
+
+
+def _logged_lines(capsys: pytest.CaptureFixture[str], error: BaseException) -> list[str]:
+    """The structlog line and the standard-library line; fails, rather than hangs, if logging never ends."""
+    configure_logging("INFO")
+    worker = threading.Thread(target=_log_both_ways, args=(error,), daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "logging the exception did not finish"
+    out = capsys.readouterr().out
+    structlog_line, stdlib_text = out.split("\n", 1)
+    assert json.loads(structlog_line)["event"] == "task_group_failed"
+    return [structlog_line, stdlib_text]
+
+
+def test_a_database_error_inside_an_exception_group_keeps_only_its_code(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """asyncio.TaskGroup and anyio raise exception groups; a database error in one is redacted too."""
+    group = _raised(ExceptionGroup("unhandled errors in a TaskGroup", [_postgres_error()]))
+    for out in _logged_lines(capsys, group):
+        for leaked in _LEAKS:
+            assert leaked not in out
+        assert out.count(_KEPT) == 1
+        assert "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)" in out
+
+
+def test_a_database_error_in_a_nested_group_keeps_only_its_code(capsys: pytest.CaptureFixture[str]) -> None:
+    """A group inside a group: one database error raised from another exception, one as another's cause."""
+    from_other = _postgres_error(cause=_raised(KeyError("slot")))
+    gave_up = _raised(RuntimeError("retry gave up"), cause=_database_error())
+    inner = _raised(ExceptionGroup("inner", [from_other, gave_up]))
+    outer = _raised(BaseExceptionGroup("outer", [_raised(ValueError("validation failed")), inner]))
+    for out in _logged_lines(capsys, outer):
+        for leaked in (*_LEAKS, "revoke_reason = $1"):
+            assert leaked not in out
+        # from_other, then the asyncpg error and SQLAlchemy's wrapper behind gave_up.
+        assert out.count(_KEPT) == 3
+        for kept in ("KeyError: 'slot'", "RuntimeError: retry gave up", "ValueError: validation failed"):
+            assert kept in out
+
+
+def test_cyclic_exception_links_still_end_and_stay_redacted(capsys: pytest.CaptureFixture[str]) -> None:
+    """A __context__ loop, directly and through a group's member, ends the walk instead of looping forever."""
+    database = _postgres_error()
+    reset = _raised(RuntimeError("pool reset"))
+    database.__context__, reset.__context__ = reset, database
+    member = _postgres_error()
+    group = _raised(ExceptionGroup("loop", [member]))
+    member.__context__ = group
+    for error in (reset, group):
+        for out in _logged_lines(capsys, error):
+            for leaked in _LEAKS:
+                assert leaked not in out
+            assert out.count(_KEPT) == 1
+    assert "RuntimeError: pool reset" in "".join(_logged_lines(capsys, reset))
