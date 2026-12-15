@@ -64,8 +64,8 @@ reported as a document disagreement to fix.
 ## Release notes template
 
 Copy this into the release notes for each release, at `<RELEASE_NOTES_LOCATION>` (Proposed:
-`docs/releases/<release-id>.md`; not decided). Keep personal data, tenant names, hostnames and secrets out: the
-repository is public (`gh repo view` reported PUBLIC on 15 December 2026).
+`docs/releases/<release-id>.md`; not decided). Keep personal data, tenant names and secrets out: every collaborator
+reads the release notes, and secrets never go into git.
 
 ````markdown
 # Release <release-id>

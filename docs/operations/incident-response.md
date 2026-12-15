@@ -120,8 +120,8 @@ record: a check at 4 hours and at 5 hours after the time noticed (the alert poin
 ## Incident record template
 
 Until the ops console holds incident records (P5-S06-T02), keep one record per incident in
-`<INCIDENT_RECORD_LOCATION>`: a restricted location outside this repository, because the repository is public
-(`gh repo view` reported PUBLIC on 15 December 2026) and incident records can hold sensitive facts.
+`<INCIDENT_RECORD_LOCATION>` (owner's decision): a location readable only by the people who run incidents. Incident
+records can hold sensitive facts, so if they go in this private repository, every collaborator can read them.
 
 ```text
 Incident:            INC-<yyyymmdd>-<n>
@@ -177,8 +177,8 @@ Affected hospitals get a written summary.
 
 ## Contacts
 
-Fill in before the first on-call rota. No personal contacts are kept in this public repository; this table points to
-where they live.
+Fill in before the first on-call rota. Personal contact details are not kept in the repository, where git history
+keeps them after people change roles; this table points to where they live.
 
 | Role | Where the current contact is kept |
 |---|---|
