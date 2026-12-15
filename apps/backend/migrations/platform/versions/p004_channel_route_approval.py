@@ -115,7 +115,7 @@ ROUTE_AUDIT_COLUMNS = (
 )
 GUARD_FUNCTION = """
 CREATE FUNCTION {s}.guard_channel_route() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_tenant_status text;
@@ -200,7 +200,7 @@ CREATE FUNCTION {s}.request_channel_route_change(
     p_session_token_hash bytea, p_channel text, p_external_key text, p_tenant_id uuid, p_branch_id uuid,
     p_channel_account_id uuid)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -229,7 +229,7 @@ $$""",
     "approve_channel_route_change(bytea, uuid)": """
 CREATE FUNCTION {s}.approve_channel_route_change(p_session_token_hash bytea, p_route_id uuid)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);

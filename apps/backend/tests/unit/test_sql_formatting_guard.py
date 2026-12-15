@@ -98,7 +98,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "{t}": Checked(
             1, "TENANT_HELPER template, formatted with t=roles.tenant_schema, which _target() checks"
         ),
-        "schema": Checked(8, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(10, _FULLMATCH_SCHEMA_SET),
         "app": Checked(4, _FULLMATCH_ROLE.format("roles.app_role")),
         "ops": Checked(13, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "runtime[grantee]": Checked(
@@ -112,6 +112,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             " RUNTIME_READ_TABLES and TABLES",
         ),
         "signature": Checked(4, "keys of the constant FUNCTIONS mapping"),
+        "lookup": Checked(2, "loop over the constant tuple P001_LOOKUPS"),
         "columns": Checked(1, "count subqueries built in the line above from the constant tuple TABLES"),
         "IDP_TENANT_COLUMNS": Checked(1, "module constant: the idp_connections columns the app role reads"),
         "OPERATOR_SESSION_READ_COLUMNS": Checked(

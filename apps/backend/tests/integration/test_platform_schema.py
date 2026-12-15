@@ -252,9 +252,12 @@ async def test_the_app_role_cannot_read_the_catalog_directly(
     assert sqlstate(caught.value) == "42501"
 
 
-async def test_lookup_functions_are_definer_functions_with_an_empty_search_path_and_no_public_execute(
+async def test_definer_functions_search_pg_catalog_then_pg_temp_and_have_no_public_execute(
     settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
 ) -> None:
+    """VULN-0003: every SECURITY DEFINER function of the schema, found in pg_proc so a new one is covered,
+    lists pg_temp last; an empty search_path still searches the temporary schema first for relations and
+    types (PostgreSQL 17 manual, 19.11.1 and CREATE FUNCTION, "Writing SECURITY DEFINER Functions Safely")."""
     role_names = {
         "app": roles.app_role,
         "gateway": roles.gateway_role,
@@ -278,10 +281,35 @@ async def test_lookup_functions_are_definer_functions_with_an_empty_search_path_
         }
     assert set(found) == set(LOOKUP_FUNCTIONS)
     for name, (config, owner, public, granted) in found.items():
-        assert config == ['search_path=""'], name
+        assert config == ["search_path=pg_catalog, pg_temp"], name
         assert owner == "clinic_migrator", name
         assert public is False, name
         assert granted == {role_names[kind] for kind in LOOKUP_FUNCTIONS[name]}, name
+
+
+async def test_functions_that_run_inside_a_definer_function_also_search_pg_temp_last(
+    settings: Settings, platform_engine: AsyncEngine
+) -> None:
+    """VULN-0003: a guard or audit trigger fired by a definer function runs as the owner in the caller's
+    session, so it needs the same path. reject_append_only_change (p001) names no relation or type."""
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select p.proname, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                "where n.nspname = :schema and not p.prosecdef"
+            ),
+            {"schema": settings.db_test_platform_schema},
+        )
+        found = {row.proname: row.proconfig for row in rows}
+    assert found.pop("reject_append_only_change") == ['search_path=""']
+    assert found == {
+        name: ["search_path=pg_catalog, pg_temp"]
+        for name in (
+            "audit_row_change", "current_tenant_id", "guard_channel_route", "guard_identity_link",
+            "guard_operator_access_grant", "guard_operator_session", "guard_staff_session",
+            "guard_tenant_entitlement",
+        )
+    }  # fmt: skip
 
 
 async def test_a_new_tenant_starts_onboarding_and_status_takes_only_the_five_values(

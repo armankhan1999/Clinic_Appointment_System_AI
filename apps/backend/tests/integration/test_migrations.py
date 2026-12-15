@@ -34,6 +34,18 @@ async def _tables(engine: AsyncEngine, schema: str) -> set[str]:
         return set(rows.scalars().all()) - {"alembic_version"}
 
 
+async def _definer_search_paths(engine: AsyncEngine, schema: str) -> dict[str, list[str]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select p.proname, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                "where n.nspname = :schema and p.prosecdef"
+            ),
+            {"schema": schema},
+        )
+        return {row.proname: row.proconfig for row in rows}
+
+
 async def test_upgrade_downgrade_upgrade(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
@@ -164,6 +176,16 @@ async def test_p002_downgrade_refuses_while_identity_rows_exist(
         run_alembic(settings, "-x", "allow_data_loss=p002", "downgrade", "p001", history="platform")
         await platform_engine.dispose()
         assert await _tables(platform_engine, schema) == P001_TABLES
+        # VULN-0003: p002 moved p001's lookups to pg_catalog, pg_temp; its downgrade restores them exactly.
+        assert await _definer_search_paths(platform_engine, schema) == {
+            name: ['search_path=""']
+            for name in (
+                "resolve_channel_route",
+                "resolve_tenant_domain",
+                "tenant_runtime_config",
+                "list_active_tenants",
+            )
+        }
     finally:
         run_alembic(settings, "upgrade", "head", history="platform")
         await platform_engine.dispose()

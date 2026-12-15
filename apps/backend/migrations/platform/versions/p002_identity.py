@@ -38,6 +38,10 @@ before_image and after_image columns (a catalog-only change); lock_timeout bound
   policy fails closed with 42501 while no tenant context is set.
 - The definer functions check every argument before they write, with fixed messages, so a CHECK violation
   never quotes a stored row in an error.
+- Every function searches pg_catalog, then pg_temp last. With an empty search_path PostgreSQL still
+  searches the caller's temporary schema first for relations and types (VULN-0003). The guard and audit
+  triggers need it too: they run as the owner inside a definer function. p001 is already applied, so
+  this revision alters its four definer lookups, and the downgrade sets them back.
 
 Downgrade drops the tables only while they are empty, and the audit images only while none is set
 (rule M-12), unless run with -x allow_data_loss=p002.
@@ -73,6 +77,13 @@ FORCED_TABLES = (
 )
 TENANT_READ_TABLES = ("operator_access_grants", "idp_connections", "idp_connection_domains")
 RUNTIME_READ_TABLES = ("role_templates",)
+# p001's definer lookups, whose search_path this revision changes.
+P001_LOOKUPS = (
+    "resolve_channel_route(text, text)",
+    "resolve_tenant_domain(text)",
+    "tenant_runtime_config(uuid)",
+    "list_active_tenants()",
+)
 # Dropped in this order: children before the tables they reference.
 TABLES = (
     "operator_access_grants", "operator_sessions", "operators", "oidc_login_states", "staff_sessions",
@@ -449,7 +460,7 @@ AUDIT_IMAGE_COLUMNS = "ADD COLUMN before_image jsonb, ADD COLUMN after_image jso
 # tenant schema of the same schema set.
 TENANT_HELPER = """
 CREATE FUNCTION {s}.current_tenant_id() RETURNS uuid
-    LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = ''
+    LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     RETURN {t}.current_tenant_id();
@@ -461,7 +472,7 @@ $$"""
 TRIGGER_FUNCTIONS = {
     "guard_operator_access_grant()": """
 CREATE FUNCTION {s}.guard_operator_access_grant() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
@@ -571,7 +582,7 @@ END
 $$""",
     "guard_operator_session()": """
 CREATE FUNCTION {s}.guard_operator_session() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
@@ -589,7 +600,7 @@ END
 $$""",
     "guard_staff_session()": """
 CREATE FUNCTION {s}.guard_staff_session() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     IF OLD.revoked_at IS NOT NULL AND (
@@ -602,7 +613,7 @@ END
 $$""",
     "guard_identity_link()": """
 CREATE FUNCTION {s}.guard_identity_link() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     IF OLD.status = 'disabled' AND NEW.status IS DISTINCT FROM 'disabled' THEN
@@ -616,7 +627,7 @@ $$""",
     # the system, with the database role that acted.
     "audit_row_change()": """
 CREATE FUNCTION {s}.audit_row_change() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_columns text[] := TG_ARGV[1:TG_NARGS - 1];
@@ -662,7 +673,7 @@ FUNCTIONS = {
         (),
         """
 CREATE FUNCTION {s}.operator_for_session(p_session_token_hash bytea) RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid;
@@ -691,7 +702,7 @@ $$""",
         """
 CREATE FUNCTION {s}.resolve_operator_session(p_token_hash bytea, p_idle_timeout interval)
 RETURNS TABLE (session_id uuid, operator_id uuid, expires_at timestamptz)
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     -- Frontend LLD 13.6 (Proposed): at most 15 minutes idle, whatever the caller passes.
@@ -722,7 +733,7 @@ CREATE FUNCTION {s}.request_operator_access(
     p_session_token_hash bytea, p_tenant_id uuid, p_reason text, p_ticket_ref text, p_support_ticket_id uuid,
     p_scope text, p_tenant_approval_required boolean)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     -- P3-S08-AC2: the operator who needs the access asks for it.
@@ -752,7 +763,7 @@ $$""",
         """
 CREATE FUNCTION {s}.approve_operator_access(p_session_token_hash bytea, p_grant_id uuid, p_window interval)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -787,7 +798,7 @@ $$""",
         """
 CREATE FUNCTION {s}.reject_operator_access(p_session_token_hash bytea, p_grant_id uuid)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -817,7 +828,7 @@ $$""",
         """
 CREATE FUNCTION {s}.revoke_operator_access(p_session_token_hash bytea, p_grant_id uuid, p_reason text)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -847,7 +858,7 @@ CREATE FUNCTION {s}.resolve_staff_session(p_token_hash bytea, p_idle_timeout int
 RETURNS TABLE (session_id uuid, tenant_id uuid, staff_user_id uuid, auth_method text, mfa_at timestamptz,
                reauth_at timestamptz, active_branch_id uuid, created_at timestamptz, expires_at timestamptz,
                tenant_status text, db_cluster_id uuid)
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_id uuid;
@@ -894,7 +905,7 @@ CREATE FUNCTION {s}.create_staff_session(
     p_token_hash bytea, p_mfa_at timestamptz, p_active_branch_id uuid, p_absolute_timeout interval,
     p_created_ip inet, p_user_agent text)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_tenant_status text;
@@ -955,7 +966,7 @@ $$""",
         """
 CREATE FUNCTION {s}.revoke_staff_session(p_staff_user_id uuid, p_session_id uuid, p_reason text)
 RETURNS integer
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     -- The tenant comes from the caller's transaction context only; without one this raises 42501.
@@ -979,7 +990,7 @@ $$""",
         """
 CREATE FUNCTION {s}.staff_tenants_for_sub(p_cognito_sub text)
 RETURNS TABLE (tenant_id uuid, staff_user_id uuid, display_name text, tenant_status text, db_cluster_id uuid)
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT i.tenant_id, i.staff_user_id, t.display_name, t.status, t.db_cluster_id
       FROM {s}.staff_identity_index i
@@ -993,7 +1004,7 @@ $$""",
         """
 CREATE FUNCTION {s}.consume_oidc_login_state(p_client text, p_state_hash bytea, p_bind_hash bytea)
 RETURNS TABLE (tenant_id uuid, nonce_hash bytea, pkce_verifier_ct bytea, redirect_path text)
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     IF p_client IS NULL OR octet_length(p_state_hash) IS DISTINCT FROM 32
@@ -1018,7 +1029,7 @@ $$""",
         """
 CREATE FUNCTION {s}.record_tenant_access_approval(p_grant_id uuid, p_session_token_hash bytea)
 RETURNS integer
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     -- The tenant comes from the caller's transaction context only; without one this raises 42501.
@@ -1122,6 +1133,8 @@ def upgrade() -> None:
         op.execute(f"REVOKE ALL ON FUNCTION {schema}.{signature} FROM PUBLIC")
         for grantee in grantees:
             op.execute(f"GRANT EXECUTE ON FUNCTION {schema}.{signature} TO {runtime[grantee]}")
+    for lookup in P001_LOOKUPS:
+        op.execute(f"ALTER FUNCTION {schema}.{lookup} SET search_path = pg_catalog, pg_temp")
     for ddl in TRIGGER_FUNCTIONS.values():
         op.execute(ddl.format(s=schema))
     for statement in TRIGGERS:
@@ -1156,6 +1169,8 @@ def downgrade() -> None:
     schema, _ = _target()
     _refuse_data_loss()
     op.execute("SET LOCAL lock_timeout = '3s'")
+    for lookup in P001_LOOKUPS:
+        op.execute(f"ALTER FUNCTION {schema}.{lookup} SET search_path = ''")
     for signature in FUNCTIONS:
         op.execute(f"DROP FUNCTION {schema}.{signature}")
     for table in TABLES:

@@ -211,7 +211,7 @@ CREATE TABLE tenant_entitlements (
 )
 GUARD_FUNCTION = """
 CREATE FUNCTION {s}.guard_tenant_entitlement() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = ''
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
@@ -281,7 +281,7 @@ CREATE FUNCTION {s}.request_entitlement_override(
     p_session_token_hash bytea, p_tenant_id uuid, p_feature_code text, p_enabled boolean,
     p_limit_value bigint, p_reason text)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -306,7 +306,7 @@ $$""",
     "approve_entitlement_override(bytea, uuid)": """
 CREATE FUNCTION {s}.approve_entitlement_override(p_session_token_hash bytea, p_entitlement_id uuid)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
@@ -340,7 +340,7 @@ $$""",
     "withdraw_entitlement_request(bytea, uuid)": """
 CREATE FUNCTION {s}.withdraw_entitlement_request(p_session_token_hash bytea, p_entitlement_id uuid)
 RETURNS uuid
-    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_operator uuid := {s}.operator_for_session(p_session_token_hash);
