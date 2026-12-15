@@ -53,7 +53,7 @@
 -- personal columns goes through one definer function with a fixed allow-list; audit_log, audit_chain
 -- and consent_records are not on it.
 CREATE FUNCTION clinic.erase_append_only(p_table text, p_ids uuid[], p_erasure_job_id uuid)
-RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE n integer;
 BEGIN
     PERFORM set_config('app.append_only_override', p_erasure_job_id::text, true);
