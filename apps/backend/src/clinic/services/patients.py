@@ -1,4 +1,7 @@
-"""Patient identity and Telegram registration (E1-S2, E1-S3, IMP-14)."""
+"""Patient identity and Telegram registration (E1-S2, E1-S3, IMP-14).
+
+Patient rows are locked FOR NO KEY UPDATE: see the lock order in services/booking.py.
+"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -119,7 +122,9 @@ class PatientService:
             if mine is not None:
                 return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine))
             owner = await session.scalar(
-                select(Patient).where(Patient.phone == phone, Patient.deleted_at.is_(None)).with_for_update()
+                select(Patient)
+                .where(Patient.phone == phone, Patient.deleted_at.is_(None))
+                .with_for_update(key_share=True)
             )
             if owner is not None and _phone_check(owner, telegram_user_id) is PhoneCheck.LINKED_ELSEWHERE:
                 await TicketService.open_or_get(session, patient_id=owner.id, reason="registration_conflict")
@@ -172,7 +177,7 @@ class PatientService:
             patient = await session.scalar(
                 select(Patient)
                 .where(Patient.id == patient_id, Patient.deleted_at.is_(None))
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
             if patient is None:
                 return 0

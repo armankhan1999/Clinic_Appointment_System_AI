@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -27,9 +28,10 @@ from sqlalchemy.ext.asyncio import (
 from structlog.testing import capture_logs
 
 from clinic.config import DbTarget, Settings
-from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, TenantCounter
+from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, StaffUser, TenantCounter
 from clinic.db.session import connect_args, make_session_factory
 from clinic.domain.results import ResultCode
+from clinic.services.admin import AdminService
 from clinic.services.booking import (
     DOUBLE_BOOKING_CONSTRAINTS,
     BookingOutcome,
@@ -37,6 +39,8 @@ from clinic.services.booking import (
     constraint_name,
 )
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
+from clinic.services.patients import PatientService
+from clinic.services.staff_auth import StaffAuthService, StaffPrincipal
 from clinic.shared.db import tenant_session
 from clinic.shared.db.counters import MissingCounterError, allocate_appointment_ref, format_reference
 from clinic.shared.tenancy import TENANT_1_ID, Actor, TenantContext, tenant_scope
@@ -54,7 +58,10 @@ IST = ZoneInfo("Asia/Kolkata")
 NOW = datetime(2030, 1, 7, 8, 0, tzinfo=IST)  # Monday 08:00
 SLOT = timedelta(minutes=15)
 # Revision 0009's default for the Phase 1 tables this module writes as another tenant.
-CONTEXT_TABLES = ("doctors", "doctor_schedules", "patients", "appointments", "audit_log", "emergency_alerts")
+CONTEXT_TABLES = (
+    "doctors", "doctor_schedules", "doctor_leaves", "patients", "appointments", "notifications",
+    "staff_users", "audit_log", "emergency_alerts",
+)  # fmt: skip
 CONCURRENT_BOOKINGS = 20
 POOL_SIZE = 10  # what one API process opens: pool_size 5 plus max_overflow 5 (clinic/db/session.py)
 QUEUE_WAIT_S = 120.0  # bookings wait longer for a connection here than in the app: the database is remote
@@ -92,12 +99,13 @@ class FixedSettings(ClinicSettingsService):
 
 @dataclass(frozen=True)
 class Clinic:
-    """One tenant's doctor (Monday to Friday, 9 to 5, 15-minute slots), patients and booking service."""
+    """One tenant's doctor (Monday to Friday, 9 to 5, 15-minute slots), patients, admin and services."""
 
     tenant_id: uuid.UUID
     factory: Factory
     doctor: Doctor
     patients: Sequence[uuid.UUID]
+    admin: StaffPrincipal
 
     async def book(self, patient: int, start: datetime) -> BookingOutcome:
         with tenant_scope(context(self.tenant_id)):
@@ -111,6 +119,20 @@ class Clinic:
                 patient_id=self.patients[patient], appointment_id=appointment_id, new_slot_start=start
             )
         return outcome.code
+
+    async def leave(self, day: date) -> list[str]:
+        """Record the doctor's leave, confirmed; returns the references of the bookings it cancelled."""
+        auth = StaffAuthService(self.factory, secret=bytes(32))
+        service = AdminService(self.factory, FixedSettings(self.factory), auth, clock=lambda: NOW)
+        with tenant_scope(context(self.tenant_id)):
+            _, cancelled = await service.create_leave(
+                self.admin, self.doctor.id, day, "Conference", confirm_affected=True
+            )
+        return [row.reference for row in cancelled]
+
+    async def delete_patient(self, patient: int) -> int:
+        with tenant_scope(context(self.tenant_id)):
+            return await PatientService(self.factory).delete_patient(self.patients[patient], now=NOW)
 
     def _service(self) -> BookingService:
         return BookingService(self.factory, FixedSettings(self.factory), clock=lambda: NOW)
@@ -126,6 +148,11 @@ class Clinic:
         with tenant_scope(context(self.tenant_id)):
             async with tenant_session(self.factory) as session:
                 return list((await session.scalars(select(Appointment.ref).order_by(Appointment.ref))).all())
+
+    async def statuses(self) -> dict[str, str]:
+        with tenant_scope(context(self.tenant_id)):
+            async with tenant_session(self.factory) as session:
+                return {row.ref: row.status for row in (await session.scalars(select(Appointment))).all()}
 
     async def next_value(self) -> int | None:
         with tenant_scope(context(self.tenant_id)):
@@ -148,28 +175,36 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
                 await add_schedule(session, doctor, weekday, time(9), time(17))
             rows = [
                 Patient(
-                    phone=fictional_phone(), full_name="Asha Rao", consent_at=NOW,
-                    consent_source="staff_verbal", registered_via="staff",
+                    phone=fictional_phone(), full_name="Asha Rao", telegram_user_id=4001 + n,
+                    consent_at=NOW, consent_source="telegram", registered_via="bot",
                 )
-                for _ in range(patients)
+                for n in range(patients)
             ]  # fmt: skip
-            session.add_all(rows)
+            staff = StaffUser(
+                username="leave.admin", display_name="Leave Admin", password_hash="x", role="admin"
+            )
+            session.add_all([*rows, staff])
             await session.flush()
-            return Clinic(tenant_id, factory, doctor, [row.id for row in rows])
+            admin = StaffPrincipal(staff.id, staff.username, staff.display_name, "admin", uuid.uuid4())
+            return Clinic(tenant_id, factory, doctor, [row.id for row in rows], admin)
 
 
 def series(first: int, last: int) -> list[str]:
     return [f"APT-{number:06d}" for number in range(first, last + 1)]
 
 
-async def wait_until_queued(session: AsyncSession, waiting: asyncio.Task[object]) -> None:
-    """Until another server session waits for a lock that `session`'s transaction holds."""
-    blocked = text(
-        "select count(*) from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid))"
+async def wait_until_queued(session: AsyncSession, *waiting: asyncio.Task[Any]) -> None:
+    """Until every task waits for a lock of `session`'s transaction, directly or behind another task."""
+    # pg_locks is read live; pg_stat_activity stays as first read in a transaction and misses later sessions.
+    queued = text(
+        "with recursive waits as materialized (select distinct pid from pg_locks where not granted), "
+        "queue as (select pg_backend_pid() as pid union select w.pid "
+        "from waits w join queue q on q.pid = any(pg_blocking_pids(w.pid))) "
+        "select count(*) - 1 from queue"
     )
     async with asyncio.timeout(20):
-        while not await session.scalar(blocked):
-            assert not waiting.done(), "it finished without waiting for the counter row"
+        while (await session.scalar(queued) or 0) < len(waiting):
+            assert not any(task.done() for task in waiting), "a task finished without waiting"
             await asyncio.sleep(0.1)
 
 
@@ -355,6 +390,95 @@ async def test_the_head_of_the_queue_never_waits_for_a_reschedule_behind_it(
     assert constraint_name(refused.value) in DOUBLE_BOOKING_CONSTRAINTS
     assert await move is ResultCode.OK
     assert await clinic.refs() == series(1, 3)
+
+
+# --- the lock order between services: a doctor's leave, bookings, reschedules and deletions ---
+
+
+async def test_a_leave_and_a_reschedule_of_the_same_doctor_do_not_deadlock(
+    session_factory: Factory, tenant_b: None
+) -> None:
+    """Both lock the doctor before the appointment. A reschedule that held its appointment and met the doctor
+    only at the new row's foreign key would wait for a leave that waits for that appointment."""
+    clinic = await open_clinic(session_factory, TENANT_B_ID)
+    old = await clinic.book(0, at(8, 9))
+    assert old.appointment_id is not None
+
+    async with clinic.head_of_queue() as (session, _):
+        move = asyncio.create_task(clinic.reschedule(0, old.appointment_id, at(9, 9)))
+        await wait_until_queued(session, move)
+        leave = asyncio.create_task(clinic.leave(date(2030, 1, 8)))
+        await wait_until_queued(session, move, leave)
+    assert (await move, await leave) == (ResultCode.OK, [])
+
+
+async def test_a_leave_waits_for_the_bookings_under_way_and_counts_them_as_affected(
+    session_factory: Factory, tenant_b: None
+) -> None:
+    """At the doctor row: for a booking that is inserted but not committed, and for one that passed its checks
+    and waits for its number."""
+    clinic = await open_clinic(session_factory, TENANT_B_ID, patients=2)
+
+    async with clinic.head_of_queue() as (session, ref):
+        session.add(clinic.appointment(0, at(8, 9), ref))
+        await session.flush()
+        leave = asyncio.create_task(clinic.leave(date(2030, 1, 8)))
+        await wait_until_queued(session, leave)
+    assert await leave == [ref]
+
+    async with clinic.head_of_queue() as (session, _):
+        booking = asyncio.create_task(clinic.book(1, at(9, 9)))
+        await wait_until_queued(session, booking)
+        leave = asyncio.create_task(clinic.leave(date(2030, 1, 9)))
+        await wait_until_queued(session, booking, leave)
+    booked = await booking
+    assert booked.code is ResultCode.OK
+    assert await leave == [booked.reference]
+    assert await clinic.statuses() == {ref: "cancelled", booked.reference: "cancelled"}
+
+
+async def test_a_booking_or_reschedule_that_waited_for_a_leave_is_refused(
+    session_factory: Factory, tenant_b: None
+) -> None:
+    """They wait at the doctor row before they check the slot, so the check reads the committed leave."""
+    clinic = await open_clinic(session_factory, TENANT_B_ID, patients=3)
+    affected = await clinic.book(0, at(8, 9))
+    elsewhere = await clinic.book(1, at(9, 9))
+    assert elsewhere.appointment_id is not None
+
+    with tenant_scope(context(TENANT_B_ID)):
+        async with tenant_session(session_factory) as session:
+            await session.get_one(Appointment, affected.appointment_id, with_for_update=True)
+            leave = asyncio.create_task(clinic.leave(date(2030, 1, 8)))
+            await wait_until_queued(session, leave)  # it holds the doctor and waits for the booking
+            booking = asyncio.create_task(clinic.book(2, at(8, 10)))
+            move = asyncio.create_task(clinic.reschedule(1, elsewhere.appointment_id, at(8, 11)))
+            await wait_until_queued(session, leave, booking, move)
+    assert await leave == [affected.reference]
+    assert (await booking).code is ResultCode.SLOT_UNAVAILABLE
+    assert await move is ResultCode.SLOT_UNAVAILABLE
+    assert await clinic.statuses() == {affected.reference: "cancelled", elsewhere.reference: "booked"}
+
+
+async def test_a_leave_and_the_deletion_of_an_affected_patient_do_not_deadlock(
+    session_factory: Factory, tenant_b: None
+) -> None:
+    """The deletion locks the patient and then waits for the booking the leave holds, so its patient lock must
+    let the foreign key of the leave's notice pass."""
+    clinic = await open_clinic(session_factory, TENANT_B_ID, patients=2)
+    with tenant_scope(context(TENANT_B_ID)):
+        async with tenant_session(session_factory) as session:
+            session.add(clinic.appointment(0, at(8, 9), "APT-000009"))
+            session.add(clinic.appointment(1, at(8, 10), "APT-000010"))
+        async with tenant_session(session_factory) as session:
+            await session.scalar(select(Appointment).where(Appointment.ref == "APT-000010").with_for_update())
+            leave = asyncio.create_task(clinic.leave(date(2030, 1, 8)))
+            await wait_until_queued(session, leave)  # it holds the 9:00 booking and waits for the 10:00 one
+            deletion = asyncio.create_task(clinic.delete_patient(0))
+            await wait_until_queued(session, leave, deletion)
+    references = ["APT-000009", "APT-000010"]
+    assert (await leave, await deletion) == (references, 0)
+    assert await clinic.statuses() == dict.fromkeys(references, "cancelled")
 
 
 # --- a missing counter fails the booking ---
