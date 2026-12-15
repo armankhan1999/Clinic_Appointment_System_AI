@@ -116,7 +116,7 @@
 <ul>
   <li><b>Primary key:</b> <code>pk_clinic_info (id)</code></li>
   <li><b>Unique:</b> <code>uq_clinic_info_tenant_id_id (tenant_id, id)</code></li>
-  <li><b>Unique:</b> <code>uq_clinic_info_topic UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, topic, locale)</code> &mdash; <code>0021</code>; <code>0005</code> first moves the Phase 1 global <code>uq_clinic_info_topic</code> (<code>0001_baseline.py:322</code>) to <code>(tenant_id, topic)</code>; the name is kept because <code>services/admin.py:340</code> matches it</li>
+  <li><b>Unique:</b> <code>uq_clinic_info_topic UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, topic, locale)</code> &mdash; <code>0021</code>; <code>0005</code> first moves the Phase 1 global <code>uq_clinic_info_topic</code> (<code>0001_baseline.py:322</code>) to <code>(tenant_id, topic)</code>; the name is kept because <code>services/admin.py:340</code> matches it. <code>0021</code> builds the new key as <code>uq_clinic_info_topic_t</code> and renames it after dropping the interim key, so the release before <code>0021</code> adds <code>uq_clinic_info_topic_t</code> to <code>TOPIC_TAKEN_CONSTRAINTS</code> (<code>services/admin.py:68</code>, rule M-10)</li>
   <li><b>Foreign key:</b> <code>(tenant_id, updated_by)</code> &rarr; <a href="#tbl-staff_users"><code>staff_users</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, branch_id)</code> &rarr; <a href="#tbl-branches"><code>branches</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
 </ul>

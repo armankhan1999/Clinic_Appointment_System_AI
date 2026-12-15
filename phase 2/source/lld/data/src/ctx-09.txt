@@ -209,6 +209,7 @@ c last_error | text | Y | |
 pk pk_outbox_events (id)
 uq uq_outbox_events_tenant_id_id (tenant_id, id)
 uq uq_outbox_events_idempotency (tenant_id, idempotency_key)
+ck ck_outbox_events_text CHECK (char_length(event_type) BETWEEN 1 AND 100 AND char_length(aggregate_type) BETWEEN 1 AND 100 AND char_length(idempotency_key) BETWEEN 1 AND 255 AND char_length(fifo_group) <= 128 AND char_length(trace_context) <= 512 AND char_length(last_error) <= 2000) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_outbox_events_unpublished (next_attempt_at) WHERE published_at IS NULL
 n Not partitioned (Proposed, a deviation from HLD section 8.8): the idempotency key must be unique across all time, and a unique key on a partitioned table must include the partition key, so a retry that crossed a month boundary would slip through. Rows are deleted after publication instead, which keeps the table small. The relay reads unpublished rows with {{FOR UPDATE SKIP LOCKED}} in a short transaction per tenant batch. Published rows are deleted after 7 days unless an outbound delivery is still pending. Phase 1's {{notifications}} drain becomes a consumer of these events (P4-S01).
 
@@ -231,6 +232,7 @@ c purge_after | timestamptz | N | | 30 days after receipt (Proposed)
 pk pk_webhook_inbox (id)
 uq uq_webhook_inbox_tenant_id_id (tenant_id, id)
 uq uq_webhook_inbox_provider_event (tenant_id, provider, provider_event_id)
+ck ck_webhook_inbox_text CHECK (char_length(provider_event_id) BETWEEN 1 AND 255 AND char_length(event_type) <= 100 AND char_length(last_error) <= 200) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_webhook_inbox_pending (received_at) WHERE status IN ('received', 'failed')
 ix ix_webhook_inbox_purge (purge_after) WHERE payload_ct IS NOT NULL
 n Not partitioned (Proposed, a deviation from HLD section 8.8): providers redeliver for up to 7 days (WhatsApp) and the dedupe key must hold across a month boundary, which a partitioned table's unique key cannot do without the partition key. Payloads are cleared after 30 days and rows deleted after 90 days (Proposed), which keeps the table small. The gateway writes with {{INSERT ... ON CONFLICT (tenant_id, provider, provider_event_id) DO NOTHING}} and answers within the provider's limit either way (Razorpay: 5 seconds). An ABHA OTP entered in a WhatsApp Flow is stripped before the row is written (frontend LLD decision). Duplicates are counted in the {{webhook_duplicates_total}} metric (P4-S04).
@@ -242,7 +244,9 @@ c event_id | uuid | N | | the [[outbox_events]] ID
 c tenant_id | uuid | N | clinic.current_tenant_id() |
 c consumed_at | timestamptz | N | now() |
 pk pk_consumed_events (consumer, event_id)
-ix ix_consumed_events_consumed_at (consumed_at)
+ck ck_consumed_events_consumer CHECK (char_length(consumer) BETWEEN 1 AND 100) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
+ix ix_consumed_events_consumed_at (consumed_at) -- {{0004}}
+ix ix_consumed_events_tenant_id_consumed_at (tenant_id, consumed_at) -- {{0005}}, built concurrently (rule M-4). {{0004}} created the table with no index that leads with {{tenant_id}}, which section <a href="#s2-8">2.8</a> requires of every T1 table; this one also serves the per-tenant purge
 n Deleted one day after the source queue's message retention period ends, when no redelivery can arrive.
 
 T idempotency_keys | clinic | X | T1 | RC-TMP | personal | New
@@ -261,6 +265,7 @@ c resource_id | uuid | Y | |
 c created_at | timestamptz | N | now() |
 c expires_at | timestamptz | N | | 24 hours after creation (Proposed)
 pk pk_idempotency_keys (tenant_id, scope, key)
+ck ck_idempotency_keys_text CHECK (char_length(scope) BETWEEN 1 AND 200 AND char_length(key) BETWEEN 1 AND 255 AND char_length(actor) BETWEEN 1 AND 100 AND char_length(resource_type) <= 100) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_idempotency_keys_expires_at (expires_at)
 n The first request inserts {{in_progress}} with {{ON CONFLICT DO NOTHING}}; a concurrent duplicate that finds {{in_progress}} gets 409 and retries later.
 
@@ -279,7 +284,9 @@ c claimed_at | timestamptz | Y | |
 c attempts | smallint | N | 0 |
 c last_error | text | Y | |
 pk pk_scheduled_jobs (id)
+uq uq_scheduled_jobs_tenant_id_id (tenant_id, id) -- {{0005}}: built concurrently and attached with {{UNIQUE USING INDEX}} (rule M-4). Rule M-11 asks for it when the table is born, but {{0004}} created the table without it
 uq uq_scheduled_jobs_idempotency (tenant_id, idempotency_key)
+ck ck_scheduled_jobs_text CHECK (char_length(subject_type) BETWEEN 1 AND 100 AND char_length(idempotency_key) BETWEEN 1 AND 255 AND char_length(last_error) <= 2000) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_scheduled_jobs_due (due_at) WHERE status = 'scheduled'
 n The scheduler claims due rows per tenant with {{UPDATE ... SET status = 'claimed' WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED LIMIT n)}} in the same transaction that enqueues them, and publishes a queue message per row; {{done}} and {{cancelled}} rows are deleted after 7 days. Backlog P4-S08 also places reminder due times in "a {{scheduled_jobs}} table"; in this design a reminder's due time is computed at booking and claimed through [[reminders]] by the {{reminders.enqueue_due}} job, which gives the same once-only firing after downtime.
 
@@ -305,6 +312,7 @@ c replayed_at | timestamptz | Y | |
 c replayed_by | uuid | Y | |
 c discard_reason | text | Y | |
 uq uq_dead_letters_message (tenant_id, source, message_id)
+ck ck_dead_letters_text CHECK (char_length(queue_name) <= 80 AND char_length(message_id) BETWEEN 1 AND 255 AND char_length(error_code) BETWEEN 1 AND 100 AND char_length(error_detail) <= 2000 AND char_length(correlation_id) <= 100 AND char_length(payload_object_key) <= 1024 AND char_length(discard_reason) <= 500) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ck ck_dead_letters_error_class CHECK (error_class IN ('transient', 'permanent', 'schema', 'auth', 'mapping', 'patient_unmatched', 'malformed'))
 ck ck_dead_letters_hold CHECK ((held_until IS NULL) = (held_by IS NULL))
 ix ix_dead_letters_purge (tenant_id, first_failed_at) WHERE held_until IS NULL

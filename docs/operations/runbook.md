@@ -104,6 +104,7 @@ Integration, live and evaluation runs share `clinic_test`: run one at a time. Th
 
 ## Releases
 
-Work on a short-lived branch, merge into `main` once checks pass, push `main`; GitHub Actions runs the backend
+All work happens on `dev`, or on a short-lived branch merged into `dev` once checks pass. Never commit to,
+merge into or push `main`; push `dev` only when asked (project `CLAUDE.md`, Git). GitHub Actions runs the backend
 (lint, types, migrations, tests, pip-audit) and dashboard (lint, types, tests, build, npm audit) jobs on every
 push and pull request.

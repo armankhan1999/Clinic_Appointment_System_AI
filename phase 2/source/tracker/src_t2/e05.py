@@ -14,7 +14,10 @@ db = s.t("DB", DBA, 4, "Create onboarding checklists and implementation-engineer
 be = s.t("BE", BE, 8, "Create tenants with legal details and a plan-driven checklist, and refuse activation while items are open",
     f"`{PLT}/app/onboarding.py`, `{PLT}/api/ops.py`: {EP('POST /api/ops/v1/tenants')} with legal name, plan, billing contacts (in "
     f"{T('platform.billing_entities')}) and first facility creates the tenant in `onboarding` (P2-S01) and generates the checklist from the plan's "
-    f"features: DPA, GSTINs, WhatsApp INR billing, templates, branches, staff, data import, test bookings (AC1). The DPA item is ticked automatically "
+    f"features: DPA, GSTINs, WhatsApp INR billing, templates, branches, staff, data import, test bookings (AC1). The same job then "
+    f"writes the tenant's root rows in its cluster as `clinic_maintenance` under the new tenant's context: the "
+    f"{T('organisations')} row and one {T('tenant_counters')} row per counter, `next_value` 1, which reference allocation updates and "
+    f"never inserts (data LLD 3.4, 4.3); two transactions, idempotent and retried until both exist. The DPA item is ticked automatically "
     f"with version and acceptor when E02-S10 records an acceptance (AC3). Moving the tenant to `active` through "
     f"{EP('PATCH /api/ops/v1/tenants/{tenant_id}')} returns 409 {P('onboarding_incomplete')} listing open required items (AC4). Assignments via "
     f"{EP('PUT /api/ops/v1/tenants/{tenant_id}/assignments')} by the ops lead are audited, and an engineer opening an unassigned tenant gets 404 "

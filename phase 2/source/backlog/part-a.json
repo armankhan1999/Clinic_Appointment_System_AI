@@ -6308,7 +6308,7 @@
               "then": "every field is labelled, errors are announced and contrast is at least 4.5:1; the screen-reader part is a manual NVDA and TalkBack pass that QA records for each release (NFR-A11Y-1), and the rest is automated in CI"
             }
           ],
-          "notes": ""
+          "notes": "These are support-ticket targets: the time to SlotSense support's first answer to the hospital and to the fix. The incident response targets in the security architecture (12.2; Sev 2 first response within 30 minutes, 24x7) measure how fast on-call starts work on an incident, a different clock under the same severity names, so a Sev 2 incident raised from a ticket meets both."
         },
         {
           "id": "E05-S12",

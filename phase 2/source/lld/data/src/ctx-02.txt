@@ -267,7 +267,9 @@ c created_at | timestamptz | N | now() |
 c updated_at | timestamptz | N | now() |
 c version | integer | N | 1 |
 pk pk_organisations (tenant_id)
-n Inserted by onboarding as {{clinic_maintenance}} under the new tenant's context, in the same job that creates the [[tenants]] row on the shared cluster (two transactions; the job is idempotent and retried until both exist).
+ck ck_organisations_legal_name CHECK (char_length(legal_name) BETWEEN 2 AND 200) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
+ck ck_organisations_display_name CHECK (char_length(display_name) BETWEEN 2 AND 120)
+n Inserted by onboarding as {{clinic_maintenance}} under the new tenant's context, in the same job that creates the [[tenants]] row on the shared cluster (two transactions; the job is idempotent and retried until both exist). Tenant 1's row comes from revision {{0004}} where Phase 1 data exists, and from {{scripts/seed.py}} on a database seeded after {{0004}} (section <a href="#s4-3">4.3</a>).
 
 T clinic_settings | clinic | X | T1 | RC-CFG | personal | Phase 1 ({{0001_baseline.py:83-109}}), extended | platform
 d Tenant-wide settings. Name kept from Phase 1; one row per tenant. Branch overrides live in [[branch_settings]].
@@ -650,5 +652,6 @@ c prefix | text | N | | {{APT}}, {{CMP}}, {{EST}}, {{DSR}}, {{BRC}}, {{INS}}, {{
 c next_value | bigint | N | 1 |
 c updated_at | timestamptz | N | now() |
 pk pk_tenant_counters (tenant_id, counter)
+ck ck_tenant_counters_prefix CHECK (prefix ~ '^[A-Z]{2,4}$') -- format chosen by revision {{0004}}
 fk tenant_id -> organisations(tenant_id) restrict
-n Taken with {{UPDATE tenant_counters SET next_value = next_value + 1 WHERE tenant_id = $1 AND counter = $2 RETURNING next_value - 1}} inside the business transaction: no gaps, and the row lock is held only for that short transaction. Migration {{0004}} seeds tenant 1's {{appointment}} counter from {{appointment_ref_seq}}.
+n Taken with {{UPDATE tenant_counters SET next_value = next_value + 1 WHERE tenant_id = $1 AND counter = $2 RETURNING next_value - 1}} inside the business transaction: no gaps, and the row lock is held only for that short transaction. Migration {{0004}} seeds tenant 1's {{appointment}} counter from {{appointment_ref_seq}} where Phase 1 data exists; onboarding creates a new tenant's counters, and {{scripts/seed.py}} tenant 1's on a database seeded after {{0004}} (section <a href="#s4-3">4.3</a>).

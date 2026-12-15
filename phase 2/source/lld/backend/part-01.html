@@ -17,7 +17,8 @@
 ├── shared/                 kernel: imports nothing from any context
 │   ├── tenancy.py          TenantContext, Actor types, contextvar, require_tenant()
 │   ├── db/                 engine router (pooled or dedicated), UnitOfWork, Base, session hooks
-│   ├── errors.py           ProblemError hierarchy, code registry, RFC 9457 rendering
+│   ├── errors.py           ProblemError hierarchy and code registry (pure Python)
+│   ├── problems.py         RFC 9457 rendering: problem and database exception handlers
 │   ├── outbox.py           OutboxWriter (same transaction), event envelope
 │   ├── idempotency.py      IdempotencyStore (Postgres)
 │   ├── crypto.py           KMS envelope encryption, AES-GCM, HMAC blind index

@@ -575,6 +575,7 @@ E05 = epic(
             ],
             depends_on=("P3-S08", "P5-S06"),
             plan_gate=ALL,
+            notes="These are support-ticket targets: the time to SlotSense support's first answer to the hospital and to the fix. The incident response targets in the security architecture (12.2; Sev 2 first response within 30 minutes, 24x7) measure how fast on-call starts work on an incident, a different clock under the same severity names, so a Sev 2 incident raised from a ticket meets both.",
         ),
         story(
             "E05-S12",

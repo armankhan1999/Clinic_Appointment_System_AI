@@ -774,6 +774,6 @@ c locale | text | N | 'en' | new
 c version | integer | N | 1 | new
 pk pk_clinic_info (id)
 uq uq_clinic_info_tenant_id_id (tenant_id, id)
-uq uq_clinic_info_topic UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, topic, locale) -- {{0021}}; {{0005}} first moves the Phase 1 global {{uq_clinic_info_topic}} ({{0001_baseline.py:322}}) to {{(tenant_id, topic)}}; the name is kept because {{services/admin.py:340}} matches it
+uq uq_clinic_info_topic UNIQUE NULLS NOT DISTINCT (tenant_id, branch_id, topic, locale) -- {{0021}}; {{0005}} first moves the Phase 1 global {{uq_clinic_info_topic}} ({{0001_baseline.py:322}}) to {{(tenant_id, topic)}}; the name is kept because {{services/admin.py:340}} matches it. {{0021}} builds the new key as {{uq_clinic_info_topic_t}} and renames it after dropping the interim key, so the release before {{0021}} adds {{uq_clinic_info_topic_t}} to {{TOPIC_TAKEN_CONSTRAINTS}} ({{services/admin.py:68}}, rule M-10)
 fk tenant_id, updated_by -> staff_users(tenant_id, id) restrict
 fk tenant_id, branch_id -> branches(tenant_id, id) restrict
