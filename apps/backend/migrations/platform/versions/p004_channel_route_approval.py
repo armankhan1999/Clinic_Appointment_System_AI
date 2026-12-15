@@ -18,7 +18,10 @@ unrouted_webhooks and goes straight to step 2, which is safe to repeat.
 Operators change routes only through two SECURITY DEFINER functions, with the acting operator taken from
 app.operator_id (current_operator_id(), p002): request_channel_route_change adds a pending_approval row
 requested by that operator, and approve_channel_route_change, run by a different operator, disables the
-active row it replaces and activates the change with effective_at (P2-S03-AC6). The ops role keeps SELECT
+active row it replaces and activates the change with effective_at (P2-S03-AC6). Both accept only a tenant
+that is onboarding or active. Approval checks it again with the tenant row locked FOR SHARE, which a
+concurrent status change (FOR NO KEY UPDATE) waits for, so a tenant suspended after the request gets no new
+route; the guard repeats the check on every activation. The ops role keeps SELECT
 and DELETE only. guard_channel_route keeps a route's target fixed, moves status forward only (pending,
 active, disabled), refuses to delete an active route, and accepts system routes only from the table owner
 (migrations and seeds). resolve_channel_route (p001) returns active rows only, so a pending change routes
@@ -113,6 +116,8 @@ GUARD_FUNCTION = """
 CREATE FUNCTION {s}.guard_channel_route() RETURNS trigger
     LANGUAGE plpgsql SET search_path = ''
 AS $$
+DECLARE
+    v_tenant_status text;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         IF OLD.status = 'active' THEN
@@ -149,6 +154,11 @@ BEGIN
             MESSAGE = 'a route moves forward only: pending, active, disabled';
     END IF;
     IF OLD.status = 'pending_approval' AND NEW.status = 'active' THEN
+        SELECT t.status INTO v_tenant_status FROM {s}.tenants t WHERE t.id = NEW.tenant_id FOR SHARE;
+        IF v_tenant_status IS NULL OR v_tenant_status NOT IN ('onboarding', 'active') THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'routes change only for an onboarding or active tenant';
+        END IF;
         IF NEW.changed_by_kind = 'operator' THEN
             IF NEW.approved_by_operator_id = NEW.requested_by_operator_id THEN
                 RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
@@ -214,14 +224,16 @@ AS $$
 DECLARE
     v_operator uuid := {s}.current_operator_id();
     v_requested_by uuid;
+    v_tenant uuid;
+    v_tenant_status text;
     v_channel text;
     v_external_key text;
 BEGIN
     IF p_route_id IS NULL THEN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'a route change is required';
     END IF;
-    SELECT r.requested_by_operator_id, r.channel, r.external_key
-      INTO v_requested_by, v_channel, v_external_key
+    SELECT r.requested_by_operator_id, r.tenant_id, r.channel, r.external_key
+      INTO v_requested_by, v_tenant, v_channel, v_external_key
       FROM {s}.channel_routes r
      WHERE r.id = p_route_id AND r.status = 'pending_approval' AND r.changed_by_kind = 'operator'
        FOR UPDATE;
@@ -230,6 +242,12 @@ BEGIN
     END IF;
     IF v_requested_by = v_operator THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
+    END IF;
+    -- FOR SHARE, not FOR KEY SHARE: a status change takes FOR NO KEY UPDATE, which only FOR SHARE blocks.
+    SELECT t.status INTO v_tenant_status FROM {s}.tenants t WHERE t.id = v_tenant FOR SHARE;
+    IF v_tenant_status IS NULL OR v_tenant_status NOT IN ('onboarding', 'active') THEN
+        RAISE EXCEPTION USING ERRCODE = '42501',
+            MESSAGE = 'routes change only for an onboarding or active tenant';
     END IF;
     -- The route it replaces stops routing in the same transaction (ux_channel_routes_active, p001).
     UPDATE {s}.channel_routes r SET status = 'disabled'

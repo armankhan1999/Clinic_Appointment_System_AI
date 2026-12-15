@@ -134,6 +134,15 @@ async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncC
         {"id": closed, "cluster": cluster},
     )
     await owner.execute(text("update tenants set status = 'offboarding' where id = :id"), {"id": closed})
+    shut = uuid.uuid7()
+    await owner.execute(
+        text(
+            "insert into tenants (id, slug, legal_name, display_name, db_cluster_id, kms_key_arn) values "
+            "(:id, 'shut-clinic', 'Shut Clinic Pvt Ltd', 'Shut Clinic', :cluster, 'local:key-file')"
+        ),
+        {"id": shut, "cluster": cluster},
+    )
+    await owner.execute(text("update tenants set status = 'closed' where id = :id"), {"id": shut})
     request = text("select request_channel_route_change(:channel, :key, :tenant, null, null)")
     cases = (
         ({"channel": "pigeon", "key": "1", "tenant": tenant_a}, "22023"),
@@ -142,6 +151,7 @@ async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncC
         ({"channel": "whatsapp", "key": "1", "tenant": None}, "22023"),
         ({"channel": "whatsapp", "key": "1", "tenant": uuid.uuid7()}, "42501"),
         ({"channel": "whatsapp", "key": "1", "tenant": closed}, "42501"),
+        ({"channel": "whatsapp", "key": "1", "tenant": shut}, "42501"),
     )
     async with acting_as(owner, asha):
         for parameters, code in cases:
@@ -150,6 +160,40 @@ async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncC
             assert sqlstate(caught.value) == code, parameters
             assert "Failing row" not in str(caught.value)
     assert await owner.scalar(text("select count(*) from channel_routes")) == 0
+
+
+async def test_a_route_is_approved_only_while_its_tenant_can_receive_messages(owner: AsyncConnection) -> None:
+    """Review follow-up (time of check to time of use): a tenant suspended after the request gets no route
+    on approval, through the function or a direct update, and both routes stay as they were."""
+    tenant_a, tenant_b = await two_tenants(owner)
+    asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
+    old = await add_route(owner, tenant_a, "1234567890")
+    change = await request_route(owner, asha, tenant_b, "1234567890")
+    await owner.execute(
+        text("update tenants set status = 'suspended', suspended_reason = 'non_payment' where id = :id"),
+        {"id": tenant_b},
+    )
+    async with acting_as(owner, ravi):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(APPROVE_ROUTE, {"id": change})
+        assert sqlstate(caught.value) == "42501"
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(
+                text(
+                    "update channel_routes set status = 'active', approved_by_operator_id = :ravi, "
+                    "effective_at = now() where id = :id"
+                ),
+                {"id": change, "ravi": ravi},
+            )
+        assert sqlstate(caught.value) == "42501"
+    rows = await owner.execute(text("select id, status, approved_by_operator_id from channel_routes"))
+    assert {row.id: (row.status, row.approved_by_operator_id) for row in rows} == {
+        old: ("active", None),
+        change: ("pending_approval", None),
+    }
+    await owner.execute(text("update tenants set status = 'active' where id = :id"), {"id": tenant_b})
+    async with acting_as(owner, ravi):
+        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) == change
 
 
 async def test_a_route_keeps_its_target_moves_forward_only_and_is_not_deleted_while_active(
