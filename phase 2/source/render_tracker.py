@@ -16,14 +16,16 @@ BACKLOG = "SlotSense-AI-Phase-2-Product-Backlog.html"
 LAYERS = ["BE", "FE", "DB", "AI", "INT", "OPS", "SEC", "QA", "DOC"]
 LAYER_NAMES = {"BE": "Backend", "FE": "Frontend", "DB": "Database", "AI": "AI and agent", "INT": "Integrations",
                "OPS": "Infrastructure and operations", "SEC": "Security", "QA": "Tests", "DOC": "Documentation"}
-STATUSES = [("todo", "To do"), ("doing", "In progress"), ("review", "In review"), ("blocked", "Blocked"), ("done", "Done")]
+STATUSES = [("todo", "To do"), ("doing", "In progress"), ("review", "In review"), ("blocked", "Blocked"), ("deferred", "Deferred"), ("done", "Done")]
+STATUS_LABEL = dict(STATUSES)
+STATUS_FILE = HERE / "tracker" / "status.json"
 ORDER = [f"P{i}" for i in range(1, 9)] + [f"E{i:02d}" for i in range(1, 23)]
 AGENTS = {"slotsense-solution-architect", "slotsense-product-owner", "slotsense-backend-engineer", "slotsense-database-engineer",
           "slotsense-ai-engineer", "slotsense-integration-engineer", "slotsense-frontend-engineer", "slotsense-ui-designer",
           "slotsense-security-engineer", "slotsense-healthcare-compliance-analyst", "slotsense-devops-engineer", "slotsense-qa-engineer"}
 HOURS = {1, 2, 3, 4, 6, 8, 12, 16}
 STORY_RE = re.compile(r"^[EP]\d{1,2}-S\d{2}$")
-ROW_RE = re.compile(r'<tr id="([^"]+)" data-task[^>]*>.*?<td class="st">(.*?)</td><td>(.*?)</td></tr>', re.S)
+ROW_RE = re.compile(r'<tr id="([^"]+)" data-task[^>]*>.*?<td class="st">(.*?)</td><td(?: class="upd")?>(.*?)</td></tr>', re.S)
 LOG_RE = re.compile(r'<section id="s4".*?<tbody>(.*?)</tbody>', re.S)
 
 EXTRA_CSS = """
@@ -32,6 +34,8 @@ EXTRA_CSS = """
   table.tasks tr.epic-row td { background: var(--panel); font: 600 13.5px/1.4 var(--body); color: var(--text); }
   .layer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 16px; }
   .count-line { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .pill.deferred { background: var(--panel); border-style: dashed; color: var(--muted); }
+  td.upd .note { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 """
 
 SCRIPT = """<script>
@@ -48,6 +52,7 @@ SCRIPT = """<script>
     set('k-total', all); set('k-done', done.length);
     set('k-doing', rows.filter(r => ['doing', 'review'].includes(statusOf(r))).length);
     set('k-blocked', rows.filter(r => statusOf(r) === 'blocked').length);
+    set('k-deferred', rows.filter(r => statusOf(r) === 'deferred').length);
     set('k-pct', pct(done.length, all) + '%'); set('k-hours', pct(doneH, totalH) + '%');
     document.querySelectorAll('[data-progress]').forEach(el => {
       const [key, val] = el.dataset.progress.split(':');
@@ -166,6 +171,16 @@ def main() -> None:
         lm = LOG_RE.search(old)
         old_log = lm.group(1) if lm else ""
         print(f"kept status for {sum(1 for v in kept.values() if 'pill todo' not in v[0])} started tasks and the change log")
+    status_data = json.loads(STATUS_FILE.read_text(encoding="utf-8")) if STATUS_FILE.exists() else {"tasks": {}, "log": []}
+    for tid, st in status_data["tasks"].items():
+        commit = f' <code>{esc(st["commit"])}</code>' if st.get("commit") else ""
+        note = f'<span class="note">{inline(st["note"])}</span>' if st.get("note") else ""
+        kept[tid] = (f'<span class="pill {st["status"]}">{STATUS_LABEL[st["status"]]}</span>', f'{esc(st["date"])}{commit}{note}')
+    if status_data["log"]:
+        old_log = "".join(
+            f'<tr><td>{esc(e["date"])}</td><td>{esc(", ".join(e["tasks"]) if len(e["tasks"]) <= 6 else e["tasks"][0] + " and " + str(len(e["tasks"]) - 1) + " more")}</td>'
+            f'<td>{STATUS_LABEL[e["status"]]}{(" in " + esc(e["commit"])) if e.get("commit") else ""}</td><td>{inline(e.get("note", ""))}</td></tr>'
+            for e in reversed(status_data["log"])) + '<tr><td>12 December 2026</td><td>All</td><td>Tracker created from backlog version 1 and LLD version 1</td><td>No development had started</td></tr>'
 
     def epic_of(story_id: str) -> str:
         return story_id.split("-S")[0]
@@ -199,7 +214,7 @@ def main() -> None:
                 f'<td><span class="pill">{esc(t["layer"])}</span></td>'
                 f'<td>{inline(t.get("title", ""))}<span class="detail">{inline(t.get("detail", ""))}{(" ACs: " + acs) if acs else ""}</span></td>'
                 f'<td>{esc(t.get("agent", ""))}</td><td>{int(t.get("estimate_h", 0))}</td><td>{deps}</td>'
-                f'<td class="st">{st_cell}</td><td>{upd_cell}</td></tr>'
+                f'<td class="st">{st_cell}</td><td class="upd">{upd_cell}</td></tr>'
             )
 
     rel_opts = "".join(f'<option value="{r}">{r}</option>' for r in ["R0", "R1", "R2", "R3"])
@@ -236,6 +251,7 @@ def main() -> None:
 <div class="kpi"><b id="k-done">0</b><span>Done</span></div>
 <div class="kpi"><b id="k-doing">0</b><span>In progress or review</span></div>
 <div class="kpi"><b id="k-blocked">0</b><span>Blocked</span></div>
+<div class="kpi"><b id="k-deferred">0</b><span>Deferred (DevOps, later)</span></div>
 <div class="kpi"><b id="k-pct">0%</b><span>Done, by task count</span></div>
 <div class="kpi"><b id="k-hours">0%</b><span>Done, by estimated hours</span></div>
 </div>
