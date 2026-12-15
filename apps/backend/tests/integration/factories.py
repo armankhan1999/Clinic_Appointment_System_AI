@@ -77,6 +77,7 @@ async def make_appointment(
     minutes: int = 15,
     status: str = "booked",
 ) -> Appointment:
+    """`ref` is left to the column default, as the previous release leaves it until contract revision 0029."""
     appointment = Appointment(
         doctor_id=doctor.id,
         patient_id=patient.id,

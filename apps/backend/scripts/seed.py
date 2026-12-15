@@ -34,6 +34,7 @@ from clinic.db.models import (
 )
 from clinic.db.session import make_engine, make_session_factory
 from clinic.shared.db import install_context_guard, tenant_session
+from clinic.shared.db.counters import allocate_appointment_ref
 from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_scope
 
 CLINIC = {
@@ -199,7 +200,7 @@ def _slot_starts(spec: DoctorSeed) -> list[time]:
     return [morning_start, second][: spec.slots_per_day]
 
 
-def _seed_appointments(
+async def _seed_appointments(
     session: AsyncSession,
     doctors: list[tuple[Doctor, DoctorSeed]],
     patients: list[Patient],
@@ -235,6 +236,7 @@ def _seed_appointments(
                 used.add((patient.id, doctor.id, day))
                 session.add(
                     Appointment(
+                        ref=await allocate_appointment_ref(session),
                         patient_id=patient.id,
                         doctor_id=doctor.id,
                         start_time=start,
@@ -258,7 +260,7 @@ async def run_seed(
             await _seed_faq(session)
             new_patients = await _seed_patients(session)
             if new_patients:
-                _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
+                await _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
 
 
 async def _main(target_name: str) -> int:
