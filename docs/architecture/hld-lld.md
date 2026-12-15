@@ -258,7 +258,7 @@ buttons) and 2 hours before (no buttons), each at most once; failed deliveries f
 ## B1 Database
 
 PostgreSQL 17 on Supabase (development) and a `postgres:17` container (CI). The schema is created only by
-Alembic migrations (`apps/backend/migrations/versions/0001..0003`); the ORM models (`clinic/db/models.py`)
+Alembic migrations (`apps/backend/migrations/tenant/versions/0001..0003`); the ORM models (`clinic/db/models.py`)
 mirror it and an integration test (`test_schema.py::test_models_match_the_migrated_schema`) fails if they
 drift.
 

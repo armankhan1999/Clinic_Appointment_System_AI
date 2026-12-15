@@ -74,10 +74,18 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
 
 ## Database
 
-- Schemas: `clinic` (dev, used by the running app) and `clinic_test` (tests, truncated by every test run).
-  Never point tests at `clinic`.
-- Migrations: `uv run alembic -x schema=clinic upgrade head` (and `schema=clinic_test`); reversible
-  (`downgrade -1`).
+- Schemas: `clinic` (dev, used by the running app) and `clinic_test` (tests, truncated by every test run);
+  `platform` (tenant catalog, no patient data) and its twin `platform_test`. Never point tests at `clinic` or
+  `platform`.
+- Migrations: two histories, run platform first: `uv run alembic --name platform -x schema_set=dev upgrade
+  head`, then `--name tenant` (and both with `schema_set=test`); reversible (`downgrade -1`). The Phase 1 form
+  `uv run alembic -x schema=clinic upgrade head` still runs the tenant history. The platform downgrade of p001
+  stops when it would delete rows it did not create; `-x allow_data_loss=p001` overrides it only with an
+  approved change record.
+- After any migration: `uv run python scripts/lint_platform_schema.py --schema-set dev` (no patient data in
+  the platform schema; P2-S01-AC5).
+- Role settings (`log_statement`, timeouts) apply to new connections only: after changing them, restart the
+  API and the bot so pooled connections are replaced.
 - Demo data: `uv run python scripts/seed.py --target dev` (idempotent; refuses `ENV=production`).
 
 ## Tests and evaluation

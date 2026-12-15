@@ -395,8 +395,8 @@ Like `.env`, this file is never uploaded to GitHub.
 
 ## 10. Prepare the database (one time)
 
-This creates three restricted database users ("roles"), two schemas (`clinic` for the app, `clinic_test` for
-tests), the tables, demo data and your first admin login.
+This creates the restricted database users ("roles"), the schemas (`clinic` for the app and `platform` for the
+tenant catalog, each with a `_test` twin for tests), the tables, demo data and your first admin login.
 
 ### 10.1 Create the roles and schemas (Supabase SQL Editor)
 
@@ -407,8 +407,13 @@ tests), the tables, demo data and your first admin login.
 2. In Supabase, open **SQL Editor** (left sidebar) and start a new query.
 3. Paste the SQL and click **Run**. You should get a success message without errors. If the editor warns about
    the query and asks you to confirm, confirm. The file only creates the extension `btree_gist`, the roles
-   `clinic_migrator`, `clinic_app` and `clinic_test_app`, and the schemas `clinic` and `clinic_test`, and it
-   is safe to run more than once.
+   `clinic_migrator`, `clinic_app` and `clinic_test_app`, and the schemas `clinic` and `clinic_test`, turns
+   off statement logging for those roles (Supabase keeps its logs in the EU), and it is safe to run more than
+   once.
+4. Do the same with `infrastructure\db\bootstrap_phase2.sql`. It creates the `platform` schema (the tenant
+   catalog, with no patient data) and its test twin `platform_test`, and the roles `clinic_gateway`,
+   `clinic_platform_ops` and `clinic_maintenance` with their `clinic_test_...` twins. These roles get no
+   password until a program uses them. It is also safe to run more than once.
 
 ### 10.2 Give the roles their passwords
 
@@ -531,15 +536,20 @@ same `.venv`. The first time, `uv run` brings `.venv` exactly in line with `uv.l
 
 ### 10.5 Create the tables
 
-Still in `apps/backend`:
+Still in `apps/backend`. There are two migration histories: `platform` (the tenant catalog) and `tenant` (the
+clinic tables). Run the platform one first:
 
 ```powershell
-uv run python -m alembic -x schema=clinic upgrade head
-uv run python -m alembic -x schema=clinic_test upgrade head
+uv run python -m alembic --name platform -x schema_set=dev upgrade head
+uv run python -m alembic --name tenant -x schema_set=dev upgrade head
+uv run python -m alembic --name platform -x schema_set=test upgrade head
+uv run python -m alembic --name tenant -x schema_set=test upgrade head
 ```
 
-Each command prints `Running upgrade` lines up to revision `0003`. To check later, run
-`uv run python -m alembic -x schema=clinic current`. It should print `0003 (head)`.
+The platform commands print `Running upgrade` up to revision `p001`, the tenant commands up to `0003`. To check
+later, run `uv run python -m alembic --name tenant -x schema_set=dev current` (it should print `0003 (head)`)
+and the same with `--name platform` (`p001 (head)`). The older form `uv run python -m alembic -x schema=clinic
+upgrade head` still works and runs the tenant history.
 
 ### 10.6 Load the demo clinic
 
@@ -763,8 +773,10 @@ pwsh scripts/restart.ps1 -Part bot  # restart only the bot
 pwsh scripts/stop.ps1
 git pull
 Set-Location apps/backend; uv sync --locked
-uv run python -m alembic -x schema=clinic upgrade head
-uv run python -m alembic -x schema=clinic_test upgrade head
+uv run python -m alembic --name platform -x schema_set=dev upgrade head
+uv run python -m alembic --name tenant -x schema_set=dev upgrade head
+uv run python -m alembic --name platform -x schema_set=test upgrade head
+uv run python -m alembic --name tenant -x schema_set=test upgrade head
 Set-Location ../web; npm ci
 Set-Location ../..
 pwsh scripts/start.ps1 -Rebuild
@@ -924,8 +936,9 @@ More known issues and what each log event means: [`docs/operations/runbook.md`](
 | Install backend | `apps/backend`: `uv sync --locked` |
 | Install backend with pip | `apps/backend`: `& (uv python find 3.14) -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `python -m pip install -r requirements-dev.txt`, `python -m pip install --no-deps -e .` |
 | Remake the pip files after a package change | `apps/backend`: `uv export --locked --no-dev --no-emit-project -o requirements.txt` and `uv export --locked --no-emit-project -o requirements-dev.txt` |
-| Create or upgrade tables | `apps/backend`: `uv run python -m alembic -x schema=clinic upgrade head` (and `schema=clinic_test`) |
-| Undo the last migration | `apps/backend`: `uv run python -m alembic -x schema=clinic downgrade -1` |
+| Create or upgrade tables | `apps/backend`: `uv run python -m alembic --name platform -x schema_set=dev upgrade head`, then `--name tenant` (and both with `schema_set=test`) |
+| Undo the last migration | `apps/backend`: `uv run python -m alembic --name tenant -x schema_set=dev downgrade -1` (or `--name platform`) |
+| Check the platform schema holds no patient data | `apps/backend`: `uv run python scripts/lint_platform_schema.py --schema-set dev` |
 | Demo data | `apps/backend`: `uv run python scripts/seed.py --target dev` |
 | New admin from the command line | `apps/backend`: `uv run python scripts/create_admin.py --target dev --username <name> --display-name "<Name>"` |
 | Install dashboard | `apps/web`: `npm ci` |

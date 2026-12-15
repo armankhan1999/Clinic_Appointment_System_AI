@@ -28,7 +28,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+pythonpath = ["scripts", "migrations/tenant"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
@@ -52,7 +52,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "S", "SIM", "RUF", "ASY
 ignore = ["TRY003", "TRY400"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["clinic", "create_admin", "seed"]
+known-first-party = ["clinic", "create_admin", "seed", "fingerprint", "lint_platform_schema"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
@@ -61,7 +61,7 @@ known-first-party = ["clinic", "create_admin", "seed"]
 python_version = "3.14"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = ["src", "scripts"]
+mypy_path = ["src", "scripts", "migrations/tenant"]
 files = ["src", "tests", "migrations", "scripts"]
 
 [dependency-groups]

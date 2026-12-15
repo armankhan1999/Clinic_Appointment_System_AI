@@ -40,8 +40,9 @@ Not met or not done yet (details in the [acceptance report](docs/testing/accepta
 Copy-Item .env.example .env
 notepad .env
 
-# 2. Database bootstrap, once per Supabase project: run infrastructure/db/bootstrap.sql as the
-#    project owner (Supabase SQL editor or MCP), then set the role passwords from your .env:
+# 2. Database bootstrap, once per Supabase project: run infrastructure/db/bootstrap.sql, then
+#    infrastructure/db/bootstrap_phase2.sql, as the project owner (Supabase SQL editor or MCP), then set the
+#    role passwords from your .env:
 python scripts/db_role_passwords.py   # prints ALTER ROLE ... SCRAM verifiers; run them as the owner
 
 # 3. Check every credential without printing secrets
@@ -51,8 +52,10 @@ uv run --no-project --with "psycopg[binary]==3.3.6" --with "google-genai==2.34.0
 #    (pip instead of uv: apps/backend/requirements.txt, see docs/setup-guide.md step 10.4)
 Set-Location apps/backend
 uv sync
-uv run alembic -x schema=clinic upgrade head
-uv run alembic -x schema=clinic_test upgrade head
+uv run alembic --name platform -x schema_set=dev upgrade head    # tenant catalog (platform schema)
+uv run alembic --name tenant -x schema_set=dev upgrade head      # clinic tables
+uv run alembic --name platform -x schema_set=test upgrade head
+uv run alembic --name tenant -x schema_set=test upgrade head
 uv run python scripts/seed.py --target dev
 
 # 5. Create the first admin account (the password is typed twice and never shown)

@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from clinic.config import DbTarget, Settings
+from clinic.config import DbTarget, SchemaSet, Settings
 
 SECRET_TOKEN = "123456:secret-telegram-token-value"
 SECRET_KEY = "gemini-secret-key-value"
@@ -160,3 +160,45 @@ def test_env_example_lists_every_setting() -> None:
     listed = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", example, flags=re.MULTILINE))
     missing = sorted(name.upper() for name in Settings.model_fields if name.upper() not in listed)
     assert missing == []
+
+
+def test_platform_schema_defaults() -> None:
+    settings = make_settings()
+    assert (settings.db_platform_schema, settings.db_test_platform_schema) == ("platform", "platform_test")
+
+
+def test_every_configured_schema_must_be_distinct() -> None:
+    with pytest.raises(ValidationError, match="must all differ"):
+        make_settings(db_platform_schema="clinic")
+    with pytest.raises(ValidationError, match="must all differ"):
+        make_settings(db_test_platform_schema="platform")
+
+
+def test_schema_sets_pair_each_schema_with_its_twin_and_roles() -> None:
+    settings = make_settings()
+    dev, test = SchemaSet.named(settings, "dev"), SchemaSet.named(settings, "test")
+    assert (dev.tenant_schema, dev.platform_schema) == ("clinic", "platform")
+    assert (test.tenant_schema, test.platform_schema) == ("clinic_test", "platform_test")
+    assert (dev.app_role, dev.gateway_role, dev.platform_ops_role, dev.maintenance_role) == (
+        "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
+    )  # fmt: skip
+    assert (test.app_role, test.gateway_role, test.platform_ops_role, test.maintenance_role) == (
+        "clinic_test_app", "clinic_test_gateway", "clinic_test_platform_ops", "clinic_test_maintenance",
+    )  # fmt: skip
+    with pytest.raises(ValueError, match="staging"):
+        SchemaSet.named(settings, "staging")
+
+
+def test_schema_set_is_found_from_any_of_its_schemas() -> None:
+    settings = make_settings()
+    assert SchemaSet.containing(settings, "platform_test").name == "test"
+    assert SchemaSet.containing(settings, "clinic").name == "dev"
+    with pytest.raises(ValueError, match="public"):
+        SchemaSet.containing(settings, "public")
+
+
+def test_migrator_target_accepts_the_platform_schemas() -> None:
+    settings = make_settings()
+    assert DbTarget.migrator(settings, "platform").schema == "platform"
+    assert DbTarget.migrator(settings, "platform_test").role == "clinic_migrator"
+    assert DbTarget.app_role_for_schema(settings, "platform_test") == "clinic_test_app"

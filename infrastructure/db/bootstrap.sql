@@ -34,3 +34,9 @@ alter role clinic_app set statement_timeout = '10s';
 alter role clinic_app set idle_in_transaction_session_timeout = '30s';
 alter role clinic_test_app set statement_timeout = '10s';
 alter role clinic_test_app set idle_in_transaction_session_timeout = '30s';
+
+-- Supabase stores Postgres logs in the EU (P1-S08-AC4, data LLD 5.8): no SQL text from our roles is
+-- logged. Supabase lets the owner set log_statement per role (supautils privileged_role_allowed_configs).
+alter role clinic_migrator set log_statement = 'none';
+alter role clinic_app set log_statement = 'none';
+alter role clinic_test_app set log_statement = 'none';

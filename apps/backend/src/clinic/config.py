@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     db_test_app_password: SecretStr
     db_schema: str = "clinic"
     db_test_schema: str = "clinic_test"
+    # Tenant catalog and other platform tables (data LLD 2.2); shared cluster only, with a test twin.
+    db_platform_schema: str = "platform"
+    db_test_platform_schema: str = "platform_test"
     # Supabase CA (prod-ca-2021.crt from Database Settings > SSL Configuration). Enables verify-full.
     db_ssl_root_cert: FilePath | None = None
     # "disable" exists only for the throwaway CI container; production refuses it.
@@ -63,6 +66,11 @@ class Settings(BaseSettings):
         # Test fixtures truncate the test schema; sharing it with the dev schema would wipe real data.
         if self.db_schema == self.db_test_schema:
             raise ValueError("DB_TEST_SCHEMA must differ from DB_SCHEMA")
+        schemas = (self.db_schema, self.db_test_schema, self.db_platform_schema, self.db_test_platform_schema)
+        if len(set(schemas)) != len(schemas):
+            raise ValueError(
+                "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
+            )
         return self
 
     @field_validator("clinic_timezone")
@@ -78,6 +86,47 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
+
+@dataclass(frozen=True)
+class SchemaSet:
+    """One environment's schemas and the roles that use them (data LLD 2.2, 2.3).
+
+    The dev project holds two sets: `dev` (clinic, platform) for the running app and `test` (the `_test`
+    twins) for the tests. Role names are fixed by infrastructure/db/bootstrap*.sql.
+    """
+
+    name: Literal["dev", "test"]
+    tenant_schema: str
+    platform_schema: str
+    app_role: str
+    gateway_role: str
+    platform_ops_role: str
+    maintenance_role: str
+
+    @classmethod
+    def named(cls, settings: Settings, name: str) -> SchemaSet:
+        if name == "dev":
+            return cls(
+                "dev", settings.db_schema, settings.db_platform_schema,
+                "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
+            )  # fmt: skip
+        if name == "test":
+            return cls(
+                "test", settings.db_test_schema, settings.db_test_platform_schema,
+                "clinic_test_app", "clinic_test_gateway",
+                "clinic_test_platform_ops", "clinic_test_maintenance",
+            )  # fmt: skip
+        raise ValueError(f"schema set {name!r} is not one of ['dev', 'test']")
+
+    @classmethod
+    def containing(cls, settings: Settings, schema: str) -> SchemaSet:
+        sets = (cls.named(settings, "dev"), cls.named(settings, "test"))
+        for schema_set in sets:
+            if schema in (schema_set.tenant_schema, schema_set.platform_schema):
+                return schema_set
+        configured = sorted(s for each in sets for s in (each.tenant_schema, each.platform_schema))
+        raise ValueError(f"schema {schema!r} is not one of the configured schemas {configured}")
 
 
 @dataclass(frozen=True)
@@ -103,10 +152,7 @@ class DbTarget:
 
     @staticmethod
     def app_role_for_schema(settings: Settings, schema: str) -> str:
-        roles = {settings.db_schema: "clinic_app", settings.db_test_schema: "clinic_test_app"}
-        if schema not in roles:
-            raise ValueError(f"schema {schema!r} is not one of the configured schemas {sorted(roles)}")
-        return roles[schema]
+        return SchemaSet.containing(settings, schema).app_role
 
     def url(self, settings: Settings) -> URL:
         return URL.create(

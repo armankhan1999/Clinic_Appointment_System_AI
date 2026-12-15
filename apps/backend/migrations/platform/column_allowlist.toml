@@ -1,0 +1,51 @@
+# Every column allowed in the platform schema (P2-S01-AC5, control CTL-42). The platform schema serves all
+# tenants from the shared cluster and holds no patient data: no names, phone numbers, dates of birth or
+# other identifiers of a patient. scripts/lint_platform_schema.py fails when a platform table has a column
+# that is not listed here, when a column whose name looks like personal data has no entry under
+# [reviewed] saying why it is not patient data, or when this file lists a column the schema lacks.
+#
+# Each platform revision adds its own tables here in the same change. Staff work identities (p002:
+# staff_sessions, staff_identity_index) are listed under [reviewed] with their reason when they arrive.
+
+[tables]
+db_clusters = [
+    "id", "name", "provider", "kind", "region", "pg_major", "dsn_secret_arn", "replica_dsn_secret_arn",
+    "cmk_key_arn", "status", "created_at", "updated_at", "version",
+]
+tenants = [
+    "id", "slug", "legal_name", "display_name", "status", "tier", "db_cluster_id", "data_region",
+    "kms_key_arn", "default_locale", "timezone", "suspended_reason", "offboard_requested_at", "closed_at",
+    "is_canary", "created_at", "updated_at", "version",
+]
+tenant_domains = [
+    "id", "tenant_id", "host", "kind", "status", "verification_token_hash", "verified_at", "certificate_ref",
+    "created_at", "updated_at", "version",
+]
+channel_routes = [
+    "id", "tenant_id", "branch_id", "channel", "external_key", "channel_account_id", "status", "created_at",
+    "updated_at", "version",
+]
+tenant_controls = [
+    "tenant_id", "ai_enabled", "ai_disabled_reason", "voice_enabled", "outbound_messaging_enabled",
+    "read_only_mode", "updated_at", "updated_by", "version",
+]
+tenant_data_keys = [
+    "id", "tenant_id", "purpose", "key_version", "wrapped_key", "kms_key_arn", "status", "retired_at",
+    "destroyed_at", "created_at", "updated_at", "version",
+]
+# Operators' IDs, IP addresses and user agents are personal data of SlotSense staff, not of patients; they
+# are kept for the audit trail (retention class RC-AUDIT).
+platform_audit_log = [
+    "id", "occurred_at", "actor_type", "actor_id", "tenant_id", "action", "target_type", "target_id",
+    "before_hash", "after_hash", "request_id", "ip", "user_agent", "result",
+]
+# payload carries no personal data (data LLD 3.2); the event schemas are reviewed with their producers.
+platform_outbox_events = [
+    "id", "event_type", "aggregate_type", "aggregate_id", "tenant_id", "payload", "occurred_at",
+    "published_at", "attempts", "next_attempt_at", "last_error",
+]
+
+[reviewed]
+"db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
+"tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"
+"tenants.display_name" = "brand name of the customer organisation shown in the product; not a person"

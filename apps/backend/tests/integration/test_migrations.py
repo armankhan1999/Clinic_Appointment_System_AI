@@ -1,11 +1,18 @@
-"""Every revision must downgrade cleanly and upgrade again (Global Constraint: reversible migrations)."""
+"""Every revision must downgrade cleanly and upgrade again (Global Constraint: reversible migrations), in
+both migration histories (data LLD 4.9)."""
 
+import subprocess
+import uuid
+
+import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 
 from .conftest import run_alembic
+from .factories import make_clinic_settings
+from .test_platform_schema import EXPECTED_PLATFORM_TABLES, TENANT_1_ID, add_cluster, add_tenant, on_schema
 from .test_schema import EXPECTED_TABLES
 
 
@@ -38,3 +45,87 @@ async def test_upgrade_downgrade_upgrade(
         # Pooled connections cache statements for the dropped tables; start fresh.
         await migrator_engine.dispose()
         await test_engine.dispose()
+
+
+async def test_platform_upgrade_downgrade_upgrade(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    schema = settings.db_test_platform_schema
+    try:
+        run_alembic(settings, "downgrade", "base", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == set()
+
+        run_alembic(settings, "upgrade", "head", history="platform")
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+
+        run_alembic(settings, "downgrade", "base", history="platform")
+        run_alembic(settings, "upgrade", "head", history="platform")
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
+async def test_p001_registers_tenant_1_where_the_phase1_clinic_lives(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    platform_engine: AsyncEngine,
+    clean_platform: None,
+) -> None:
+    """Data LLD 4.3 and 4.9: tenant 1 under its fixed ID, active, named after the Phase 1 clinic."""
+    async with session_factory() as session:
+        await make_clinic_settings(session)
+        await session.commit()
+    try:
+        run_alembic(settings, "downgrade", "base", history="platform")
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+        async with on_schema(platform_engine, settings.db_test_platform_schema) as conn:
+            tenants = (
+                await conn.execute(
+                    text(
+                        "select t.id, t.slug, t.legal_name, t.display_name, t.status, t.tier, t.timezone, "
+                        "t.data_region, c.name, c.provider, c.kind, c.region, c.status, "
+                        "c.pg_major = current_setting('server_version_num')::integer / 10000 "
+                        "from tenants t join db_clusters c on c.id = t.db_cluster_id"
+                    )
+                )
+            ).all()
+            controls = (await conn.execute(text("select tenant_id, ai_enabled from tenant_controls"))).all()
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+    assert [tuple(row) for row in tenants] == [
+        (
+            TENANT_1_ID, "demo-family-clinic", "Demo Family Clinic", "Demo Family Clinic", "active", "pooled",
+            "Asia/Kolkata", "ap-south-1", "shared-1", "supabase", "shared", "ap-south-1", "active", True,
+        )
+    ]  # fmt: skip
+    assert [tuple(row) for row in controls] == [(TENANT_1_ID, True)]
+
+
+async def test_p001_downgrade_keeps_rows_it_did_not_create(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    """Rule M-12: the downgrade stops with counts only, and changes nothing, unless data loss is approved."""
+    schema = settings.db_test_platform_schema
+    async with on_schema(platform_engine, schema, autocommit=True) as conn:
+        await add_tenant(conn, await add_cluster(conn), "sunrise-hospitals")
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "base", history="platform")
+        assert "p001 downgrade refused" in caught.value.stderr
+        assert "'other_tenants': 1" in caught.value.stderr
+        assert "sunrise" not in caught.value.stderr
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+
+        run_alembic(settings, "-x", "allow_data_loss=p001", "downgrade", "base", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == set()
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
+def test_tenant_1_id_is_a_version_7_uuid() -> None:
+    assert (TENANT_1_ID.version, TENANT_1_ID.variant) == (7, uuid.RFC_4122)

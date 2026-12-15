@@ -1,9 +1,11 @@
-"""Integration fixtures (D-17): schema `clinic_test`, role `clinic_test_app`; cleanup as `clinic_migrator`."""
+"""Integration fixtures (D-17): schemas `clinic_test` and `platform_test`, role `clinic_test_app`; cleanup as
+`clinic_migrator`."""
 
 import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from sqlalchemy import text
@@ -16,9 +18,13 @@ from clinic.db.session import make_engine, make_session_factory
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
-def run_alembic(settings: Settings, *args: str) -> subprocess.CompletedProcess[str]:
+def run_alembic(
+    settings: Settings, *args: str, history: Literal["tenant", "platform"] = "tenant"
+) -> subprocess.CompletedProcess[str]:
+    """Run one migration history (data LLD 4.9) against its test schema."""
+    schema = settings.db_test_schema if history == "tenant" else settings.db_test_platform_schema
     return subprocess.run(  # noqa: S603  # fixed argv, no shell
-        [sys.executable, "-m", "alembic", "-x", f"schema={settings.db_test_schema}", *args],
+        [sys.executable, "-m", "alembic", "--name", history, "-x", f"schema={schema}", *args],
         cwd=BACKEND_DIR,
         check=True,
         capture_output=True,
@@ -65,3 +71,35 @@ async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
 @pytest.fixture
 def session_factory(test_engine: AsyncEngine, clean_db: None) -> async_sessionmaker[AsyncSession]:
     return make_session_factory(test_engine)
+
+
+@pytest.fixture(scope="session")
+def platform_migrated(settings: Settings) -> None:
+    run_alembic(settings, "upgrade", "head", history="platform")
+
+
+@pytest.fixture(scope="session")
+async def platform_engine(settings: Settings, platform_migrated: None) -> AsyncIterator[AsyncEngine]:
+    """clinic_migrator on `platform_test`: owns the platform tables, so it seeds and inspects them."""
+    engine = make_engine(DbTarget.migrator(settings, settings.db_test_platform_schema), settings)
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+async def clean_platform(settings: Settings, platform_engine: AsyncEngine) -> None:
+    schema = settings.db_test_platform_schema
+    async with platform_engine.begin() as conn:
+        tables = (
+            await conn.execute(
+                text(
+                    "select quote_ident(table_name) from information_schema.tables "
+                    "where table_schema = :schema and table_type = 'BASE TABLE' "
+                    "and table_name <> 'alembic_version'"
+                ),
+                {"schema": schema},
+            )
+        ).scalars()
+        names = ", ".join(f'"{schema}".{table}' for table in tables)
+        if names:
+            await conn.execute(text(f"TRUNCATE TABLE {names} RESTART IDENTITY CASCADE"))

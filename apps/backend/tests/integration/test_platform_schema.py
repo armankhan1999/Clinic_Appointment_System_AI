@@ -1,0 +1,405 @@
+"""The tenant catalog of platform revision p001 on `platform_test` (P2-S01-T01; data LLD 2.5, 3.2, 4.9).
+
+Rows are written as clinic_migrator, the owner: the ops role gets its login with the ops API (P2-S01-T02),
+so its rights are checked through the catalog. Runtime lookups run as clinic_test_app.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from clinic.config import SchemaSet, Settings
+
+EXPECTED_PLATFORM_TABLES = {
+    "db_clusters", "tenants", "tenant_domains", "channel_routes", "tenant_controls", "tenant_data_keys",
+    "platform_audit_log", "platform_outbox_events",
+}  # fmt: skip
+# Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
+T6_TABLES = {"db_clusters", "tenants", "tenant_domains", "channel_routes"}
+LOOKUP_FUNCTIONS = {
+    "resolve_channel_route": {"app", "gateway"},
+    "resolve_tenant_domain": {"app"},
+    "tenant_runtime_config": {"app", "maintenance"},
+    "list_active_tenants": {"app", "maintenance"},
+}
+TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
+
+
+def sqlstate(exc: DBAPIError) -> Any:
+    return getattr(exc.orig, "sqlstate", None)
+
+
+@asynccontextmanager
+async def on_schema(
+    engine: AsyncEngine, schema: str, *, autocommit: bool = False
+) -> AsyncIterator[AsyncConnection]:
+    """A connection whose search_path is `schema`, reset before it goes back to the pool."""
+    async with engine.connect() as conn:
+        if autocommit:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+        await conn.execute(text("select set_config('search_path', :schema, false)"), {"schema": schema})
+        try:
+            yield conn
+        finally:
+            await conn.rollback()
+            await conn.execute(text("reset search_path"))
+
+
+@pytest.fixture
+def roles(settings: Settings) -> SchemaSet:
+    return SchemaSet.named(settings, "test")
+
+
+@pytest.fixture
+async def platform(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> AsyncIterator[AsyncConnection]:
+    """An owner connection on `platform_test`; each statement commits so other roles see the rows."""
+    async with on_schema(platform_engine, settings.db_test_platform_schema, autocommit=True) as conn:
+        yield conn
+
+
+async def add_cluster(conn: AsyncConnection, name: str = "shared-1") -> uuid.UUID:
+    cluster_id = uuid.uuid7()
+    await conn.execute(
+        text(
+            "insert into db_clusters (id, name, provider, kind, pg_major, dsn_secret_arn, status) "
+            "values (:id, :name, 'supabase', 'shared', 17, 'local:env', 'active')"
+        ),
+        {"id": cluster_id, "name": name},
+    )
+    return cluster_id
+
+
+async def add_tenant(
+    conn: AsyncConnection, cluster_id: uuid.UUID, slug: str, *, status: str | None = None
+) -> uuid.UUID:
+    tenant_id = uuid.uuid7()
+    await conn.execute(
+        text(
+            "insert into tenants (id, slug, legal_name, display_name, db_cluster_id, kms_key_arn) "
+            "values (:id, :slug, 'Sunrise Hospitals Pvt Ltd', 'Sunrise Hospitals', :cluster, "
+            "'local:key-file')"
+        ),
+        {"id": tenant_id, "slug": slug, "cluster": cluster_id},
+    )
+    await conn.execute(text("insert into tenant_controls (tenant_id) values (:id)"), {"id": tenant_id})
+    if status is not None:
+        await conn.execute(
+            text("update tenants set status = :status, suspended_reason = :reason where id = :id"),
+            {
+                "id": tenant_id,
+                "status": status,
+                "reason": "unpaid invoice" if status == "suspended" else None,
+            },
+        )
+    return tenant_id
+
+
+async def test_every_platform_table_has_row_level_security_and_only_t6_is_unforced(
+    settings: Settings, platform_engine: AsyncEngine
+) -> None:
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner) "
+                "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = :schema and c.relkind = 'r' and c.relname <> 'alembic_version'"
+            ),
+            {"schema": settings.db_test_platform_schema},
+        )
+        found = {name: (enabled, forced, owner) for name, enabled, forced, owner in rows}
+    assert set(found) == EXPECTED_PLATFORM_TABLES
+    for name, (enabled, forced, owner) in found.items():
+        assert enabled, name
+        assert forced is (name not in T6_TABLES), name
+        assert owner == "clinic_migrator", name
+
+
+async def test_policies_follow_the_templates(
+    settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
+) -> None:
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select tablename, policyname, cmd, roles::text[], qual, with_check from pg_policies "
+                "where schemaname = :schema"
+            ),
+            {"schema": settings.db_test_platform_schema},
+        )
+        policies = {(table, name): (cmd, set(to), qual, check) for table, name, cmd, to, qual, check in rows}
+    ops = roles.platform_ops_role
+    expected: dict[tuple[str, str], tuple[str, set[str], str | None, str]] = {}
+    for table in EXPECTED_PLATFORM_TABLES:
+        to = {ops} if table in T6_TABLES else {ops, "clinic_migrator"}
+        expected[(table, "ops_all")] = ("ALL", to, "true", "true")
+    expected[("platform_outbox_events", "maintenance_insert")] = (
+        "INSERT",
+        {roles.maintenance_role},
+        None,
+        "true",
+    )
+    assert policies == expected
+
+
+async def test_runtime_roles_reach_the_catalog_only_through_the_lookup_functions(
+    settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
+) -> None:
+    schema = settings.db_test_platform_schema
+    dml = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select r, t, p from unnest(cast(:roles as text[])) r, unnest(cast(:tables as text[])) t, "
+                "unnest(cast(:privileges as text[])) p "
+                "where has_table_privilege(r, format('%I.%I', cast(:schema as text), t), p)"
+            ),
+            {
+                "roles": [
+                    roles.app_role,
+                    roles.gateway_role,
+                    roles.maintenance_role,
+                    roles.platform_ops_role,
+                ],
+                "tables": sorted(EXPECTED_PLATFORM_TABLES),
+                "privileges": list(dml),
+                "schema": schema,
+            },
+        )
+        granted = {(role, table, privilege) for role, table, privilege in rows}
+    ops = roles.platform_ops_role
+    expected = {
+        (ops, table, privilege)
+        for table in EXPECTED_PLATFORM_TABLES - {"platform_audit_log", "platform_outbox_events"}
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+    } | {
+        (ops, "platform_audit_log", "SELECT"),
+        (ops, "platform_audit_log", "INSERT"),
+        (ops, "platform_outbox_events", "SELECT"),
+        (ops, "platform_outbox_events", "INSERT"),
+        (roles.maintenance_role, "platform_outbox_events", "INSERT"),
+    }
+    assert granted == expected
+
+
+async def test_the_app_role_cannot_read_the_catalog_directly(
+    settings: Settings, test_engine: AsyncEngine, platform_migrated: None
+) -> None:
+    async with on_schema(test_engine, settings.db_test_platform_schema) as conn:
+        with pytest.raises(DBAPIError) as caught:
+            await conn.execute(text("select count(*) from tenants"))
+    assert sqlstate(caught.value) == "42501"
+
+
+async def test_lookup_functions_are_definer_functions_with_an_empty_search_path_and_no_public_execute(
+    settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
+) -> None:
+    role_names = {
+        "app": roles.app_role,
+        "gateway": roles.gateway_role,
+        "maintenance": roles.maintenance_role,
+        "ops": roles.platform_ops_role,
+    }
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select p.proname, p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner), "
+                "has_function_privilege('public', p.oid, 'EXECUTE'), "
+                "array(select r from unnest(cast(:roles as text[])) r "
+                "where has_function_privilege(r, p.oid, 'EXECUTE')) "
+                "from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                "where n.nspname = :schema and p.prosecdef"
+            ),
+            {"schema": settings.db_test_platform_schema, "roles": list(role_names.values())},
+        )
+        found = {
+            name: (config, owner, public, set(granted)) for name, _, config, owner, public, granted in rows
+        }
+    assert set(found) == set(LOOKUP_FUNCTIONS)
+    for name, (config, owner, public, granted) in found.items():
+        assert config == ['search_path=""'], name
+        assert owner == "clinic_migrator", name
+        assert public is False, name
+        assert granted == {role_names[kind] for kind in LOOKUP_FUNCTIONS[name]}, name
+
+
+async def test_a_new_tenant_starts_onboarding_and_status_takes_only_the_five_values(
+    platform: AsyncConnection,
+) -> None:
+    cluster = await add_cluster(platform)
+    tenant = await add_tenant(platform, cluster, "sunrise-hospitals")
+    assert await platform.scalar(text("select status from tenants where id = :id"), {"id": tenant}) == (
+        "onboarding"
+    )
+    for status in ("active", "suspended", "offboarding", "closed", "onboarding"):
+        await platform.execute(
+            text("update tenants set status = :s, suspended_reason = 'unpaid invoice' where id = :id"),
+            {"s": status, "id": tenant},
+        )
+    with pytest.raises(IntegrityError, match="ck_tenants_status"):
+        await platform.execute(text("update tenants set status = 'deleted' where id = :id"), {"id": tenant})
+
+
+async def test_a_slug_is_unique_in_any_letter_case(platform: AsyncConnection) -> None:
+    cluster = await add_cluster(platform)
+    await add_tenant(platform, cluster, "sunrise-hospitals")
+    with pytest.raises(IntegrityError, match="uq_tenants_slug"):
+        await add_tenant(platform, cluster, "sunrise-hospitals")
+    with pytest.raises(IntegrityError, match="ck_tenants_slug"):
+        await add_tenant(platform, cluster, "Sunrise-Hospitals")
+    assert await platform.scalar(text("select count(*) from tenants")) == 1
+
+
+async def test_a_suspended_tenant_needs_a_reason(platform: AsyncConnection) -> None:
+    cluster = await add_cluster(platform)
+    tenant = await add_tenant(platform, cluster, "sunrise-hospitals", status="active")
+    with pytest.raises(IntegrityError, match="ck_tenants_suspended"):
+        await platform.execute(
+            text("update tenants set status = 'suspended', suspended_reason = null where id = :id"),
+            {"id": tenant},
+        )
+
+
+async def test_tenants_and_clusters_stay_in_mumbai(platform: AsyncConnection) -> None:
+    cluster = await add_cluster(platform)
+    tenant = await add_tenant(platform, cluster, "sunrise-hospitals")
+    with pytest.raises(IntegrityError, match="ck_tenants_data_region"):
+        await platform.execute(
+            text("update tenants set data_region = 'eu-west-3' where id = :id"), {"id": tenant}
+        )
+    with pytest.raises(IntegrityError, match="ck_db_clusters_region"):
+        await platform.execute(
+            text("update db_clusters set region = 'eu-west-3' where id = :id"), {"id": cluster}
+        )
+    with pytest.raises(IntegrityError, match="ck_db_clusters_cmk"):
+        await platform.execute(
+            text("update db_clusters set cmk_key_arn = 'arn:aws:kms:ap-south-1:0:key/x' where id = :id"),
+            {"id": cluster},
+        )
+
+
+async def test_resolve_channel_route_returns_only_the_active_route(
+    settings: Settings, platform: AsyncConnection, test_engine: AsyncEngine
+) -> None:
+    cluster = await add_cluster(platform)
+    tenant = await add_tenant(platform, cluster, "sunrise-hospitals", status="active")
+    await platform.execute(
+        text(
+            "insert into channel_routes (id, tenant_id, channel, external_key, status) values "
+            "(:a, :t, 'whatsapp', 'pnid-100', 'active'), (:b, :t, 'whatsapp', 'pnid-200', 'disabled')"
+        ),
+        {"a": uuid.uuid7(), "b": uuid.uuid7(), "t": tenant},
+    )
+    with pytest.raises(IntegrityError, match="ux_channel_routes_active"):
+        await platform.execute(
+            text(
+                "insert into channel_routes (id, tenant_id, channel, external_key) "
+                "values (:id, :t, 'whatsapp', 'pnid-100')"
+            ),
+            {"id": uuid.uuid7(), "t": tenant},
+        )
+    lookup = text("select * from resolve_channel_route(:channel, :key)")
+    async with on_schema(test_engine, settings.db_test_platform_schema) as conn:
+        found = (await conn.execute(lookup, {"channel": "whatsapp", "key": "pnid-100"})).all()
+        disabled = (await conn.execute(lookup, {"channel": "whatsapp", "key": "pnid-200"})).all()
+        unknown = (await conn.execute(lookup, {"channel": "telegram", "key": "pnid-100"})).all()
+    assert [tuple(row) for row in found] == [(tenant, None, cluster, "active")]
+    assert (disabled, unknown) == ([], [])
+
+
+async def test_resolve_tenant_domain_matches_active_hosts_in_any_case(
+    settings: Settings, platform: AsyncConnection, test_engine: AsyncEngine
+) -> None:
+    cluster = await add_cluster(platform)
+    tenant = await add_tenant(platform, cluster, "sunrise-hospitals", status="active")
+    await platform.execute(
+        text(
+            "insert into tenant_domains (id, tenant_id, host, kind, status) values "
+            "(:a, :t, 'sunrise.care.example.com', 'patient_web', 'active'), "
+            "(:b, :t, 'book.sunrise.example', 'patient_web', 'pending_dns')"
+        ),
+        {"a": uuid.uuid7(), "b": uuid.uuid7(), "t": tenant},
+    )
+    with pytest.raises(IntegrityError, match="ck_tenant_domains_host"):
+        await platform.execute(
+            text(
+                "insert into tenant_domains (id, tenant_id, host, kind) "
+                "values (:id, :t, 'Other.Example.com', 'staff_web')"
+            ),
+            {"id": uuid.uuid7(), "t": tenant},
+        )
+    lookup = text("select * from resolve_tenant_domain(:host)")
+    async with on_schema(test_engine, settings.db_test_platform_schema) as conn:
+        found = (await conn.execute(lookup, {"host": "Sunrise.Care.Example.com"})).all()
+        pending = (await conn.execute(lookup, {"host": "book.sunrise.example"})).all()
+    assert [tuple(row) for row in found] == [(tenant, "patient_web", cluster, "active")]
+    assert pending == []
+
+
+async def test_runtime_config_and_active_tenant_list(
+    settings: Settings, platform: AsyncConnection, test_engine: AsyncEngine
+) -> None:
+    cluster = await add_cluster(platform)
+    active = await add_tenant(platform, cluster, "sunrise-hospitals", status="active")
+    suspended = await add_tenant(platform, cluster, "dawn-clinic", status="suspended")
+    await add_tenant(platform, cluster, "new-hospital")
+    await platform.execute(
+        text(
+            "update tenant_controls set ai_enabled = false, ai_disabled_reason = 'drill' "
+            "where tenant_id = :id"
+        ),
+        {"id": suspended},
+    )
+    async with on_schema(test_engine, settings.db_test_platform_schema) as conn:
+        config = (
+            await conn.execute(text("select * from tenant_runtime_config(:id)"), {"id": suspended})
+        ).one()
+        missing = (
+            await conn.execute(text("select * from tenant_runtime_config(:id)"), {"id": uuid.uuid7()})
+        ).all()
+        listed = (await conn.execute(text("select * from list_active_tenants()"))).all()
+    assert (config.tenant_id, config.status, config.ai_enabled, config.read_only_mode) == (
+        suspended,
+        "suspended",
+        False,
+        False,
+    )
+    assert (config.db_cluster_id, config.timezone, config.tier) == (cluster, "Asia/Kolkata", "pooled")
+    assert missing == []
+    assert [tuple(row) for row in listed] == [(active, cluster, "Asia/Kolkata", False)]
+
+
+async def test_the_platform_audit_log_is_append_only_even_for_the_owner(platform: AsyncConnection) -> None:
+    await platform.execute(
+        text(
+            "insert into platform_audit_log (actor_type, actor_id, action, target_type, result) "
+            "values ('system', 'test', 'tenant.created', 'tenant', 'ok')"
+        )
+    )
+    for statement in ("update platform_audit_log set result = 'error'", "delete from platform_audit_log"):
+        with pytest.raises(DBAPIError, match="append-only") as caught:
+            await platform.execute(text(statement))
+        assert sqlstate(caught.value) == "42501"
+    with pytest.raises(IntegrityError, match="ck_platform_audit_log_actor_type"):
+        await platform.execute(
+            text(
+                "insert into platform_audit_log (actor_type, action, target_type, result) "
+                "values ('patient', 'x', 'tenant', 'ok')"
+            )
+        )
+
+
+async def test_outbox_payloads_are_bounded(platform: AsyncConnection) -> None:
+    insert = text(
+        "insert into platform_outbox_events (event_type, aggregate_type, aggregate_id, payload) "
+        "values ('tenant.created', 'tenant', :id, cast(:payload as jsonb))"
+    )
+    await platform.execute(insert, {"id": uuid.uuid7(), "payload": '{"schema_version": 1}'})
+    with pytest.raises(IntegrityError, match="ck_platform_outbox_events_payload"):
+        await platform.execute(insert, {"id": uuid.uuid7(), "payload": '{"x": "' + "a" * 70000 + '"}'})
