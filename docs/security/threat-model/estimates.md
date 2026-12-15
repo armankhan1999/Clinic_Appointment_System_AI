@@ -52,7 +52,7 @@ Status of the controls: designed, not built. As of 15 December 2026 the task tra
 | [CTL-55](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-55) | Upload pipeline with malware scanning and isolated parsing | Preventive, Detective | EICAR test file blocked; parser-isolation test. | E05-S02, E08-S05, E20-S03, E21-S01 |
 | [CTL-56](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-56) | Document access by authorization and OTP | Preventive, Detective | S3 cases in the isolation suite (section 13); OTP-bypass tests. | P8-S05, E15-S04, E15-S06, E15-S07, E15-S08 |
 | [CTL-57](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-57) | Tamper-evident audit log | Detective, Preventive | Daily chain-verification job; tamper test. | E02-S09, P5-S07, NFR-OBS-4, NFR-OBS-5 |
-| [CTL-61](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-61) | Security scanners in CI (tools Proposed) | Preventive, Detective | Pipeline evidence per build. | P7-S01, P7-S03, NFR-SEC-4 |
+| [CTL-61](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-61) | Security scanners in CI | Preventive, Detective | Pipeline evidence per build. | P7-S01, P7-S03, NFR-SEC-4 |
 | [CTL-62](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-62) | SBOM, signed images and deploy by digest | Preventive, Detective | Staging test: an unsigned image is refused. | P7-S02, NFR-SEC-4 |
 
 ## Standards mapping

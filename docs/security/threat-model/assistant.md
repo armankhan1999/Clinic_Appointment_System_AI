@@ -85,7 +85,7 @@ Status of the controls: designed, not built. As of 15 December 2026 the task tra
 | [CTL-55](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-55) | Upload pipeline with malware scanning and isolated parsing | Preventive, Detective | EICAR test file blocked; parser-isolation test. | E05-S02, E08-S05, E20-S03, E21-S01 |
 | [CTL-57](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-57) | Tamper-evident audit log | Detective, Preventive | Daily chain-verification job; tamper test. | E02-S09, P5-S07, NFR-OBS-4, NFR-OBS-5 |
 | [CTL-60](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-60) | Cost and abuse anomaly monitoring | Detective, Corrective | Synthetic spike test. | E05-S07, E05-S08, P6-S07 |
-| [CTL-61](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-61) | Security scanners in CI (tools Proposed) | Preventive, Detective | Pipeline evidence per build. | P7-S01, P7-S03, NFR-SEC-4 |
+| [CTL-61](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-61) | Security scanners in CI | Preventive, Detective | Pipeline evidence per build. | P7-S01, P7-S03, NFR-SEC-4 |
 | [CTL-63](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-63) | Dependency and action pinning | Preventive | Dependency review on every PR. | P7-S01 |
 | [CTL-72](../../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-72) | Vendor and sub-processor management | Preventive | Register review; contract checklist. | E02-S10 |
 

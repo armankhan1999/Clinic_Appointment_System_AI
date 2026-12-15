@@ -1153,12 +1153,12 @@
 <div class="facts"><span class="pill must">Must</span><span class="pill ">R0</span><span class="pill ">5 pts</span><span class="pill ">Internal (platform capability, every plan)</span><span class="pill ">SEC OPS QA</span></div>
 <p class="section-sub">Depends on: <a href="#P1-S06">P1-S06</a></p>
 <ol class="ac">
-<li id="P7-S01-AC1"><div class="gwt"><span>Given</span><div>a pull request</div><span>When</span><div>CI runs</div><span>Then</span><div>SAST for Python and TypeScript, dependency scans of <code>uv.lock</code> and each <code>package-lock.json</code>, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results upload as SARIF</div></div></li>
+<li id="P7-S01-AC1"><div class="gwt"><span>Given</span><div>a pull request</div><span>When</span><div>CI runs</div><span>Then</span><div>SAST for Python and TypeScript, dependency scans of <code>uv.lock</code> and each <code>package-lock.json</code>, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results are saved as SARIF files kept with the CI run</div></div></li>
 <li id="P7-S01-AC2"><div class="gwt"><span>Given</span><div>a new critical or high finding</div><span>When</span><div>the job ends</div><span>Then</span><div>the pull request fails and shows the finding ID, file and fixed version if known</div></div></li>
 <li id="P7-S01-AC3"><div class="gwt"><span>Given</span><div>a committed secret (for example a payment-gateway key)</div><span>When</span><div>secret scanning finds it</div><span>Then</span><div>the build fails, the owner is alerted, and the runbook requires rotating the secret even after the commit is removed</div></div></li>
 <li id="P7-S01-AC4"><div class="gwt"><span>Given</span><div>a false positive</div><span>When</span><div>an engineer suppresses it</div><span>Then</span><div>the suppression needs a reason, an expiry of at most 90 days and a security reviewer&#x27;s approval</div></div></li>
 </ol>
-<p class="section-sub">Builds on Phase 1&#x27;s <code>pip_audit</code>, <code>npm audit</code> and ruff <code>S</code> rules. Tool choices are open; the LLD proposes a shortlist.</p>
+<p class="section-sub">Builds on Phase 1&#x27;s <code>pip_audit</code>, <code>npm audit</code> and ruff <code>S</code> rules. The shortlist is in Security Architecture 11.5; the owner approved Trivy, TruffleHog, zizmor and eslint-plugin-security on 15 Dec 2026, and GitHub Code Security and Secret Protection are not bought, so SARIF stays in CI artifacts read by a gate script (<code>docs/security/scanners.md</code>, decision log D-66 and D-67).</p>
 </div>
 <div class="card" id="P7-S02">
 <h4>P7-S02 Publish an SBOM and deploy only signed images</h4>

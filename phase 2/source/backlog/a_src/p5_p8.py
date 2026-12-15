@@ -790,7 +790,7 @@ P7 = epic(
                 ac(
                     "a pull request",
                     "CI runs",
-                    "SAST for Python and TypeScript, dependency scans of `uv.lock` and each `package-lock.json`, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results upload as SARIF",
+                    "SAST for Python and TypeScript, dependency scans of `uv.lock` and each `package-lock.json`, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results are saved as SARIF files kept with the CI run",
                 ),
                 ac(
                     "a new critical or high finding",
@@ -810,7 +810,7 @@ P7 = epic(
             ],
             depends_on=("P1-S06",),
             plan_gate=INTERNAL,
-            notes="Builds on Phase 1's `pip_audit`, `npm audit` and ruff `S` rules. Tool choices are open; the LLD proposes a shortlist.",
+            notes="Builds on Phase 1's `pip_audit`, `npm audit` and ruff `S` rules. The shortlist is in Security Architecture 11.5; the owner approved Trivy, TruffleHog, zizmor and eslint-plugin-security on 15 Dec 2026, and GitHub Code Security and Secret Protection are not bought, so SARIF stays in CI artifacts read by a gate script (`docs/security/scanners.md`, decision log D-66 and D-67).",
         ),
         story(
             "P7-S02",

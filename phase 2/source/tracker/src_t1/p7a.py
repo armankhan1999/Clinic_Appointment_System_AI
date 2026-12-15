@@ -10,16 +10,19 @@ story(
       "and history, container image scanning and IaC scanning, each producing SARIF; severity mapping so only new critical or high "
       "findings fail. Done when: the choice and rule sets are recorded in `docs/security/scanners.md` (P7-S01-AC1, AC2).",
       4, acs=[1, 2]),
-    t("OPS", "Run every scanner on pull requests, upload SARIF and fail on new critical or high findings",
-      "`.github/workflows/security-scan.yml` (actions pinned by SHA) on every pull request: all five scan types, SARIF upload to code "
-      "scanning, and a failing check that shows the finding ID, file and fixed version when known. Done when: P7-S01-AC1 and AC2 hold.",
+    t("OPS", "Run every scanner on pull requests, keep SARIF as artifacts and fail on new critical or high findings",
+      "`.github/workflows/security-scan.yml` (actions pinned by SHA) on every pull request: all five scan types with the tools in "
+      "`docs/security/scanners.md`, SARIF files kept as workflow artifacts and read by a stdlib-only gate script (no upload to code "
+      "scanning: GitHub Code Security is not bought, D-67), and a failing check that shows the finding ID, file and fixed version when "
+      "known. Done when: P7-S01-AC1 and AC2 hold.",
       8, acs=[1, 2], deps=["T01", "P1-S06-T02"]),
     t("OPS", "Fail the build on a committed secret and alert its owner",
       "Secret-scan findings fail the build and notify the committing owner and the security channel; the job links to the rotation "
       "runbook. Done when: a committed test gateway key fails the build and alerts (P7-S01-AC3).",
       3, acs=[3], deps=["T02"]),
     t("SEC", "Require a reason, an expiry and a security reviewer for every suppression",
-      "`security/suppressions.yaml` as the only place to suppress findings: reason, expiry at most 90 days and approver; CODEOWNERS makes "
+      "`security/suppressions.toml` (TOML read with the standard library, as the register in D-56) as the only place to suppress "
+      "findings: reason, expiry at most 90 days and approver; CODEOWNERS makes "
       "a security reviewer's approval mandatory; CI fails on an expired or incomplete entry. Done when: P7-S01-AC4 holds.",
       3, acs=[4], deps=["T02"]),
     t("DOC", "Write the leaked-secret runbook",

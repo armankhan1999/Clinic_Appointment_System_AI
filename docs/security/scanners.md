@@ -11,14 +11,26 @@ AC3 and AC4. The design inputs are
 [CTL-63](../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#CTL-63), and the open question
 [Q-SEC-09](../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#Q-SEC-09).
 
-**Status: every tool below is Proposed and needs the owner's approval.** This document installs nothing and changes
-no workflow. P7-S01-T02 builds `.github/workflows/security-scan.yml` once the owner has decided. Facts were checked
-on 15 December 2026, and each one names its source (see [Sources](#sources)). Anything not checked is marked
-**Not verified**, with a way to check it.
+**Status: the tools were approved by the owner on 15 December 2026** (decision log
+[D-66 and D-67](../tracking/decision-log.md)). The approved tools are Trivy, TruffleHog, zizmor and
+`eslint-plugin-security`, under the [install rules](#install-and-run-rules). The owner chose not to buy GitHub Code
+Security or Secret Protection and not to turn on Dependabot alerts for now
+([Decisions for the owner](#decisions-for-the-owner)).
+
+- This document installs nothing and changes no workflow.
+- The CI-only tools (Trivy, TruffleHog and zizmor) are installed with the deferred CI work, when P7-S01-T02 builds
+  `.github/workflows/security-scan.yml`.
+- `eslint-plugin-security` is being added to `apps/web` and `apps/site` on its own branch.
+- The policy choices marked **Recommendation** are the security engineer's recommendations, not owner decisions:
+  the suppression file format, the reading of NFR-SEC-4, the treatment of the existing `# noqa: S608` comments and
+  the `source_ref` format.
+
+Facts were checked on 15 December 2026, and each one names its source (see [Sources](#sources)). Anything not
+checked is marked **Not verified**, with a way to check it.
 
 ## Recommendations at a glance
 
-| Scan | What covers it today | Recommended (Proposed) | New tool | What fails a pull request |
+| Scan | What covers it today | Plan (tools approved 15 Dec 2026) | New tool | What fails a pull request |
 |---|---|---|---|---|
 | SAST, Python | ruff `S` rules and the SQL formatting guard | The same ruff `S` rules, with a SARIF copy of the results | None | Any `S` finding (the same as today) |
 | SAST, TypeScript | ESLint presets, with no security rule switched on | Security rules from plugins that are already installed, plus `eslint-plugin-security` | `eslint-plugin-security` (npm dev dependency) | Any finding from these rules |
@@ -26,10 +38,10 @@ on 15 December 2026, and each one names its source (see [Sources](#sources)). An
 | Secrets | Nothing in CI (SEC-SCAN-01 was a one-off scan) | TruffleHog: the pull request's commits on every PR, the full history every week, and a local pre-commit hook | TruffleHog | Any finding |
 | Container images | No images exist yet | Trivy image scan, set up when P1 adds Dockerfiles | Trivy (same tool as SCA) | A new critical or high finding |
 | IaC | The only infrastructure file is `.github/workflows/ci.yml` | zizmor for workflows now; Trivy misconfiguration scan for Terraform and Dockerfiles once they exist | zizmor; Trivy (same tool) | A new high finding (zizmor has no critical level); a new critical or high finding (Trivy) |
-| CodeQL (Python, TypeScript, workflows) | Not available on this repository | Only if the repository moves to a GitHub organisation on Team or Enterprise and the owner buys GitHub Code Security | GitHub Code Security (paid) | Not applicable |
+| CodeQL (Python, TypeScript, workflows) | Not available on this repository | Not now (D-67). Revisit if the repository moves to a GitHub organisation | GitHub Code Security (paid, not bought) | Not applicable |
 
-The plan adds three binaries (Trivy, TruffleHog and zizmor) and one npm dev dependency. If Trivy is refused, see
-[Option B: without Trivy](#option-b-without-trivy).
+The plan adds three binaries (Trivy, TruffleHog and zizmor) and one npm dev dependency, all approved on 15 December
+2026 (D-66). [Option B: without Trivy](#option-b-without-trivy) is kept as the fallback if Trivy is withdrawn later.
 
 ## Facts that shape every choice
 
@@ -51,10 +63,11 @@ The plan adds three binaries (Trivy, TruffleHog and zizmor) and one npm dev depe
      repository "Requires GitHub Secret Protection" ([gh-pp]).
    - **Not verified:** the account's plan (the CLI token lacks the scope to read it), and whether a personal account
      can buy either product. The docs above do not say.
-   - **Consequence:** T02's "SARIF upload to code scanning" cannot work on this repository today. Proposed instead:
-     keep every SARIF file as a workflow artifact, summarise findings in the job summary, and let an in-repository
-     gate decide pass or fail ([The gate](#the-gate)). If the owner buys Code Security, add an upload to code
-     scanning.
+   - **Consequence:** an upload to code scanning cannot work on this repository today.
+     - The owner decided on 15 December 2026 not to buy Code Security or Secret Protection for now (D-67).
+     - Every SARIF file is kept as a workflow artifact and findings are summarised in the job summary. An
+       in-repository gate decides pass or fail ([The gate](#the-gate)).
+     - P7-S01-T02 was changed to match. Revisit if the repository moves to an organisation.
 2. **CodeQL is not free for private code.** The CodeQL terms do not allow automated, CI or CD analysis of a codebase
    that is not open source, "(e.g., code in a private repo in GitHub)". The exception is use "under a paid customer
    license for GitHub Advanced Security" ([codeql-terms]).
@@ -72,14 +85,17 @@ The plan adds three binaries (Trivy, TruffleHog and zizmor) and one npm dev depe
 
 ### Install and run rules
 
-All of these are Proposed:
+The owner approved the tools on these conditions (D-66): a pinned binary, checksum and sigstore verification, never
+`trivy-action` or `setup-trivy`, and no secrets in the scan job. The rules below spell them out:
 
 - **Install.** Download the release binary at a pinned version and check its SHA-256 against the release checksum
   file. Where the project signs its releases, verify the signature as well:
   - TruffleHog publishes a `.sig` and a `.pem` file for its checksum file;
   - Trivy publishes a `checksums.txt.sigstore.json` bundle;
-  - zizmor publishes no checksum file, so T02 records the SHA-256 at the first download (release assets listed
-    with `gh api repos/<owner>/<repo>/releases/tags/<tag>`).
+  - zizmor publishes no checksum file. Its v1.33.1 Linux binary has two GitHub artifact attestations, a SLSA
+    provenance v1 and an in-toto release attestation (`gh api repos/zizmorcore/zizmor/attestations/<asset digest>`,
+    checked 15 December 2026). T02 therefore verifies it with `gh attestation verify <file> --repo zizmorcore/zizmor`
+    (gh 2.88.1 `--help`) and pins the SHA-256 that the release API reports for the asset.
 - **No tag-pinned vendor actions.** Do not use vendor actions by tag. If an action is used, pin it by full commit
   SHA, as `.github/workflows/ci.yml:48-49` already does. Do not use `trivy-action` or `setup-trivy`. Treat scanner
   versions like dependencies (CTL-63) and bump them in reviewed pull requests.
@@ -156,32 +172,34 @@ with evidence that the code path is unreachable.
   secret values. It did not look for secret patterns, so the first pattern scan may find things it could not.
 - **Reading NFR-SEC-4.** [NFR-SEC-4](../../phase%202/SlotSense-AI-Phase-2-Product-Backlog.html#NFR-SEC-4) asks for
   "0 unresolved critical or high findings at merge" and also allows 7 or 30 days to fix them. P7-S01-AC2 fails a pull
-  request only on a new finding. The Proposed reading: a critical or high finding is unresolved when either
+  request only on a new finding. **Recommendation** (the security engineer's reading, not an owner decision): a
+  critical or high finding is unresolved when either
   - it is not in the register, or
   - its register entry is past its due date or its acceptance has expired.
 
-  The P7-S01 gate enforces the first part and the P7-S08 check enforces the second. The owner confirms this reading
-  (see [Decisions for the owner](#decisions-for-the-owner)).
+  The P7-S01 gate enforces the first part and the P7-S08 check enforces the second. The owner can still overrule
+  this reading (see [Decisions for the owner](#decisions-for-the-owner)).
 
 ### Register and suppressions
 
 - **Recording.** Every finding that a pull request does not fix goes into `security/vulnerabilities.toml`
   ([register format](vulnerability-register.md#format)). Its `source` is `ci-sast`, `ci-dependency`, `ci-secret`,
   `ci-container` or `ci-iac`.
-- **`source_ref`.** The register asks for the "Scanner rule ID and the SARIF alert number", but alert numbers exist
-  only in GitHub code scanning. Proposed until code scanning is bought: `source_ref = "<tool>:<rule ID>:<fingerprint>"`
-  (for example `trivy:CVE-2026-00000:<hash>` for a dependency). The register page needs the same change when T02
-  lands.
+- **`source_ref`.** **Recommendation**, not an owner decision: `source_ref = "<tool>:<rule ID>:<fingerprint>"` (for
+  example `trivy:CVE-2026-00000:<hash>` for a dependency). The register used to ask for "the SARIF alert number",
+  which exists only in GitHub code scanning, and code scanning is not bought (D-67). The
+  [register page](vulnerability-register.md#sources-that-feed-it) and `security/vulnerabilities.template.toml` now use this format.
 - **One place to suppress.** T04's file is the only place to suppress a finding. It holds, for each entry: the tool,
   the rule, the fingerprint or path, a reason, an expiry no more than 90 days away, the approving security reviewer
   and the register ID (P7-S01-AC4). A suppressed finding is recorded with `status = "false-positive"`, as the register
   already says.
-- **File format.** The tracker row for T04 names `security/suppressions.yaml`, but the backend has no YAML parser
-  (`apps/backend/uv.lock`). D-56 and the register chose TOML read with `tomllib` for the same reason, so Proposed:
-  `security/suppressions.toml`. This is an owner decision.
+- **File format.** **Recommendation**, not an owner decision: `security/suppressions.toml`. The backend has no YAML
+  parser (`apps/backend/uv.lock`), and D-56 chose TOML read with `tomllib` for the register for the same reason. The
+  tracker row for T04 used to name `security/suppressions.yaml`; it now names the TOML file.
 - **Tool-specific ignores are not used for new suppressions.** That covers `.trivyignore.yaml`, `trufflehog:ignore`,
   `# zizmor: ignore[...]`, `eslint-disable` and `# noqa`. The gate applies the T04 file instead.
-- **Existing `# noqa: S608` comments.** Proposed: T04 treats the 11 existing comments as reviewed code exceptions,
+- **Existing `# noqa: S608` comments.** **Recommendation**, not an owner decision: T04 treats the 11 existing
+  comments as reviewed code exceptions,
   not as expiring suppressions, because the guard pins each expression and its count with a written check. Any other
   inline `noqa: S...`, or any `eslint-disable` of a security rule, needs a T04 entry.
 - **Committed secrets.** A secret finding also follows the rotation runbook that T05 writes
@@ -231,9 +249,10 @@ Considered and not recommended:
 - **Python:** keep the ruff `S` rules and add a step that writes the same check as SARIF. No new tool.
 - **TypeScript:**
   - switch on the security rules that are already installed (no new dependency);
-  - add `eslint-plugin-security` as a dev dependency of `apps/web` and `apps/site` (needs approval).
-- **CodeQL** is the only candidate here that does dataflow analysis. Adopt it if and when the repository moves to an
-  organisation on Team or Enterprise and the owner buys Code Security. It would then also scan workflows.
+  - add `eslint-plugin-security` as a dev dependency of `apps/web` and `apps/site` (approved on 15 December 2026,
+    D-66; being added on its own branch).
+- **CodeQL** is the only candidate here that does dataflow analysis. Not now (D-67): revisit if the repository moves
+  to an organisation on Team or Enterprise and Code Security is bought. It would then also scan workflows.
 
 ### Rule set (outline)
 
@@ -443,7 +462,8 @@ CodeQL would also scan workflows ([codeql-langs]), but only with Code Security.
 
 ## Option B: without Trivy
 
-If the owner does not want Trivy because of the March 2026 incident:
+Trivy was approved on 15 December 2026 (D-66). This is the fallback if that approval is withdrawn, for example
+after another incident like the one in March 2026:
 
 | Scan | Option B tool | Trade-off |
 |---|---|---|
@@ -467,19 +487,25 @@ The threat and control IDs are in the
 [Security Architecture](../../phase%202/SlotSense-AI-Phase-2-Security-Architecture.html#s11-5). The ASVS chapter
 names follow its section 9.
 
-## Inconsistencies found
+## Inconsistencies found and fixed
 
-These were not fixed in this change; each needs an owner decision or a follow-up task.
+The first version of this file listed five disagreements between the Phase 2 documents. All five were fixed at their
+sources on 15 December 2026, and the pages were rebuilt with `phase 2/source/build_all.py`. Three more were found
+while fixing them and were fixed too.
 
-1. The backlog note on P7-S01 says "the LLD proposes a shortlist". The shortlist is in Security Architecture 11.5,
-   and the LLD has none (`phase 2/source/backlog/a_src/p5_p8.py`).
-2. P7-S01-T02 says "SARIF upload to code scanning". That is not possible on this repository without Code Security
-   (see [Facts](#facts-that-shape-every-choice)).
-3. P7-S01-T04 names `security/suppressions.yaml`. The backend has no YAML parser, and D-56 chose TOML for the
-   register.
-4. The register's `source_ref` for CI scans names "the SARIF alert number", which exists only in code scanning.
-5. Security Architecture 11.5 lists "GitHub push protection if our plan includes it Not verified". The answer is that
-   it needs Secret Protection, which is sold only on Team or Enterprise ([gh-pp], [gh-ghas]).
+| # | Disagreement | Fix |
+|---|---|---|
+| 1 | The backlog note on P7-S01 said "the LLD proposes a shortlist". The shortlist is in Security Architecture 11.5, and the LLD has none | The note now points to Security Architecture 11.5, this file and D-66 and D-67 (`phase 2/source/backlog/a_src/p5_p8.py`) |
+| 2 | P7-S01-T02 said "SARIF upload to code scanning", which is not possible without Code Security (see [Facts](#facts-that-shape-every-choice)) | T02 now keeps SARIF as workflow artifacts read by the stdlib-only gate script, with no upload, as D-67 decided (`phase 2/source/tracker/src_t1/p7a.py`) |
+| 3 | P7-S01-T04 named `security/suppressions.yaml`. The backend has no YAML parser, and D-56 chose TOML for the register | T04 now names `security/suppressions.toml`, read with the standard library (`p7a.py`). The format is a recommendation; see below |
+| 4 | The register's `source_ref` for CI scans named "the SARIF alert number", which exists only in code scanning | The [register page](vulnerability-register.md#sources-that-feed-it) and `security/vulnerabilities.template.toml` now give `<tool>:<rule ID>:<fingerprint>` |
+| 5 | Security Architecture 11.5 listed "GitHub push protection if our plan includes it Not verified" | 11.5 now says push protection is not used: for a repository it needs Secret Protection, which is sold only with Team or Enterprise and is not bought ([gh-pp], [gh-ghas], D-67). The 11.5 table, its rules paragraph, the 11.7 hook line, open question Q-SEC-09 and control CTL-61 now name the approved tools (`phase 2/source/security/src-b/s11a.html`, `s14b.html`, `src-a/controls_data.py`) |
+| 6 | Security Architecture 11.5 proposed "Semgrep Community Edition or GitHub CodeQL" for SAST, which contradicts D-57 | The SAST row now names ruff `S`, the SQL formatting guard and the ESLint security rules, and says CodeQL needs Code Security (`s11a.html`) |
+| 7 | P1-S05's IaC-scanner task also pointed to "the LLD shortlist" and named Checkov | It now names the approved Trivy misconfiguration scan (`phase 2/source/tracker/src_t1/p1a.py`) |
+| 8 | The CTL-61 title "Security scanners in CI (tools Proposed)" was copied into the seven threat-model context pages | The title is now "Security scanners in CI" in the control catalogue and in `docs/security/threat-model/*.md` |
+
+Left as it is, and reported: the P1-S08 task text in `phase 2/source/tracker/src_t1/p1b.py` still says "add a Semgrep
+rule". That task is done, and its tracker note already records that the Semgrep part was skipped under D-57.
 
 ## Not verified
 
@@ -501,35 +527,45 @@ These were not fixed in this change; each needs an owner decision or a follow-up
 
 ## Decisions for the owner
 
-Tools that need approval:
+### Decided by the owner on 15 December 2026
 
-1. **Trivy** (SCA now; containers and Terraform later). Recommend: **approve**, under the install rules (pinned
-   binary, verified checksum and signature, no vendor action, no secrets in the job). If refused, use Option B.
-2. **TruffleHog** (CI and local pre-commit hook). Recommend: **approve**. AGPL-3.0, run unmodified.
-3. **zizmor** (workflow scanning). Recommend: **approve**.
-4. **`eslint-plugin-security` 4.2.1** (dev dependency of `apps/web` and `apps/site`). Recommend: **approve**, with
-   `detect-object-injection` off at first.
-5. **GitHub Code Security** (CodeQL and uploads to code scanning). Recommend: **not now**. It needs an organisation
-   on Team or Enterprise and costs USD 30 per active committer per month. Revisit with the cloud work.
-6. **GitHub Secret Protection** (push protection). Recommend: **not now**, for the same reasons. It costs USD 19 per
-   active committer per month, and TruffleHog in CI plus the local hook covers the same need.
-7. **Dependabot alerts** (free). Recommend: **not now**. It would be a second alert stream outside the register, and
-   it does not read `uv.lock`.
-8. **Not recommended:**
-   - Bandit, which repeats ruff `S`;
-   - gitleaks, which is frozen and has no Razorpay rule;
-   - Betterleaks, whose v2 drops SARIF;
-   - `@microsoft/eslint-formatter-sarif`, which installs ESLint 8 and an unpinned dependency;
-   - Semgrep (D-57);
-   - OSV-Scanner, Grype and Checkov, except under Option B.
+Recorded as D-66 and D-67 in the [decision log](../tracking/decision-log.md).
 
-Policy decisions:
+1. **Trivy** (SCA now; containers and Terraform later): **approved**, under the
+   [install rules](#install-and-run-rules):
+   - a pinned binary;
+   - checksum and sigstore verification;
+   - never `trivy-action` or `setup-trivy`;
+   - no secrets in the scan job.
+2. **TruffleHog** (CI and local pre-commit hook): **approved**. AGPL-3.0, run unmodified.
+3. **zizmor** (workflow scanning): **approved**.
+4. **`eslint-plugin-security`** (dev dependency of `apps/web` and `apps/site`): **approved**. It is being added to
+   both apps on another branch. The security engineer still recommends `detect-object-injection` off at first.
+5. **GitHub Code Security** (CodeQL and uploads to code scanning): **not now**. SARIF stays in CI workflow artifacts,
+   read by the stdlib-only gate script. Revisit if the repository moves to an organisation.
+6. **GitHub Secret Protection** (push protection): **not now**. TruffleHog in CI and the local hook cover the need.
+7. **Dependabot alerts**: **not now**.
+8. **When:** the CI-only tools (Trivy, TruffleHog and zizmor) are installed with the deferred CI work, not before.
 
-- SARIF stays in workflow artifacts, and the in-repository gate decides pass or fail, until Code Security is bought.
-- T04's suppression file is TOML (`security/suppressions.toml`) rather than YAML.
-- The reading of NFR-SEC-4 above.
+Not adopted, as recommended:
+
+- Bandit, which repeats ruff `S`;
+- gitleaks, which is frozen and has no Razorpay rule;
+- Betterleaks, whose v2 drops SARIF;
+- `@microsoft/eslint-formatter-sarif`, which installs ESLint 8 and an unpinned dependency;
+- Semgrep (D-57);
+- OSV-Scanner, Grype and Checkov, except under [Option B](#option-b-without-trivy).
+
+### Recommendations the owner has not decided
+
+These are the security engineer's recommendations, not owner decisions. T02 and T04 build on them unless the owner
+says otherwise:
+
+- T04's suppression file is TOML (`security/suppressions.toml`) rather than YAML, in line with D-56.
+- The [reading of NFR-SEC-4](#what-new-means-and-the-baseline): unresolved means not in the register, or past its
+  due date or expired acceptance.
 - The 11 existing `# noqa: S608` comments stay as pinned code exceptions, not expiring suppressions.
-- The register's `source_ref` format for CI findings.
+- The register's `source_ref` format for CI findings: `<tool>:<rule ID>:<fingerprint>`.
 
 Switching on the ESLint rules that are already installed adds no dependency. It is listed here so the owner can see
 it.

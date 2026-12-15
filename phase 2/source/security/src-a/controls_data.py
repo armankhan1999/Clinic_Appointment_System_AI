@@ -592,8 +592,9 @@ C = [
      "against each tenant's baseline; AWS cost alerts (service choice !!NV!!); hard caps from [[CTL-03]].",
      "D, C", "App, infra", "Synthetic spike test.", ["E05", "P6"]),
     # 5.10 Supply chain and delivery
-    ("CTL-61", "sdlc", "Security scanners in CI (tools Proposed)",
+    ("CTL-61", "sdlc", "Security scanners in CI",
      "SAST, SCA, secret scanning, container scanning, IaC scanning and DAST against staging, with the gates in section 11. "
+     "The SAST, SCA, secret, container and IaC tools were approved on 15 Dec 2026 (section 11.5); the DAST tool is Proposed. "
      "Phase 1 already runs SCA: <code>pip-audit</code> and <code>npm audit --omit=dev --audit-level=high</code> "
      "(<code>.github/workflows/ci.yml:67-68,95-96,128-129</code>).",
      "P, D", "CI", "Pipeline evidence per build.", ["P7"]),

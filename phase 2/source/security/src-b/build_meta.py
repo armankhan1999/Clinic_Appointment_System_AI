@@ -38,13 +38,13 @@ B_NOT_VERIFIED = [
     "ABDM Health Data Management Policy duties (OI-05); whether one WASA covers every tenant's facilities",
     "Primary texts of Meta's AI Providers clause, the IRDAI master circular and the NMC guidelines; secondary sources were read (OI-18)",
     "Cashfree and PayU webhook signature schemes (OI-14)",
-    "GitHub push protection availability on our plan; AWS Shield Advanced pricing",
+    "AWS Shield Advanced pricing",
     "Whether ECS enforces image signatures natively (OI-12)",
     "Cognito replica in ap-south-2 and passkeys on a replica (OI-09)",
     "Supabase CMK under contract, read replicas in ap-south-2 and an India-only platform-log option (OI-11)",
     "Processing location of Indian speech-to-text and text-to-speech vendors (OI-16)",
     "Whether a Significant Data Fiduciary notification will apply to any tenant",
-    "Tool names in section 11 are Proposed, not evaluated",
+    "Tool names in section 11 other than the P7-S01 scanners are Proposed, not evaluated",
 ]
 
 

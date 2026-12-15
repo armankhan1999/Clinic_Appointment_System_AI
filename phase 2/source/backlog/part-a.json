@@ -3472,7 +3472,7 @@
             {
               "given": "a pull request",
               "when": "CI runs",
-              "then": "SAST for Python and TypeScript, dependency scans of `uv.lock` and each `package-lock.json`, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results upload as SARIF"
+              "then": "SAST for Python and TypeScript, dependency scans of `uv.lock` and each `package-lock.json`, secret scanning of the diff and history, container image scanning and IaC scanning all run, and results are saved as SARIF files kept with the CI run"
             },
             {
               "given": "a new critical or high finding",
@@ -3490,7 +3490,7 @@
               "then": "the suppression needs a reason, an expiry of at most 90 days and a security reviewer's approval"
             }
           ],
-          "notes": "Builds on Phase 1's `pip_audit`, `npm audit` and ruff `S` rules. Tool choices are open; the LLD proposes a shortlist."
+          "notes": "Builds on Phase 1's `pip_audit`, `npm audit` and ruff `S` rules. The shortlist is in Security Architecture 11.5; the owner approved Trivy, TruffleHog, zizmor and eslint-plugin-security on 15 Dec 2026, and GitHub Code Security and Secret Protection are not bought, so SARIF stays in CI artifacts read by a gate script (`docs/security/scanners.md`, decision log D-66 and D-67)."
         },
         {
           "id": "P7-S02",

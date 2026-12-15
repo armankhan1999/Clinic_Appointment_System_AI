@@ -1098,7 +1098,7 @@
  },
  {
   "id": "CTL-61",
-  "name": "Security scanners in CI (tools Proposed)",
+  "name": "Security scanners in CI",
   "type": "preventive",
   "types": [
    "preventive",

@@ -176,8 +176,9 @@ story(
       "in dev is reported with its address within 24 hours (P1-S05-AC2).",
       4, acs=[2], deps=["T01"]),
     t("OPS", "Run `terraform fmt`, `validate` and an IaC scanner on every pull request",
-      "Extend `.github/workflows/terraform.yml` with `terraform fmt -check`, `terraform validate` and an IaC scanner (tool Proposed in "
-      "the LLD shortlist, for example Checkov or Trivy config; a new dependency needs approval). The scanner fails on a security group "
+      "Extend `.github/workflows/terraform.yml` with `terraform fmt -check`, `terraform validate` and an IaC scanner (Trivy "
+      "misconfiguration scan, approved by the owner on 15 Dec 2026 under the install rules in `docs/security/scanners.md`, D-66). "
+      "The scanner fails on a security group "
       "open to `0.0.0.0/0` on any port other than 443 and prints the rule ID. Done when: P1-S05-AC4 holds on a test PR.",
       4, acs=[4], deps=["T01"]),
     t("DOC", "Document state, locking, drift handling and adding a Region",

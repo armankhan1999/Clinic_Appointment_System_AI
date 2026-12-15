@@ -415,7 +415,7 @@
       "story": "P1-S05",
       "layer": "OPS",
       "title": "Run `terraform fmt`, `validate` and an IaC scanner on every pull request",
-      "detail": "Extend `.github/workflows/terraform.yml` with `terraform fmt -check`, `terraform validate` and an IaC scanner (tool Proposed in the LLD shortlist, for example Checkov or Trivy config; a new dependency needs approval). The scanner fails on a security group open to `0.0.0.0/0` on any port other than 443 and prints the rule ID. Done when: P1-S05-AC4 holds on a test PR.",
+      "detail": "Extend `.github/workflows/terraform.yml` with `terraform fmt -check`, `terraform validate` and an IaC scanner (Trivy misconfiguration scan, approved by the owner on 15 Dec 2026 under the install rules in `docs/security/scanners.md`, D-66). The scanner fails on a security group open to `0.0.0.0/0` on any port other than 443 and prints the rule ID. Done when: P1-S05-AC4 holds on a test PR.",
       "agent": "slotsense-devops-engineer",
       "estimate_h": 4,
       "depends_on": [
@@ -6532,8 +6532,8 @@
       "id": "P7-S01-T02",
       "story": "P7-S01",
       "layer": "OPS",
-      "title": "Run every scanner on pull requests, upload SARIF and fail on new critical or high findings",
-      "detail": "`.github/workflows/security-scan.yml` (actions pinned by SHA) on every pull request: all five scan types, SARIF upload to code scanning, and a failing check that shows the finding ID, file and fixed version when known. Done when: P7-S01-AC1 and AC2 hold.",
+      "title": "Run every scanner on pull requests, keep SARIF as artifacts and fail on new critical or high findings",
+      "detail": "`.github/workflows/security-scan.yml` (actions pinned by SHA) on every pull request: all five scan types with the tools in `docs/security/scanners.md`, SARIF files kept as workflow artifacts and read by a stdlib-only gate script (no upload to code scanning: GitHub Code Security is not bought, D-67), and a failing check that shows the finding ID, file and fixed version when known. Done when: P7-S01-AC1 and AC2 hold.",
       "agent": "slotsense-devops-engineer",
       "estimate_h": 8,
       "depends_on": [
@@ -6565,7 +6565,7 @@
       "story": "P7-S01",
       "layer": "SEC",
       "title": "Require a reason, an expiry and a security reviewer for every suppression",
-      "detail": "`security/suppressions.yaml` as the only place to suppress findings: reason, expiry at most 90 days and approver; CODEOWNERS makes a security reviewer's approval mandatory; CI fails on an expired or incomplete entry. Done when: P7-S01-AC4 holds.",
+      "detail": "`security/suppressions.toml` (TOML read with the standard library, as the register in D-56) as the only place to suppress findings: reason, expiry at most 90 days and approver; CODEOWNERS makes a security reviewer's approval mandatory; CI fails on an expired or incomplete entry. Done when: P7-S01-AC4 holds.",
       "agent": "slotsense-security-engineer",
       "estimate_h": 3,
       "depends_on": [
