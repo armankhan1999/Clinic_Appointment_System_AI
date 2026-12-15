@@ -13,6 +13,7 @@ from db_move import (
     ReportError,
     compare,
     main,
+    take_fingerprint,
 )
 
 from fingerprint import PHASE1_TABLES, TableFingerprint
@@ -89,6 +90,7 @@ def test_the_report_round_trips_through_json_and_holds_counts_and_hashes_only() 
         ({"format": 99}, "report format 99 is not 1"),
         ({"tables": {}}, "tables differ from the Phase 1 list"),
         ({"schema": "Clinic; drop"}, "unsafe schema name"),
+        ({"schema": "clinic\n"}, "unsafe schema name"),
         (
             {"tables": {name: {"rows": 1, "hash": "h", "method": "sampled"} for name in PHASE1_TABLES}},
             "unknown hashing method",
@@ -99,6 +101,14 @@ def test_a_malformed_report_is_refused(change: dict[str, object], message: str) 
     document = report().to_json() | change
     with pytest.raises(ReportError, match=message):
         MoveFingerprint.from_json(document)
+
+
+async def test_take_fingerprint_refuses_an_unsafe_schema_before_connecting() -> None:
+    from .test_config import make_settings
+
+    for schema in ("Clinic", "clinic\n"):
+        with pytest.raises(ReportError, match="unsafe schema name"):
+            await take_fingerprint(make_settings(), schema)
 
 
 def write(path: Path, fingerprint: MoveFingerprint) -> Path:

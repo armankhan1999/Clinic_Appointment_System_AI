@@ -35,7 +35,8 @@ REPORT_FORMAT: Final = 1
 REF_SEQUENCE: Final = "appointment_ref_seq"
 AUDIT_SEQUENCE: Final = "audit_log.id"
 DATABASE_VARIABLE_PREFIXES: Final = ("DB_", "SUPABASE_PROJECT_REF")
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# Used with fullmatch: `$` with match would accept a trailing newline.
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _METHODS: Final[tuple[Literal["whole", "ranged"], ...]] = ("whole", "ranged")
 
 _SEQUENCE_VALUES = text(
@@ -76,7 +77,7 @@ class MoveFingerprint:
         if document.get("format") != REPORT_FORMAT:
             raise ReportError(f"report format {document.get('format')} is not {REPORT_FORMAT}")
         schema = document.get("schema")
-        if not isinstance(schema, str) or not _IDENTIFIER.match(schema):
+        if not isinstance(schema, str) or not _IDENTIFIER.fullmatch(schema):
             raise ReportError("unsafe schema name in the report")
         tables = document.get("tables")
         if not isinstance(tables, dict) or set(tables) != set(PHASE1_TABLES):
@@ -128,7 +129,7 @@ def compare(
 
 async def take_fingerprint(settings: Settings, schema: str) -> MoveFingerprint:
     """Read the fingerprint of `schema` as its owner, in one read-only repeatable-read transaction."""
-    if not _IDENTIFIER.match(schema):
+    if not _IDENTIFIER.fullmatch(schema):
         raise ReportError("unsafe schema name")
     engine = make_engine(DbTarget.migrator(settings, schema), settings, null_pool=True)
     try:

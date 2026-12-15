@@ -27,7 +27,8 @@ from typing import Final, Literal, TypedDict
 
 from sqlalchemy import Connection, text
 
-_IDENTIFIER: Final = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# Used with fullmatch: `$` with match would accept a trailing newline.
+_IDENTIFIER: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 RANGE_THRESHOLD_ROWS: Final = 1_000_000
 RANGE_SIZE: Final = 100_000
@@ -112,7 +113,7 @@ PHASE1_TABLES: Final[Mapping[str, TableSpec]] = {
 
 
 def _quoted(name: str) -> str:
-    if not _IDENTIFIER.match(name):
+    if not _IDENTIFIER.fullmatch(name):
         raise ValueError(f"unsafe identifier {name!r}")
     return f'"{name}"'
 

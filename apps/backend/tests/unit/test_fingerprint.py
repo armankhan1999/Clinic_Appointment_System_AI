@@ -54,7 +54,7 @@ def test_sql_quotes_every_identifier_and_binds_no_values() -> None:
     assert 'FROM "clinic_test"."reminders"' in ranged
 
 
-@pytest.mark.parametrize("schema", ["Clinic", "clinic; drop table x", 'clinic"', "", "1clinic"])
+@pytest.mark.parametrize("schema", ["Clinic", "clinic; drop table x", 'clinic"', "", "1clinic", "clinic\n"])
 def test_unsafe_schema_names_are_refused(schema: str) -> None:
     with pytest.raises(ValueError, match="unsafe identifier"):
         whole_table_sql(schema, "reminders", PHASE1_TABLES["reminders"])
@@ -134,5 +134,6 @@ def test_the_tenant_check_binds_the_tenant_and_quotes_the_table() -> None:
         "SELECT count(*) FILTER (WHERE tenant_id IS DISTINCT FROM CAST(:tenant_id AS uuid)) "
         'FROM "clinic_test"."audit_log"'
     )
-    with pytest.raises(ValueError, match="unsafe identifier"):
-        other_tenant_sql("clinic_test", "audit_log; select 1")
+    for table in ("audit_log; select 1", "audit_log\n"):
+        with pytest.raises(ValueError, match="unsafe identifier"):
+            other_tenant_sql("clinic_test", table)

@@ -3,7 +3,9 @@
 Values reach the database only as bound parameters. This test fails on SQL text built with an f-string, `%`,
 `.format()` (including a SQL template with `{name}` fields formatted elsewhere) or `+` in the application
 (`src`), its scripts and the migrations, unless every formatted expression is an identifier that the code
-checks against a fixed pattern or constant set and that is named, with the check, in CHECKED_IDENTIFIERS.
+checks against a fixed pattern or constant set and that is named, with the check and the number of times the
+file formats it, in CHECKED_IDENTIFIERS. The count makes a new use of the same expression text elsewhere in
+the file fail until someone reads it and raises the count.
 
 ruff's S608 (enabled through the `S` rule set) catches DML built this way but not DDL, GRANT or SET
 (probed with ruff 0.17.3 on 15 Dec 2026), which is where migrations format identifiers; this guard covers
@@ -16,6 +18,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from string import Formatter
@@ -25,39 +28,87 @@ import pytest
 BACKEND = Path(__file__).resolve().parents[2]
 SCANNED_ROOTS = (BACKEND / "src", BACKEND / "scripts", BACKEND / "migrations")
 
+
+@dataclass(frozen=True)
+class Checked:
+    """An expression a file may format into SQL text: how often it does, and the check that makes it safe."""
+
+    count: int
+    reason: str
+
+
 _CHECKED_SCHEMA_SET = "_target() checks every SchemaSet name against _IDENTIFIER before any statement"
-# Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the check that
-# makes each one a safe identifier. A new expression, or an old one in a new file, needs a new entry.
-CHECKED_IDENTIFIERS: dict[str, dict[str, str]] = {
+_CHECKED_BASELINE = _CHECKED_SCHEMA_SET.replace("every SchemaSet name", "the schema and app role")
+# Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
+# times the file formats each and the check that makes it a safe identifier. A new expression, an old one in
+# a new file, or one more use of an old one needs its entry added or its count raised.
+CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     "migrations/env.py": {
-        "schema": "SchemaSet.named/.containing return only the configured schema names; quoted",
+        "schema": Checked(1, "SchemaSet.named/.containing return only the configured schema names; quoted"),
     },
     "migrations/platform/versions/p001_tenant_catalog.py": {
-        "table": "loop over the constant tuples T6_TABLES, FORCED_TABLES, OPS_DML_TABLES and TABLES",
-        "roles.platform_ops_role": _CHECKED_SCHEMA_SET,
-        "roles.maintenance_role": _CHECKED_SCHEMA_SET,
-        "schema": _CHECKED_SCHEMA_SET,
-        "signature": "keys of the constant FUNCTIONS mapping",
-        "grantees": "joined role names from _function_grants(roles), each checked in _target()",
-        "settings_table": "built from schema_set.tenant_schema, checked in _target(), and quoted",
-        "{s}": "FUNCTIONS templates, formatted with s=schema, which _target() checks",
+        "table": Checked(
+            7, "loop over the constant tuples T6_TABLES, FORCED_TABLES, OPS_DML_TABLES and TABLES"
+        ),
+        "roles.platform_ops_role": Checked(5, _CHECKED_SCHEMA_SET),
+        "roles.maintenance_role": Checked(2, _CHECKED_SCHEMA_SET),
+        "schema": Checked(3, _CHECKED_SCHEMA_SET),
+        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "grantees": Checked(1, "joined role names from _function_grants(roles), each checked in _target()"),
+        "settings_table": Checked(2, "built from schema_set.tenant_schema, checked in _target(), and quoted"),
+        "{s}": Checked(4, "FUNCTIONS templates, formatted with s=schema, which _target() checks"),
     },
     "migrations/tenant/fingerprint.py": {
-        "row": "column names from the constant TABLES specs, each checked and quoted by _quoted()",
-        "key": "key column from the constant TABLES specs, checked and quoted by _quoted()",
-        "source": "schema and table names checked and quoted by _quoted()",
-        "numbered": "subquery text built in the same function from the checked row, key and source",
-        "ranges": "subquery text built in the same function from the checked numbered query",
-        "calls": "set_config/current_setting calls whose names and values are bind parameters",
-        "i": "integer loop index that numbers bind-parameter names (:n0, :v0, ...)",
+        "row": Checked(
+            2, "column names from the constant TABLES specs, each checked and quoted by _quoted()"
+        ),
+        "key": Checked(3, "key column from the constant TABLES specs, checked and quoted by _quoted()"),
+        "source": Checked(3, "schema and table names checked and quoted by _quoted()"),
+        "numbered": Checked(
+            1, "subquery text built in the same function from the checked row, key and source"
+        ),
+        "ranges": Checked(1, "subquery text built in the same function from the checked numbered query"),
+        "calls": Checked(2, "set_config/current_setting calls whose names and values are bind parameters"),
+        "i": Checked(2, "integer loop index that numbers bind-parameter names (:n0, :v0, ...)"),
+        "_quoted(schema)": Checked(
+            1, "_quoted() checks the name with _IDENTIFIER.fullmatch and double-quotes it"
+        ),
+        "_quoted(table)": Checked(
+            1, "_quoted() checks the name with _IDENTIFIER.fullmatch and double-quotes it"
+        ),
     },
     "migrations/tenant/versions/0001_baseline.py": {
-        "schema": _CHECKED_SCHEMA_SET.replace("every SchemaSet name", "the schema and app role"),
-        "app_role": _CHECKED_SCHEMA_SET.replace("every SchemaSet name", "the schema and app role"),
-        "table": "loop over the constant tuple TABLES",
+        "schema": Checked(4, _CHECKED_BASELINE),
+        "app_role": Checked(6, _CHECKED_BASELINE),
+        "table": Checked(3, "loop over the constant tuple TABLES"),
     },
     "migrations/tenant/versions/0003_login_failures.py": {
-        "_app_role()": "_app_role() returns the role only after the _IDENTIFIER check",
+        "_app_role()": Checked(1, "_app_role() returns the role only after the _IDENTIFIER check"),
+    },
+    "migrations/tenant/versions/0004_tenant_foundation.py": {
+        "{s}": Checked(8, "HELPER and TABLE_DDL templates, formatted with s=schema, which _target() checks"),
+        "schema": Checked(5, _CHECKED_SCHEMA_SET),
+        "roles.app_role": Checked(1, _CHECKED_SCHEMA_SET),
+        "roles.gateway_role": Checked(2, _CHECKED_SCHEMA_SET),
+        "roles.maintenance_role": Checked(1, _CHECKED_SCHEMA_SET),
+        "policy_roles": Checked(
+            1, "the three roles checked in _target(), joined with the constant clinic_migrator"
+        ),
+        "table": Checked(
+            10,
+            "loop over the constant tuples PHASE1_TABLES and NEW_TABLES (both checked in _target()),"
+            " VERSIONED_TABLES and KERNEL_TABLES",
+        ),
+        "', '.join(PHASE1_TABLES)": Checked(
+            1, "keys of the constant PHASE1_TABLES, each checked in _target()"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+        "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
+    },
+    "scripts/db_move.py": {
+        "schema": Checked(
+            1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
+        ),
     },
 }
 
@@ -197,21 +248,34 @@ def sql_built_by_formatting(source: str) -> list[Finding]:
     return sorted(findings, key=lambda finding: (finding.line, finding.form))
 
 
-def violations(path: Path, relative: str) -> list[str]:
-    allowed = CHECKED_IDENTIFIERS.get(relative, {})
-    return [
+def violations(
+    path: Path, relative: str, allow_list: dict[str, dict[str, Checked]] = CHECKED_IDENTIFIERS
+) -> list[str]:
+    allowed = allow_list.get(relative, {})
+    findings = sql_built_by_formatting(path.read_text(encoding="utf-8"))
+    problems = [
         f"{relative}:{finding.line} SQL built with {finding.form} from {list(unchecked)}"
-        for finding in sql_built_by_formatting(path.read_text(encoding="utf-8"))
+        for finding in findings
         if (unchecked := [expression for expression in finding.expressions if expression not in allowed])
     ]
+    uses = Counter(expression for finding in findings for expression in finding.expressions)
+    problems += [
+        f"{relative}: {expression!r} is formatted into SQL {uses[expression]} times; "
+        f"CHECKED_IDENTIFIERS allows {checked.count}"
+        for expression, checked in allowed.items()
+        if uses[expression] and uses[expression] != checked.count
+    ]
+    return problems
 
 
-def scan(roots: tuple[Path, ...], base: Path) -> dict[str, list[str]]:
+def scan(
+    roots: tuple[Path, ...], base: Path, allow_list: dict[str, dict[str, Checked]] = CHECKED_IDENTIFIERS
+) -> dict[str, list[str]]:
     files = sorted(path for root in roots for path in root.rglob("*.py"))
     found: dict[str, list[str]] = {}
     for path in files:
         relative = path.relative_to(base).as_posix()
-        if problems := violations(path, relative):
+        if problems := violations(path, relative, allow_list):
             found[relative] = problems
     return found
 
@@ -284,6 +348,22 @@ def test_an_identifier_allowed_in_one_file_is_not_allowed_in_another(tmp_path: P
     assert "migrations/tenant/versions/0001_baseline.py" in CHECKED_IDENTIFIERS
     assert "table" in CHECKED_IDENTIFIERS["migrations/tenant/versions/0001_baseline.py"]
     assert list(scan((tmp_path / "src",), tmp_path)) == ["src/clinic/fixture_ddl.py"]
+
+
+def test_a_checked_identifier_formatted_more_often_than_listed_fails(tmp_path: Path) -> None:
+    module = tmp_path / "migrations" / "fixture_ddl.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        UNSAFE["ddl"] + "\n\ndef r(table: str) -> str:\n    return f'DROP TABLE {table}'\n", encoding="utf-8"
+    )
+    allow_list = {"migrations/fixture_ddl.py": {"table": Checked(1, "loop over a constant tuple")}}
+    assert scan((tmp_path / "migrations",), tmp_path, allow_list) == {
+        "migrations/fixture_ddl.py": [
+            "migrations/fixture_ddl.py: 'table' is formatted into SQL 2 times; CHECKED_IDENTIFIERS allows 1"
+        ]
+    }
+    allow_list["migrations/fixture_ddl.py"]["table"] = Checked(2, "loop over a constant tuple")
+    assert scan((tmp_path / "migrations",), tmp_path, allow_list) == {}
 
 
 def test_ruff_s608_also_rejects_the_fixture_query(tmp_path: Path) -> None:
