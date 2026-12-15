@@ -629,6 +629,18 @@
    "date": "15 Dec 2026",
    "commit": "5cf6496",
    "note": "Platform revision p004; route changes need two operators and a share lock; applied to the Mumbai dev database."
+  },
+  "P2-S07-T02": {
+   "status": "done",
+   "date": "16 Dec 2026",
+   "commit": "0ac1758",
+   "note": "Entitlements.require and limit with a 60 s cache that fails safely; unit 1279 and database 4 passed."
+  },
+  "P4-S02-T03": {
+   "status": "done",
+   "date": "16 Dec 2026",
+   "commit": "4f0197f",
+   "note": "Versions, dead letters, stored payloads and FIFO groups against the local adapters (D-69); the S3 and SSE-KMS half of AC5 comes with P4-S02-T04. Unit 1425 and database 4 passed."
   }
  },
  "log": [
@@ -1037,6 +1049,24 @@
    "status": "done",
    "commit": "5cf6496",
    "note": "Platform revision p004; route changes need two operators and a share lock; applied to the Mumbai dev database."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P2-S07-T02"
+   ],
+   "status": "done",
+   "commit": "0ac1758",
+   "note": "Entitlements.require and limit with a 60 s cache that fails safely; unit 1279 and database 4 passed."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P4-S02-T03"
+   ],
+   "status": "done",
+   "commit": "4f0197f",
+   "note": "Versions, dead letters, stored payloads and FIFO groups against the local adapters (D-69); the S3 and SSE-KMS half of AC5 comes with P4-S02-T04. Unit 1425 and database 4 passed."
   }
  ]
 }
