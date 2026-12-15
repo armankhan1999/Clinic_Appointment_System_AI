@@ -23,6 +23,9 @@ SET_CONTEXT: Final[TextClause] = text(
     " set_config('app.request_id', :request_id, true)"
 ).execution_options(**{TENANT_CONTEXT_OPTION: True})
 
+# Marks the lookup that finds a request's tenant (lookup.py): the guard does not report it.
+TENANT_LOOKUP_OPTION: Final = "clinic_tenant_lookup"
+
 INSUFFICIENT_PRIVILEGE: Final = "42501"
 # The SQLSTATE alone is not enough: a write into another tenant's row (RLS WITH CHECK), a missing grant and
 # the append-only audit trigger raise 42501 too, and those are not a missing context.

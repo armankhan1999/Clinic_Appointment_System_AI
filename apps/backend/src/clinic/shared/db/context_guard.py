@@ -4,7 +4,8 @@ Until revision 0008 drops the permissive policy, a statement without `app.tenant
 fails and nobody would notice. The guard watches every transaction on the engines of Phase 1 processes: the
 unit of work's first statement (`SET_CONTEXT`, marked with `TENANT_CONTEXT_OPTION`) marks the transaction, and
 the first other statement of an unmarked transaction logs `tenant_context_missing` with the entry point that
-ran it. Gate G2 needs seven days without one before R0.2.
+ran it. Gate G2 needs seven days without one before R0.2. The lookup that finds a request's tenant (lookup.py)
+runs before there is one and is the only other statement the guard lets pass.
 
 The mark lives in the connection's `info`, which a pooled connection keeps between borrowers, so every
 BEGIN, COMMIT and ROLLBACK clears it. The line names the route only: the async caller's frames are not on the
@@ -20,7 +21,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine, ExecutionContext
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from clinic.shared.db.tenant_context import TENANT_CONTEXT_OPTION
+from clinic.shared.db.tenant_context import TENANT_CONTEXT_OPTION, TENANT_LOOKUP_OPTION
 from clinic.shared.observability import entry_point_var
 
 log = structlog.get_logger(__name__)
@@ -63,6 +64,8 @@ def install_context_guard(engine: Engine | AsyncEngine, *, on_miss: MissHandler 
     ) -> None:
         if context is not None and context.execution_options.get(TENANT_CONTEXT_OPTION):
             conn.info[_CONTEXT_SET] = True
+            return
+        if context is not None and context.execution_options.get(TENANT_LOOKUP_OPTION):
             return
         if conn.info.get(_CONTEXT_SET) or conn.info.get(_REPORTED):
             return
