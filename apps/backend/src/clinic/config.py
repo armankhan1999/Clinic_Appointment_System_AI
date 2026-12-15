@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -64,6 +65,11 @@ class GatewaySettings(ProcessSettings):
     webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
 
 
+# A lowercase PostgreSQL identifier of at most 63 bytes (NAMEDATALEN - 1), used with fullmatch: schema names
+# are formatted into SQL (search_path, migrations), where bind parameters cannot go.
+_SQL_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
 class Settings(ProcessSettings):
     # Supabase pooler logins are `role.<project_ref>`; leave empty for a plain Postgres server (CI).
     supabase_project_ref: str = ""
@@ -120,6 +126,13 @@ class Settings(ProcessSettings):
                 "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
             )
         return self
+
+    @field_validator("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
+    @classmethod
+    def _schema_is_an_identifier(cls, value: str) -> str:
+        if not _SQL_IDENTIFIER.fullmatch(value):
+            raise ValueError("must be 1-63 of a-z, 0-9 and _, not starting with a digit")
+        return value
 
     @field_validator("clinic_timezone")
     @classmethod

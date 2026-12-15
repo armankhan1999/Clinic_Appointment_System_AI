@@ -44,7 +44,11 @@ _CHECKED_BASELINE = _CHECKED_SCHEMA_SET.replace("every SchemaSet name", "the sch
 # a new file, or one more use of an old one needs its entry added or its count raised.
 CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     "migrations/env.py": {
-        "schema": Checked(1, "SchemaSet.named/.containing return only the configured schema names; quoted"),
+        "schema": Checked(
+            1,
+            "a configured schema name from SchemaSet; Settings checks it with _SQL_IDENTIFIER.fullmatch;"
+            " quoted",
+        ),
     },
     "migrations/platform/versions/p001_tenant_catalog.py": {
         "table": Checked(

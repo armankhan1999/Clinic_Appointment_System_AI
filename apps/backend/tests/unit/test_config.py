@@ -174,6 +174,25 @@ def test_every_configured_schema_must_be_distinct() -> None:
         make_settings(db_test_platform_schema="platform")
 
 
+SCHEMA_FIELDS = ("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
+
+
+@pytest.mark.parametrize("field", SCHEMA_FIELDS)
+@pytest.mark.parametrize(
+    "value", ["Clinic", "clinic\n", 'clinic"; drop schema x', "1clinic", "clinic-test", "", "a" * 64]
+)
+def test_schema_names_must_be_lowercase_sql_identifiers(field: str, value: str) -> None:
+    """Schema names are formatted into SQL (search_path, migrations), where bind parameters cannot go."""
+    with pytest.raises(ValidationError) as caught:
+        make_settings(**{field: value})
+    assert [error["loc"] for error in caught.value.errors()] == [(field,)]
+
+
+def test_schema_names_up_to_63_characters_are_accepted() -> None:
+    settings = make_settings(db_test_schema="clinic_test_b", db_test_platform_schema="p" * 63)
+    assert (settings.db_test_schema, settings.db_test_platform_schema) == ("clinic_test_b", "p" * 63)
+
+
 def test_schema_sets_pair_each_schema_with_its_twin_and_roles() -> None:
     settings = make_settings()
     dev, test = SchemaSet.named(settings, "dev"), SchemaSet.named(settings, "test")
