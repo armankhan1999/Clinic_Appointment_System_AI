@@ -26,6 +26,7 @@ sources = [
 # cvss_score = 0.0                      # optional, as reported
 # cvss_vector = "<as reported>"         # optional
 # severity = "high"
+# source_severity = "high"              # optional, the level the source reports; without it, cvss_score decides
 # severity_note = ""                    # required when severity differs from the source's
 # unauthenticated = false
 # personal_data = false
@@ -34,8 +35,21 @@ sources = [
 # recorded_on = 2026-01-01
 # due_on = 2026-01-31                   # found_on + deadline_days[severity]
 # status = "open"
-# fix_ref = ""                          # commit or pull request, when fixed
+# fix_ref = ""                          # commit or pull request; required with fixed_on when fixed
+# fixed_on = 2026-01-15                 # when fixed
+# verified_on = 2026-01-16              # when verified
 # threats = []                          # e.g. ["TH-20"]
 # controls = []                         # e.g. ["CTL-15"]
 # incident = ""
-# acceptance = { reason = "", approver = "", accepted_on = 2026-01-01, expires_on = 2026-03-31 }  # only when accepted
+#
+# Risk acceptance (P7-S08-AC3). To accept a finding instead of fixing it, set status = "accepted" and put this table
+# after the finding's other fields. All four fields are required. At expiry the finding is open again and due that
+# day; a new acceptance is a new decision with a new reason.
+#
+# [finding.acceptance]
+# reason = "<why the risk is tolerable and what limits it>"
+# approver = "<security lead and GitHub handle>"
+# accepted_on = 2026-01-01
+# expires_on = 2026-03-31               # at most max_acceptance_days after accepted_on
+#
+# Check the register after every change, from apps/backend: uv run python scripts/vuln_register.py check
