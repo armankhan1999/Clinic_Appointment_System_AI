@@ -791,6 +791,486 @@
    "date": "16 Dec 2026",
    "commit": "03368fe",
    "note": "docs/security/runbooks/secret-leak.md written. Waits for the security lead; the link from the failed scan needs the CI scan (P7-S01-T03, deferred)."
+  },
+  "P2-S05-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S09-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S10-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T07": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P2-S11-T08": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P3-S03-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P4-S03-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S01-T07": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S02-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S02-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S03-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S03-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S03-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S04-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S04-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S04-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S04-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S04-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S05-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S05-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S05-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S06-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S06-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S06-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S06-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S07-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S07-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S07-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T07": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T08": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P5-S08-T09": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S01-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S02-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S02-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S02-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S02-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S03-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S04-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S05-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S05-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S05-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S05-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S06-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S06-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S06-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S06-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S06-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S07-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S07-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S07-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S09-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S09-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S09-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S09-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S10-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S10-T07": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S10-T08": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S11-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S11-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S11-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P7-S11-T05": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P8-S01-T06": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
+  },
+  "P8-S02-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
   }
  },
  "log": [
@@ -1314,6 +1794,94 @@
    "status": "review",
    "commit": "03368fe",
    "note": "docs/security/runbooks/secret-leak.md written. Waits for the security lead; the link from the failed scan needs the CI scan (P7-S01-T03, deferred)."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P2-S05-T04",
+    "P2-S09-T04",
+    "P2-S10-T04",
+    "P2-S11-T01",
+    "P2-S11-T02",
+    "P2-S11-T03",
+    "P2-S11-T04",
+    "P2-S11-T05",
+    "P2-S11-T06",
+    "P2-S11-T07",
+    "P2-S11-T08",
+    "P3-S03-T04",
+    "P4-S03-T04",
+    "P5-S01-T02",
+    "P5-S01-T03",
+    "P5-S01-T04",
+    "P5-S01-T05",
+    "P5-S01-T06",
+    "P5-S01-T07",
+    "P5-S02-T04",
+    "P5-S02-T05",
+    "P5-S03-T02",
+    "P5-S03-T03",
+    "P5-S03-T05",
+    "P5-S04-T02",
+    "P5-S04-T03",
+    "P5-S04-T04",
+    "P5-S04-T05",
+    "P5-S04-T06",
+    "P5-S05-T02",
+    "P5-S05-T03",
+    "P5-S05-T05",
+    "P5-S06-T02",
+    "P5-S06-T03",
+    "P5-S06-T04",
+    "P5-S06-T05",
+    "P5-S07-T04",
+    "P5-S07-T05",
+    "P5-S07-T06",
+    "P5-S08-T01",
+    "P5-S08-T02",
+    "P5-S08-T03",
+    "P5-S08-T04",
+    "P5-S08-T05",
+    "P5-S08-T06",
+    "P5-S08-T07",
+    "P5-S08-T08",
+    "P5-S08-T09",
+    "P7-S01-T06",
+    "P7-S02-T02",
+    "P7-S02-T03",
+    "P7-S02-T05",
+    "P7-S02-T06",
+    "P7-S03-T03",
+    "P7-S04-T05",
+    "P7-S05-T02",
+    "P7-S05-T03",
+    "P7-S05-T05",
+    "P7-S05-T06",
+    "P7-S06-T01",
+    "P7-S06-T02",
+    "P7-S06-T03",
+    "P7-S06-T04",
+    "P7-S06-T05",
+    "P7-S07-T02",
+    "P7-S07-T03",
+    "P7-S07-T04",
+    "P7-S09-T01",
+    "P7-S09-T02",
+    "P7-S09-T03",
+    "P7-S09-T04",
+    "P7-S10-T06",
+    "P7-S10-T07",
+    "P7-S10-T08",
+    "P7-S11-T02",
+    "P7-S11-T03",
+    "P7-S11-T04",
+    "P7-S11-T05",
+    "P8-S01-T06",
+    "P8-S02-T02"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 at the user's request: build every Phase 2 product feature first, then the go-to-market work. This task is operations, assurance, dedicated hosting or the status page; it comes back before go-live."
   }
  ]
 }
