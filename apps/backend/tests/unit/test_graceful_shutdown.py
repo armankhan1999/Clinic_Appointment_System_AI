@@ -24,7 +24,8 @@ from clinic.entrypoints.lifecycle import GRACEFUL_SHUTDOWN_SECONDS
 from .shutdown_child import HOLD_SECONDS
 from .test_lifecycle import free_port
 
-CHILD = Path(__file__).with_name("shutdown_child.py")
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+CHILD = "tests.unit.shutdown_child"
 POSIX_ONLY = pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows cannot send a POSIX SIGTERM to another process: Popen.send_signal(SIGTERM) and "
@@ -53,6 +54,7 @@ async def start(*args: str, env: dict[str, str] | None = None) -> asyncio.subpro
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=os.environ | (env or {}),
+        cwd=BACKEND_DIR,
     )
 
 
@@ -97,7 +99,7 @@ async def test_sigterm_during_a_request_refuses_new_connections_finishes_it_and_
     kind: str, signal_from: str
 ) -> None:
     port = free_port()
-    child = await start(str(CHILD), kind, str(port), signal_from)
+    child = await start("-m", CHILD, kind, str(port), signal_from)
     try:
         await wait_until_serving(port, child)
         async with httpx.AsyncClient(timeout=GRACEFUL_SHUTDOWN_SECONDS) as client:
@@ -123,11 +125,13 @@ async def test_sigterm_during_a_request_refuses_new_connections_finishes_it_and_
 
 
 @pytest.mark.parametrize("signal_from", SIGNAL_SOURCES)
+@pytest.mark.parametrize("kind", ["worker", "consumer"])
 async def test_sigterm_during_a_worker_unit_reports_draining_finishes_the_unit_and_exits_0(
-    signal_from: str,
+    kind: str, signal_from: str
 ) -> None:
+    """`consumer` is P4-S03-AC3: the unit is a queue message, handled by the worker's own poll loops."""
     port = free_port()
-    child = await start(str(CHILD), "worker", str(port), signal_from)
+    child = await start("-m", CHILD, kind, str(port), signal_from)
     try:
         await wait_until_serving(port, child)
         started = time.monotonic()
@@ -145,10 +149,12 @@ async def test_sigterm_during_a_worker_unit_reports_draining_finishes_the_unit_a
         elapsed = time.monotonic() - started
     finally:
         await stop_if_running(child)
-    assert (readiness.status_code, readiness.json()) == (503, {"status": "draining"})
+    assert (readiness.status_code, readiness.json()["status"]) == (503, "draining")
     assert child.returncode == 0
     assert elapsed < GRACEFUL_SHUTDOWN_SECONDS
     events = log_events(stdout)
+    if kind == "consumer":
+        assert [e["count"] for e in events if e["event"] == "child_messages_left"] == [0]
     work = [(e["event"], e["what"]) for e in events if e["event"].startswith("child_work_")]
     assert work == [("child_work_started", "unit"), ("child_work_finished", "unit")]
     [stopped] = [e for e in events if e["event"] == "process_stopped"]

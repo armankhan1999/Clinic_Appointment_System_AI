@@ -111,14 +111,26 @@ class QueueConsumer:
         # same message, finishes it and starts the next of its group. Standard queues promise no order.
         self._time_limit_s = self._spec.visibility_timeout_s - FIFO_MARGIN_S if self._spec.fifo else None
 
+    @property
+    def queue(self) -> str:
+        return self._queue
+
     async def poll_once(self, *, max_messages: int = MAX_BATCH, wait_seconds: float = 0.0) -> list[Outcome]:
-        """Receive one batch and handle its messages one at a time, each in its own transaction.
+        """Receive one batch and handle its messages one at a time, each in its own transaction."""
+        messages = await self.receive(max_messages=max_messages, wait_seconds=wait_seconds)
+        return [await self.handle(message) for message in messages]
+
+    async def receive(self, *, max_messages: int, wait_seconds: float) -> list[ReceivedMessage]:
+        """The messages of one poll, each still to be given to `handle` or, with `hide`, back to the queue.
 
         A FIFO queue gives one message per receive. Run several polls at once to handle several groups.
         """
         limit = 1 if self._spec.fifo else max_messages
-        messages = await self._port.receive(self._queue, max_messages=limit, wait_seconds=wait_seconds)
-        return [await self.handle(message) for message in messages]
+        return await self._port.receive(self._queue, max_messages=limit, wait_seconds=wait_seconds)
+
+    async def hide(self, message: ReceivedMessage, seconds: float) -> None:
+        """Keep a received message from every other worker for `seconds` from now; 0 gives it back."""
+        await self._port.change_visibility(self._queue, message.receipt, seconds)
 
     async def handle(self, message: ReceivedMessage) -> Outcome:
         fields: LogFields = {

@@ -1,15 +1,20 @@
 """P1-S03-T01 (backend LLD 6.8): one command per process, `python -m clinic.entrypoints.<process>`.
 
 The api keeps the Phase 1 app factory. The gateway serves its health and readiness checks; its webhook routes
-come with P4-S04-T02. The worker and the scheduler say plainly that nothing is built for them yet and serve
-only their health port (P1-S03-T02; their loops come with P4-S02, P4-S03). migrate upgrades the platform
-history, then the tenant one. Nothing here opens a database connection.
+come with P4-S04-T02. The worker refuses to start for a queue it cannot consume (P4-S03-T01; its poll loops
+are tested in test_worker_polling.py). Without queues it says plainly that it has no work, as the scheduler
+does (P4-S03-T02), and serves only its health port (P1-S03-T02). migrate upgrades the platform history, then
+the tenant one. Nothing here opens a database connection.
 """
 
+import asyncio
 import json
+import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -18,8 +23,16 @@ from alembic.script import ScriptDirectory
 
 from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.shared.db import UnitOfWork
+from clinic.shared.health import Readiness
+from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.messaging.consumer import QueueConsumer
+from clinic.shared.messaging.envelope import Envelope, outbox_message
+from clinic.shared.messaging.local_queue import LocalQueue
 
+from .messaging_doubles import offline_sessions, outbox_row
 from .test_config import make_settings
+from .test_lifecycle import free_port
 
 # Made-up values; no test here reaches a database.
 GATEWAY_DB_PASSWORD = "made-up-gateway-password"
@@ -214,28 +227,105 @@ class RunProcess:
         return 0
 
 
-def test_the_worker_says_it_has_no_consumers_and_serves_only_its_health_port(
+def test_a_worker_without_queues_says_it_has_no_work_and_serves_only_its_health_port(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run = RunProcess()
     monkeypatch.setattr(worker, "run_process", run)
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
     monkeypatch.setenv("WORKER_HEALTH_PORT", "8093")
-    assert worker.main(["--queues", "inbox-messaging,inbox-payments"]) == 0
+    assert worker.main([]) == 0
     assert run.calls == [("worker", 8093, lifecycle.no_work)]
     events = log_events(capsys.readouterr().out)
     assert [(e["event"], e["level"]) for e in events] == [
         ("process_started", "info"),
         ("process_has_no_work", "warning"),
     ]
-    assert (events[0]["queues"], events[0]["health_port"]) == (["inbox-messaging", "inbox-payments"], 8093)
+    assert (events[0]["queues"], events[0]["health_port"]) == ([], 8093)
     assert events[1]["process"] == "worker"
 
 
-@pytest.mark.parametrize("queues", ["", "Inbox", "inbox messaging", "inbox-messaging,,x"])
-def test_the_worker_refuses_malformed_queue_names(queues: str) -> None:
+@pytest.mark.parametrize(
+    "queues", ["", "Inbox", "inbox messaging", "inbox-messaging,,x", "events,unknown", "events-ordered.fifo"]
+)
+def test_the_worker_refuses_names_that_are_not_queues(queues: str) -> None:
     with pytest.raises(SystemExit) as exited:
         worker.main(["--queues", queues])
     assert exited.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "variable"),
+    [(["--queues", "inbox-messaging,events"], "jobs"), ([], " inbox-messaging , events ")],
+)
+def test_the_worker_refuses_to_start_for_a_queue_without_a_consumer(
+    argv: list[str],
+    variable: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Started, it would look healthy while nothing consumed the queue. --queues replaces WORKER_QUEUES."""
+    monkeypatch.setenv("WORKER_QUEUES", variable)
+    events_consumer = consumer_of("events", LocalQueue(), tmp_path)
+    assert worker.main(argv) == EXIT_CONFIG
+    assert worker.main(argv, consumers=[events_consumer]) == EXIT_CONFIG
+    refused = [e for e in log_events(capsys.readouterr().out) if e["event"] == "worker_refused"]
+    assert [e["queues"] for e in refused] == [["inbox-messaging", "events"], ["inbox-messaging"]]
+    assert {(e["level"], e["process"]) for e in refused} == {("error", "worker")}
+    assert all("no consumer" in e["reason"] for e in refused)
+
+
+def test_the_worker_needs_a_poll_loop_for_every_queue(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setenv("WORKER_CONCURRENCY", "1")
+    consumers = [consumer_of(queue, LocalQueue(), tmp_path) for queue in ("events", "events-ordered")]
+    assert worker.main(["--queues", "events,events-ordered"], consumers=consumers) == EXIT_CONFIG
+    [refused] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "worker_refused"]
+    assert "WORKER_CONCURRENCY" in refused["reason"]
+
+
+def consumer_of(queue: str, port: LocalQueue, objects: Path) -> QueueConsumer:
+    """Its handler asks the process to stop, as ECS does, and then finishes."""
+
+    async def handler(envelope: Envelope, uow: UnitOfWork) -> None:
+        signal.raise_signal(signal.SIGTERM)
+        await asyncio.sleep(0.05)
+
+    return QueueConsumer(
+        name="tests.entrypoints",
+        queue=queue,
+        port=port,
+        sessions=offline_sessions(),
+        objects=LocalObjectStore(objects),
+        handler=handler,
+    )
+
+
+def test_the_worker_consumes_its_queues_until_sigterm_and_exits_0(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The whole command with a consumer; only the database's answer is made up."""
+
+    @asynccontextmanager
+    async def answering(process: str, settings: object) -> AsyncIterator[Readiness]:
+        yield ready
+
+    monkeypatch.setattr(worker, "database_readiness", answering)
+    monkeypatch.setenv("WORKER_HEALTH_PORT", str(free_port()))
+    monkeypatch.setenv("WORKER_CONCURRENCY", "3")
+    queue = LocalQueue()
+    asyncio.run(queue.send("events", outbox_message(outbox_row())))
+    consumers = [consumer_of("events", queue, tmp_path)]
+    assert worker.main(["--queues", "events,events"], consumers=consumers) == 0
+    assert asyncio.run(queue.receive("events", max_messages=1, wait_seconds=0)) == []
+    events = log_events(capsys.readouterr().out)
+    assert (events[0]["queues"], events[0]["concurrency"]) == (["events"], 3)
+    names = [e["event"] for e in events]
+    assert "process_has_no_work" not in names
+    assert names.index("shutdown_requested") < names.index("queue_message_handled")
+    assert names[-1] == "process_stopped"
 
 
 def test_the_scheduler_says_it_has_no_schedule_and_serves_only_its_health_port(
