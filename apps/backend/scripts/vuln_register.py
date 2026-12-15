@@ -52,6 +52,9 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za
 _DIGIT_RUN = re.compile(r"(?<![\w+])\+?\(?\d[\d\s()-]*\d(?!\w)")
 
 
+_FUTURE = "must not be in the future"
+
+
 class RegisterError(Exception):
     """A file cannot be read, parsed or written (exit code 2)."""
 
@@ -452,6 +455,27 @@ def validate(document: Mapping[str, object]) -> Validation:
     return Validation(policy, tuple(findings), frozenset(positions), len(tables), tuple(violations))
 
 
+def future_dates(document: Mapping[str, object], today: date) -> list[Violation]:
+    """Dates that have not happened yet: a later start would move a deadline or stretch an acceptance."""
+    # India is ahead of UTC, so an entry written there after midnight is dated one day after today's UTC date.
+    latest = today + timedelta(days=1)
+    violations: list[Violation] = []
+    for position, raw in enumerate(_tables(document, "finding", "register")[0], start=1):
+        if not isinstance(raw, dict):
+            continue
+        acceptance = raw.get("acceptance")
+        dates = {name: raw.get(name) for name in ("found_on", "recorded_on", "fixed_on", "verified_on")}
+        dates["acceptance.accepted_on"] = (
+            acceptance.get("accepted_on") if isinstance(acceptance, dict) else None
+        )
+        violations += [
+            Violation(_finding_id(raw) or f"finding {position}", name, _FUTURE)
+            for name, value in dates.items()
+            if isinstance(value, date) and not isinstance(value, datetime) and value > latest
+        ]
+    return violations
+
+
 def expired_acceptances(findings: Sequence[Finding], today: date) -> list[Violation]:
     return [
         Violation(
@@ -485,6 +509,9 @@ def check_suppressions(
         if not any(targets):
             fields.flag("fingerprint", "required, or a path")
         expires_on = fields.period_end("approved_on", "expires_on", max_days)
+        approved_on = raw.get("approved_on")
+        if expires_on and isinstance(approved_on, date) and approved_on > today + timedelta(days=1):
+            fields.flag("approved_on", _FUTURE)
         if expires_on and today > expires_on:
             fields.flag("expires_on", f"expired on {expires_on}; renew it with a new approval or remove it")
         register_id = fields.get("register_id", required=True)
@@ -500,8 +527,11 @@ def check_suppressions(
 
 
 def effective_due(finding: Finding) -> date:
-    """When an acceptance ends, the finding is open again and is due that day (vulnerability-register.md)."""
-    return finding.acceptance_expires_on or finding.due_on
+    """An accepted finding is due when its acceptance ends. Reopened, it has its own due date again, so an
+    acceptance left in the file cannot extend it (vulnerability-register.md)."""
+    if finding.status == "accepted" and finding.acceptance_expires_on:
+        return finding.acceptance_expires_on
+    return finding.due_on
 
 
 def _urgency(finding: Finding) -> tuple[date, int, str]:
@@ -634,21 +664,28 @@ def _write_text(path: Path, text: str) -> None:
         raise RegisterError(f"{path.name}: cannot be written ({type(exc).__name__})") from exc
 
 
-def _valid_findings(path: Path) -> tuple[Finding, ...] | None:
+def _valid_findings(path: Path, today: date) -> tuple[Finding, ...] | None:
     """The findings, or None after printing the violations: a wrong date or owner would make a wrong list."""
-    result = validate(load_toml(path))
-    if not result.violations:
+    document = load_toml(path)
+    result = validate(document)
+    violations = [*result.violations, *future_dates(document, today)]
+    if not violations:
         return result.findings
-    for violation in result.violations:
+    for violation in violations:
         print(violation, file=sys.stderr)
-    print(f"{path.name}: {len(result.violations)} violation(s); fix the register first", file=sys.stderr)
+    print(f"{path.name}: {len(violations)} violation(s); fix the register first", file=sys.stderr)
     return None
 
 
 def _check_command(arguments: argparse.Namespace, today: date) -> int:
     register: Path = arguments.register
-    result = validate(load_toml(register))
-    violations = [*result.violations, *expired_acceptances(result.findings, today)]
+    document = load_toml(register)
+    result = validate(document)
+    violations = [
+        *result.violations,
+        *future_dates(document, today),
+        *expired_acceptances(result.findings, today),
+    ]
     suppressions: Path = arguments.suppressions or register.with_name(SUPPRESSIONS_NAME)
     checked = f"{SUPPRESSIONS_NAME}: none"
     if arguments.suppressions or suppressions.exists():
@@ -664,7 +701,7 @@ def _check_command(arguments: argparse.Namespace, today: date) -> int:
 
 
 def _overdue_command(arguments: argparse.Namespace, today: date) -> int:
-    findings = _valid_findings(arguments.register)
+    findings = _valid_findings(arguments.register, today)
     if findings is None:
         return 1
     items = find_overdue(findings, today)
@@ -686,7 +723,7 @@ def _overdue_command(arguments: argparse.Namespace, today: date) -> int:
 
 
 def _report_command(arguments: argparse.Namespace, today: date) -> int:
-    findings = _valid_findings(arguments.register)
+    findings = _valid_findings(arguments.register, today)
     if findings is None:
         return 1
     report = weekly_report(findings, today, arguments.register.name)

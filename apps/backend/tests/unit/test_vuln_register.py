@@ -321,6 +321,18 @@ def test_ac2_expired_acceptance_makes_the_finding_overdue_from_its_expiry(
     )
 
 
+def test_ac2_reopened_finding_gets_its_original_due_date_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An acceptance left in place must not keep extending the deadline of a finding that is open again."""
+    path = write(tmp_path, finding(status="open", acceptance=acceptance(accepted_on=date(2027, 3, 1))))
+
+    code, out, _ = run(capsys, "overdue", "--register", str(path), "--today", "2027-03-20")
+
+    assert code == 1
+    assert "VULN-0001 medium: open, owner backend engineer, due 2027-03-15, 5 day(s) overdue" in out
+
+
 def test_ac2_notices_can_be_written_to_a_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = write(tmp_path, overdue_high())
     notices = tmp_path / "notices.txt"
@@ -533,6 +545,50 @@ def test_ac3_expired_acceptance_is_reported(tmp_path: Path, capsys: pytest.Captu
     assert "VULN-0001 acceptance.expires_on: expired on 2027-01-15" in out
 
 
+@pytest.mark.parametrize("field", ["found_on", "recorded_on", "fixed_on", "verified_on"])
+def test_dates_in_the_future_are_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str
+) -> None:
+    """A mistyped year would otherwise move the deadline, and nothing would report it."""
+    dates = {"found_on": FOUND_ON, "recorded_on": FOUND_ON, "fixed_on": FOUND_ON, "verified_on": FOUND_ON}
+    record = finding(**(dates | {field: date(2027, 12, 15)}))
+
+    code, out = check(capsys, write(tmp_path, record), today="2026-12-15")
+
+    assert code == 1
+    assert f"VULN-0001 {field}: must not be in the future" in out
+
+
+def test_ac3_acceptance_dated_in_the_future_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Otherwise an acceptance recorded today could run for more than 90 days from now."""
+    record = finding(status="accepted", acceptance=acceptance(accepted_on=date(2027, 2, 1)))
+
+    code, out = check(capsys, write(tmp_path, record), today="2026-12-20")
+
+    assert code == 1
+    assert "VULN-0001 acceptance.accepted_on: must not be in the future" in out
+
+
+@pytest.mark.parametrize("command", ["overdue", "report"])
+def test_a_future_date_stops_the_overdue_list_and_the_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    record = finding(found_on=date(2027, 12, 15), recorded_on=date(2027, 12, 15), due_on=date(2028, 3, 14))
+
+    code, out, err = run(capsys, command, "--register", str(write(tmp_path, record)), "--today", "2026-12-15")
+
+    assert (code, out) == (1, "")
+    assert "VULN-0001 found_on: must not be in the future" in err
+
+
+def test_a_date_one_day_ahead_of_utc_is_allowed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """India is ahead of UTC, so a finding recorded there after midnight carries tomorrow's UTC date."""
+    assert check(capsys, write(tmp_path, finding()), today="2026-12-14")[0] == 0
+    assert check(capsys, write(tmp_path, finding()), today="2026-12-13")[0] == 1
+
+
 def test_ac3_unknown_field_in_an_acceptance_is_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -627,6 +683,18 @@ def test_ac3_expired_suppression_is_reported(tmp_path: Path, capsys: pytest.Capt
 
     assert code == 1
     assert "suppression 1 expires_on: expired on 2027-03-15" in out
+
+
+def test_ac3_suppression_approved_in_the_future_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write(tmp_path, finding())
+    write_suppressions(tmp_path, suppression(approved_on=date(2027, 2, 1), expires_on=date(2027, 4, 30)))
+
+    code, out = check(capsys, path)
+
+    assert code == 1
+    assert "suppression 1 approved_on: must not be in the future" in out
 
 
 def test_ac3_suppression_must_name_a_finding_in_the_register(
