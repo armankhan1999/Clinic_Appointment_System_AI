@@ -129,6 +129,9 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
         {"/emergency_phrases/0": "too_long"},
     ),
     ("GET", f"/api/v1/audit?action={'x' * 61}", None, {"/action": "too_long"}),
+    # without a phrase no patient message would be recognised as an emergency (E5-S3-AC1)
+    ("PATCH", "/api/v1/settings", {"emergency_phrases": []}, {"/emergency_phrases": "too_short"}),
+    ("PATCH", "/api/v1/settings", {"emergency_phrases": [" ", ""]}, {"/emergency_phrases": "too_short"}),
     # ranges
     (
         "PUT",

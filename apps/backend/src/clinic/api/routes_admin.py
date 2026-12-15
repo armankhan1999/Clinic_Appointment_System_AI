@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
 from pydantic import Field, field_validator
+from pydantic_core import PydanticKnownError
 
 from clinic.api.deps import Admin, Api
 from clinic.db.models import ClinicInfo
@@ -94,7 +95,12 @@ class SettingsPatch(PatchBody):
     @field_validator("emergency_phrases")
     @classmethod
     def _phrases(cls, value: list[str] | None) -> list[str] | None:
-        return None if value is None else [phrase for phrase in value if phrase]
+        if value is None:
+            return None
+        phrases = [phrase for phrase in value if phrase]
+        if not phrases:  # with no phrase, no message would ever be recognised as an emergency
+            raise PydanticKnownError("too_short", {"field_type": "List", "min_length": 1, "actual_length": 0})
+        return phrases
 
 
 class StaffUserIn(RequestBody):
