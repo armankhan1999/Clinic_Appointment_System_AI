@@ -10,6 +10,9 @@ touched are tenants and operators, which new foreign keys reference, so lock_tim
 - tenant_entitlements follows template T2: forced, tenant_read for the app role through
   platform.current_tenant_id() (p002), ops_all for the ops role and the owner. The service resolves an
   override first, then a pilot, then the plan (data LLD 3.2).
+- An override is asked for by one operator and approved by another, with a reason of 20 to 500 characters;
+  every insert, change and removal of an override row is audited with before and after values but not the
+  reason (audit_row_change, p002).
 - Seeds the switch and limit codes the services check (backend LLD 11.3). Meter rows are seeded by the
   revision of the story that first writes them, and plans and their features by the plan catalogue
   (E05-S04), so neither is seeded here.
@@ -158,23 +161,31 @@ CREATE TABLE tenant_entitlements (
     effective_from timestamptz NOT NULL DEFAULT now(),
     effective_to timestamptz,
     reason text,
+    requested_by_operator_id uuid,
     approved_by_operator_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     version integer NOT NULL DEFAULT 1,
     CONSTRAINT pk_tenant_entitlements PRIMARY KEY (id),
     CONSTRAINT ck_tenant_entitlements_source CHECK (source IN ('plan', 'pilot', 'override')),
+    -- An override has its reason, the operator who asked for it and a different operator who approved it.
     CONSTRAINT ck_tenant_entitlements_override CHECK (
-        source <> 'override' OR (reason IS NOT NULL AND approved_by_operator_id IS NOT NULL)
+        source <> 'override' OR (
+            reason IS NOT NULL AND requested_by_operator_id IS NOT NULL
+            AND approved_by_operator_id IS NOT NULL
+            AND approved_by_operator_id <> requested_by_operator_id
+        )
     ),
     CONSTRAINT ck_tenant_entitlements_effective_to CHECK (effective_to > effective_from),
     CONSTRAINT ck_tenant_entitlements_limit_value CHECK (limit_value >= 0),
-    CONSTRAINT ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 1 AND 500),
+    CONSTRAINT ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 20 AND 500),
     CONSTRAINT ck_tenant_entitlements_version CHECK (version >= 1),
     CONSTRAINT fk_tenant_entitlements_tenant_id FOREIGN KEY (tenant_id)
         REFERENCES tenants (id) ON DELETE RESTRICT,
     CONSTRAINT fk_tenant_entitlements_feature_id FOREIGN KEY (feature_id)
         REFERENCES features (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_entitlements_requested_by_operator_id FOREIGN KEY (requested_by_operator_id)
+        REFERENCES operators (id) ON DELETE RESTRICT,
     CONSTRAINT fk_tenant_entitlements_approved_by_operator_id FOREIGN KEY (approved_by_operator_id)
         REFERENCES operators (id) ON DELETE RESTRICT
 )""",
@@ -182,6 +193,25 @@ CREATE TABLE tenant_entitlements (
     "CREATE UNIQUE INDEX ux_tenant_entitlements_current ON tenant_entitlements "
     "(tenant_id, feature_id, source) WHERE effective_to IS NULL",
     "CREATE INDEX ix_tenant_entitlements_feature_id ON tenant_entitlements (feature_id)",
+    "CREATE INDEX ix_tenant_entitlements_requested_by_operator_id ON tenant_entitlements "
+    "(requested_by_operator_id) WHERE requested_by_operator_id IS NOT NULL",
+    "CREATE INDEX ix_tenant_entitlements_approved_by_operator_id ON tenant_entitlements "
+    "(approved_by_operator_id) WHERE approved_by_operator_id IS NOT NULL",
+)
+# Audited values of an override: everything but the free-text reason. A trigger's WHEN cannot read OLD on
+# INSERT or NEW on DELETE, so each operation has its own trigger.
+OVERRIDE_AUDIT = (
+    "audit_row_change('tenant_entitlement', 'id', 'tenant_id', 'feature_id', 'source', 'enabled', "
+    "'limit_value', 'effective_from', 'effective_to', 'requested_by_operator_id', 'approved_by_operator_id', "
+    "'version')"
+)
+TRIGGERS = (
+    "CREATE TRIGGER tenant_entitlements_audit_insert AFTER INSERT ON tenant_entitlements FOR EACH ROW "
+    f"WHEN (NEW.source = 'override') EXECUTE FUNCTION {OVERRIDE_AUDIT}",
+    "CREATE TRIGGER tenant_entitlements_audit_update AFTER UPDATE ON tenant_entitlements FOR EACH ROW "
+    f"WHEN (OLD.source = 'override' OR NEW.source = 'override') EXECUTE FUNCTION {OVERRIDE_AUDIT}",
+    "CREATE TRIGGER tenant_entitlements_audit_delete AFTER DELETE ON tenant_entitlements FOR EACH ROW "
+    f"WHEN (OLD.source = 'override') EXECUTE FUNCTION {OVERRIDE_AUDIT}",
 )
 
 
@@ -225,6 +255,8 @@ def upgrade() -> None:
             f"USING (tenant_id = (SELECT {schema}.current_tenant_id()))"
         )
         op.execute(f"GRANT SELECT ON {table} TO {app}")
+    for statement in TRIGGERS:
+        op.execute(statement)
     insert = text(
         "INSERT INTO features (id, code, name, kind, unit, description) "
         "VALUES (:id, :code, :name, :kind, :unit, :description)"

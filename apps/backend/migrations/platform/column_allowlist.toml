@@ -95,7 +95,7 @@ plans = ["id", "code", "name", "status", "sort_order", "created_at", "updated_at
 plan_features = ["plan_id", "feature_id", "enabled", "limit_value"]
 tenant_entitlements = [
     "id", "tenant_id", "feature_id", "source", "enabled", "limit_value", "effective_from", "effective_to",
-    "reason", "approved_by_operator_id", "created_at", "updated_at", "version",
+    "reason", "requested_by_operator_id", "approved_by_operator_id", "created_at", "updated_at", "version",
 ]
 
 # p004 (P2-S03-T01). Nothing about the sender of an unrouted webhook: our own account's key, the provider's

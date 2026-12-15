@@ -38,7 +38,8 @@ CURRENT_ENTITLEMENTS = text(
 )
 ENTITLEMENT = text(
     "insert into tenant_entitlements (id, tenant_id, feature_id, source, enabled, limit_value, reason, "
-    "approved_by_operator_id) values (:id, :tenant, :feature, :source, :enabled, :limit, :reason, :approver)"
+    "requested_by_operator_id, approved_by_operator_id) "
+    "values (:id, :tenant, :feature, :source, :enabled, :limit, :reason, :requester, :approver)"
 )
 
 
@@ -90,6 +91,7 @@ def entitlement(tenant: uuid.UUID, feature: uuid.UUID, **overrides: object) -> d
         "enabled": True,
         "limit": None,
         "reason": None,
+        "requester": None,
         "approver": None,
     }
     return values | overrides
@@ -141,22 +143,44 @@ async def test_a_plan_without_a_feature_leaves_it_off_for_the_tenant(
 async def test_an_override_needs_a_reason_and_an_approving_operator(
     owner: AsyncConnection, app: AppRole
 ) -> None:
-    """P2-S07-AC3 at the data layer: an ops add-on is an override row; one current row per source."""
+    """P2-S07-AC3 at the data layer: an ops add-on is an override row, asked for by one operator and
+    approved by another; one current row per source."""
     tenant_a, _ = await two_tenants(owner)
     languages = await add_feature(owner, "F10.regional")
-    operator = await add_operator(owner, "asha")
+    requester, operator = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
     await owner.execute(ENTITLEMENT, entitlement(tenant_a, languages, enabled=False))
-    for reason, approver in ((None, operator), ("Pilot of Tamil for the Chennai branch", None)):
+    pilot = "Pilot of Tamil for the Chennai branch"
+    for reason, asker, approver in (
+        (None, requester, operator),
+        (pilot, requester, None),
+        (pilot, None, operator),
+        (pilot, operator, operator),
+    ):
         with pytest.raises(IntegrityError, match="ck_tenant_entitlements_override"):
             await owner.execute(
                 ENTITLEMENT,
-                entitlement(tenant_a, languages, source="override", reason=reason, approver=approver),
+                entitlement(
+                    tenant_a, languages, source="override", reason=reason, requester=asker, approver=approver
+                ),
             )
+    with pytest.raises(IntegrityError, match="ck_tenant_entitlements_reason"):
+        await owner.execute(
+            ENTITLEMENT,
+            entitlement(
+                tenant_a,
+                languages,
+                source="override",
+                reason="Tamil pilot",
+                requester=requester,
+                approver=operator,
+            ),
+        )
     add_on = entitlement(
         tenant_a,
         languages,
         source="override",
         reason="Extra languages add-on, order 2027-114",
+        requester=requester,
         approver=operator,
     )
     await owner.execute(ENTITLEMENT, add_on)
@@ -265,3 +289,46 @@ async def test_entitlement_privileges_follow_templates_t2_and_t3(
         | {(role, table, "SELECT") for table in tables[:3] for role in readers}
         | {(roles.app_role, "tenant_entitlements", "SELECT")}
     )
+
+
+async def test_override_changes_are_audited_and_plan_rows_are_not(owner: AsyncConnection) -> None:
+    """Review H9: an override's insert, change and removal reach platform_audit_log, without its reason."""
+    tenant_a, _ = await two_tenants(owner)
+    languages = await add_feature(owner, "F10.regional")
+    requester, approver = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
+    await owner.execute(ENTITLEMENT, entitlement(tenant_a, languages, enabled=False))
+    add_on = entitlement(
+        tenant_a,
+        languages,
+        source="override",
+        reason="Extra languages add-on, order 2027-114",
+        requester=requester,
+        approver=approver,
+    )
+    await owner.execute(text("select set_config('app.operator_id', :id, false)"), {"id": str(approver)})
+    try:
+        await owner.execute(ENTITLEMENT, add_on)
+        await owner.execute(
+            text("update tenant_entitlements set effective_to = now() + interval '1 day' where id = :id"),
+            {"id": add_on["id"]},
+        )
+        await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": add_on["id"]})
+    finally:
+        await owner.execute(text("select set_config('app.operator_id', '', false)"))
+    rows = (
+        await owner.execute(
+            text(
+                "select actor_type, actor_id, tenant_id, action, target_type, target_id, "
+                "coalesce(cast(before_image as text), '') || coalesce(cast(after_image as text), '') as "
+                "images "
+                "from platform_audit_log order by id"
+            )
+        )
+    ).all()
+    assert [(row.action, row.actor_id, row.target_id) for row in rows] == [
+        ("tenant_entitlements.insert", str(approver), str(add_on["id"])),
+        ("tenant_entitlements.update", str(approver), str(add_on["id"])),
+        ("tenant_entitlements.delete", str(approver), str(add_on["id"])),
+    ]
+    assert all(row.tenant_id == tenant_a and row.target_type == "tenant_entitlement" for row in rows)
+    assert all('"source": "override"' in row.images and "order 2027-114" not in row.images for row in rows)

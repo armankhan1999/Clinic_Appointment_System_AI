@@ -135,6 +135,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
         "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "readers": Checked(2, _SET_ROLES),
+        "OVERRIDE_AUDIT": Checked(
+            3, "module constant: the literal trigger arguments naming the audited override columns"
+        ),
     },
     "migrations/platform/versions/p004_channel_route_approval.py": {
         "', '.join(ROUTE_COLUMNS)": Checked(1, "the clauses of the constant tuple ROUTE_COLUMNS"),
