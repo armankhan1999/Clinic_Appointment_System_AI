@@ -90,7 +90,7 @@ story(
       4, acs=[3], agent=FE_AGENT),
     t("BE", "Extend the bound-parameter SQL rule to every backend package and migration",
       "Apply the rule from P1-S08 to every package under `apps/backend/src/clinic/` and `apps/backend/migrations/`, with the "
-      "constant-identifier allow-list documented. Done when: SQL built by concatenation or formatting anywhere fails the build "
+      "identifier allow-list documented (names from constants, or configured names checked against a fixed pattern before use; never values). Done when: SQL built by concatenation or formatting anywhere fails the build "
       "(P7-S10-AC4).",
       2, acs=[4], deps=["P1-S08-T05"]),
     t("BE", "Validate uploads by declared type, detected type and size, and quarantine until scanned",

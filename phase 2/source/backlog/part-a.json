@@ -666,7 +666,7 @@
             {
               "given": "the ALB health check calls `/healthz` and ECS readiness uses `/readyz`",
               "when": "the database is unreachable for 30 s",
-              "then": "`/readyz` returns 503 within its 5 s budget (`apps/backend/src/clinic/api/app.py:39`), the task leaves the target group, and no request is routed to it"
+              "then": "`/readyz` returns 503 within its 5 s budget (`apps/backend/src/clinic/shared/health.py` `READINESS_TIMEOUT_S`), the task leaves the target group, and no request is routed to it"
             },
             {
               "given": "target tracking at 60% CPU with a minimum of 2 and a maximum of 10 `api` tasks (Proposed)",

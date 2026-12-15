@@ -95,7 +95,7 @@ story(
       "Done when: the image starts each process locally with its own command (P1-S03-AC1) and the Phase 1 suite passes.",
       8, acs=[1]),
     t("BE", "Implement health, readiness and graceful SIGTERM shutdown for every process",
-      "Keep `/healthz` and `/readyz` with the 5 s database budget (`apps/backend/src/clinic/api/app.py:39`) for api and gateway; add a "
+      "Keep `/healthz` and `/readyz` with the 5 s database budget (`apps/backend/src/clinic/shared/health.py` `READINESS_TIMEOUT_S`) for api and gateway; add a "
       "health port for worker and scheduler. On SIGTERM each process stops accepting new work, finishes in-flight requests within 30 s "
       "(uvicorn graceful timeout) and exits 0. Done when: `/readyz` returns 503 within 5 s when the database is unreachable "
       "(P1-S03-AC2) and a SIGTERM test exits 0 with no dropped in-flight request (P1-S03-AC5).",
@@ -104,7 +104,7 @@ story(
       "`infrastructure/terraform/modules/ecs-service/`: ECS cluster, four Fargate services from one image tag in the private-app "
       "subnets, ALB with separate target groups for `api` and `gateway` chosen by host name (backend LLD 7.1, frontend LLD 12.2): a "
       "listener rule sends `hooks.<product-domain>` only to `gateway`, and `/api/*` on the app and tenant hosts only to `api`; no other "
-      "rule reaches either group. ALB health check on `/healthz`, readiness gate on `/readyz`, deregistration delay and `stopTimeout` 30 s, "
+      "rule reaches either group. ALB health check on `/healthz` with a timeout of at least 6 s (the readiness budget is 5 s, so a 503 arrives at about 5.1 s), readiness gate on `/readyz`, deregistration delay 30 s and `stopTimeout` 45 s (30 s grace plus 5 s each to stop the health port and close database connections, P1-S03-T02; check the Fargate maximum at cloud time), "
       "scheduler desired count 1. Done when: P1-S03-AC1, AC2, AC4 and AC5 hold in dev.",
       12, acs=[1, 2, 4, 5], deps=["T01", "T02", "P1-S02-T03"]),
     t("OPS", "Configure `api` autoscaling on CPU target tracking",
