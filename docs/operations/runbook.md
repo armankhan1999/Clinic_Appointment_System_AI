@@ -107,6 +107,8 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
   `uv run python -m clinic.entrypoints.migrate --schema-set dev` runs both upgrades in order. The platform downgrade of p001
   stops when it would delete rows it did not create; `-x allow_data_loss=p001` overrides it only with an
   approved change record.
+- Releases R0.1 to R0.3 (tenant 1), their gates and rollback, and a migration that stopped part way or answers
+  `refused: the ... stopped part way`: [`runbooks/tenancy-migration.md`](runbooks/tenancy-migration.md).
 - After any migration: `uv run python scripts/lint_platform_schema.py --schema-set dev` (no patient data in
   the platform schema; P2-S01-AC5).
 - Role settings (`log_statement`, timeouts) apply to new connections only: after changing them, restart the
