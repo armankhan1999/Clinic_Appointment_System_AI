@@ -84,6 +84,8 @@ describe("dates", () => {
   });
 });
 
+const manyLines = (count: number) => Array.from({ length: count }, (_, i) => `phrase ${i}`).join("\n");
+
 describe("form schemas", () => {
   it("requires a cancel reason of 1–200 characters", () => {
     expect(cancelSchema.safeParse({ reason: "  " }).success).toBe(false);
@@ -96,6 +98,8 @@ describe("form schemas", () => {
     expect(isPlausiblePhone("(022) 2345-6789")).toBe(true);
     expect(isPlausiblePhone("12345")).toBe(false);
     expect(isPlausiblePhone("call me")).toBe(false);
+    expect(isPlausiblePhone("9 8 7 6 5 4 3 2 1 0 1 2 3 4 5")).toBe(true);
+    expect(isPlausiblePhone("9  8 7 6 5 4 3 2 1 0 1 2 3 4  5")).toBe(false); // 31 characters; the API takes 30
   });
 
   it("requires verbal consent for a new patient", () => {
@@ -150,22 +154,60 @@ describe("form schemas", () => {
     expect(leaveFormSchema.safeParse({ date: "2030-01-09", reason: "Conference" }).success).toBe(true);
   });
 
+  const validSettings = {
+    clinic_name: "Clinic",
+    phone: "+91 1",
+    address: "Road",
+    staff_hours_text: "9-5",
+    timezone: "Asia/Kolkata",
+    emergency_number: "112",
+    emergencyPhrasesText: "chest pain",
+    cutoff_minutes: 120,
+    booking_window_days: 30,
+    max_upcoming_per_patient: 3,
+    max_per_doctor_per_day: 1,
+    morning_end: "12:00",
+    afternoon_end: "17:00",
+  };
+
+  // Each pair is the last value PUT /settings accepts and the first it answers with a 422 (SettingsPatch in routes_admin.py).
+  it.each([
+    ["clinic_name", "ab", "a"],
+    ["clinic_name", "x".repeat(120), "x".repeat(121)],
+    ["phone", "112", "11"],
+    ["phone", "1".repeat(30), "1".repeat(31)],
+    ["address", "abc", "ab"],
+    ["address", "x".repeat(300), "x".repeat(301)],
+    ["staff_hours_text", "9-5", "95"],
+    ["staff_hours_text", "x".repeat(120), "x".repeat(121)],
+    ["emergency_number", "99", "9"],
+    ["emergency_number", "1".repeat(20), "1".repeat(21)],
+    ["max_upcoming_per_patient", 20, 21],
+    ["max_per_doctor_per_day", 10, 11],
+    ["emergencyPhrasesText", manyLines(100), manyLines(101)],
+    ["emergencyPhrasesText", "x".repeat(1000), "x".repeat(1001)],
+    ["emergencyPhrasesText", "...\nchest pain", "...\n?!"],
+  ])("accepts and refuses the same %s as the API (case %#)", (field, accepted, refused) => {
+    expect(settingsFormSchema.safeParse({ ...validSettings, [field]: accepted }).success).toBe(true);
+    const result = settingsFormSchema.safeParse({ ...validSettings, [field]: refused });
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([[field]]);
+  });
+
+  it("accepts an emergency phrase in any script", () => {
+    expect(settingsFormSchema.safeParse({ ...validSettings, emergencyPhrasesText: "सीने में दर्द" }).success).toBe(true);
+  });
+
+  it.each([
+    ["20 other names", manyLines(20), true],
+    ["21 other names", manyLines(21), false],
+    ["a name of 1000 characters", "x".repeat(1000), true],
+    ["a name of 1001 characters", "x".repeat(1001), false],
+  ])("limits FAQ aliases like the API: %s", (_case, aliasesText, valid) => {
+    expect(faqFormSchema.safeParse({ topic: "parking", aliasesText, answer: "Yes" }).success).toBe(valid);
+  });
+
   it("checks the settings time zone and part-of-day order", () => {
-    const valid = {
-      clinic_name: "Clinic",
-      phone: "+91 1",
-      address: "Road",
-      staff_hours_text: "9-5",
-      timezone: "Asia/Kolkata",
-      emergency_number: "112",
-      emergencyPhrasesText: "chest pain",
-      cutoff_minutes: 120,
-      booking_window_days: 30,
-      max_upcoming_per_patient: 3,
-      max_per_doctor_per_day: 1,
-      morning_end: "12:00",
-      afternoon_end: "17:00",
-    };
+    const valid = validSettings;
     expect(settingsFormSchema.safeParse(valid).success).toBe(true);
     expect(settingsFormSchema.safeParse({ ...valid, timezone: "Mars/Olympus" }).success).toBe(false);
     expect(settingsFormSchema.safeParse({ ...valid, afternoon_end: "11:00" }).error?.issues[0].path).toEqual(["afternoon_end"]);
@@ -176,5 +218,7 @@ describe("form schemas", () => {
     expect(auditFilterSchema.safeParse(base).success).toBe(true);
     expect(auditFilterSchema.safeParse({ ...base, from: "2030-01-10", to: "2030-01-01" }).success).toBe(false);
     expect(auditFilterSchema.safeParse({ ...base, patient_id: "123" }).success).toBe(false);
+    expect(auditFilterSchema.safeParse({ ...base, action: "x".repeat(60) }).success).toBe(true);
+    expect(auditFilterSchema.safeParse({ ...base, action: "x".repeat(61) }).success).toBe(false);
   });
 });

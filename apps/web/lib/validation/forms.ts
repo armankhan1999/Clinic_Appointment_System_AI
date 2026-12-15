@@ -11,6 +11,14 @@ import { isIsoDate, minutesOf } from "@/lib/dates";
 
 const required = (label: string) => z.string().trim().min(1, { message: `Enter ${label}` });
 
+/** Text whose length limits are the API's, so nothing the form accepts comes back as a 422. */
+const limited = (label: string, min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min, { message: `Enter ${label} (at least ${min} characters)` })
+    .max(max, { message: `Keep it to ${max} characters or fewer` });
+
 export const loginSchema = z.object({
   username: required("your username"),
   password: z.string().min(1, { message: "Enter your password" }),
@@ -32,8 +40,11 @@ const isoDate = z
   .trim()
   .refine(isIsoDate, { message: "Pick a date" });
 
+const PHONE_MAX = 30;
+
 export function isPlausiblePhone(value: string): boolean {
   const trimmed = value.trim();
+  if (trimmed.length > PHONE_MAX) return false;
   if (!/^\+?[0-9\s().-]+$/.test(trimmed)) return false;
   const digits = trimmed.replace(/\D/g, "");
   return digits.length >= 7 && digits.length <= 15;
@@ -86,6 +97,10 @@ export type LeaveForm = z.infer<typeof leaveFormSchema>;
 
 export const FAQ_TOPIC_PATTERN = /^[a-z0-9_]{1,40}$/;
 export const FAQ_ANSWER_MAX = 2000;
+const FAQ_ALIASES_MAX = 20;
+/** Aliases and emergency phrases are compared with a patient's message, which is never longer than this. */
+const PHRASE_MAX = 1000;
+const fitsPhrase = (phrase: string) => phrase.length <= PHRASE_MAX;
 
 export function parseAliases(text: string): string[] {
   const seen = new Set<string>();
@@ -108,7 +123,10 @@ export const faqFormSchema = z.object({
     .regex(FAQ_TOPIC_PATTERN, {
       message: "Use 1–40 lowercase letters, numbers or underscores, e.g. parking_info",
     }),
-  aliasesText: z.string(),
+  aliasesText: z
+    .string()
+    .refine((text) => parseAliases(text).length <= FAQ_ALIASES_MAX, { message: `Use at most ${FAQ_ALIASES_MAX} other names` })
+    .refine((text) => parseAliases(text).every(fitsPhrase), { message: `Keep each name to ${PHRASE_MAX} characters or fewer` }),
   answer: z
     .string()
     .trim()
@@ -164,24 +182,36 @@ const wholeNumber = (label: string, min: number, max: number) =>
     .min(min, { message: `Must be at least ${min}` })
     .max(max, { message: `Must be at most ${max}` });
 
+const EMERGENCY_PHRASES_MAX = 100;
+/** The emergency check ignores punctuation, so a phrase needs a letter or a number to ever match. */
+const canMatch = (phrase: string) => /[\p{L}\p{M}\p{N}]/u.test(phrase);
+
 const hhmm = z.string().refine((v) => minutesOf(v) !== null, { message: "Enter a time like 12:00" });
 
 export const settingsFormSchema = z
   .object({
-    clinic_name: required("the clinic name").max(120, { message: "Keep it under 120 characters" }),
-    phone: required("the clinic phone number").max(40, { message: "Keep it under 40 characters" }),
-    address: required("the address").max(400, { message: "Keep it under 400 characters" }),
-    staff_hours_text: required("the front desk hours").max(400, { message: "Keep it under 400 characters" }),
+    clinic_name: limited("the clinic name", 2, 120),
+    phone: limited("the clinic phone number", 3, PHONE_MAX),
+    address: limited("the address", 3, 300),
+    staff_hours_text: limited("the front desk hours", 3, 120),
     timezone: z.string().trim().refine(isValidTimeZone, { message: "Choose a valid time zone, e.g. Asia/Kolkata" }),
-    emergency_number: required("the emergency number").max(40, { message: "Keep it under 40 characters" }),
+    emergency_number: limited("the emergency number", 2, 20),
     // Safety rule: with no phrases the assistant cannot detect emergencies (E5-S3), so never allow an empty list.
-    emergencyPhrasesText: z.string().refine((text) => parsePhrases(text).length > 0, {
-      message: "Add at least one phrase. Without phrases the assistant can't recognise emergencies.",
-    }),
+    emergencyPhrasesText: z
+      .string()
+      .refine((text) => parsePhrases(text).some(canMatch), {
+        message: "Add at least one phrase. Without phrases the assistant can't recognise emergencies.",
+      })
+      .refine((text) => parsePhrases(text).length <= EMERGENCY_PHRASES_MAX, {
+        message: `Use at most ${EMERGENCY_PHRASES_MAX} phrases`,
+      })
+      .refine((text) => parsePhrases(text).every(fitsPhrase), {
+        message: `Keep each phrase to ${PHRASE_MAX} characters or fewer`,
+      }),
     cutoff_minutes: wholeNumber("the cut-off in minutes", 0, 10_080),
     booking_window_days: wholeNumber("the number of days", 1, 365),
-    max_upcoming_per_patient: wholeNumber("a limit", 1, 50),
-    max_per_doctor_per_day: wholeNumber("a limit", 1, 50),
+    max_upcoming_per_patient: wholeNumber("a limit", 1, 20),
+    max_per_doctor_per_day: wholeNumber("a limit", 1, 10),
     morning_end: hhmm,
     afternoon_end: hhmm,
   })
@@ -212,7 +242,7 @@ export const auditFilterSchema = z
     from: z.string().refine((v) => v === "" || isIsoDate(v), { message: "Pick a valid date" }),
     to: z.string().refine((v) => v === "" || isIsoDate(v), { message: "Pick a valid date" }),
     actor_type: z.enum(["", "agent", "staff", "system", "patient_button"]),
-    action: z.string().trim().max(80, { message: "Keep it under 80 characters" }),
+    action: z.string().trim().max(60, { message: "Keep it to 60 characters or fewer" }),
     patient_id: z
       .string()
       .trim()
