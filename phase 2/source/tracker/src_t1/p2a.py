@@ -258,7 +258,11 @@ story(
       "`clinic.current_tenant_id()` for `clinic_agent_state` and `clinic_analytics_ro`, the eight `tenant_isolation` policies of 0004 "
       "widened to the full T1 role list, and `clinic_maintenance` given the DML of `clinic_app` (default privileges for "
       "`clinic_migrator`'s tables and grants on the existing ones; data LLD 2.3-2.5, 4.5). `clinic_app` keeps DML-only grants and "
-      "owns nothing (`0001_baseline.py:355-363`). Done when: P2-S04-AC1 policy shape and AC2 role checks hold.",
+      "owns nothing (`0001_baseline.py:355-363`). The `tenant_directory` migrator read policy is created in 0006, not here. From the "
+      "security reviews of 0004-0006: the runtime roles keep only the `organisations` and `tenant_counters` privileges data LLD 2.3 "
+      "lists (no DELETE on either; no INSERT on `organisations`), tenant 1's organisation row is seeded through `clinic_maintenance`, "
+      "and the role-ownership test covers every runtime role, not only `clinic_app`. Done when: P2-S04-AC1 policy shape and AC2 role "
+      "checks hold.",
       6, acs=[1, 2], deps=["T03"]),
     t("DB", "Write revisions 0008 and 0009: drop permissive policies and force RLS",
       "`0008` drops `app_access` (switch); `0009` sets `FORCE ROW LEVEL SECURITY` on every `clinic` table and `tenant_id` default "
