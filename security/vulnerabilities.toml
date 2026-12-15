@@ -52,3 +52,23 @@ fix_ref = ""
 threats = []
 controls = ["CTL-23"]
 incident = ""
+
+[[finding]]
+id = "VULN-0003"
+title = "Platform revision p001 SECURITY DEFINER lookup functions do not list pg_temp last in search_path"
+source = "review"
+source_ref = "automated commit security review of 0005 (same pattern found in p001)"
+component = "database migrations, platform history revision p001"
+severity = "medium"
+severity_note = ""
+unauthenticated = false
+personal_data = false
+owner = "database engineer"
+found_on = 2026-12-15
+recorded_on = 2026-12-15
+due_on = 2027-03-15
+status = "fixing"
+fix_ref = ""
+threats = ["TH-21"]
+controls = ["CTL-16"]
+incident = ""
