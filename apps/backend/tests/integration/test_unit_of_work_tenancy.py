@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.api.app import create_app
 from clinic.config import DbTarget, SchemaSet, Settings
-from clinic.db.session import POOL_TIMEOUT_S, connect_args
+from clinic.db.session import connect_args
 from clinic.observability import configure_logging
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork, is_missing_tenant_context
 from clinic.shared.tenancy import Actor, TenantContext, current_tenant, tenant_scope
@@ -30,6 +30,9 @@ TENANT_A = UUID("00000000-0000-7000-8000-0000000000a1")
 TENANT_B = UUID("00000000-0000-7000-8000-0000000000b2")
 INSUFFICIENT_PRIVILEGE = "42501"
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# Twenty units of work queue for the one connection; each costs several round trips to the remote database,
+# so the last one waits far longer than the app's 10 s pool timeout allows. The wait is not what is tested.
+QUEUE_WAIT_S = 120.0
 
 
 def context(tenant_id: UUID, request_id: str = "req-integration-01") -> TenantContext:
@@ -88,7 +91,7 @@ async def router(settings: Settings, migrated: None) -> AsyncIterator[DbRouter]:
         target.url(settings),
         pool_size=1,
         max_overflow=0,
-        pool_timeout=POOL_TIMEOUT_S,
+        pool_timeout=QUEUE_WAIT_S,
         pool_pre_ping=True,
         hide_parameters=True,
         connect_args=connect_args(target, settings, statement_cache_size=settings.db_statement_cache_size),
