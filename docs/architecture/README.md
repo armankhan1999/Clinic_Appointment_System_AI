@@ -33,8 +33,8 @@ Kept as in the source: Telegram as the only patient channel (D-04), a plain prov
 
 Versions are the ones locked in `apps/backend/uv.lock` and pinned in `apps/web/package.json`.
 
-- **Backend runtime:** fastapi 0.162.0, uvicorn 0.54.0, pydantic 2.14.2, pydantic-settings 2.16.2, sqlalchemy 2.1.6 (asyncio), asyncpg 0.32.0, alembic 1.20.1, python-telegram-bot 22.8 with `[job-queue]` (APScheduler 3.11.3), google-genai 2.34.0, argon2-cffi 25.1.0, structlog 26.1.0, phonenumbers 9.0.42.
-- **Backend development:** pytest 9.2.0, pytest-asyncio 1.4.1.post1, httpx 0.28.1, ruff 0.17.3, mypy 2.4.1, pip-audit 2.10.1. psycopg is not a project dependency; `scripts/check_env.py` pulls it in with `uv run --with` (D-25).
+- **Backend runtime:** fastapi 0.162.0, uvicorn 0.54.0, pydantic 2.14.2, pydantic-settings 2.16.2, sqlalchemy 2.1.6 (asyncio), asyncpg 0.32.0, alembic 1.20.1, python-telegram-bot 22.8 with `[job-queue]` (APScheduler 3.11.3), google-genai 2.34.0, httpx 0.28.1, argon2-cffi 25.1.0, structlog 26.1.0, phonenumbers 9.0.42.
+- **Backend development:** pytest 9.2.0, pytest-asyncio 1.4.1.post1, ruff 0.17.3, mypy 2.4.1, pip-audit 2.10.1. psycopg is not a project dependency; `scripts/check_env.py` pulls it in with `uv run --with` (D-25).
 - **Dashboard runtime:** next 16.4.4, react / react-dom 19.3.1, @tanstack/react-query 5.105.3, react-hook-form 7.91.0, zod 4.6.7, @hookform/resolvers 7.0.1, radix-ui 1.8.1 (shadcn/ui components are copied into `packages/ui/src`), lucide-react 1.67.0, class-variance-authority 0.7.1, clsx 2.1.1 + tailwind-merge 3.7.0 (D-33), tw-animate-css 1.4.0. Dates use the built-in `Intl` APIs; no date library.
 - **Dashboard development:** typescript 6.0.3, tailwindcss and @tailwindcss/postcss 4.3.4, eslint 9.39.5 with eslint-config-next 16.4.4, vitest 5.1.0, @testing-library/react 16.3.3, jsdom 30.1.3, @playwright/test 1.64.1.
 
