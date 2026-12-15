@@ -431,6 +431,30 @@
    "date": "15 Dec 2026",
    "commit": "4373c25",
    "note": "docs/security/vulnerability-register.md + security/vulnerabilities.template.toml; location decided: security/vulnerabilities.toml in this private repo (D-56). Format checks passed on seeded rows. AC1 on a live register waits for the first recorded finding."
+  },
+  "P1-S07-T03": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "8a53a31",
+   "note": "scripts/check_env_example.py checks 3 settings classes and 11 frontend variables against the three .env.example files; fails on a missing variable, a value present, URL credentials or token shapes, and never prints a value (71c3696). test_this_repository_documents_every_variable runs it on this repository in the backend pytest step, so CI enforces it once CI runs (CI deferred). Unit 712 passed; full suite on Mumbai 970 passed."
+  },
+  "P1-S08-T05": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "282479d",
+   "note": "ruff S608 on, plus the pytest AST guard test_sql_formatting_guard: SQL built with f-strings, %, .format() or concatenation fails unless the identifier is allow-listed with an expected count and reason (rule M-14; ecb31c9 added counts). A fixture with an f-string query fails. The Semgrep part is skipped by the owner's decision (D-57)."
+  },
+  "P1-S03-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "ea2ec78",
+   "note": "clinic.entrypoints.{api,gateway,worker,scheduler,migrate}: each process starts with its own command; settings validated at start (exit 78 on a bad value, refused values never printed; 0c7a32e); worker and scheduler exit 69 until their jobs exist. Phase 1 suite: 970 passed on Mumbai. The Dockerfile part is deferred with the container work (owner's no-DevOps decision)."
+  },
+  "P4-S04-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "f2de627",
+   "note": "shared/webhooks/verify.py: Meta and Razorpay HMAC-SHA256 on the raw body, constant-time compare, current+previous secret, body cap before reading, 401/413 with empty bodies, security.webhook_signature_invalid with provider, validated source IP and reason. Security review: 0 critical/high; M1, L1-L6 fixed (949fdcb..71c3696). Failures go to the security log only (D-60); the >20 in 5 min alarm is a CloudWatch metric filter, deferred with the cloud work. For T02: register WebhookRejectedError.handler, bare-status validation errors, Request-only routes; for E19-S03: reject events older than the provider retry horizon (replay)."
   }
  },
  "log": [
@@ -620,6 +644,42 @@
    "status": "review",
    "commit": "4373c25",
    "note": "docs/security/vulnerability-register.md + security/vulnerabilities.template.toml; location decided: security/vulnerabilities.toml in this private repo (D-56). Format checks passed on seeded rows. AC1 on a live register waits for the first recorded finding."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S07-T03"
+   ],
+   "status": "done",
+   "commit": "8a53a31",
+   "note": "scripts/check_env_example.py checks 3 settings classes and 11 frontend variables against the three .env.example files; fails on a missing variable, a value present, URL credentials or token shapes, and never prints a value (71c3696). test_this_repository_documents_every_variable runs it on this repository in the backend pytest step, so CI enforces it once CI runs (CI deferred). Unit 712 passed; full suite on Mumbai 970 passed."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S08-T05"
+   ],
+   "status": "done",
+   "commit": "282479d",
+   "note": "ruff S608 on, plus the pytest AST guard test_sql_formatting_guard: SQL built with f-strings, %, .format() or concatenation fails unless the identifier is allow-listed with an expected count and reason (rule M-14; ecb31c9 added counts). A fixture with an f-string query fails. The Semgrep part is skipped by the owner's decision (D-57)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S03-T01"
+   ],
+   "status": "done",
+   "commit": "ea2ec78",
+   "note": "clinic.entrypoints.{api,gateway,worker,scheduler,migrate}: each process starts with its own command; settings validated at start (exit 78 on a bad value, refused values never printed; 0c7a32e); worker and scheduler exit 69 until their jobs exist. Phase 1 suite: 970 passed on Mumbai. The Dockerfile part is deferred with the container work (owner's no-DevOps decision)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P4-S04-T01"
+   ],
+   "status": "done",
+   "commit": "f2de627",
+   "note": "shared/webhooks/verify.py: Meta and Razorpay HMAC-SHA256 on the raw body, constant-time compare, current+previous secret, body cap before reading, 401/413 with empty bodies, security.webhook_signature_invalid with provider, validated source IP and reason. Security review: 0 critical/high; M1, L1-L6 fixed (949fdcb..71c3696). Failures go to the security log only (D-60); the >20 in 5 min alarm is a CloudWatch metric filter, deferred with the cloud work. For T02: register WebhookRejectedError.handler, bare-status validation errors, Request-only routes; for E19-S03: reject events older than the provider retry horizon (replay)."
   }
  ]
 }
