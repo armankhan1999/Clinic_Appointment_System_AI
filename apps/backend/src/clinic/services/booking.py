@@ -3,7 +3,8 @@
 `precheck` is read-only (used when the agent stages a booking, E2-S3-AC1). `book` runs in one transaction:
 lock the patient row (serialises one patient's parallel taps for the limits, E7-S4-AC2), re-validate the
 slot, leave, window and limits (MP-04), insert, and let the database's partial unique index and exclusion
-constraint settle any race between patients (E2-S4-AC1).
+constraint settle any race between patients (E2-S4-AC1). The same transaction writes the
+`appointment.booked` outbox row, so the event exists only if the booking committed (P4-S01-AC1).
 """
 
 from collections.abc import Callable
@@ -24,7 +25,10 @@ from clinic.domain.slots import DateWindow, Slot, booking_window
 from clinic.services.audit import ActorType, AuditService
 from clinic.services.availability import DoctorCalendar, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
-from clinic.shared.db import tenant_session
+from clinic.shared.db import UnitOfWork, tenant_session
+from clinic.shared.events import APPOINTMENT_BOOKED
+from clinic.shared.outbox import DomainEvent
+from clinic.shared.tenancy import current_tenant
 
 type BookingSource = Literal["bot", "staff"]
 type LimitReason = Literal["same_doctor_same_day", "max_upcoming"]
@@ -114,6 +118,20 @@ def constraint_name(exc: IntegrityError) -> str | None:
     driver_error = exc.orig.__cause__ if exc.orig is not None else None
     name = getattr(driver_error, "constraint_name", None)
     return name if isinstance(name, str) else None
+
+
+def _booked_event(appointment: Appointment) -> DomainEvent:
+    return DomainEvent.of(
+        APPOINTMENT_BOOKED,
+        appointment.id,
+        {
+            "appointment_id": appointment.id,
+            "patient_id": appointment.patient_id,
+            "doctor_id": appointment.doctor_id,
+            "start": appointment.start_time,
+            "source": appointment.source,
+        },
+    )
 
 
 def _day_bounds(moment: datetime, tz: ZoneInfo) -> tuple[datetime, datetime]:
@@ -224,7 +242,8 @@ class BookingService:
         }
         actor_id = str(staff_user_id) if staff_user_id else None
         try:
-            async with tenant_session(self._session_factory) as session:
+            async with UnitOfWork(self._session_factory, current_tenant()) as uow:
+                session = uow.session
                 patient = await session.scalar(
                     select(Patient)
                     .where(Patient.id == patient_id, Patient.deleted_at.is_(None))
@@ -248,6 +267,7 @@ class BookingService:
                     )
                     session.add(appointment)
                     await session.flush()  # the double-booking constraints fire here
+                    uow.outbox.add(_booked_event(appointment))
                     self._audit(session, actor_type, actor_id, audit_args, ResultCode.OK, patient_id)
                     return BookingOutcome(
                         ResultCode.OK,

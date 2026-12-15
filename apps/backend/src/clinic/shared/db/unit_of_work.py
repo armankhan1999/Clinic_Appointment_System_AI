@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction, async_
 from clinic.shared.db.router import POOLED_ROUTE, DbRouter, UnknownDbRouteError
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
 from clinic.shared.db.tenant_filter import TENANT_FILTER_KEY
+from clinic.shared.outbox import OutboxWriter
 from clinic.shared.tenancy import TenantContext, current_tenant
 
 # Phase 1 services hold a session factory rather than a router until they move to repositories (release N0,
@@ -25,7 +26,8 @@ class UnitOfWork:
 
     Leave the block to commit; do not call `session.commit()` inside it. A statement after such a commit runs
     in a new transaction without a tenant, which `clinic.current_tenant_id()` refuses with SQLSTATE 42501.
-    Every ORM query in the block also carries `WHERE tenant_id = :tenant` (tenant_filter.py).
+    Every ORM query in the block also carries `WHERE tenant_id = :tenant` (tenant_filter.py). Domain events
+    go through `outbox`, whose rows commit or roll back with the block (backend LLD 6.6).
     """
 
     def __init__(self, router: SessionSource, ctx: TenantContext) -> None:
@@ -33,6 +35,7 @@ class UnitOfWork:
         self._ctx = ctx
         self._session: AsyncSession | None = None
         self._transaction: AsyncSessionTransaction | None = None
+        self._outbox: OutboxWriter | None = None
 
     @property
     def context(self) -> TenantContext:
@@ -43,6 +46,12 @@ class UnitOfWork:
         if self._session is None:
             raise RuntimeError("the unit of work is not open; use it as 'async with UnitOfWork(...)'")
         return self._session
+
+    @property
+    def outbox(self) -> OutboxWriter:
+        if self._outbox is None:
+            raise RuntimeError("the unit of work is not open; use it as 'async with UnitOfWork(...)'")
+        return self._outbox
 
     def _new_session(self) -> AsyncSession:
         if isinstance(self._router, DbRouter):
@@ -61,6 +70,7 @@ class UnitOfWork:
             await session.close()
             raise
         self._session, self._transaction = session, transaction
+        self._outbox = OutboxWriter(session, self._ctx)
         return self
 
     async def __aexit__(
@@ -70,6 +80,7 @@ class UnitOfWork:
         if transaction is None:  # set together with the session in __aenter__
             raise RuntimeError("the unit of work has no transaction")
         self._session = self._transaction = None
+        self._outbox = None
         try:
             if exc_type is None:
                 await transaction.commit()
