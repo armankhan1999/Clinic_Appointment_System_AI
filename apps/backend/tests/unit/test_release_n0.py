@@ -542,8 +542,9 @@ async def test_e2e_fixtures_run_as_tenant_one_on_a_guarded_engine() -> None:
 DIRECT_DATABASE_USE = re.compile(
     r"\w*session_factory\(\)|\bsessions\(\)|AsyncSession\(|\.connect\(\)|\.begin\(\)"
 )
-# Not tenant paths: the platform-schema lint runs as the migrator against the platform schema.
-NOT_TENANT_PATHS = {"scripts/lint_platform_schema.py"}
+# Not tenant paths: the platform-schema lint runs as the migrator against the platform schema, and the move
+# fingerprint reads every tenant's rows as the table owner (data LLD 4.8, steps M3 and M6).
+NOT_TENANT_PATHS = {"scripts/lint_platform_schema.py", "scripts/db_move.py"}
 
 
 def test_no_phase1_path_opens_a_session_or_connection_outside_the_unit_of_work() -> None:
