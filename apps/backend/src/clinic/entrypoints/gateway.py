@@ -3,8 +3,8 @@
 The gateway only verifies, stores and acknowledges webhooks; it never runs business processing or model
 calls. Today it serves the load balancer's health check and its readiness, the database reached as
 clinic_gateway within 5 s (P1-S03-T02). The provider routes (verify with `clinic.shared.webhooks.verify`,
-resolve the tenant, insert into `webhook_inbox`, answer) come with P4-S04-T02. Answers are plain status codes:
-providers read only the status.
+resolve the tenant and open its unit of work with `clinic.channels.app.routing.InboundChannels`, insert into
+`webhook_inbox`, answer) come with P4-S04-T02. Answers are plain status codes: providers read only the status.
 """
 
 import time
@@ -15,6 +15,7 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from clinic.channels.app.routing import ChannelRoutingUnavailableError
 from clinic.config import DbTarget, GatewaySettings
 from clinic.db.session import make_engine
 from clinic.entrypoints.lifecycle import serve_http
@@ -71,6 +72,11 @@ def create_gateway_app(
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
             return response
+
+    @app.exception_handler(ChannelRoutingUnavailableError)
+    async def routing_unavailable(_: Request, __: ChannelRoutingUnavailableError) -> Response:
+        # Not 2xx, so the provider sends the event again (P4-S04-AC5); the cause is already logged.
+        return Response(status_code=503)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
