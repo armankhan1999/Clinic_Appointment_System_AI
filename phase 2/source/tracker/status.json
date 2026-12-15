@@ -587,6 +587,12 @@
    "date": "15 Dec 2026",
    "commit": "b7a2e03",
    "note": "Built: the overdue and report commands with owner and engineering-lead notices to stdout or a file (AC2 tested). Deferred with CI: the daily and weekly schedule and real delivery of the notices, so nobody is notified automatically yet; run the commands by hand until then."
+  },
+  "P7-S01-T04": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "b7a2e03",
+   "note": "Built: vuln_register.py check rejects a suppression without a reason, approver, current expiry of at most 90 days or a register entry, and the unit suite runs it on security/suppressions.toml as soon as that file exists, so an expired entry fails the build. Deferred with the GitHub setup: CODEOWNERS with a mandatory security review, which only works with branch protection."
   }
  },
  "log": [
@@ -932,6 +938,15 @@
    "status": "deferred",
    "commit": "b7a2e03",
    "note": "Built: the overdue and report commands with owner and engineering-lead notices to stdout or a file (AC2 tested). Deferred with CI: the daily and weekly schedule and real delivery of the notices, so nobody is notified automatically yet; run the commands by hand until then."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S01-T04"
+   ],
+   "status": "deferred",
+   "commit": "b7a2e03",
+   "note": "Built: vuln_register.py check rejects a suppression without a reason, approver, current expiry of at most 90 days or a register entry, and the unit suite runs it on security/suppressions.toml as soon as that file exists, so an expired entry fails the build. Deferred with the GitHub setup: CODEOWNERS with a mandatory security review, which only works with branch protection."
   }
  ]
 }
