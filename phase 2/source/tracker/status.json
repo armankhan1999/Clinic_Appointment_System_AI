@@ -593,6 +593,18 @@
    "date": "15 Dec 2026",
    "commit": "b7a2e03",
    "note": "Built: vuln_register.py check rejects a suppression without a reason, approver, current expiry of at most 90 days or a register entry, and the unit suite runs it on security/suppressions.toml as soon as that file exists, so an expired entry fails the build. Deferred with the GitHub setup: CODEOWNERS with a mandatory security review, which only works with branch protection."
+  },
+  "P7-S04-T02": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "c0cbf36",
+   "note": "security/threats.toml lists all 106 threats with owners, controls and evidence; scripts/threat_register.py fails on a missing owner, control or reference, on a difference from the catalogue, and on a cited test or task that does not exist. 41 partly verified, 65 planned. TOML instead of YAML (D-56)."
+  },
+  "P1-S07-T05": {
+   "status": "review",
+   "date": "15 Dec 2026",
+   "commit": "5b5e360",
+   "note": "Every LLD 11.2 variable is in .env.example and the rotation runbook is written. Waits for the security lead's review (part of done-when). A real rotation has not been performed; the points not verified are marked in the runbook."
   }
  },
  "log": [
@@ -947,6 +959,24 @@
    "status": "deferred",
    "commit": "b7a2e03",
    "note": "Built: vuln_register.py check rejects a suppression without a reason, approver, current expiry of at most 90 days or a register entry, and the unit suite runs it on security/suppressions.toml as soon as that file exists, so an expired entry fails the build. Deferred with the GitHub setup: CODEOWNERS with a mandatory security review, which only works with branch protection."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S04-T02"
+   ],
+   "status": "done",
+   "commit": "c0cbf36",
+   "note": "security/threats.toml lists all 106 threats with owners, controls and evidence; scripts/threat_register.py fails on a missing owner, control or reference, on a difference from the catalogue, and on a cited test or task that does not exist. 41 partly verified, 65 planned. TOML instead of YAML (D-56)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S07-T05"
+   ],
+   "status": "review",
+   "commit": "5b5e360",
+   "note": "Every LLD 11.2 variable is in .env.example and the rotation runbook is written. Waits for the security lead's review (part of done-when). A real rotation has not been performed; the points not verified are marked in the runbook."
   }
  ]
 }
