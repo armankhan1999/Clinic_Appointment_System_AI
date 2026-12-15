@@ -235,10 +235,10 @@
    "note": "Deferred on 15 Dec 2026 at the user's request: no cloud accounts, CI/CD, containers or Mumbai move at this stage; Phase 2 runs locally on the current dev Supabase project with local adapters."
   },
   "P1-S08-T03": {
-   "status": "doing",
+   "status": "done",
    "date": "15 Dec 2026",
-   "commit": "ff8af3b",
-   "note": "Fingerprint helper done (migrations/tenant/fingerprint.py: frozen Phase 1 columns, fixed session settings, range hashing over 1M rows); 10 unit and 4 integration tests passed; used to prove dev clinic unchanged by p001. Remaining: db_move.py, deferred with the data move."
+   "commit": "a36cf23",
+   "note": "scripts/db_move.py fingerprint and compare (14 unit tests). Paris vs Mumbai dev at 0004: equal for 13 tables, both sequences and version; staff_sessions and login_failures not copied by the owner's choice (D-55)."
   },
   "P1-S08-T04": {
    "status": "deferred",
@@ -367,10 +367,70 @@
    "note": "scripts/lint_platform_schema.py with migrations/platform/column_allowlist.toml (TOML via stdlib, no new dependency); 34 unit tests and 3 integration tests passed; dev run: 8 tables, 98 columns, 0 findings. CI step deferred with CI/CD."
   },
   "P1-S08-T02": {
-   "status": "doing",
+   "status": "done",
    "date": "15 Dec 2026",
    "commit": "ff8af3b",
-   "note": "Local part done: log_statement=none for clinic_migrator, clinic_app, clinic_test_app (bootstrap.sql) and the six Phase 2 roles (bootstrap_phase2.sql); role attributes and timeouts verified by test_db_roles; pgaudit not enabled. Remaining: the same on the Mumbai dev project after the move."
+   "note": "Mumbai dev project (ap-south-1) bootstrapped with bootstrap.sql and bootstrap_phase2.sql: 9 clinic roles NOSUPERUSER NOBYPASSRLS, timeouts, log_statement=none on all 9; pgaudit not installed; test_db_roles 7 passed on Mumbai. Staging and production projects come with the deferred cloud work."
+  },
+  "P2-S05-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "49aa9fb",
+   "note": "Revision 0004: AC1 and AC2 verified on clinic_test, on a copy of dev data and on Paris dev (fingerprints equal, no other-tenant rows, organisations row and counter 171 = sequence next); applied to Mumbai dev and test (check 7.7 s, ok true, counter 171 = sequence 171). Full suite on Mumbai 663 passed, 0 failed (40:30)."
+  },
+  "P2-S02-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "1f803cf",
+   "note": "TenantContext, UnitOfWork (SET_CONTEXT per transaction), problem handlers, tenant-tagged logs. test_unit_of_work_tenancy 9 passed on Mumbai after 1353e44 sized the one-connection test's pool wait; unit, ruff, format, mypy clean; full suite 663 passed."
+  },
+  "P2-S02-T03": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "1f803cf",
+   "note": "TenantContext, UnitOfWork (SET_CONTEXT per transaction), problem handlers, tenant-tagged logs. test_unit_of_work_tenancy 9 passed on Mumbai after 1353e44 sized the one-connection test's pool wait; unit, ruff, format, mypy clean; full suite 663 passed."
+  },
+  "P2-S02-T06": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "1f803cf",
+   "note": "TenantContext, UnitOfWork (SET_CONTEXT per transaction), problem handlers, tenant-tagged logs. test_unit_of_work_tenancy 9 passed on Mumbai after 1353e44 sized the one-connection test's pool wait; unit, ruff, format, mypy clean; full suite 663 passed."
+  },
+  "P2-S02-T02": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "af8932b",
+   "note": "Release N0: every Phase 1 path runs as tenant 1 through the unit of work; central tenant filter; both generations of constraint names map to 409. test_release_n0 9 passed on Mumbai; full suite 663 passed with the conftest guard failing any tenant_context_missing (P2-S02-AC3 holds)."
+  },
+  "P2-S04-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "af8932b",
+   "note": "Release N0: every Phase 1 path runs as tenant 1 through the unit of work; central tenant filter; both generations of constraint names map to 409. test_release_n0 9 passed on Mumbai; full suite 663 passed with the conftest guard failing any tenant_context_missing (P2-S02-AC3 holds)."
+  },
+  "P5-S03-T04": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "321a951",
+   "note": "docs/operations/release-checklist.md: release-error-budget block (exhausted journeys, urgency, engineering lead sign-off, time, reason, reliability work) and the sign-off rule (P5-S03-AC3); 15 sourced gates. Enforcement is P5-S03-T05."
+  },
+  "P5-S06-T01": {
+   "status": "review",
+   "date": "15 Dec 2026",
+   "commit": "321a951",
+   "note": "docs/operations/incident-response.md: Sev 1-4 matrix, commander and roles, Sev 1 status cadence, breach clocks with citations, blameless review within 5 working days. Waiting for the engineering lead's review (part of the done-when). Tools chosen with the cloud work (D-59)."
+  },
+  "P7-S04-T01": {
+   "status": "review",
+   "date": "15 Dec 2026",
+   "commit": "321a951",
+   "note": "docs/security/threat-model/: 16 bounded contexts + cross-cutting + index, all 106 TH ids covered (verify_tm OK), 662 links resolve; design-review checklist updated. P7-S04-AC1 needs the first epic design review to update a context file."
+  },
+  "P7-S08-T01": {
+   "status": "review",
+   "date": "15 Dec 2026",
+   "commit": "4373c25",
+   "note": "docs/security/vulnerability-register.md + security/vulnerabilities.template.toml; location decided: security/vulnerabilities.toml in this private repo (D-56). Format checks passed on seeded rows. AC1 on a live register waits for the first recorded finding."
   }
  },
  "log": [
@@ -476,6 +536,90 @@
    "status": "doing",
    "commit": "ff8af3b",
    "note": "Fingerprint helper done (migrations/tenant/fingerprint.py: frozen Phase 1 columns, fixed session settings, range hashing over 1M rows); 10 unit and 4 integration tests passed; used to prove dev clinic unchanged by p001. Remaining: db_move.py, deferred with the data move."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S05-T01"
+   ],
+   "status": "done",
+   "commit": "49aa9fb",
+   "note": "Revision 0004: AC1 and AC2 verified on clinic_test, on a copy of dev data and on Paris dev (fingerprints equal, no other-tenant rows, organisations row and counter 171 = sequence next); applied to Mumbai dev and test (check 7.7 s, ok true, counter 171 = sequence 171). Full suite on Mumbai 663 passed, 0 failed (40:30)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S02-T01",
+    "P2-S02-T03",
+    "P2-S02-T06"
+   ],
+   "status": "done",
+   "commit": "1f803cf",
+   "note": "TenantContext, UnitOfWork (SET_CONTEXT per transaction), problem handlers, tenant-tagged logs. test_unit_of_work_tenancy 9 passed on Mumbai after 1353e44 sized the one-connection test's pool wait; unit, ruff, format, mypy clean; full suite 663 passed."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S02-T02",
+    "P2-S04-T01"
+   ],
+   "status": "done",
+   "commit": "af8932b",
+   "note": "Release N0: every Phase 1 path runs as tenant 1 through the unit of work; central tenant filter; both generations of constraint names map to 409. test_release_n0 9 passed on Mumbai; full suite 663 passed with the conftest guard failing any tenant_context_missing (P2-S02-AC3 holds)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S08-T02"
+   ],
+   "status": "done",
+   "commit": "ff8af3b",
+   "note": "Mumbai dev project (ap-south-1) bootstrapped with bootstrap.sql and bootstrap_phase2.sql: 9 clinic roles NOSUPERUSER NOBYPASSRLS, timeouts, log_statement=none on all 9; pgaudit not installed; test_db_roles 7 passed on Mumbai. Staging and production projects come with the deferred cloud work."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P1-S08-T03"
+   ],
+   "status": "done",
+   "commit": "a36cf23",
+   "note": "scripts/db_move.py fingerprint and compare (14 unit tests). Paris vs Mumbai dev at 0004: equal for 13 tables, both sequences and version; staff_sessions and login_failures not copied by the owner's choice (D-55)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P5-S03-T04"
+   ],
+   "status": "done",
+   "commit": "321a951",
+   "note": "docs/operations/release-checklist.md: release-error-budget block (exhausted journeys, urgency, engineering lead sign-off, time, reason, reliability work) and the sign-off rule (P5-S03-AC3); 15 sourced gates. Enforcement is P5-S03-T05."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P5-S06-T01"
+   ],
+   "status": "review",
+   "commit": "321a951",
+   "note": "docs/operations/incident-response.md: Sev 1-4 matrix, commander and roles, Sev 1 status cadence, breach clocks with citations, blameless review within 5 working days. Waiting for the engineering lead's review (part of the done-when). Tools chosen with the cloud work (D-59)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S04-T01"
+   ],
+   "status": "review",
+   "commit": "321a951",
+   "note": "docs/security/threat-model/: 16 bounded contexts + cross-cutting + index, all 106 TH ids covered (verify_tm OK), 662 links resolve; design-review checklist updated. P7-S04-AC1 needs the first epic design review to update a context file."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S08-T01"
+   ],
+   "status": "review",
+   "commit": "4373c25",
+   "note": "docs/security/vulnerability-register.md + security/vulnerabilities.template.toml; location decided: security/vulnerabilities.toml in this private repo (D-56). Format checks passed on seeded rows. AC1 on a live register waits for the first recorded finding."
   }
  ]
 }
