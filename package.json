@@ -6,6 +6,7 @@
   },
   "workspaces": [
     "apps/web",
+    "apps/ops",
     "apps/site",
     "packages/*"
   ]

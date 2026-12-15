@@ -72,6 +72,10 @@ Changes touching identity, money, personal data, files, webhooks or AI also get 
 ## Apps
 - `apps/backend`: FastAPI, Telegram bot, reminders (Python, uv). CI: `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest -q`.
 - `apps/web`: staff dashboard (Next.js 16). Checks: `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`.
+- `apps/ops`: operations console for our operators (Next.js 16, standalone build, nonce CSP). Same checks, plus `npm run test:e2e`.
 - `apps/site`: public product site (Next.js 16, GSAP + Lenis). Checks: `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`.
-- Planned in Phase 2 (not created yet): `apps/patient` (patient web app), `apps/ops` (operations console),
+- `packages/ui` (tokens, primitives), `packages/api-client`, `packages/config` (ESLint, TypeScript, test presets, security headers):
+  shared by the apps, never import one. Checks: `npm run lint`, `npm run typecheck`, `npm run test`.
+- The frontends are npm workspaces with one lockfile: run `npm ci` in the repository root, never in an app folder.
+- Planned in Phase 2 (not created yet): `apps/patient` (patient web app),
   `infrastructure/terraform` (AWS).

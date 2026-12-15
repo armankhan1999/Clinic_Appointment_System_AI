@@ -2,8 +2,8 @@
 
 ## The API client (`packages/api-client/src/client.ts`)
 
-Each app builds its own instance with `createApiClient` (for example `apps/web/lib/api/staff-client.ts`) and
-keeps its own session schema and CSRF token.
+Each app builds its own instance with `createApiClient` (`apps/web/lib/api/staff-client.ts`,
+`apps/ops/lib/ops-client.ts`) and keeps its own session schema and CSRF token.
 
 - `apiRequest(path, schema, options)` sends the request and validates the JSON with a zod schema; a
   mismatch throws `ApiError` code `BAD_RESPONSE` and is reported with the request id (`requestJson`).

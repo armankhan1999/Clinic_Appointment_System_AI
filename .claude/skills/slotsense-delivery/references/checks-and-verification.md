@@ -28,7 +28,7 @@ uv run python -m pip_audit --skip-editable
   upgrade). Update `EXPECTED_TABLES` in `tests/integration/test_schema.py` (imported by the migration
   test) when you add a table.
 
-## Frontends (`apps/web`, `apps/site`, and later `apps/patient`, `apps/ops`)
+## Frontends (`apps/web`, `apps/ops`, `apps/site`, and later `apps/patient`)
 
 ```powershell
 npm ci             # in the repository root: npm workspaces, one lockfile
@@ -45,8 +45,8 @@ Changed `packages/*`? Run `npm run lint`, `npm run typecheck` and `npm run test`
 of every app that uses it.
 
 `apps/web` Playwright tests run against the real stack with the seed loaded, one worker, desktop and
-tablet projects (`apps/web/playwright.config.ts`). CI runs Playwright only for `apps/site`
-(`ci.yml:124-127`), so for `apps/web` you must run it yourself.
+tablet projects (`apps/web/playwright.config.ts`). CI runs Playwright only for `apps/ops`
+and `apps/site`, so for `apps/web` you must run it yourself.
 
 ## Starting the stack for a live check (Windows dev PC)
 

@@ -24,7 +24,7 @@ const UNSAFE_REGEXP = `export const pattern = (input: string) => new RegExp(inpu
 `;
 
 // P7-S10-AC3 and P7-S01: the security rules hold in every workspace, not only where they were first added.
-describe.each(["apps/web", "apps/site", "packages/ui", "packages/api-client"])("%s", (workspace) => {
+describe.each(["apps/web", "apps/ops", "apps/site", "packages/ui", "packages/api-client"])("%s", (workspace) => {
   it("refuses raw HTML and flags regular expressions built from input", { timeout: 60_000 }, async () => {
     expect(await rulesBroken(workspace, RAW_HTML)).toContain("react/no-danger");
     expect(await rulesBroken(workspace, INNER_HTML)).toContain("no-restricted-syntax");

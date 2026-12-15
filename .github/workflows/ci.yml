@@ -69,7 +69,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
@@ -99,7 +99,20 @@ jobs:
         env:
           API_PORT: "8000"
         run: npm run build
+      - name: Operations console (lint, type check, unit tests, build)
+        working-directory: apps/ops
+        run: |
+          npm run lint
+          npx tsc --noEmit
+          npm run test
+          npm run build
+      - name: Operations console end-to-end tests (Chromium)
+        working-directory: apps/ops
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
       - name: Dependency audit (runtime dependencies)
+        working-directory: .
         run: npm audit --omit=dev --audit-level=high
 
   site:

@@ -1519,7 +1519,7 @@ ones). Actions are pinned by commit SHA.
 | Job | Steps |
 |---|---|
 | `backend` (ubuntu, 20 min, `postgres:17` service) | bootstrap SQL via `psql` (CI prelude creates the `extensions` schema; CI-only role passwords); `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy` (strict, over src, tests, migrations and scripts); `alembic -x schema=clinic_test upgrade head`; `pytest -q` (unit + integration; `live` and `eval` markers excluded by default); `pip_audit` |
-| `web` (ubuntu, 15 min, Node 24) | `npm ci` in the repository root; lint, type check and tests of `packages/*`; then in `apps/web` `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); `npm audit --omit=dev --audit-level=high` |
+| `web` (ubuntu, 20 min, Node 24) | `npm ci` in the repository root; lint, type check and tests of `packages/*`; then in `apps/web` `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); the same in `apps/ops` (without `API_PORT`) with its Playwright tests; `npm audit --omit=dev --audit-level=high` |
 
 CI uses placeholder secrets and `DB_SSL=disable`; it never reaches Telegram or Gemini.
 
