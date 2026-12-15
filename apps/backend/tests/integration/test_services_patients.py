@@ -1,12 +1,18 @@
 """Patient registration rules (E1-S2, E1-S3-AC3, IMP-14)."""
 
+import asyncio
 from datetime import UTC, datetime
+from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import AuditLog, HandoffTicket, Patient
+from clinic.domain.results import ResultCode
+from clinic.services.handoff import HandoffService
 from clinic.services.patients import PatientService, PhoneCheck, RegistrationOutcome
+from clinic.services.tickets import TicketReason, TicketService
 
 from .factories import make_patient
 
@@ -156,3 +162,41 @@ async def test_two_accounts_registering_one_phone_at_once_link_only_one(session_
     assert outcomes == [RegistrationOutcome.LINKED_ELSEWHERE, RegistrationOutcome.REGISTERED]
     async with session_factory() as session:
         assert len((await session.scalars(select(Patient))).all()) == 1
+
+
+async def test_a_registration_conflict_and_a_handoff_of_the_same_patient_do_not_deadlock(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new ticket waits at its foreign key for a FOR UPDATE lock of the patient. A registration that holds
+    one and then opens a ticket for the same patient waits for the first ticket at the unique index."""
+    service = PatientService(session_factory)
+    owner = await service.register_from_telegram(
+        telegram_user_id=111, phone=PHONE, full_name="Asha Rao", consented_at=CONSENT
+    )
+    assert owner.patient is not None
+    open_or_get = TicketService.open_or_get
+    handoffs: list[asyncio.Task[ResultCode]] = []
+
+    async def after_a_handoff(
+        session: AsyncSession, *, patient_id: UUID, reason: TicketReason
+    ) -> tuple[ResultCode, UUID]:
+        """The owner asks for staff just after the registration locked the owner's row."""
+        if reason == "registration_conflict":
+            handoff = asyncio.create_task(
+                HandoffService(session_factory).request(patient_id, "patient_requested")
+            )
+            handoffs.append(handoff)
+            await asyncio.wait({handoff}, timeout=5)  # it finishes, or it waits for this session's lock
+        return await open_or_get(session, patient_id=patient_id, reason=reason)
+
+    monkeypatch.setattr(TicketService, "open_or_get", staticmethod(after_a_handoff))
+    registration = await service.register_from_telegram(
+        telegram_user_id=222, phone=PHONE, full_name="Someone Else", consented_at=CONSENT
+    )
+    assert registration.outcome == RegistrationOutcome.LINKED_ELSEWHERE
+    assert await asyncio.gather(*handoffs) == [ResultCode.CREATED]
+    async with session_factory() as session:
+        tickets = (await session.scalars(select(HandoffTicket))).all()
+    assert [(ticket.patient_id, ticket.reason) for ticket in tickets] == [
+        (owner.patient.id, "patient_requested")
+    ]

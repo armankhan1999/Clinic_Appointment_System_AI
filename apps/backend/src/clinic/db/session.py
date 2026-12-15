@@ -42,12 +42,17 @@ POOL_TIMEOUT_S = 10
 
 
 def connect_args(
-    target: DbTarget, settings: DatabaseSettings, *, statement_cache_size: int | None = None
+    target: DbTarget,
+    settings: DatabaseSettings,
+    *,
+    statement_cache_size: int | None = None,
+    command_timeout: float | None = COMMAND_TIMEOUT_S,
 ) -> dict[str, Any]:
+    """`command_timeout` is asyncpg's client-side limit for every statement; None means no limit."""
     args: dict[str, Any] = {
         "ssl": database_ssl(settings),
         "timeout": CONNECT_TIMEOUT_S,
-        "command_timeout": COMMAND_TIMEOUT_S,
+        "command_timeout": command_timeout,
         "server_settings": {"application_name": f"clinic-{target.role}"},
     }
     if statement_cache_size is not None:
@@ -64,13 +69,16 @@ def make_engine(
     *,
     null_pool: bool = False,
     statement_cache_size: int | None = None,
+    command_timeout: float | None = COMMAND_TIMEOUT_S,
 ) -> AsyncEngine:
     """`statement_cache_size=None` keeps the drivers' defaults, as every Phase 1 engine does."""
     options: dict[str, Any] = {
         "pool_pre_ping": True,
         # SQL errors must never carry bound values such as phone numbers into logs.
         "hide_parameters": True,
-        "connect_args": connect_args(target, settings, statement_cache_size=statement_cache_size),
+        "connect_args": connect_args(
+            target, settings, statement_cache_size=statement_cache_size, command_timeout=command_timeout
+        ),
         "execution_options": {"schema_translate_map": {None: target.schema}},
     }
     if null_pool:

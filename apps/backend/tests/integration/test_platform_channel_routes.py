@@ -403,8 +403,9 @@ async def test_p004_validates_its_constraints_and_finishes_after_a_dropped_conne
     assert await route_constraints(platform_engine, schema) == dict.fromkeys(ROUTE_CONSTRAINTS, True)
     try:
         # The state a dropped connection leaves: step 1 committed, the version still p003.
+        run_alembic(settings, "downgrade", "p004", history="platform")
         run_alembic(settings, "stamp", "p003", history="platform")
-        run_alembic(settings, "upgrade", "head", history="platform")
+        run_alembic(settings, "upgrade", "p004", history="platform")
         await platform_engine.dispose()
         assert await route_constraints(platform_engine, schema) == dict.fromkeys(ROUTE_CONSTRAINTS, True)
         async with platform_engine.connect() as conn:

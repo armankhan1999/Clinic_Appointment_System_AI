@@ -305,7 +305,7 @@ T appointments | clinic | X | T1 | RC-BOOK | personal | Phase 1 ({{0001_baseline
 d One booked visit. For anything with a patient, the appointment row itself occupies the slot, because a unique index cannot span two tables and the guard must be one atomic check. [[slot_holds]] adds the external hold details (HIS hold, payment window) and the waitlist holds that have no patient yet.
 c id | uuid | N | gen_random_uuid() | Phase 1
 c tenant_id | uuid | N | clinic.current_tenant_id() | new
-c ref | text | N | | Phase 1; human reference; set by the service from [[tenant_counters]]; the Phase 1 sequence default is dropped in contract {{0029}}
+c ref | text | N | | Phase 1; human reference; set by the service: tenant 1 from the Phase 1 sequence {{appointment_ref_seq}} until contract {{0029}}, every other tenant from [[tenant_counters]] (section <a href="#s4-3">4.3</a>); {{0029}} also drops the sequence default
 c patient_id | uuid | N | | Phase 1
 c doctor_id | uuid | N | | Phase 1
 c start_time | timestamptz | N | | Phase 1

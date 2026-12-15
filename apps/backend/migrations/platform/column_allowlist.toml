@@ -102,6 +102,16 @@ tenant_entitlements = [
 # event type only (P2-S03-AC2, D-60).
 unrouted_webhooks = ["id", "provider", "external_key", "event_type", "received_at"]
 
+# p005 (P6-S05-T08). Prompt texts stay in the repository; these rows hold hashes, paths and references only.
+prompt_versions = [
+    "id", "prompt_key", "version", "content_sha256", "source_ref", "status", "eval_report_ref",
+    "approved_by_operator_id", "approved_at", "created_at", "updated_at",
+]
+prompt_rollouts = [
+    "id", "prompt_version_id", "tenant_id", "percent", "status", "started_at", "ended_at", "created_at",
+    "updated_at", "version",
+]
+
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
 "tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"

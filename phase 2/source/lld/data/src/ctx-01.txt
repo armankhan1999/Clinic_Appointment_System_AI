@@ -874,26 +874,40 @@ uq uq_role_templates_code (code)
 
 T prompt_versions | platform | P | T3 | RC-CFG | none | New | assistant
 d The prompt registry: each prompt version is stored in the repository and registered here with its hash and evaluation result (ADR-216).
-c prompt_key | text | N | | for example {{booking.supervisor}}
-c version | integer | N | |
-c content_sha256 | bytea | N | |
+c prompt_key | text | N | | for example {{booking.supervisor}}: lower-case words joined by dots, at most 64 characters ({{ck_prompt_versions_prompt_key}})
+c version | integer | N | | the prompt's own number, from 1. It takes the name of profile P's row version, so this table has no row version
+c content_sha256 | bytea | N | | 32 bytes ({{ck_prompt_versions_content_sha256}})
 c source_ref | text | N | | repository path and commit
 c status | text | N | 'draft' | {{draft}}, {{evaluated}}, {{approved}}, {{retired}}
-c eval_report_ref | text | Y | |
+c eval_report_ref | text | Y | | required once {{evaluated}} or {{approved}} ({{ck_prompt_versions_eval_report}})
 c approved_by_operator_id | uuid | Y | |
 c approved_at | timestamptz | Y | |
 uq uq_prompt_versions_prompt_key_version (prompt_key, version)
+ck ck_prompt_versions_approval CHECK ((approved_by_operator_id IS NULL) = (approved_at IS NULL) AND (status <> 'approved' OR approved_at IS NOT NULL) AND (status IN ('approved', 'retired') OR approved_at IS NULL)) -- the approver and the time together; a version retired without an approval has neither
+fk approved_by_operator_id -> platform.operators(id) restrict
+ix ix_prompt_versions_approved_by_operator_id (approved_by_operator_id) WHERE approved_by_operator_id IS NOT NULL
+n Platform revision {{p005}} (P6-S05-T08). The trigger {{guard_prompt_version}} keeps the key, the number, {{content_sha256}} and {{source_ref}} from the insert on, for every writer, the owner included: a changed prompt is a new version. The status moves forward only: {{draft}}, {{evaluated}}, {{approved}}, {{retired}}. The report is fixed once the version is evaluated. A version is never deleted, and is not retired while one of its rollouts is planned, active or paused.
+n An approval is written only by {{approve_prompt_version(session_token_hash, prompt_version_id)}}, {{SECURITY DEFINER}} and executed by the ops role only: it takes the approver from a live operator session ({{operator_for_session}}, section <a href="#s2-5">2.5</a>) and approves an {{evaluated}} version; for any other version it returns NULL. The design asks for an operator's approval after the evaluation gate (backend LLD 9.9, CTL-51) and names no requester and no second person, so there is no two-person rule here. The ops role inserts a version without its approval columns and afterwards updates {{status}} and {{eval_report_ref}} only (column grants). Each insert and change is audited with before and after values ({{audit_row_change}}).
 
-T prompt_rollouts | platform | P | T3 | RC-CFG | none | New | assistant
+T prompt_rollouts | platform | P | T3 for the app role only: the rollouts for every tenant and the caller's own | RC-CFG | none | New | assistant
 d Gradual rollout of a prompt version to all tenants or one tenant.
 c prompt_version_id | uuid | N | |
 c tenant_id | uuid | Y | | NULL means every tenant
 c percent | smallint | N | | CHECK {{percent BETWEEN 0 AND 100}}
 c status | text | N | 'planned' | {{planned}}, {{active}}, {{paused}}, {{completed}}, {{rolled_back}}
-c started_at | timestamptz | Y | |
-c ended_at | timestamptz | Y | |
+c started_at | timestamptz | Y | | set by the database when the rollout first becomes {{active}}
+c ended_at | timestamptz | Y | | set by the database when it is {{completed}} or {{rolled_back}}
+uq ux_prompt_rollouts_live (prompt_version_id, tenant_id) NULLS NOT DISTINCT WHERE status IN ('planned', 'active', 'paused') -- one rollout of a version per tenant, or for every tenant, until it ends; a repeated request cannot leave a second one running after a rollback
+ck ck_prompt_rollouts_started_at CHECK ((status <> 'planned' OR started_at IS NULL) AND (status NOT IN ('active', 'paused', 'completed') OR started_at IS NOT NULL))
+ck ck_prompt_rollouts_ended_at CHECK ((ended_at IS NOT NULL) = (status IN ('completed', 'rolled_back')) AND ended_at >= started_at)
 fk prompt_version_id -> platform.prompt_versions(id) restrict
+fk tenant_id -> platform.tenants(id) restrict
 ix ix_prompt_rollouts_status (status) WHERE status = 'active'
+ix ix_prompt_rollouts_prompt_version_id (prompt_version_id)
+ix ix_prompt_rollouts_tenant_id (tenant_id) WHERE tenant_id IS NOT NULL
+n Platform revision {{p005}} (P6-S05-T08). A row with a {{tenant_id}} says which prompt one hospital tries, so template T3's {{USING (true)}} does not fit: {{runtime_read}} is for the app role, the one role that runs the assistant, with {{USING (tenant_id = (SELECT platform.current_tenant_id()) OR tenant_id IS NULL)}}. The tenant comes first, so a read without a tenant context fails with SQLSTATE 42501 even when every row is shared.
+n The trigger {{guard_prompt_rollout}} starts a rollout only for an {{approved}} version, whose row it locks {{FOR SHARE}}, so a retirement at the same time waits and is then refused. A rollout keeps its version and tenant; {{percent}} changes in place until it ends, which is how a stage widens from 10 to 100. The status moves {{planned}} to {{active}}, {{active}} to {{paused}} and back, {{active}} to {{completed}}, and from any of them, {{completed}} included, to {{rolled_back}}: after that the last completed version is the previous one again (P6-S05-AC3). A rollout is never deleted.
+n Each insert and change is audited with before and after values ({{audit_row_change}}). The ops role writes rollouts directly, with column grants, so that audit row names the database role; the ops service adds {{prompt.rollout_promoted}} with its operator (P6-S05-T02).
 
 T unrouted_webhooks | platform | X | INSERT by clinic_gateway; ops_all | RC-TMP | none | New | shared
 d A record that a signed webhook arrived for one of our provider accounts with no active [[channel_routes]] row, so operations can find a misconfigured route. The backlog requires that nothing about the sender is stored (P2-S03-AC2): no payload, no sender number and no message ID; the gateway answers 200, increments the {{unrouted_messages}} metric and alerts above 10 in 5 minutes.

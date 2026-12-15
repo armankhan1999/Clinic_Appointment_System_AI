@@ -153,6 +153,7 @@ c first_failed_at | timestamptz | Y | | Phase 1
 c locked_until | timestamptz | Y | | Phase 1
 c updated_at | timestamptz | N | now() | Phase 1
 pk pk_login_failures (username_hash) -- kept: {{services/staff_auth.py:227}} uses it as the {{ON CONFLICT}} target
+n The key is global, not per tenant, so the lockout it holds for a user name would span tenants. That is safe only because legacy password sign-in is tenant 1's alone until its Cognito cut-over (backend LLD route table: {{POST /auth/login}} behind {{LEGACY_PASSWORD_LOGIN}}). Any sign-in that serves another tenant keeps its lockout state per tenant, under a key that leads with {{tenant_id}}, and never writes this table.
 fk tenant_id -> organisations(tenant_id) restrict
 
 T patient_sessions | clinic | X | T1 | RC-TMP | personal | New
