@@ -60,6 +60,8 @@ gateway daily (ADR-218), so a missed webhook never leaves a booking wrongly unpa
 - Duplicate delivery stored once and processed once.
 - Unknown account (no tenant mapping) stored in `platform.unrouted_webhooks` and alerted, never
   assigned to a default tenant; a bad signature answers 401, writes nothing to business tables, and logs
-  the security event `webhook.signature_invalid` (`E19-S03-AC2`).
+  the security event `security.webhook_signature_invalid` with a `reason` (the single name fixed by backend
+  LLD 11.1; `E19-S03-AC2` writes it `webhook.signature_invalid`). It goes to the security log only, never a
+  database row (decision log D-60).
 - Out-of-order events (for example "failed" after "captured") do not regress state.
 - Gateway answers within the budget under load (no outbound calls on the path).
