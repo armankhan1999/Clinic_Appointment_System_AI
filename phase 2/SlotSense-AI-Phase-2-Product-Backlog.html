@@ -173,7 +173,7 @@
   <div class="wrap">
     <div class="brand"><svg class="brand-mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#693cf4"/><stop offset="1" stop-color="#c360b3"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><g fill="#fff" transform="translate(6.7 6.7) scale(0.775)"><rect x="3" y="4" width="13" height="3.2" rx="1.6" opacity="0.55"/><rect x="3" y="10.4" width="18" height="3.2" rx="1.6"/><rect x="3" y="16.8" width="9" height="3.2" rx="1.6" opacity="0.55"/><circle cx="19.5" cy="5.6" r="2.1"/></g></svg>SlotSense AI <span class="doc">Product backlog, Phase 2</span></div>
     <h1>Phase 2 product backlog: epics, user stories and acceptance criteria</h1>
-    <p class="lead">Everything Phase 2 will build, as 30 epics and 307 user stories with 1555 testable acceptance criteria. Engineers pull stories from here in release order; the task tracker breaks each story into frontend, backend and other tasks.</p>
+    <p class="lead">Everything Phase 2 will build, as 30 epics and 307 user stories with 1556 testable acceptance criteria. Engineers pull stories from here in release order; the task tracker breaks each story into frontend, backend and other tasks.</p>
     <dl class="meta">
       <div><dt>Status</dt><dd>Version 1, for review</dd></div>
       <div><dt>Date</dt><dd>12 December 2026</dd></div>
@@ -284,7 +284,7 @@
   <main id="content">
 <section id="s1" aria-labelledby="s1-h">
 <h2 id="s1-h">1. How to use this backlog</h2>
-<p class="section-sub">30 epics, 307 user stories, 1555 acceptance criteria and 1764 story points, all traced to the 22 approved features.</p>
+<p class="section-sub">30 epics, 307 user stories, 1556 acceptance criteria and 1764 story points, all traced to the 22 approved features.</p>
 <ul>
 <li><b>IDs.</b> Epics <code>E01</code>-<code>E22</code> match features F1-F22 one to one (E07 is F7). Platform enablers are <code>P1</code>-<code>P8</code>. Stories are <code>E07-S01</code>, acceptance criteria <code>E07-S01-AC1</code>, tasks <code>E07-S01-T01</code> (in the <a href="SlotSense-AI-Phase-2-Task-Tracker.html">task tracker</a>), architecture decisions <code>ADR-2NN</code> (in the <a href="SlotSense-AI-Phase-2-HLD.html">HLD</a>).</li>
 <li><b>Priority</b> is MoSCoW within the story's release: <span class="pill must">Must</span> blocks the release, <span class="pill should">Should</span> is expected but can slip one release with the product owner's approval, <span class="pill could">Could</span> is optional.</li>
@@ -2111,6 +2111,7 @@
 <li id="E05-S01-AC4"><div class="gwt"><span>Given</span><div>required checklist items are still open</div><span>When</span><div>anyone tries to move the tenant to <code>active</code></div><span>Then</span><div>the API returns 409 <code>onboarding_incomplete</code> listing them</div></div></li>
 <li id="E05-S01-AC5"><div class="gwt"><span>Given</span><div>an implementation engineer</div><span>When</span><div>they open a tenant they are not assigned to</div><span>Then</span><div>the API returns 404; assignments are made by the ops lead and audited</div></div></li>
 <li id="E05-S01-AC6"><div class="gwt"><span>Given</span><div>a checklist change</div><span>When</span><div>it is saved</div><span>Then</span><div>it is audited and the hospital&#x27;s chain admin sees the progress in their console</div></div></li>
+<li id="E05-S01-AC7"><div class="gwt"><span>Given</span><div>any tenant cluster below tenant revision 0009, the release that forces row-level security everywhere (gate G3, data LLD 4.2)</div><span>When</span><div>the implementation engineer creates a tenant other than tenant 1</div><span>Then</span><div>the API returns 409 <code>isolation_gate_closed</code> naming each such cluster and its revision, and creates nothing</div></div></li>
 </ol>
 <p class="section-sub">Meta&#x27;s Embedded Signup v2 and v3 were deprecated on 15 Oct 2026, so onboarding uses v4 (design brief section 11). <span class="pill unverified">Not verified</span> whether the WhatsApp Business account&#x27;s billing currency can be read through the Graph API.</p>
 </div>

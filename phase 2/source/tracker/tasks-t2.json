@@ -2947,7 +2947,7 @@
       "story": "E05-S01",
       "layer": "BE",
       "title": "Create tenants with legal details and a plan-driven checklist, and refuse activation while items are open",
-      "detail": "`apps/backend/src/clinic/platform/app/onboarding.py`, `apps/backend/src/clinic/platform/api/ops.py`: `POST /api/ops/v1/tenants` with legal name, plan, billing contacts (in `platform.billing_entities`) and first facility creates the tenant in `onboarding` (P2-S01) and generates the checklist from the plan's features: DPA, GSTINs, WhatsApp INR billing, templates, branches, staff, data import, test bookings (AC1). The same job then writes the tenant's root rows in its cluster as `clinic_maintenance` under the new tenant's context: the `organisations` row and one `tenant_counters` row per counter, `next_value` 1, which reference allocation updates and never inserts (data LLD 3.4, 4.3); two transactions, idempotent and retried until both exist. The DPA item is ticked automatically with version and acceptor when E02-S10 records an acceptance (AC3). Moving the tenant to `active` through `PATCH /api/ops/v1/tenants/{tenant_id}` returns 409 `ONBOARDING_INCOMPLETE` listing open required items (AC4). Assignments via `PUT /api/ops/v1/tenants/{tenant_id}/assignments` by the ops lead are audited, and an engineer opening an unassigned tenant gets 404 (AC5). Every checklist change is audited and the chain admin sees progress at `GET /api/v1/tenant/onboarding` (AC6). Done when: AC1 and AC3-AC6 pass in `apps/backend/tests/integration/platform/test_onboarding.py`.",
+      "detail": "`apps/backend/src/clinic/platform/app/onboarding.py`, `apps/backend/src/clinic/platform/api/ops.py`: `POST /api/ops/v1/tenants` with legal name, plan, billing contacts (in `platform.billing_entities`) and first facility creates the tenant in `onboarding` (P2-S01) and generates the checklist from the plan's features: DPA, GSTINs, WhatsApp INR billing, templates, branches, staff, data import, test bookings (AC1). The same job then writes the tenant's root rows in its cluster as `clinic_maintenance` under the new tenant's context: the `organisations` row and one `tenant_counters` row per counter, `next_value` 1, which reference allocation updates and never inserts (data LLD 3.4, 4.3); two transactions, idempotent and retried until both exist. The DPA item is ticked automatically with version and acceptor when E02-S10 records an acceptance (AC3). Before creating any tenant other than tenant 1 it reads `alembic_version` on every cluster and refuses with 409 `ISOLATION_GATE_CLOSED`, creating nothing, while any is below revision 0009 (gate G3, data LLD 4.2; AC7). Moving the tenant to `active` through `PATCH /api/ops/v1/tenants/{tenant_id}` returns 409 `ONBOARDING_INCOMPLETE` listing open required items (AC4). Assignments via `PUT /api/ops/v1/tenants/{tenant_id}/assignments` by the ops lead are audited, and an engineer opening an unassigned tenant gets 404 (AC5). Every checklist change is audited and the chain admin sees progress at `GET /api/v1/tenant/onboarding` (AC6). Done when: AC1 and AC3-AC7 pass in `apps/backend/tests/integration/platform/test_onboarding.py`.",
       "agent": "slotsense-backend-engineer",
       "estimate_h": 8,
       "depends_on": [
@@ -2956,14 +2956,16 @@
         "P3-S08-T03",
         "E02-S10-T03",
         "E02-S01-T03",
-        "P2-S04-T10"
+        "P2-S04-T10",
+        "P2-S04-T05"
       ],
       "acs": [
         "E05-S01-AC1",
         "E05-S01-AC3",
         "E05-S01-AC4",
         "E05-S01-AC5",
-        "E05-S01-AC6"
+        "E05-S01-AC6",
+        "E05-S01-AC7"
       ]
     },
     {
@@ -3052,7 +3054,7 @@
       "story": "E05-S01",
       "layer": "QA",
       "title": "Automate every acceptance criterion of E05-S01",
-      "detail": "Automate: AC1 tenant in `onboarding` with a plan-driven checklist; AC2 INR evidence by API and by reviewed screenshot; AC3 DPA step ticked on acceptance; AC4 409 with open items; AC5 unassigned engineer 404 and audited assignment; AC6 audit and chain-admin progress view. Backend in `apps/backend/tests/integration/platform/test_onboarding.py`, Playwright `apps/ops/tests/e2e/onboarding.spec.ts`. Done when: all six criteria pass in CI.",
+      "detail": "Automate: AC1 tenant in `onboarding` with a plan-driven checklist; AC2 INR evidence by API and by reviewed screenshot; AC3 DPA step ticked on acceptance; AC4 409 with open items; AC5 unassigned engineer 404 and audited assignment; AC6 audit and chain-admin progress view; AC7 409 isolation_gate_closed and nothing created while a cluster is below 0009. Backend in `apps/backend/tests/integration/platform/test_onboarding.py`, Playwright `apps/ops/tests/e2e/onboarding.spec.ts`. Done when: all seven criteria pass in CI.",
       "agent": "slotsense-qa-engineer",
       "estimate_h": 6,
       "depends_on": [
@@ -3065,7 +3067,8 @@
         "E05-S01-AC3",
         "E05-S01-AC4",
         "E05-S01-AC5",
-        "E05-S01-AC6"
+        "E05-S01-AC6",
+        "E05-S01-AC7"
       ]
     },
     {

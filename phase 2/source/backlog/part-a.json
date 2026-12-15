@@ -5766,6 +5766,11 @@
               "given": "a checklist change",
               "when": "it is saved",
               "then": "it is audited and the hospital's chain admin sees the progress in their console"
+            },
+            {
+              "given": "any tenant cluster below tenant revision 0009, the release that forces row-level security everywhere (gate G3, data LLD 4.2)",
+              "when": "the implementation engineer creates a tenant other than tenant 1",
+              "then": "the API returns 409 `isolation_gate_closed` naming each such cluster and its revision, and creates nothing"
             }
           ],
           "notes": "Meta's Embedded Signup v2 and v3 were deprecated on 15 Oct 2026, so onboarding uses v4 (design brief section 11). Not verified: whether the WhatsApp Business account's billing currency can be read through the Graph API."

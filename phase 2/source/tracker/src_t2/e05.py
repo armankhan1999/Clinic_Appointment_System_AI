@@ -18,12 +18,14 @@ be = s.t("BE", BE, 8, "Create tenants with legal details and a plan-driven check
     f"writes the tenant's root rows in its cluster as `clinic_maintenance` under the new tenant's context: the "
     f"{T('organisations')} row and one {T('tenant_counters')} row per counter, `next_value` 1, which reference allocation updates and "
     f"never inserts (data LLD 3.4, 4.3); two transactions, idempotent and retried until both exist. The DPA item is ticked automatically "
-    f"with version and acceptor when E02-S10 records an acceptance (AC3). Moving the tenant to `active` through "
+    f"with version and acceptor when E02-S10 records an acceptance (AC3). Before creating any tenant other than tenant 1 it reads "
+    f"`alembic_version` on every cluster and refuses with 409 {P('isolation_gate_closed')}, creating nothing, while any is below "
+    f"revision 0009 (gate G3, data LLD 4.2; AC7). Moving the tenant to `active` through "
     f"{EP('PATCH /api/ops/v1/tenants/{tenant_id}')} returns 409 {P('onboarding_incomplete')} listing open required items (AC4). Assignments via "
     f"{EP('PUT /api/ops/v1/tenants/{tenant_id}/assignments')} by the ops lead are audited, and an engineer opening an unassigned tenant gets 404 "
     f"(AC5). Every checklist change is audited and the chain admin sees progress at {EP('GET /api/v1/tenant/onboarding')} (AC6). Done when: AC1 and "
-    f"AC3-AC6 pass in `apps/backend/tests/integration/platform/test_onboarding.py`.",
-    acs=[1, 3, 4, 5, 6], deps=[db, "P2-S01-T02", "P3-S08-T03", ref("E02-S10", "be"), ref("E02-S01", "chk"), "P2-S04-T10"],
+    f"AC3-AC7 pass in `apps/backend/tests/integration/platform/test_onboarding.py`.",
+    acs=[1, 3, 4, 5, 6, 7], deps=[db, "P2-S01-T02", "P3-S08-T03", ref("E02-S10", "be"), ref("E02-S01", "chk"), "P2-S04-T10", "P2-S04-T05"],
     tag="be")
 wa = s.t("BE", BE, 4, "Pass the WhatsApp checklist step only with INR-billing evidence",
     f"The WhatsApp item passes on an API check of the connected account's billing currency where E03-S01 can read it, otherwise on a screenshot "
@@ -45,8 +47,9 @@ s.t("DOC", OPSE, 2, "Document ops tenant and onboarding endpoints and the onboar
     "New `docs/api/ops-api.md` for the tenant and onboarding endpoints; `docs/operations/runbook.md` onboarding section including the INR "
     "evidence rule and the 31 December 2026 deadline. Done when: both exist.", acs=[1, 2], deps=[wa])
 s.qa(6, "Automate: AC1 tenant in `onboarding` with a plan-driven checklist; AC2 INR evidence by API and by reviewed screenshot; AC3 DPA step ticked on "
-    "acceptance; AC4 409 with open items; AC5 unassigned engineer 404 and audited assignment; AC6 audit and chain-admin progress view. Backend in "
-    "`apps/backend/tests/integration/platform/test_onboarding.py`, Playwright `apps/ops/tests/e2e/onboarding.spec.ts`. Done when: all six criteria "
+    "acceptance; AC4 409 with open items; AC5 unassigned engineer 404 and audited assignment; AC6 audit and chain-admin progress view; AC7 409 "
+    "isolation_gate_closed and nothing created while a cluster is below 0009. Backend in "
+    "`apps/backend/tests/integration/platform/test_onboarding.py`, Playwright `apps/ops/tests/e2e/onboarding.spec.ts`. Done when: all seven criteria "
     "pass in CI.", deps=[wa, ui])
 
 # ---------------------------------------------------------------- E05-S02

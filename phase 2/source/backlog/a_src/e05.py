@@ -110,6 +110,11 @@ E05 = epic(
                     "it is saved",
                     "it is audited and the hospital's chain admin sees the progress in their console",
                 ),
+                ac(
+                    "any tenant cluster below tenant revision 0009, the release that forces row-level security everywhere (gate G3, data LLD 4.2)",
+                    "the implementation engineer creates a tenant other than tenant 1",
+                    "the API returns 409 `isolation_gate_closed` naming each such cluster and its revision, and creates nothing",
+                ),
             ],
             depends_on=("P2-S01", "E02-S10"),
             plan_gate=INTERNAL,
