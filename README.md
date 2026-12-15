@@ -143,6 +143,7 @@ Integration tests need the `.env` database settings; they never touch the `clini
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` by default (D-13, D-38). Free-tier daily limits are per project and per model (500 requests/day for this model, 20 for `gemini-3.5-flash`) and reset at midnight Pacific time. The free tier may use prompts for training, so only synthetic data is used and the model never receives patient identity (D-16). |
 | `LLM_TIMEOUT_SECONDS`, `AGENT_TURN_BUDGET_SECONDS` | Default 8 and 25 (D-34). One model call past 8 s counts as the model being unreachable and the patient gets the fallback reply with the clinic phone number; a whole turn may take up to 25 s while the model keeps answering. The turn budget may not be smaller than the call timeout. |
 | `AUTH_SECRET` | At least 32 random characters. Keys the hashes of attempted unknown staff usernames (lockout without storing the names). |
+| Adding a variable | List it in the `.env.example` next to the code that reads it (repository root for the backend, `apps/web` or `apps/site` for those apps) with a comment line above it, and give secrets a placeholder only. `scripts/check_env_example.py` fails the backend test run otherwise (P1-S07-AC4). |
 | `CLINIC_TIMEZONE` | IANA time zone written into the clinic settings by the seed script (`Asia/Kolkata` in `.env.example`); afterwards an admin changes it in the dashboard. The other clinic details (name, phone, address, emergency number and phrases, limits) come from the seed script and the dashboard, not from `.env`. |
 
 ## Troubleshooting
