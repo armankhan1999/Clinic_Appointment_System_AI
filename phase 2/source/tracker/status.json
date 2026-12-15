@@ -647,6 +647,150 @@
    "date": "16 Dec 2026",
    "commit": "3cca053",
    "note": "npm workspaces, shared UI and API client packages, and the operations console shell, closed until operator sign-in exists (P3-S08-T03). Ops 43 unit and 13 browser tests; dashboard browser suite 27 passed, 1 skipped."
+  },
+  "P3-S02-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P4-S02-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P4-S02-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P4-S06-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S02-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S03-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S04-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S05-T04": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S07-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P5-S07-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P6-S01-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P6-S01-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P6-S04-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P6-S06-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P7-S01-T03": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P7-S02-T01": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P7-S03-T02": {
+   "status": "deferred",
+   "date": "16 Dec 2026",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  "P7-S04-T03": {
+   "status": "done",
+   "date": "16 Dec 2026",
+   "commit": "7570149",
+   "note": "threat_register.py gate: exit 1 while a threat has no evidence and no unexpired acceptance by the security lead; Critical cannot be accepted; on the release checklist. 1652 unit tests passed. Today it blocks: 65 of 106 threats have no evidence."
+  },
+  "P7-S04-T04": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "ab97837",
+   "note": "docs/security/threat-model/README.md written. Waits for the security lead's review."
+  },
+  "P7-S07-T01": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "2279a3b",
+   "note": "security/iso27001-register.toml covers Annex A; tests/unit/test_iso27001_register.py checks it. Waits for the security lead to approve owners and exclusions; 21 controls name a gap no task covers."
+  },
+  "P7-S05-T04": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "ab97837",
+   "note": "docs/security/vapt-evidence-sharing.md drafted. Waits for the security lead."
+  },
+  "P7-S05-T01": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "ab97837",
+   "note": "docs/security/vapt-scope.md drafted, nine owner decisions listed. Done when the owner has chosen an auditor and the signed scope is stored."
+  },
+  "P7-S11-T01": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "ab97837",
+   "note": "docs/security/personnel-security-policy.md drafted. Waits for the owner, after the security lead and counsel (sections 2, 3 and 8)."
+  },
+  "P7-S01-T05": {
+   "status": "review",
+   "date": "16 Dec 2026",
+   "commit": "03368fe",
+   "note": "docs/security/runbooks/secret-leak.md written. Waits for the security lead; the link from the failed scan needs the CI scan (P7-S01-T03, deferred)."
   }
  },
  "log": [
@@ -1082,6 +1226,94 @@
    "status": "done",
    "commit": "3cca053",
    "note": "npm workspaces, shared UI and API client packages, and the operations console shell, closed until operator sign-in exists (P3-S08-T03). Ops 43 unit and 13 browser tests; dashboard browser suite 27 passed, 1 skipped."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P3-S02-T01",
+    "P4-S02-T02",
+    "P4-S02-T04",
+    "P4-S06-T03",
+    "P5-S02-T03",
+    "P5-S03-T01",
+    "P5-S04-T01",
+    "P5-S05-T04",
+    "P5-S07-T02",
+    "P5-S07-T03",
+    "P6-S01-T02",
+    "P6-S01-T03",
+    "P6-S04-T02",
+    "P6-S06-T01",
+    "P7-S01-T03",
+    "P7-S02-T01",
+    "P7-S03-T02"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred on 16 Dec 2026 under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD or containers at this stage): it configures AWS, Google Cloud or CI resources and depends on a deferred task. The local adapters of D-69 stand in until the cloud setup."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S04-T03"
+   ],
+   "status": "done",
+   "commit": "7570149",
+   "note": "threat_register.py gate: exit 1 while a threat has no evidence and no unexpired acceptance by the security lead; Critical cannot be accepted; on the release checklist. 1652 unit tests passed. Today it blocks: 65 of 106 threats have no evidence."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S04-T04"
+   ],
+   "status": "review",
+   "commit": "ab97837",
+   "note": "docs/security/threat-model/README.md written. Waits for the security lead's review."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S07-T01"
+   ],
+   "status": "review",
+   "commit": "2279a3b",
+   "note": "security/iso27001-register.toml covers Annex A; tests/unit/test_iso27001_register.py checks it. Waits for the security lead to approve owners and exclusions; 21 controls name a gap no task covers."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S05-T04"
+   ],
+   "status": "review",
+   "commit": "ab97837",
+   "note": "docs/security/vapt-evidence-sharing.md drafted. Waits for the security lead."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S05-T01"
+   ],
+   "status": "review",
+   "commit": "ab97837",
+   "note": "docs/security/vapt-scope.md drafted, nine owner decisions listed. Done when the owner has chosen an auditor and the signed scope is stored."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S11-T01"
+   ],
+   "status": "review",
+   "commit": "ab97837",
+   "note": "docs/security/personnel-security-policy.md drafted. Waits for the owner, after the security lead and counsel (sections 2, 3 and 8)."
+  },
+  {
+   "date": "16 Dec 2026",
+   "tasks": [
+    "P7-S01-T05"
+   ],
+   "status": "review",
+   "commit": "03368fe",
+   "note": "docs/security/runbooks/secret-leak.md written. Waits for the security lead; the link from the failed scan needs the CI scan (P7-S01-T03, deferred)."
   }
  ]
 }

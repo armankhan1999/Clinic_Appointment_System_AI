@@ -5,7 +5,7 @@ from common import BE_AGENT, COMPLIANCE, FE_AGENT, OPS_AGENT, SEC_AGENT, qa, sto
 story(
     "P7-S07",
     t("SEC", "Map SlotSense AI controls to ISO/IEC 27001 Annex A with owners and evidence sources",
-      "`security/iso27001-register.yaml`: every applicable Annex A control with owner, implementation description (linked to CTL ids) "
+      "`security/iso27001-register.toml`: every applicable Annex A control with owner, implementation description (linked to CTL ids) "
       "and evidence source; non-applicable controls with justification. Certification itself is decision 4 in the features document. "
       "Done when: P7-S07-AC1 holds.",
       8, acs=[1], agent=COMPLIANCE),

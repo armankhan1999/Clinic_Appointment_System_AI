@@ -1,6 +1,7 @@
 # SlotSense AI threat register (P7-S04-AC2): who owns each threat and what proves its controls.
 # Check it after every change, from apps/backend: uv run python scripts/threat_register.py check
-# When and how to update it: docs/security/threat-model/index.md. No secrets, personal data or tenant names here.
+# Release gate (P7-S04-AC3): uv run python scripts/threat_register.py gate
+# When and how to update it: docs/security/threat-model/README.md. No secrets, personal data or tenant names here.
 #
 # owners    roles. A threat that crosses bounded contexts lists the owner of each context it appears in.
 # controls  the same list as the catalogue (Security Architecture, section 4), which is the record of both ids.
@@ -10,6 +11,16 @@
 #
 # A threat counts as verified only when it has evidence and planned is empty. Agent evaluations are run by hand
 # until the evaluation gate exists (P6-S06), so they are not listed as evidence.
+#
+# A threat without evidence has no control yet and blocks the release, unless the security lead accepts the risk in a
+# table after the threat's other fields. The gate stops counting it the day after expires_on. A threat with an
+# inherent score of 20 or more cannot be accepted. Shape (all values are placeholders):
+#
+# [threats.TH-nn.acceptance]
+# reason = "<why the risk is tolerable until then and what limits it>"
+# approver = "Security lead (@<github-handle>)"
+# accepted_on = 2026-01-01
+# expires_on = 2026-03-31               # at most 90 days after accepted_on
 
 roles = [
   "AI engineering lead",

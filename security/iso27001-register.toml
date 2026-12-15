@@ -1,0 +1,952 @@
+# SlotSense AI and ISO/IEC 27001:2022, Annex A: which control we meet, how, who owns it and what shows it (P7-S07-AC1).
+# The tracker task names security/iso27001-register.yaml; it is TOML because no YAML parser is a declared
+# dependency and Python reads TOML itself (decision D-56). tests/unit/test_iso27001_register.py checks this file.
+#
+# This is a map of our own controls. It is not a certificate and not a Statement of Applicability: whether to
+# certify is an open owner decision (Security Architecture, Q-SEC-11).
+#
+# Identifiers and short titles: contents page of ISO/IEC 27002:2022 in the public preview at
+# https://cdn.standards.iteh.ai/samples/75652/0430bd40787c42488cea9c48525b8fc2/ISO-IEC-27002-2022.pdf, read on
+# 16 December 2026. Not verified: that Annex A of ISO/IEC 27001:2022 uses the same numbers and titles; compare them
+# with a purchased copy before any certification work. The standard's text is copyrighted and is not copied here;
+# every implementation line is our own description.
+#
+# applicable      false needs a justification. All exclusions are Proposed until the security lead approves them.
+# owner           a role from the list in security/threats.toml.
+# implementation  what we do, or will do. "Follows" and "will" mean it is not built yet.
+# ctls            our controls (Security Architecture, section 5).
+# evidence        what exists in this repository today: a test ("path::test name") or a record. It may show only
+#                 part of the control.
+#                 A draft that waits for approval is not evidence; its task stays under planned.
+# planned         tracker tasks that will give the rest of the evidence.
+# gap             something no document, test or task covers yet. The owner must decide.
+#
+# The physical controls (7.x) of the data centres belong to AWS and Supabase.
+
+[controls."5.1"]
+title = "Policies for information security"
+applicable = true
+owner = "Security lead"
+implementation = "Topic policies exist or are being written: incidents, personnel, vulnerabilities, threat-model upkeep."
+ctls = ["CTL-65"]
+evidence = ["docs/operations/incident-response.md", "docs/security/vulnerability-register.md"]
+planned = ["P7-S09-T01", "P7-S11-T01"]
+gap = "There is no overall information security policy approved by management, and no task for one."
+
+[controls."5.2"]
+title = "Information security roles and responsibilities"
+applicable = true
+owner = "Security lead"
+implementation = "Every threat and every control area has an owner role; the incident process names who decides what."
+ctls = ["CTL-65", "CTL-69"]
+evidence = ["security/threats.toml", "docs/operations/incident-response.md"]
+planned = []
+gap = "The roles are not assigned to named people yet."
+
+[controls."5.3"]
+title = "Segregation of duties"
+applicable = true
+owner = "Security lead"
+implementation = "Access grants and entitlement overrides need a second operator; sensitive code and production deploys need a second approver."
+ctls = ["CTL-14", "CTL-64", "CTL-65"]
+evidence = [
+  "apps/backend/tests/integration/test_platform_identity.py::test_an_operator_grant_needs_a_second_operator_and_at_most_2_hours",
+  "apps/backend/tests/integration/test_platform_entitlements.py::test_an_override_is_requested_by_one_operator_and_approved_by_another",
+]
+planned = ["P1-S06-T08", "P3-S08-T10"]
+
+[controls."5.4"]
+title = "Management responsibilities"
+applicable = true
+owner = "Security lead"
+implementation = "Managers approve access, see that training is done and take part in the quarterly access review."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T04"]
+
+[controls."5.5"]
+title = "Contact with authorities"
+applicable = true
+owner = "Security lead"
+implementation = "The incident process holds the CERT-In contact details and says who files; the Data Protection Board report fields are still to be confirmed."
+ctls = ["CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P7-S09-T01", "E02-S08-T01"]
+
+[controls."5.6"]
+title = "Contact with special interest groups"
+applicable = true
+owner = "Security lead"
+implementation = "Supplier and library advisories enter the vulnerability register when someone reads them."
+ctls = ["CTL-70"]
+evidence = []
+planned = []
+gap = "No task subscribes the team to CERT-In advisories or to a security community."
+
+[controls."5.7"]
+title = "Threat intelligence"
+applicable = true
+owner = "Security lead"
+implementation = "Known-vulnerability data is matched to our dependencies and images; the threat model is reviewed on set triggers."
+ctls = ["CTL-61", "CTL-62", "CTL-65"]
+evidence = [".github/workflows/ci.yml"]
+planned = ["P7-S01-T06", "P7-S02-T03"]
+
+[controls."5.8"]
+title = "Information security in project management"
+applicable = true
+owner = "Security lead"
+implementation = "Each epic updates the threat model at design review, and a release is blocked while a threat has no control."
+ctls = ["CTL-65"]
+evidence = [
+  "docs/security/threat-model/index.md",
+  "apps/backend/tests/unit/test_threat_register.py::test_ac3_a_threat_whose_controls_are_only_named_or_planned_blocks_the_release",
+]
+planned = ["P7-S04-T05"]
+
+[controls."5.9"]
+title = "Inventory of information and other associated assets"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Cloud resources will be listed by Terraform, data stores by the Security Architecture (section 2) and API routes by the generated route table."
+ctls = ["CTL-25", "CTL-42", "CTL-71"]
+evidence = ["apps/backend/tests/unit/test_request_route_table.py"]
+planned = ["P1-S05-T06"]
+gap = "No task keeps one list of laptops, accounts and bought tools; the VAPT scope must come from such a list (CERT-In audit guidelines 13.1.1 c)."
+
+[controls."5.10"]
+title = "Acceptable use of information and other associated assets"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy sets the rules for devices, accounts and patient data."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."5.11"]
+title = "Return of assets"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy makes the return of devices, keys and data part of leaving."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."5.12"]
+title = "Classification of information"
+applicable = true
+owner = "Compliance product owner"
+implementation = "Data has the classes C0 to C3, Secret and Prohibited with handling rules (Security Architecture 2.2); a lint keeps patient data out of the platform schema."
+ctls = ["CTL-42", "CTL-45"]
+evidence = [
+  "phase 2/SlotSense-AI-Phase-2-Security-Architecture.html",
+  "apps/backend/tests/integration/test_platform_schema_lint.py::test_the_migrated_platform_schema_passes",
+]
+planned = ["E02-S10-T08"]
+
+[controls."5.13"]
+title = "Labelling of information"
+applicable = true
+owner = "Compliance product owner"
+implementation = "AI drafts and superseded documents are labelled by the features that make them."
+ctls = ["CTL-49"]
+evidence = []
+planned = ["E21-S03-T05", "E10-S09-T05"]
+gap = "No rule says how exports and internal documents show their class."
+
+[controls."5.14"]
+title = "Information transfer"
+applicable = true
+owner = "Backend lead with the security lead"
+implementation = "Connections use verified TLS; webhooks are signed; patient documents go out through a link with a one-time code."
+ctls = ["CTL-06", "CTL-28", "CTL-31", "CTL-56"]
+evidence = [
+  "apps/backend/tests/unit/test_db_tls.py::test_production_without_ca_refuses_to_connect",
+  "apps/backend/tests/unit/test_webhook_verify.py::test_signature_failures_are_rejected_with_a_reason",
+]
+planned = ["P1-S04-T04", "E04-S08-T08", "P8-S05-T07"]
+
+[controls."5.15"]
+title = "Access control"
+applicable = true
+owner = "Backend lead (identity) with the security lead"
+implementation = "Staff roles limit every endpoint; database roles get only the rights they use."
+ctls = ["CTL-15", "CTL-16"]
+evidence = [
+  "apps/backend/tests/integration/test_staff_api_daily.py::test_receptionists_cannot_open_admin_screens",
+  "apps/backend/tests/integration/test_db_roles.py::test_phase1_and_phase2_roles_are_least_privilege",
+]
+planned = ["P3-S05-T09", "P2-S10-T06"]
+
+[controls."5.16"]
+title = "Identity management"
+applicable = true
+owner = "Backend lead (identity) with the security lead"
+implementation = "One account per person, linked to one tenant's identity provider or to a local sign-in."
+ctls = ["CTL-07", "CTL-11"]
+evidence = [
+  "apps/backend/tests/integration/test_platform_identity_controls.py::test_one_email_domain_leads_to_one_identity_provider",
+  "apps/backend/tests/integration/test_create_admin.py::test_refuses_an_existing_username_case_insensitively",
+]
+planned = ["P3-S01-T10", "P3-S07-T07"]
+
+[controls."5.17"]
+title = "Authentication information"
+applicable = true
+owner = "Backend lead (identity) with the security lead"
+implementation = "Passwords are stored as argon2id hashes and session tokens as SHA-256 hashes; platform secrets have a rotation runbook."
+ctls = ["CTL-07", "CTL-40"]
+evidence = [
+  "apps/backend/tests/integration/test_staff_auth.py::test_passwords_are_stored_as_argon2id_hashes",
+  "apps/backend/tests/integration/test_platform_identity.py::test_a_staff_session_keeps_only_the_sha256_of_its_token",
+  "docs/operations/runbooks/secrets-rotation.md",
+]
+planned = ["P3-S02-T09", "P1-S07-T06"]
+
+[controls."5.18"]
+title = "Access rights"
+applicable = true
+owner = "Backend lead (identity) with the security lead"
+implementation = "Roles are granted with a scope, reviewed every quarter and removed when a person leaves."
+ctls = ["CTL-11", "CTL-15", "CTL-73"]
+evidence = []
+planned = ["P3-S05-T09", "E02-S12-T07", "P7-S11-T05"]
+
+[controls."5.19"]
+title = "Information security in supplier relationships"
+applicable = true
+owner = "Compliance product owner"
+implementation = "A register lists each sub-processor, what data it gets and where."
+ctls = ["CTL-72"]
+evidence = []
+planned = ["E02-S10-T08"]
+
+[controls."5.20"]
+title = "Addressing information security within supplier agreements"
+applicable = true
+owner = "Compliance product owner"
+implementation = "Agreements carry the data protection terms our hospitals need from us."
+ctls = ["CTL-72"]
+evidence = []
+planned = ["E02-S10-T01"]
+gap = "E02-S10-T01 covers our agreement with hospitals; no task checks the terms we sign with suppliers."
+
+[controls."5.21"]
+title = "Managing information security in the ICT supply chain"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Dependencies are locked with hashes and audited in CI; images will carry an SBOM and a signature."
+ctls = ["CTL-61", "CTL-62", "CTL-63"]
+evidence = [
+  "apps/backend/tests/unit/test_requirements_files.py::test_requirement_file_pins_hashes",
+  ".github/workflows/ci.yml",
+]
+planned = ["P7-S01-T06", "P7-S02-T06"]
+
+[controls."5.22"]
+title = "Monitoring, review and change management of supplier services"
+applicable = true
+owner = "Compliance product owner"
+implementation = "Tenants hear 30 days before a new sub-processor starts; supplier reports are read once a year (Security Architecture 11.11)."
+ctls = ["CTL-72"]
+evidence = []
+planned = ["E02-S10-T04"]
+gap = "No task runs the yearly supplier check or files the suppliers' reports."
+
+[controls."5.23"]
+title = "Information security for use of cloud services"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "AWS accounts are separated and guarded by organisation policies; Vertex AI runs in Mumbai only."
+ctls = ["CTL-53", "CTL-66", "CTL-71"]
+evidence = []
+planned = ["P1-S01-T07", "P1-S05-T06", "P6-S01-T08"]
+
+[controls."5.24"]
+title = "Information security incident management planning and preparation"
+applicable = true
+owner = "Security lead"
+implementation = "The incident process sets severities, roles, clocks and templates."
+ctls = ["CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P7-S09-T01", "P7-S09-T04"]
+
+[controls."5.25"]
+title = "Assessment and decision on information security events"
+applicable = true
+owner = "Security lead"
+implementation = "The security lead decides with the severity matrix whether an event is a security incident."
+ctls = ["CTL-59", "CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P5-S04-T06", "P5-S06-T05"]
+
+[controls."5.26"]
+title = "Response to information security incidents"
+applicable = true
+owner = "Security lead"
+implementation = "The incident process gives the order of work; it is practised every six months."
+ctls = ["CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P7-S09-T03", "P5-S06-T05"]
+
+[controls."5.27"]
+title = "Learning from information security incidents"
+applicable = true
+owner = "Security lead"
+implementation = "A blameless review gives each action an owner and a date."
+ctls = ["CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P5-S06-T04"]
+
+[controls."5.28"]
+title = "Collection of evidence"
+applicable = true
+owner = "Security lead"
+implementation = "Logs and snapshots are copied with hashes before anything is changed."
+ctls = ["CTL-69"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P7-S09-T02"]
+
+[controls."5.29"]
+title = "Information security during disruption"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "The recovery environment gets the same access, encryption and residency rules as production."
+ctls = ["CTL-27", "CTL-68"]
+evidence = []
+planned = ["P1-S10-T05", "P1-S10-T06"]
+
+[controls."5.30"]
+title = "ICT readiness for business continuity"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Backups are restored in drills and a region loss is rehearsed."
+ctls = ["CTL-68"]
+evidence = []
+planned = ["P1-S09-T08", "P1-S10-T06"]
+
+[controls."5.31"]
+title = "Legal, statutory, regulatory and contractual requirements"
+applicable = true
+owner = "Compliance product owner"
+implementation = "Security Architecture section 10 maps each Indian rule to a control and to who must act."
+ctls = ["CTL-42", "CTL-44", "CTL-69"]
+evidence = ["phase 2/SlotSense-AI-Phase-2-Security-Architecture.html"]
+planned = ["E02-S08-T01", "E02-S10-T01"]
+
+[controls."5.32"]
+title = "Intellectual property rights"
+applicable = true
+owner = "Security lead"
+implementation = "Licences are read when a tool or library is chosen."
+ctls = []
+evidence = []
+planned = []
+gap = "No control and no task checks the licences of our dependencies."
+
+[controls."5.33"]
+title = "Protection of records"
+applicable = true
+owner = "Compliance product owner"
+implementation = "The audit log accepts new rows only; logs are archived where nobody can shorten the retention."
+ctls = ["CTL-43", "CTL-57"]
+evidence = [
+  "apps/backend/tests/integration/test_schema.py::test_audit_log_trigger_blocks_changes_even_for_the_owner",
+  "apps/backend/tests/integration/test_schema.py::test_audit_log_grants_are_insert_and_select_only",
+]
+planned = ["E02-S09-T07", "P5-S07-T06", "E02-S05-T06"]
+
+[controls."5.34"]
+title = "Privacy and protection of PII"
+applicable = true
+owner = "Compliance product owner"
+implementation = "Consent comes before storage, only needed fields are kept, and a patient can have the data deleted."
+ctls = ["CTL-42", "CTL-43", "CTL-44", "CTL-45", "CTL-46"]
+evidence = [
+  "apps/backend/tests/integration/test_conversation.py::test_start_shows_welcome_scope_and_consent_before_anything_is_stored",
+  "apps/backend/tests/integration/test_schema.py::test_patients_store_only_identity_consent_and_bookkeeping",
+  "apps/backend/tests/integration/test_conversation_safety.py::test_confirmed_deletion_cancels_future_appointments_and_anonymises",
+]
+planned = ["E02-S02-T07", "E02-S06-T07", "P6-S03-T07"]
+
+[controls."5.35"]
+title = "Independent review of information security"
+applicable = true
+owner = "Security lead"
+implementation = "A CERT-In-empanelled auditor tests the product every year."
+ctls = ["CTL-70"]
+evidence = []
+planned = ["P7-S05-T03", "P7-S05-T05"]
+
+[controls."5.36"]
+title = "Compliance with policies, rules and standards for information security"
+applicable = true
+owner = "Security lead"
+implementation = "Tests in CI enforce the coding and data rules; cloud settings are checked for drift."
+ctls = ["CTL-65", "CTL-71"]
+evidence = [
+  ".github/workflows/ci.yml",
+  "apps/backend/tests/unit/test_sql_formatting_guard.py::test_sql_is_never_built_by_formatting_except_from_checked_identifiers",
+]
+planned = ["P1-S05-T06", "P7-S07-T04"]
+
+[controls."5.37"]
+title = "Documented operating procedures"
+applicable = true
+owner = "SRE lead"
+implementation = "Runbooks cover the local system and secret rotation; deploy, restore and alert runbooks come with the cloud work."
+ctls = ["CTL-68", "CTL-69"]
+evidence = ["docs/operations/runbook.md", "docs/operations/runbooks/secrets-rotation.md"]
+planned = ["P1-S06-T07", "P1-S09-T07", "P5-S04-T05"]
+
+[controls."6.1"]
+title = "Screening"
+applicable = true
+owner = "Security lead"
+implementation = "A background check comes before production access."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01", "P7-S11-T02"]
+
+[controls."6.2"]
+title = "Terms and conditions of employment"
+applicable = true
+owner = "Security lead"
+implementation = "Contracts refer to the personnel security policy and its duties."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."6.3"]
+title = "Information security awareness, education and training"
+applicable = true
+owner = "Security lead"
+implementation = "Training at joining and every year, with records kept."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T04", "P7-S11-T05"]
+
+[controls."6.4"]
+title = "Disciplinary process"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy says what follows a breach of the rules."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."6.5"]
+title = "Responsibilities after termination or change of employment"
+applicable = true
+owner = "Security lead"
+implementation = "Access ends within 24 hours (Proposed) and confidentiality continues."
+ctls = ["CTL-11", "CTL-73"]
+evidence = []
+planned = ["P7-S11-T01", "P7-S11-T03"]
+
+[controls."6.6"]
+title = "Confidentiality or non-disclosure agreements"
+applicable = true
+owner = "Security lead"
+implementation = "A signed agreement comes before any access."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01", "P7-S11-T02"]
+
+[controls."6.7"]
+title = "Remote working"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy sets the rules for working outside an office."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."6.8"]
+title = "Information security event reporting"
+applicable = true
+owner = "Security lead"
+implementation = "Anyone can raise an incident; hospitals use a support ticket."
+ctls = ["CTL-69", "CTL-70"]
+evidence = ["docs/operations/incident-response.md"]
+planned = ["P5-S06-T05", "E05-S11-T08"]
+
+[controls."7.1"]
+title = "Physical security perimeters"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-72"]
+evidence = []
+planned = []
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.2"]
+title = "Physical entry"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-72"]
+evidence = []
+planned = []
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.3"]
+title = "Securing offices, rooms and facilities"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-72"]
+evidence = []
+planned = []
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.4"]
+title = "Physical security monitoring"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-72"]
+evidence = []
+planned = []
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.5"]
+title = "Protecting against physical and environmental threats"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-68", "CTL-72"]
+evidence = []
+planned = ["P1-S10-T06"]
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.6"]
+title = "Working in secure areas"
+applicable = true
+owner = "Security lead"
+implementation = "The AWS and Supabase data centres do this; we rely on their reports as a supplier check (5.22)."
+ctls = ["CTL-72"]
+evidence = []
+planned = []
+gap = "Nobody has recorded whether SlotSense has an office, so nothing covers one; and no task files the suppliers' reports."
+
+[controls."7.7"]
+title = "Clear desk and clear screen"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy asks for locked screens and no patient data on paper."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."7.8"]
+title = "Equipment siting and protection"
+applicable = true
+owner = "Security lead"
+implementation = "For our laptops: the personnel security policy says where and how they may be used."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."7.9"]
+title = "Security of assets off-premises"
+applicable = true
+owner = "Security lead"
+implementation = "Laptops are encrypted and hold no patient data."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+gap = "No task sets up or checks disk encryption and remote wipe on the laptops."
+
+[controls."7.10"]
+title = "Storage media"
+applicable = true
+owner = "Security lead"
+implementation = "Patient data stays in encrypted cloud storage in India and never goes on removable media."
+ctls = ["CTL-38", "CTL-73"]
+evidence = []
+planned = ["P1-S09-T08", "P7-S11-T01"]
+
+[controls."7.11"]
+title = "Supporting utilities"
+applicable = false
+justification = "SlotSense runs no server room and lays no cables: production runs in AWS and Supabase data centres (Security Architecture 1.1), which are checked as suppliers under 5.22."
+
+[controls."7.12"]
+title = "Cabling security"
+applicable = false
+justification = "SlotSense runs no server room and lays no cables: production runs in AWS and Supabase data centres (Security Architecture 1.1), which are checked as suppliers under 5.22."
+
+[controls."7.13"]
+title = "Equipment maintenance"
+applicable = true
+owner = "Security lead"
+implementation = "For our laptops: the personnel security policy says what happens before a repair."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."7.14"]
+title = "Secure disposal or re-use of equipment"
+applicable = true
+owner = "Security lead"
+implementation = "The personnel security policy asks for a wipe before a laptop is reused or given away."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."8.1"]
+title = "User endpoint devices"
+applicable = true
+owner = "Security lead"
+implementation = "People with production access use managed, encrypted laptops."
+ctls = ["CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+gap = "The policy states the rule; no task sets up device management."
+
+[controls."8.2"]
+title = "Privileged access rights"
+applicable = true
+owner = "Security lead"
+implementation = "Operators get a time-limited grant approved by a second operator; no runtime database role owns tables."
+ctls = ["CTL-14", "CTL-66", "CTL-67"]
+evidence = [
+  "apps/backend/tests/integration/test_platform_identity.py::test_an_operator_grant_needs_a_second_operator_and_at_most_2_hours",
+  "apps/backend/tests/integration/test_db_roles.py::test_phase1_and_phase2_roles_are_least_privilege",
+]
+planned = ["P3-S08-T10", "P1-S01-T07"]
+
+[controls."8.3"]
+title = "Information access restriction"
+applicable = true
+owner = "Backend lead with the security lead"
+implementation = "Row-level security keeps every tenant to its own rows and refuses work without a tenant."
+ctls = ["CTL-15", "CTL-16", "CTL-17"]
+evidence = [
+  "apps/backend/tests/integration/test_tenant_foundation.py::test_new_tables_isolate_tenants_and_refuse_work_without_a_context",
+  "apps/backend/tests/integration/test_unit_of_work_tenancy.py::test_interleaved_tenants_on_one_pooled_connection_see_only_their_own_rows",
+]
+planned = ["P2-S10-T06", "P3-S05-T09"]
+
+[controls."8.4"]
+title = "Access to source code"
+applicable = true
+owner = "Security lead"
+implementation = "The repository is private; leavers lose access within 24 hours (Proposed)."
+ctls = ["CTL-64", "CTL-65", "CTL-73"]
+evidence = ["docs/security/vulnerability-register.md"]
+planned = ["P7-S11-T05", "P1-S06-T08"]
+gap = "CTL-65 asks for CODEOWNERS and branch protection on sensitive code. P7-S01-T04 adds them for scan suppressions only, and no task does the rest."
+
+[controls."8.5"]
+title = "Secure authentication"
+applicable = true
+owner = "Backend lead (identity) with the security lead"
+implementation = "Sign-in is rate limited and locks after failures; sessions end on idle and absolute limits; MFA comes with the new sign-in."
+ctls = ["CTL-07", "CTL-09", "CTL-10", "CTL-13"]
+evidence = [
+  "apps/backend/tests/integration/test_staff_auth.py::test_five_failures_in_fifteen_minutes_lock_the_account_for_fifteen_minutes",
+  "apps/backend/tests/integration/test_staff_auth.py::test_sessions_expire_on_idle_absolute_time_logout_and_deactivation",
+  "apps/backend/tests/integration/test_staff_api_daily.py::test_login_attempts_are_rate_limited_per_client",
+]
+planned = ["P3-S02-T09", "P3-S09-T09", "P8-S03-T08"]
+
+[controls."8.6"]
+title = "Capacity management"
+applicable = true
+owner = "SRE lead"
+implementation = "Database roles have limits; quotas per tenant and autoscaling follow."
+ctls = ["CTL-02", "CTL-03", "CTL-60"]
+evidence = ["apps/backend/tests/integration/test_db_roles.py::test_app_roles_have_the_runtime_limits"]
+planned = ["P1-S03-T06", "P2-S08-T09"]
+
+[controls."8.7"]
+title = "Protection against malware"
+applicable = true
+owner = "Backend lead with the security lead"
+implementation = "Uploads wait in quarantine until a scan passes."
+ctls = ["CTL-55"]
+evidence = []
+planned = ["P7-S10-T08", "E21-S01-T06"]
+gap = "No task sets up or checks malware protection on laptops."
+
+[controls."8.8"]
+title = "Management of technical vulnerabilities"
+applicable = true
+owner = "Security lead"
+implementation = "Dependencies are audited in CI; findings have owners and due dates in one register that the tests check."
+ctls = ["CTL-61", "CTL-70"]
+evidence = [
+  ".github/workflows/ci.yml",
+  "docs/security/vulnerability-register.md",
+  "security/vulnerabilities.toml",
+]
+planned = ["P7-S01-T06", "P7-S03-T03", "P7-S08-T02"]
+
+[controls."8.9"]
+title = "Configuration management"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Every setting is documented and checked; cloud settings are code and checked for drift."
+ctls = ["CTL-71"]
+evidence = [
+  "apps/backend/tests/unit/test_check_env_example.py::test_this_repository_documents_every_variable",
+]
+planned = ["P1-S05-T06"]
+
+[controls."8.10"]
+title = "Information deletion"
+applicable = true
+owner = "Compliance product owner"
+implementation = "A patient's data is anonymised on request; retention and erasure across all stores follow."
+ctls = ["CTL-43"]
+evidence = [
+  "apps/backend/tests/integration/test_conversation_safety.py::test_confirmed_deletion_cancels_future_appointments_and_anonymises",
+]
+planned = ["E02-S05-T06", "E02-S06-T07", "E02-S07-T06"]
+
+[controls."8.11"]
+title = "Data masking"
+applicable = true
+owner = "AI engineering lead"
+implementation = "Secrets are masked in logs and the model never sees who the patient is; Presidio redaction follows."
+ctls = ["CTL-46", "CTL-54"]
+evidence = [
+  "apps/backend/tests/unit/test_observability.py::test_sensitive_keys_are_redacted",
+  "apps/backend/tests/integration/test_conversation.py::test_the_llm_never_sees_the_patients_identity",
+]
+planned = ["P6-S03-T07", "P6-S04-T07"]
+
+[controls."8.12"]
+title = "Data leakage prevention"
+applicable = true
+owner = "Security lead"
+implementation = "Error text and audit rows hold no personal data; alerts on bulk exports follow."
+ctls = ["CTL-23", "CTL-46", "CTL-59"]
+evidence = [
+  "apps/backend/tests/unit/test_observability.py::test_engine_hides_sql_parameters_in_errors",
+  "apps/backend/tests/integration/test_services_core.py::test_audit_refuses_chat_text_and_personal_fields",
+]
+planned = ["P5-S02-T05", "P5-S04-T06"]
+
+[controls."8.13"]
+title = "Information backup"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Point-in-time recovery plus a nightly encrypted copy in a second Indian region."
+ctls = ["CTL-68"]
+evidence = []
+planned = ["P1-S09-T08"]
+
+[controls."8.14"]
+title = "Redundancy of information processing facilities"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Two availability zones, and a recovery environment in Hyderabad."
+ctls = ["CTL-04", "CTL-68"]
+evidence = []
+planned = ["P1-S02-T05", "P1-S03-T06", "P1-S10-T06"]
+
+[controls."8.15"]
+title = "Logging"
+applicable = true
+owner = "SRE lead"
+implementation = "Structured logs carry the request and the tenant; business changes have an audit row; the archive follows."
+ctls = ["CTL-57", "CTL-58"]
+evidence = [
+  "apps/backend/tests/unit/test_observability.py::test_log_lines_are_json_with_request_id",
+  "apps/backend/tests/unit/test_observability_tenant.py::test_every_log_line_of_an_api_request_carries_tenant_id_and_request_id",
+  "apps/backend/tests/integration/test_services_core.py::test_audit_row_has_every_required_field",
+]
+planned = ["P5-S02-T05", "P5-S07-T06"]
+
+[controls."8.16"]
+title = "Monitoring activities"
+applicable = true
+owner = "SRE lead"
+implementation = "Alerts as code with an owner and a runbook, and checks from outside."
+ctls = ["CTL-59", "CTL-60"]
+evidence = []
+planned = ["P5-S04-T06", "P5-S05-T05"]
+
+[controls."8.17"]
+title = "Clock synchronization"
+applicable = true
+owner = "SRE lead"
+implementation = "Times are stored in UTC; hosts use the cloud provider's time service."
+ctls = ["CTL-58"]
+evidence = []
+planned = []
+gap = "CTL-58 and NFR-OBS-1 ask for a clock-drift metric, and no task builds it. CERT-In direction (i) sets the time-source rule."
+
+[controls."8.18"]
+title = "Use of privileged utility programs"
+applicable = true
+owner = "Security lead"
+implementation = "Direct database and console access needs a break-glass grant."
+ctls = ["CTL-66", "CTL-67"]
+evidence = []
+planned = ["P3-S08-T10", "P1-S01-T07"]
+
+[controls."8.19"]
+title = "Installation of software on operational systems"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Production runs signed images by digest and nothing else."
+ctls = ["CTL-62", "CTL-64"]
+evidence = []
+planned = ["P7-S02-T06", "P1-S06-T08"]
+
+[controls."8.20"]
+title = "Networks security"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Private subnets, a web application firewall and TLS; the database connection is already verified."
+ctls = ["CTL-01", "CTL-04", "CTL-06"]
+evidence = ["apps/backend/tests/unit/test_db_tls.py::test_production_without_ca_refuses_to_connect"]
+planned = ["P1-S02-T05", "P1-S04-T04"]
+
+[controls."8.21"]
+title = "Security of network services"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "The edge and the database link have set TLS and access rules."
+ctls = ["CTL-01", "CTL-06"]
+evidence = []
+planned = ["P1-S04-T04", "P1-S08-T09"]
+
+[controls."8.22"]
+title = "Segregation of networks"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Three subnet tiers with least-privilege security groups."
+ctls = ["CTL-04"]
+evidence = []
+planned = ["P1-S02-T05"]
+
+[controls."8.23"]
+title = "Web filtering"
+applicable = true
+owner = "Security lead"
+implementation = "Servers may call out only to allowed addresses."
+ctls = ["CTL-05"]
+evidence = []
+planned = ["E04-S08-T08"]
+gap = "Nothing covers web filtering on laptops."
+
+[controls."8.24"]
+title = "Use of cryptography"
+applicable = true
+owner = "Backend lead with the security lead"
+implementation = "Verified TLS to the database today; field encryption with per-tenant keys and KMS keys follow."
+ctls = ["CTL-06", "CTL-38", "CTL-39", "CTL-41"]
+evidence = ["apps/backend/tests/unit/test_db_tls.py::test_configured_ca_gives_full_verification"]
+planned = ["E07-S03-T06", "P1-S09-T08", "P2-S11-T08"]
+
+[controls."8.25"]
+title = "Secure development life cycle"
+applicable = true
+owner = "Security lead"
+implementation = "Threat review at design, tests and audits in CI, gates before a release."
+ctls = ["CTL-61", "CTL-65"]
+evidence = [".github/workflows/ci.yml", "docs/operations/release-checklist.md"]
+planned = ["P7-S01-T06", "P7-S04-T05"]
+
+[controls."8.26"]
+title = "Application security requirements"
+applicable = true
+owner = "Security lead"
+implementation = "Every story carries isolation, permission and audit criteria; requests are validated strictly."
+ctls = ["CTL-21", "CTL-22"]
+evidence = [
+  "apps/backend/tests/unit/test_strict_requests.py::test_a_bad_request_is_a_422_naming_the_field_and_reaches_no_service",
+]
+planned = ["P7-S10-T08"]
+
+[controls."8.27"]
+title = "Secure system architecture and engineering principles"
+applicable = true
+owner = "Security lead"
+implementation = "The Security Architecture sets the principles; identity comes from the session, never from the model or the request."
+ctls = ["CTL-17", "CTL-48"]
+evidence = [
+  "phase 2/SlotSense-AI-Phase-2-Security-Architecture.html",
+  "apps/backend/tests/unit/test_agent_loop.py::test_patient_id_comes_from_the_session_not_the_llm",
+]
+planned = ["P2-S10-T06"]
+
+[controls."8.28"]
+title = "Secure coding"
+applicable = true
+owner = "Backend lead with the security lead"
+implementation = "Guards in the test suite stop SQL built from text and markup shown as code."
+ctls = ["CTL-21", "CTL-22", "CTL-23"]
+evidence = [
+  "apps/backend/tests/unit/test_sql_formatting_guard.py::test_sql_is_never_built_by_formatting_except_from_checked_identifiers",
+  "apps/web/tests/unit/untrusted-text.test.tsx::shows assistant tool arguments and results containing markup as text in the activity log",
+]
+planned = ["P7-S01-T06", "P7-S10-T08"]
+
+[controls."8.29"]
+title = "Security testing in development and acceptance"
+applicable = true
+owner = "Security lead"
+implementation = "Security tests run in CI; DAST, evaluations and the VAPT follow."
+ctls = ["CTL-51", "CTL-61", "CTL-70"]
+evidence = [".github/workflows/ci.yml"]
+planned = ["P7-S03-T03", "P6-S06-T06", "P7-S05-T03"]
+
+[controls."8.30"]
+title = "Outsourced development"
+applicable = true
+owner = "Security lead"
+implementation = "Contractors follow the personnel security policy and the same reviews as staff."
+ctls = ["CTL-65", "CTL-73"]
+evidence = []
+planned = ["P7-S11-T01"]
+
+[controls."8.31"]
+title = "Separation of development, test and production environments"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Production refuses weak development settings; separate AWS accounts follow."
+ctls = ["CTL-25", "CTL-66"]
+evidence = [
+  "apps/backend/tests/unit/test_db_tls.py::test_disabling_tls_is_refused_in_production",
+  "apps/backend/tests/unit/test_api_health.py::test_api_docs_only_in_development",
+  "apps/backend/tests/integration/test_seed.py::test_seed_refuses_to_run_in_production",
+]
+planned = ["P1-S01-T07"]
+
+[controls."8.32"]
+title = "Change management"
+applicable = true
+owner = "Platform engineering lead"
+implementation = "Changes pass CI and the release checklist; migrations can be rolled back; deploy approvals follow."
+ctls = ["CTL-64", "CTL-65"]
+evidence = [
+  "docs/operations/release-checklist.md",
+  "apps/backend/tests/integration/test_migrations.py::test_upgrade_downgrade_upgrade",
+]
+planned = ["P1-S06-T08"]
+
+[controls."8.33"]
+title = "Test information"
+applicable = true
+owner = "Security lead"
+implementation = "Tests use made-up people; development and staging hold synthetic data only (CTL-25)."
+ctls = ["CTL-25"]
+evidence = ["apps/backend/tests/integration/factories.py"]
+planned = ["E08-S08-T01"]
+gap = "No task checks the rule for staging; E08-S08-T01 checks the WASA environment only."
+
+[controls."8.34"]
+title = "Protection of information systems during audit testing"
+applicable = true
+owner = "Security lead"
+implementation = "The auditor tests staging, with test accounts and agreed hours, never hospital data."
+ctls = ["CTL-70"]
+evidence = []
+planned = ["P7-S05-T02"]
