@@ -504,6 +504,13 @@ class OutboxEvent(Base):
         Index(
             "ix_outbox_events_unpublished", "next_attempt_at", postgresql_where=text("published_at IS NULL")
         ),
+        # The relay's per-tenant batch (revision 0005, backend LLD 8.3).
+        Index(
+            "ix_outbox_events_tenant_unpublished",
+            "tenant_id",
+            "next_attempt_at",
+            postgresql_where=text("published_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()

@@ -21,12 +21,23 @@ the version is stamped only after the last step (rule M-2).
      ... USING INDEX;
    - drop the global keys: uq_patients_phone, uq_patients_telegram_user_id and uq_appointments_ref
      (constraints), ux_staff_users_username_lower and the old double-booking index (CONCURRENTLY).
+4. For the outbox relay (P4-S01-T01; backend LLD 8.3): ix_outbox_events_tenant_unpublished (tenant_id,
+   next_attempt_at) WHERE published_at IS NULL, built concurrently in step 2, serves the per-tenant batch;
+   0004's ix_outbox_events_unpublished (next_attempt_at) stays for the cross-tenant lookup. The lookup is
+   outbox_due_tenants(p_now, p_limit), a definer function owned by clinic_migrator and executable by the
+   runtime app role only, which returns the ids of tenants with due, unpublished rows, oldest due first, and
+   nothing else. outbox_events is forced, so FORCE binds the owner too: the policy outbox_due_lookup (SELECT,
+   clinic_migrator only) lets it read the table while the setting app.outbox_due_lookup is on, and the
+   function sets app.tenant_id to the nil UUID, which no tenant has, so tenant_isolation matches no row
+   instead of failing for want of a context. It sets both for its query only and then puts back the
+   caller's values.
 
 Downgrade (section 4.3): refuses, printing counts only, while two tenants share a value of a Phase 1 global
-key, because the global key cannot be rebuilt over them (rule M-12); no flag overrides that. Otherwise the
-same steps in reverse: global keys rebuilt concurrently and attached, both names swapped back to the Phase 1
-shape, per-tenant keys dropped, NOT NULL dropped, the (tenant_id, id) constraints dropped. No row is written,
-so the Phase 1 fingerprints cannot change (scripts/rollback_proof.py checks it per table).
+key, because the global key cannot be rebuilt over them (rule M-12); no flag overrides that. Otherwise it
+drops the relay's function, policy and index, then takes the same steps in reverse: global keys rebuilt
+concurrently and attached, both names swapped back to the Phase 1 shape, per-tenant keys dropped, NOT NULL
+dropped, the (tenant_id, id) constraints dropped. No row is written, so the Phase 1 fingerprints cannot
+change (scripts/rollback_proof.py checks it per table).
 
 Revision ID: 0005
 Revises: 0004
@@ -76,6 +87,44 @@ GLOBAL_CONSTRAINTS = (
     ("uq_appointments_ref", "appointments", "(ref)"),
 )
 GLOBAL_INDEXES = (("ux_staff_users_username_lower", "staff_users", "(lower(username))"),)
+# The outbox relay's per-tenant batch (backend LLD 8.3) and its due-tenant lookup (step 4 above).
+OUTBOX_INDEX = "ix_outbox_events_tenant_unpublished"
+OUTBOX_KEY = "(tenant_id, next_attempt_at) WHERE published_at IS NULL"
+LOOKUP_POLICY = "outbox_due_lookup"
+LOOKUP_LIMIT = 1000
+# No tenant has the nil UUID: inside the lookup, tenant_isolation matches nothing instead of raising 42501.
+NO_TENANT = "00000000-0000-0000-0000-000000000000"
+# The two settings are set inside the body: PostgreSQL refuses a SET clause naming a custom setting to a
+# non-superuser ("permission denied to set parameter", seen on PostgreSQL 17). set_config(..., true) lasts
+# until the transaction ends, so the function restores the caller's values before it returns; on an error
+# the caller's rollback restores them.
+DUE_TENANTS = """
+CREATE OR REPLACE FUNCTION {s}.outbox_due_tenants(p_now timestamptz, p_limit integer)
+RETURNS SETOF uuid
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    prior_tenant text := current_setting('app.tenant_id', true);
+    prior_lookup text := current_setting('app.outbox_due_lookup', true);
+BEGIN
+    IF p_now IS NULL OR p_limit IS NULL OR p_limit < 1 OR p_limit > {limit} THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'outbox_due_tenants needs p_now and a p_limit from 1 to {limit}';
+    END IF;
+    PERFORM pg_catalog.set_config('app.tenant_id', '{no_tenant}', true);
+    PERFORM pg_catalog.set_config('app.outbox_due_lookup', 'on', true);
+    RETURN QUERY
+        SELECT o.tenant_id FROM {s}.outbox_events AS o
+         WHERE o.published_at IS NULL AND o.next_attempt_at <= p_now
+         GROUP BY o.tenant_id
+         ORDER BY min(o.next_attempt_at), o.tenant_id
+         LIMIT p_limit;
+    PERFORM pg_catalog.set_config('app.tenant_id', coalesce(prior_tenant, ''), true);
+    PERFORM pg_catalog.set_config('app.outbox_due_lookup', coalesce(prior_lookup, ''), true);
+END
+$$"""
+DUE_TENANTS_SIGNATURE = "outbox_due_tenants(timestamptz, integer)"
 # Counted before the downgrade: a value two tenants hold blocks the global key (rule M-12). The double-booking
 # key needs no count: ex_appt_no_overlap (0001_baseline.py:221-223), global in every revision, already allows
 # one booked appointment per doctor and time across all tenants.
@@ -123,6 +172,7 @@ def _check_names(schema: str) -> None:
     names = [schema, *PHASE1_TABLES]
     names += [name for name, _, _ in (*TENANT_KEYS, *GLOBAL_CONSTRAINTS, *GLOBAL_INDEXES)]
     names += [key.name + suffix for key in SWAPPED_KEYS for suffix in (TENANT_SUFFIX, PHASE1_SUFFIX)]
+    names += [OUTBOX_INDEX, LOOKUP_POLICY]
     for name in names:
         if not _IDENTIFIER.match(name):
             raise ValueError(f"unsafe identifier {name!r}")
@@ -135,6 +185,17 @@ def _schema() -> str:
     schema: str = config.attributes["schema"]
     _check_names(schema)
     return schema
+
+
+def _app_role() -> str:
+    """The schema set's runtime app role (clinic_app, or its test twin): the relay runs as it."""
+    config = op.get_context().config
+    if config is None:
+        raise RuntimeError("run migrations through the Alembic command line (env.py sets the target)")
+    role: str = config.attributes["app_role"]  # env.py, as in 0001 and 0003
+    if not _IDENTIFIER.match(role):
+        raise ValueError(f"unsafe identifier {role!r}")
+    return role
 
 
 class _Run:
@@ -204,14 +265,27 @@ class _Run:
         )
         return {row.relname: row.nullable for row in rows}
 
-    def build_index(self, name: str, table: str, key: str) -> None:
+    def build_index(self, name: str, table: str, key: str, *, unique: bool = True) -> None:
         """Rule M-4: keep a valid index of this name, drop and rebuild an invalid one."""
         state = self.indexes().get(name)
         if state is not None and state.valid:
             return
         if state is not None:
             self.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}", f"dropped invalid {name}")
-        self.execute(f"CREATE UNIQUE INDEX CONCURRENTLY {name} ON {table} {key}", f"built {name}")
+        kind = "UNIQUE INDEX" if unique else "INDEX"
+        self.execute(f"CREATE {kind} CONCURRENTLY {name} ON {table} {key}", f"built {name}")
+
+    def has_lookup_policy(self) -> bool:
+        return bool(
+            self.bind.execute(
+                text(
+                    "SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = :schema AND c.relname = 'outbox_events' AND p.polname = :policy"
+                ),
+                {"schema": self.schema, "policy": LOOKUP_POLICY},
+            ).scalar_one()
+        )
 
     def drop_index(self, name: str) -> None:
         if name in self.indexes():
@@ -302,6 +376,7 @@ def upgrade() -> None:
             run.build_index(f"uq_{table}_tenant_id_id", table, "(tenant_id, id)")
         for name, table, key in TENANT_KEYS:
             run.build_index(name, table, key)
+        run.build_index(OUTBOX_INDEX, "outbox_events", OUTBOX_KEY, unique=False)
 
         run.lock_timeout(LOCK_TIMEOUT)
         existing = run.constraints()
@@ -323,7 +398,35 @@ def upgrade() -> None:
         for name, _, _ in GLOBAL_INDEXES:
             run.drop_index(name)
         run.lock_timeout(LOCK_TIMEOUT)
+        _create_due_tenant_lookup(run, _app_role())
     run.report()
+
+
+def _create_due_tenant_lookup(run: _Run, app_role: str) -> None:
+    if not run.has_lookup_policy():
+        run.execute(
+            f"CREATE POLICY {LOOKUP_POLICY} ON outbox_events AS PERMISSIVE FOR SELECT TO clinic_migrator "
+            "USING (current_setting('app.outbox_due_lookup', true) = 'on')",
+            f"created {LOOKUP_POLICY}",
+        )
+    run.execute(
+        DUE_TENANTS.format(s=run.schema, no_tenant=NO_TENANT, limit=LOOKUP_LIMIT),
+        "created outbox_due_tenants",
+    )
+    function = f"{run.schema}.{DUE_TENANTS_SIGNATURE}"
+    run.execute(f"REVOKE ALL ON FUNCTION {function} FROM PUBLIC", "revoked outbox_due_tenants from public")
+    run.execute(
+        f"GRANT EXECUTE ON FUNCTION {function} TO {app_role}", f"granted outbox_due_tenants to {app_role}"
+    )
+
+
+def _drop_due_tenant_lookup(run: _Run) -> None:
+    run.execute(f"DROP FUNCTION IF EXISTS {run.schema}.{DUE_TENANTS_SIGNATURE}", "dropped outbox_due_tenants")
+    if run.has_lookup_policy():
+        run.execute(f"DROP POLICY {LOOKUP_POLICY} ON outbox_events", f"dropped {LOOKUP_POLICY}")
+    run.lock_timeout(INDEX_LOCK_TIMEOUT)
+    run.drop_index(OUTBOX_INDEX)
+    run.lock_timeout(LOCK_TIMEOUT)
 
 
 def _refuse_shared_values(run: _Run) -> None:
@@ -344,6 +447,8 @@ def downgrade() -> None:
     run = _Run("downgrade", _schema())
     with op.get_context().autocommit_block():
         _refuse_shared_values(run)
+        run.lock_timeout(LOCK_TIMEOUT)
+        _drop_due_tenant_lookup(run)
 
         run.lock_timeout(INDEX_LOCK_TIMEOUT)
         for name, table, key in (*GLOBAL_CONSTRAINTS, *GLOBAL_INDEXES):
