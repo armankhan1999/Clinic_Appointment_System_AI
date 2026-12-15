@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,6 +16,7 @@ from pydantic import (
     Field,
     FilePath,
     SecretStr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -29,6 +31,31 @@ type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 def _upper(value: object) -> object:
     return value.upper() if isinstance(value, str) else value
+
+
+def _comma_separated(value: object) -> object:
+    """Comma-separated values from the environment, trimmed; an empty or blank value means none."""
+    if not isinstance(value, str):
+        return value
+    return tuple(part.strip() for part in value.split(",")) if value.strip() else ()
+
+
+def _proxy_address(value: str) -> str:
+    """An IP address, a network without host bits (uvicorn would silently never match 10.0.0.1/8), or *."""
+    if value == "*":
+        return value
+    try:
+        ipaddress.ip_network(value) if "/" in value else ipaddress.ip_address(value)
+    except ValueError:
+        raise ValueError("each value must be an IP address or a network such as 10.0.0.0/16") from None
+    return value
+
+
+# uvicorn's own default (FORWARDED_ALLOW_IPS unset): the dashboard's same-origin proxy on the same host.
+LOOPBACK_PROXIES = ("127.0.0.1", "::1")
+TrustedProxies = Annotated[
+    tuple[Annotated[str, AfterValidator(_proxy_address)], ...], NoDecode, BeforeValidator(_comma_separated)
+]
 
 
 class ProcessSettings(BaseSettings):
@@ -48,6 +75,22 @@ class ProcessSettings(BaseSettings):
     env: Literal["development", "test", "production"] = "development"
     # A level name in any case; an unknown one fails validation (exit 78) instead of a KeyError at start-up.
     log_level: Annotated[LogLevel, BeforeValidator(_upper)] = "INFO"
+    # Proxies whose X-Forwarded-For uvicorn may use as the client address in the processes that serve HTTP
+    # (api, gateway): the address of the rightmost entry it does not trust. Empty trusts none, so the client
+    # address is always the TCP peer. Behind the load balancer, list its subnets.
+    forwarded_allow_ips: TrustedProxies = LOOPBACK_PROXIES
+
+    @field_validator("forwarded_allow_ips")
+    @classmethod
+    def _trust_everyone_only_in_development(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # With *, uvicorn takes the leftmost X-Forwarded-For entry, which any client can write.
+        if "*" in value and (len(value) > 1 or info.data.get("env") != "development"):
+            raise ValueError(
+                "* (trust every address) is allowed only on its own and only when ENV=development"
+            )
+        return value
 
 
 MAX_ROTATING_SECRETS = 2
@@ -74,13 +117,6 @@ def _webhook_secret(value: SecretStr) -> SecretStr:
     return _not_a_placeholder(value)
 
 
-def _split_rotating(value: object) -> object:
-    """Comma-separated values from the environment, trimmed; an empty or blank value means none configured."""
-    if not isinstance(value, str):
-        return value
-    return tuple(part.strip() for part in value.split(",")) if value.strip() else ()
-
-
 def _at_most_two(secrets: tuple[SecretStr, ...]) -> tuple[SecretStr, ...]:
     if len(secrets) > MAX_ROTATING_SECRETS:
         raise ValueError(f"expected at most {MAX_ROTATING_SECRETS} values (current, then previous)")
@@ -93,7 +129,7 @@ def _at_most_two(secrets: tuple[SecretStr, ...]) -> tuple[SecretStr, ...]:
 RotatingSecrets = Annotated[
     tuple[Annotated[SecretStr, AfterValidator(_webhook_secret)], ...],
     NoDecode,
-    BeforeValidator(_split_rotating),
+    BeforeValidator(_comma_separated),
     AfterValidator(_at_most_two),
 ]
 

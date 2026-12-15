@@ -18,10 +18,12 @@ from collections.abc import AsyncIterator, Sequence
 
 import httpx
 import pytest
+import uvicorn
 from fastapi import FastAPI, Request, Response
 from pydantic import SecretStr
 
-from clinic.config import GatewaySettings
+from clinic.config import GatewaySettings, ProcessSettings
+from clinic.entrypoints.startup import proxy_options
 from clinic.observability import configure_logging
 from clinic.shared.webhooks.verify import (
     PROVIDERS,
@@ -243,3 +245,57 @@ async def test_a_body_exactly_at_the_cap_is_accepted() -> None:
     async with client(gateway_like_app(verifier(max_body_bytes=1024), stored)) as c:
         response = await c.post("/v1/whatsapp", content=body, headers=headers)
     assert (response.status_code, stored) == (200, [("meta", body)])
+
+
+def served_by_uvicorn(app: FastAPI, settings: ProcessSettings, peer: str) -> httpx.ASGITransport:
+    """The app wrapped as uvicorn.run wraps it with the process's proxy options (uvicorn.Config.load), called
+    from the TCP peer `peer`."""
+    config = uvicorn.Config(app, log_config=None, **proxy_options(settings))
+    config.load()
+    return httpx.ASGITransport(app=config.loaded_app, client=(peer, 50000))
+
+
+@pytest.mark.parametrize(
+    ("peer", "forwarded_for", "logged"),
+    [
+        ("203.0.113.7", "198.51.100.9", "203.0.113.7"),
+        ("10.0.3.4", "198.51.100.9, 192.0.2.44", "192.0.2.44"),
+        ("10.0.3.4", "not-an-address", "invalid"),
+    ],
+    ids=["untrusted-peer-sends-the-header", "client-prepends-to-the-proxy-chain", "not-an-ip-address"],
+)
+async def test_a_client_cannot_choose_the_logged_source_address_with_x_forwarded_for(
+    peer: str,
+    forwarded_for: str,
+    logged: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only the trusted load-balancer subnet (10.0.0.0/16 here) may name the client: uvicorn takes the
+    rightmost X-Forwarded-For entry it does not trust, and the verifier logs it only if it is an address."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "10.0.0.0/16")
+    settings = ProcessSettings(_env_file=None, env="production")
+    configure_logging("INFO")
+    transport = served_by_uvicorn(gateway_like_app(verifier(), []), settings, peer)
+    headers = {"X-Forwarded-For": forwarded_for, "X-Hub-Signature-256": f"sha256={sign('attacker', BODY)}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://hooks.test") as c:
+        response = await c.post("/v1/whatsapp", content=BODY, headers=headers)
+    assert response.status_code == 401
+    [event] = [e for e in log_events(capsys.readouterr().out) if e["event"] == SECURITY_EVENT]
+    assert event["source_ip"] == logged
+
+
+async def test_trusting_every_address_would_let_the_client_choose_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Why ProcessSettings refuses FORWARDED_ALLOW_IPS=* outside development: uvicorn then logs the leftmost
+    X-Forwarded-For entry, which the client wrote."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    settings = ProcessSettings(_env_file=None, env="development")
+    configure_logging("INFO")
+    transport = served_by_uvicorn(gateway_like_app(verifier(), []), settings, "203.0.113.7")
+    headers = {"X-Forwarded-For": "198.51.100.9", "X-Hub-Signature-256": f"sha256={sign('attacker', BODY)}"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://hooks.test") as c:
+        await c.post("/v1/whatsapp", content=BODY, headers=headers)
+    [event] = [e for e in log_events(capsys.readouterr().out) if e["event"] == SECURITY_EVENT]
+    assert event["source_ip"] == "198.51.100.9"

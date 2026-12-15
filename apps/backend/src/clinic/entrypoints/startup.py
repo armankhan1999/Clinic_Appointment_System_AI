@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import structlog
 from pydantic import ValidationError
@@ -22,6 +23,12 @@ HOST = "127.0.0.1"
 # Clients must close idle connections before the server does. The Next.js proxy (Node's global agent) idles
 # sockets for 5 s, uvicorn's default; a typical load balancer idles 60 s. 65 s keeps the server last.
 KEEP_ALIVE_SECONDS = 65
+
+
+def proxy_options(settings: ProcessSettings) -> dict[str, Any]:
+    """uvicorn's proxy settings, given explicitly so it never reads FORWARDED_ALLOW_IPS on its own."""
+    trusted = list(settings.forwarded_allow_ips)
+    return {"proxy_headers": bool(trusted), "forwarded_allow_ips": trusted}
 
 
 def load_settings[S: ProcessSettings](process: str, load: Callable[[], S]) -> S:

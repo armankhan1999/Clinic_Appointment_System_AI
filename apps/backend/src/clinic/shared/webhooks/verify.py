@@ -12,8 +12,13 @@ The body is read with a size cap (413 above it). A missing, malformed or wrong s
 empty body, nothing is stored, and the security event `security.webhook_signature_invalid` is logged with the
 provider, the source address and the reason only: never the body, the header value or a secret. Every
 configured secret is compared, in constant time, so the current and the previous secret both verify during a
-rotation. The source address is the peer uvicorn reports, which honours `X-Forwarded-For` only from the
-proxies in its `forwarded_allow_ips`; a client cannot set it with a header.
+rotation.
+
+The source address is the client address uvicorn reports: the TCP peer, or, when the peer is one of the
+proxies in FORWARDED_ALLOW_IPS (`ProcessSettings.forwarded_allow_ips`, passed to uvicorn explicitly), the
+rightmost `X-Forwarded-For` entry that is not itself trusted. It is only as trustworthy as that list: a
+client cannot choose it unless the list trusts an address the client controls (`*` is refused outside
+development). It is logged only when it parses as an IP address, otherwise as `invalid`.
 
 Other providers (Telegram, ABDM, LiveKit, HIS, SMS) add their schemes with their stories; their signing
 details are Not verified in the backlog.
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -167,4 +173,10 @@ class WebhookVerifier:
 
 
 def _source_ip(request: Request) -> str | None:
-    return request.client.host if request.client is not None else None
+    """The client address as uvicorn resolved it, if it is an IP address; `invalid` otherwise."""
+    if request.client is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(request.client.host))
+    except ValueError:
+        return "invalid"

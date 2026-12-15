@@ -10,7 +10,7 @@ import structlog
 import uvicorn
 
 from clinic.config import Settings, get_settings
-from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings
+from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 
 log = structlog.get_logger(__name__)
 
@@ -26,6 +26,7 @@ def serve_options(settings: Settings) -> dict[str, Any]:
         "access_log": False,
         "log_config": None,
         "timeout_keep_alive": KEEP_ALIVE_SECONDS,
+        **proxy_options(settings),
     }
 
 

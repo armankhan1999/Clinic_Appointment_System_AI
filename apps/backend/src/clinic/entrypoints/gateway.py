@@ -14,7 +14,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 
 from clinic.config import GatewaySettings
-from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings
+from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 
 log = structlog.get_logger(__name__)
@@ -69,6 +69,7 @@ def main() -> None:
         access_log=False,
         log_config=None,
         timeout_keep_alive=KEEP_ALIVE_SECONDS,
+        **proxy_options(settings),
     )
 
 

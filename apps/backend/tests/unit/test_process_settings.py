@@ -195,3 +195,49 @@ def test_an_unknown_log_level_is_refused(value: str) -> None:
 @pytest.mark.parametrize(("value", "level"), [("info", "INFO"), ("Warning", "WARNING"), ("DEBUG", "DEBUG")])
 def test_log_levels_are_read_in_any_case(value: str, level: str) -> None:
     assert ProcessSettings(_env_file=None, log_level=value).log_level == level
+
+
+def test_trusted_proxies_default_to_loopback_as_uvicorn_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    assert ProcessSettings(_env_file=None, env="production").forwarded_allow_ips == ("127.0.0.1", "::1")
+
+
+@pytest.mark.parametrize(
+    ("value", "parsed"),
+    [
+        ("10.0.0.0/16, 10.1.0.0/16", ("10.0.0.0/16", "10.1.0.0/16")),
+        ("192.0.2.10,2001:db8::/32", ("192.0.2.10", "2001:db8::/32")),
+        ("", ()),
+    ],
+)
+def test_trusted_proxies_are_ip_addresses_or_networks(
+    monkeypatch: pytest.MonkeyPatch, value: str, parsed: tuple[str, ...]
+) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", value)
+    assert ProcessSettings(_env_file=None, env="production").forwarded_allow_ips == parsed
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["proxy.internal", "10.0.0.1/8", "10.0.0.0/33", "10.0.0.1,,10.0.0.2", "*,10.0.0.1", "unix:/run/x"],
+)
+def test_malformed_trusted_proxies_are_refused(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", value)
+    with pytest.raises(ValidationError) as caught:
+        ProcessSettings(_env_file=None, env="development")
+    assert {error["loc"][0] for error in caught.value.errors()} == {"forwarded_allow_ips"}
+
+
+@pytest.mark.parametrize("env", ["test", "production"])
+def test_trusting_every_address_is_refused_outside_development(
+    monkeypatch: pytest.MonkeyPatch, env: str
+) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    with pytest.raises(ValidationError) as caught:
+        ProcessSettings(_env_file=None, env=env)
+    assert [error["loc"] for error in caught.value.errors()] == [("forwarded_allow_ips",)]
+
+
+def test_trusting_every_address_is_allowed_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    assert ProcessSettings(_env_file=None, env="development").forwarded_allow_ips == ("*",)

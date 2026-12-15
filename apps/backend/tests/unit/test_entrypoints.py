@@ -39,7 +39,9 @@ def test_the_api_process_serves_the_phase_1_app_factory(
 ) -> None:
     server = ServerCall()
     monkeypatch.setattr("uvicorn.run", server)
-    monkeypatch.setattr(api, "get_settings", lambda: make_settings(api_port=8091))
+    monkeypatch.setattr(
+        api, "get_settings", lambda: make_settings(api_port=8091, forwarded_allow_ips="10.0.0.0/16")
+    )
     api.main()
     assert server.args == ("clinic.api.app:create_app",)
     assert (server.kwargs["factory"], server.kwargs["host"], server.kwargs["port"]) == (
@@ -47,6 +49,8 @@ def test_the_api_process_serves_the_phase_1_app_factory(
         "127.0.0.1",
         8091,
     )
+    # Passed explicitly, so uvicorn never falls back to reading FORWARDED_ALLOW_IPS on its own.
+    assert (server.kwargs["proxy_headers"], server.kwargs["forwarded_allow_ips"]) == (True, ["10.0.0.0/16"])
     [started] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "process_started"]
     assert (started["process"], started["port"]) == ("api", 8091)
 
@@ -105,8 +109,13 @@ def test_the_gateway_process_listens_on_its_own_port(
     monkeypatch.setattr("uvicorn.run", server)
     monkeypatch.setenv("META_APP_SECRETS", "made-up-meta-secret-for-start-0123456789")
     monkeypatch.setenv("GATEWAY_PORT", "8092")
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "10.0.0.0/16, 10.1.0.0/16")
     gateway.main()
     assert (server.kwargs["host"], server.kwargs["port"]) == ("127.0.0.1", 8092)
+    assert (server.kwargs["proxy_headers"], server.kwargs["forwarded_allow_ips"]) == (
+        True,
+        ["10.0.0.0/16", "10.1.0.0/16"],
+    )
     assert server.kwargs["access_log"] is False
     [started] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "process_started"]
     assert (started["process"], started["port"]) == ("gateway", 8092)
@@ -141,6 +150,15 @@ def test_an_unknown_log_level_exits_with_the_configuration_code(
     assert exited.value.code == EXIT_CONFIG
     [invalid] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "process_config_invalid"]
     assert invalid["problems"] == [{"variable": "LOG_LEVEL", "type": "literal_error"}]
+
+
+def test_an_empty_trusted_proxy_list_turns_proxy_headers_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from clinic.config import ProcessSettings
+    from clinic.entrypoints.startup import proxy_options
+
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "")
+    settings = ProcessSettings(_env_file=None, env="production")
+    assert proxy_options(settings) == {"proxy_headers": False, "forwarded_allow_ips": []}
 
 
 def test_load_settings_reconfigures_logging_at_the_configured_level(monkeypatch: pytest.MonkeyPatch) -> None:
