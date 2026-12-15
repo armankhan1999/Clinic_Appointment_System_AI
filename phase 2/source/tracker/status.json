@@ -569,6 +569,24 @@
    "date": "15 Dec 2026",
    "commit": "",
    "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P7-S08-T03": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "b7a2e03",
+   "note": "scripts/vuln_register.py check rejects an acceptance or suppression without a reason, approver or expiry within 90 days, wrong due dates, future dates and personal data; a reopened finding gets its own due date back. AC1 to AC3 tested (142+ tests); the live register is checked by the unit suite. Unit 1004 passed."
+  },
+  "P7-S08-T04": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "b7a2e03",
+   "note": "scripts/vuln_register.py check rejects an acceptance or suppression without a reason, approver or expiry within 90 days, wrong due dates, future dates and personal data; a reopened finding gets its own due date back. AC1 to AC3 tested (142+ tests); the live register is checked by the unit suite. Unit 1004 passed."
+  },
+  "P7-S08-T02": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "b7a2e03",
+   "note": "Built: the overdue and report commands with owner and engineering-lead notices to stdout or a file (AC2 tested). Deferred with CI: the daily and weekly schedule and real delivery of the notices, so nobody is notified automatically yet; run the commands by hand until then."
   }
  },
  "log": [
@@ -895,6 +913,25 @@
    "status": "deferred",
    "commit": "",
    "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S08-T03",
+    "P7-S08-T04"
+   ],
+   "status": "done",
+   "commit": "b7a2e03",
+   "note": "scripts/vuln_register.py check rejects an acceptance or suppression without a reason, approver or expiry within 90 days, wrong due dates, future dates and personal data; a reopened finding gets its own due date back. AC1 to AC3 tested (142+ tests); the live register is checked by the unit suite. Unit 1004 passed."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S08-T02"
+   ],
+   "status": "deferred",
+   "commit": "b7a2e03",
+   "note": "Built: the overdue and report commands with owner and engineering-lead notices to stdout or a file (AC2 tested). Deferred with CI: the daily and weekly schedule and real delivery of the notices, so nobody is notified automatically yet; run the commands by hand until then."
   }
  ]
 }
