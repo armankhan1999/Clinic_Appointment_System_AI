@@ -34,6 +34,7 @@ from clinic.domain.results import ResultCode
 from clinic.observability import safe_exception_fields
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
+from clinic.shared.db import tenant_session
 
 log = structlog.get_logger(__name__)
 
@@ -156,7 +157,7 @@ class StaffAuthService:
             role=role,
             password_hash=await hash_password(password),
         )
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             session.add(user)
             await session.flush()
             self._audit(session, actor_id, "staff_user.create", {"user_id": str(user.id), "role": role}, "OK")
@@ -165,7 +166,7 @@ class StaffAuthService:
     async def login(self, username: str, password: str) -> LoginResult:
         """One transaction for both paths; every failed attempt, real or unknown, then does the same purge."""
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             user = await session.scalar(
                 select(StaffUser)
                 .where(func.lower(StaffUser.username) == username.strip().lower())
@@ -245,7 +246,7 @@ class StaffAuthService:
     async def _purge_old_failures(self, now: datetime) -> None:
         """Best effort, in its own short transaction: never blocks or fails a login."""
         try:
-            async with self._session_factory() as session, session.begin():
+            async with tenant_session(self._session_factory) as session:
                 stale = (
                     select(LoginFailure.username_hash)
                     .where(LoginFailure.updated_at < now - FAILURE_RETENTION)
@@ -259,7 +260,7 @@ class StaffAuthService:
     async def authenticate(self, token: str, *, touch: bool = True) -> StaffPrincipal | None:
         """`touch=False` checks the session without counting the request as activity."""
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             row = (
                 await session.execute(
                     select(StaffSession, StaffUser)
@@ -282,7 +283,7 @@ class StaffAuthService:
             return _principal(user, staff_session.id)
 
     async def logout(self, session_id: UUID) -> None:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             staff_session = await session.get(StaffSession, session_id)
             if staff_session is not None and staff_session.revoked_at is None:
                 staff_session.revoked_at = self._clock()

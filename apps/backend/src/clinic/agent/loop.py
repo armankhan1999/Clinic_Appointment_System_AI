@@ -20,6 +20,7 @@ from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult
 from clinic.domain.results import ResultCode
 from clinic.observability import safe_exception_fields
 from clinic.services.audit import AuditService
+from clinic.shared.db import tenant_session
 
 log = structlog.get_logger(__name__)
 
@@ -179,7 +180,7 @@ def db_audit_writer(session_factory: async_sessionmaker[AsyncSession]) -> AuditW
     """Persist each tool call to audit_log in its own transaction (E7-S2-AC1)."""
 
     async def write(entry: AuditEntry) -> None:
-        async with session_factory() as session, session.begin():
+        async with tenant_session(session_factory) as session:
             AuditService.record(
                 session,
                 actor_type="agent",

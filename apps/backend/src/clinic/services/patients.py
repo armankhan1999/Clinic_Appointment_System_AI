@@ -13,6 +13,7 @@ from clinic.db.models import Appointment, Patient
 from clinic.domain.patients import first_name
 from clinic.services.audit import AuditService
 from clinic.services.tickets import TicketService
+from clinic.shared.db import tenant_session
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,7 @@ class PatientService:
         self._session_factory = session_factory
 
     async def get_by_telegram(self, telegram_user_id: int) -> PatientView | None:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             patient = await session.scalar(
                 select(Patient).where(
                     Patient.telegram_user_id == telegram_user_id, Patient.deleted_at.is_(None)
@@ -90,7 +91,7 @@ class PatientService:
         return _view(patient) if patient else None
 
     async def check_phone(self, phone: str, *, telegram_user_id: int) -> PhoneCheck:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
                 select(Patient).where(Patient.phone == phone, Patient.deleted_at.is_(None))
             )
@@ -109,7 +110,7 @@ class PatientService:
     async def _register(
         self, telegram_user_id: int, phone: str, full_name: str, consented_at: datetime
     ) -> RegistrationResult:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             mine = await session.scalar(
                 select(Patient).where(
                     Patient.telegram_user_id == telegram_user_id, Patient.deleted_at.is_(None)
@@ -147,7 +148,7 @@ class PatientService:
 
     async def flag_phone_conflict(self, phone: str) -> None:
         """E1-S2-AC4: the sender's own number belongs to another Telegram account; ask staff to follow up."""
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
                 select(Patient).where(Patient.phone == phone, Patient.deleted_at.is_(None))
             )
@@ -167,7 +168,7 @@ class PatientService:
 
     async def delete_patient(self, patient_id: UUID, *, now: datetime) -> int:
         """E1-S4-AC2: cancel upcoming appointments, anonymise, set deleted_at. Returns the cancelled count."""
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             patient = await session.scalar(
                 select(Patient)
                 .where(Patient.id == patient_id, Patient.deleted_at.is_(None))

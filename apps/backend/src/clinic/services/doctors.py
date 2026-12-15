@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Doctor, DoctorSchedule
+from clinic.shared.db import tenant_session
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class DoctorService:
         if specialty and specialty.strip():
             pattern = f"%{_escape_like(specialty.strip())}%"
             query = query.where(Doctor.specialty.ilike(pattern, escape="\\"))
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows = (await session.execute(query)).all()
         return [
             DoctorView(id=row[0], name=row[1], specialty=row[2], working_weekdays=tuple(sorted(row[3] or ())))

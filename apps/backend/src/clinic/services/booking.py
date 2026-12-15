@@ -24,11 +24,22 @@ from clinic.domain.slots import DateWindow, Slot, booking_window
 from clinic.services.audit import ActorType, AuditService
 from clinic.services.availability import DoctorCalendar, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
+from clinic.shared.db import tenant_session
 
 type BookingSource = Literal["bot", "staff"]
 type LimitReason = Literal["same_doctor_same_day", "max_upcoming"]
 
-DOUBLE_BOOKING_CONSTRAINTS = frozenset({"ux_appt_doctor_start_booked", "ex_appt_no_overlap"})
+# Rule M-10: the Phase 1 keys and their per-tenant replacements both mean "slot taken" (data LLD 3, 4.4).
+# 0005 rebuilds ux_appt_doctor_start_booked tenant-leading under the same name; 0018 replaces both with the
+# last two.
+DOUBLE_BOOKING_CONSTRAINTS = frozenset(
+    {
+        "ux_appt_doctor_start_booked",
+        "ex_appt_no_overlap",
+        "ux_appointments_slot_active",
+        "ex_appointments_no_overlap",
+    }
+)
 ALTERNATIVES = 3  # GAP-34
 
 
@@ -136,7 +147,7 @@ class BookingService:
     ) -> BookingCheck:
         view = await self._settings.get()
         now = self._now()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             check, _ = await self._check(
                 session, view, now, patient_id, doctor_id, slot_start, exclude_appointment_id
             )
@@ -213,7 +224,7 @@ class BookingService:
         }
         actor_id = str(staff_user_id) if staff_user_id else None
         try:
-            async with self._session_factory() as session, session.begin():
+            async with tenant_session(self._session_factory) as session:
                 patient = await session.scalar(
                     select(Patient)
                     .where(Patient.id == patient_id, Patient.deleted_at.is_(None))
@@ -264,7 +275,7 @@ class BookingService:
         audit_args: dict[str, str],
     ) -> BookingOutcome:
         window = booking_window(now, view.tz, view.booking_window_days)
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             self._audit(session, actor_type, actor_id, audit_args, ResultCode.SLOT_TAKEN, patient_id)
             calendar = await load_calendar(session, doctor_id, window, view.tz)
         if calendar is None:
@@ -276,7 +287,7 @@ class BookingService:
 
     async def upcoming_for_patient(self, patient_id: UUID) -> list[AppointmentView]:
         """E3-S1-AC1: the session patient's upcoming booked appointments, soonest first."""
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows = (
                 await session.execute(
                     select(Appointment, Doctor.name)
@@ -294,7 +305,7 @@ class BookingService:
     async def check_change(self, patient_id: UUID, reference: str) -> ChangeCheck:
         """E3-S1-AC3: lookups are always scoped to the session patient, so other references are NOT_FOUND."""
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = (
                 await session.execute(
                     select(Appointment, Doctor.name)
@@ -310,7 +321,7 @@ class BookingService:
     async def check_change_by_id(self, patient_id: UUID, appointment_id: UUID) -> ChangeCheck:
         """Reminder buttons carry the appointment id; ownership is re-checked (buttons can be forged)."""
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = (
                 await session.execute(
                     select(Appointment, Doctor.name)
@@ -326,7 +337,7 @@ class BookingService:
     async def confirm_presence(self, patient_id: UUID, appointment_id: UUID) -> ResultCode:
         """E4-S3-AC1: the patient confirms from the reminder; refused once the appointment has started."""
         now = self._now()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             appointment = await self._locked(session, patient_id, appointment_id)
             if appointment is None:
                 return ResultCode.NOT_FOUND
@@ -370,7 +381,7 @@ class BookingService:
         """E3-S3-AC2/AC3: cancel once; a repeat reports ALREADY_CANCELLED and changes nothing."""
         view = await self._settings.get()
         now = self._now()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             appointment = await self._locked(session, patient_id, appointment_id)
             if appointment is None:
                 return ChangeOutcome(ResultCode.NOT_FOUND)
@@ -392,7 +403,7 @@ class BookingService:
         now = self._now()
         appointment: AppointmentView | None = None
         try:
-            async with self._session_factory() as session, session.begin():
+            async with tenant_session(self._session_factory) as session:
                 await session.scalar(select(Patient.id).where(Patient.id == patient_id).with_for_update())
                 appointment = await self._locked(session, patient_id, appointment_id)
                 if appointment is None:

@@ -64,13 +64,13 @@ def _log_missing_context(request: Request, source: MissingContextSource, cause: 
     log.error(
         "tenant_context_missing",
         method=request.method,
-        route=_route(request),
+        route=route_label(request),
         source=source,
         **safe_exception_fields(cause),
     )
 
 
-def _route(request: Request) -> str:
+def route_label(request: Request) -> str:
     """The matched route's path template (ids stay out of the log line); the raw path before routing."""
     template = getattr(request.scope.get("route"), "path", None)
     return template if isinstance(template, str) else request.url.path

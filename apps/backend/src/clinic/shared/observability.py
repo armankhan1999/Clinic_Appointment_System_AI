@@ -29,6 +29,8 @@ import structlog
 from opentelemetry import trace
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+# The route template, bot handler, job or script being run; `tenant_context_missing` lines name it (gate G2).
+entry_point_var: ContextVar[str | None] = ContextVar("entry_point", default=None)
 
 
 @dataclass(slots=True)
@@ -93,6 +95,15 @@ def bind_request_id(request_id: str) -> Iterator[str]:
     finally:
         _request_scope.reset(scope_token)
         request_id_var.reset(token)
+
+
+@contextmanager
+def bind_entry_point(name: str) -> Iterator[str]:
+    token = entry_point_var.set(name)
+    try:
+        yield name
+    finally:
+        entry_point_var.reset(token)
 
 
 @contextmanager

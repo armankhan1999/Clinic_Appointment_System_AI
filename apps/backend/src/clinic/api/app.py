@@ -9,7 +9,7 @@ from datetime import datetime
 from http import HTTPStatus
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from clinic.agent.rate_limit import RateLimiter
 from clinic.api import routes_admin, routes_auth, routes_staff
-from clinic.api.deps import ApiServices
+from clinic.api.deps import ApiServices, tenant_one_request
 from clinic.api.errors import ApiError, api_error_handler, error_response, refused_handler
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
@@ -30,6 +30,7 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.staff_auth import StaffAuthService
 from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
+from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
 from clinic.shared.problems import database_error_handler, problem_handler
 
@@ -77,7 +78,7 @@ async def _validation_error(_: Request, exc: Exception) -> Response:
 
 def _probe(session_factory: async_sessionmaker[AsyncSession]) -> Readiness:
     async def probe() -> bool:
-        async with session_factory() as session:
+        async with tenant_session(session_factory) as session:
             await session.execute(text("select 1"))
         return True
 
@@ -114,6 +115,7 @@ def create_app(
     dispose: Callable[[], Awaitable[None]] | None = None
     if session_factory is None:
         engine = make_engine(DbTarget.app(settings), settings)
+        install_context_guard(engine)
         session_factory = make_session_factory(engine)
         dispose = engine.dispose
     probe = readiness or _probe(session_factory)
@@ -142,9 +144,10 @@ def create_app(
     # problem; every other database error still reaches the generic 500 in request_context below.
     app.add_exception_handler(ProblemError, problem_handler)
     app.add_exception_handler(DBAPIError, database_error_handler)
-    app.include_router(routes_auth.router, prefix="/api/v1")
-    app.include_router(routes_staff.router, prefix="/api/v1")
-    app.include_router(routes_admin.router, prefix="/api/v1")
+    as_tenant_one = [Depends(tenant_one_request)]
+    app.include_router(routes_auth.router, prefix="/api/v1", dependencies=as_tenant_one)
+    app.include_router(routes_staff.router, prefix="/api/v1", dependencies=as_tenant_one)
+    app.include_router(routes_admin.router, prefix="/api/v1", dependencies=as_tenant_one)
 
     @app.middleware("http")
     async def request_context(
@@ -180,7 +183,7 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", include_in_schema=False)
+    @app.get("/readyz", include_in_schema=False, dependencies=as_tenant_one)
     async def readyz() -> JSONResponse:
         try:
             async with asyncio.timeout(READINESS_TIMEOUT_S):

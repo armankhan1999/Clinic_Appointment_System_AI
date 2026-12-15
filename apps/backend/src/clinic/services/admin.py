@@ -41,6 +41,7 @@ from clinic.services.staff_auth import (
     hash_password,
 )
 from clinic.services.staff_ops import AppointmentOut, OperationRefusedError, appointment_rows
+from clinic.shared.db import tenant_session
 
 SETTINGS_FIELDS = (
     "clinic_name",
@@ -59,6 +60,12 @@ SETTINGS_FIELDS = (
 )
 
 _APPOINTMENTS = TypeAdapter(list[AppointmentOut])  # 409 details carry the same shape as the preview
+
+# Rule M-10: Phase 1 and per-tenant key names mean the same refusal (data LLD 4.4). 0005 replaces the global
+# user-name key with ux_staff_users_tenant_username and keeps uq_clinic_info_topic's name for its
+# (tenant_id, topic) key.
+USERNAME_TAKEN_CONSTRAINTS = frozenset({"ux_staff_users_username_lower", "ux_staff_users_tenant_username"})
+TOPIC_TAKEN_CONSTRAINTS = frozenset({"uq_clinic_info_topic"})
 
 
 async def _page[M](
@@ -137,7 +144,7 @@ class AdminService:
     # ---- doctors and schedules (IMP-01, E6-S3) -----------------------------------------------------
 
     async def create_doctor(self, principal: StaffPrincipal, name: str, specialty: str) -> DoctorOut:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             doctor = Doctor(name=name.strip(), specialty=specialty.strip())
             session.add(doctor)
             await session.flush()
@@ -147,7 +154,7 @@ class AdminService:
     async def update_doctor(
         self, principal: StaffPrincipal, doctor_id: UUID, changes: dict[str, Any]
     ) -> DoctorOut:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             doctor = await session.get(Doctor, doctor_id, with_for_update=True)
             if doctor is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
@@ -162,7 +169,7 @@ class AdminService:
             return DoctorOut(doctor.id, doctor.name, doctor.specialty, doctor.active)
 
     async def schedule(self, doctor_id: UUID) -> list[Block]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             if await session.get(Doctor, doctor_id) is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
             rows = (
@@ -178,7 +185,7 @@ class AdminService:
         self, principal: StaffPrincipal, doctor_id: UUID, blocks: list[Block]
     ) -> list[Block]:
         validate_blocks(blocks)
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             # The doctor row lock serialises concurrent edits of one doctor's week (GAP-09).
             if await session.get(Doctor, doctor_id, with_for_update=True) is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
@@ -203,7 +210,7 @@ class AdminService:
         return await self.schedule(doctor_id)
 
     async def leaves(self, doctor_id: UUID) -> list[dict[str, Any]]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows = (
                 await session.scalars(
                     select(DoctorLeave)
@@ -234,7 +241,7 @@ class AdminService:
 
     async def preview_leave(self, doctor_id: UUID, day: date) -> list[AppointmentOut]:
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             return await appointment_rows(
                 session, await self._booked_on(session, doctor_id, day), view, self._clock()
             )
@@ -245,7 +252,7 @@ class AdminService:
         """E6-S3-AC3: affected bookings are listed first; once confirmed they are cancelled and notified."""
         view = await self._settings.get()
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             if await session.get(Doctor, doctor_id, with_for_update=True) is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
             affected = await self._booked_on(session, doctor_id, day)
@@ -299,7 +306,7 @@ class AdminService:
             return {"id": leave.id, "date": leave.leave_date, "reason": leave.reason}, cancelled
 
     async def delete_leave(self, principal: StaffPrincipal, doctor_id: UUID, leave_id: UUID) -> None:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             leave = await session.get(DoctorLeave, leave_id)
             if leave is None or leave.doctor_id != doctor_id:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Leave not found.")
@@ -309,14 +316,14 @@ class AdminService:
     # ---- FAQ (IMP-02) ------------------------------------------------------------------------------
 
     async def faq(self, page: int, page_size: int) -> tuple[list[ClinicInfo], int]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             return await _page(session, select(ClinicInfo), (ClinicInfo.topic,), page, page_size)
 
     async def save_faq(
         self, principal: StaffPrincipal, entry_id: UUID | None, changes: dict[str, Any]
     ) -> ClinicInfo:
         topic_taken = OperationRefusedError("CONFLICT", "Another entry already uses that topic.")
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             if changes.get("topic") is not None:
                 clash = select(ClinicInfo.id).where(ClinicInfo.topic == changes["topic"])
                 if entry_id is not None:
@@ -337,7 +344,7 @@ class AdminService:
             try:
                 await session.flush()
             except IntegrityError as exc:  # a concurrent save took the topic after the check above
-                if constraint_name(exc) != "uq_clinic_info_topic":
+                if constraint_name(exc) not in TOPIC_TAKEN_CONSTRAINTS:
                     raise
                 raise topic_taken from exc
             await session.refresh(entry)
@@ -345,7 +352,7 @@ class AdminService:
             return entry
 
     async def delete_faq(self, principal: StaffPrincipal, entry_id: UUID) -> None:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             entry = await session.get(ClinicInfo, entry_id)
             if entry is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
@@ -355,14 +362,14 @@ class AdminService:
     # ---- settings (IMP-05) ---------------------------------------------------------------------------
 
     async def get_settings(self) -> dict[str, Any]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = await session.get(ClinicSettings, 1)
         if row is None:
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Clinic settings are missing; run the seed.")
         return {name: getattr(row, name) for name in SETTINGS_FIELDS}
 
     async def update_settings(self, principal: StaffPrincipal, changes: dict[str, Any]) -> dict[str, Any]:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             row = await session.get(ClinicSettings, 1, with_for_update=True)
             if row is None:
                 raise OperationRefusedError(
@@ -399,7 +406,7 @@ class AdminService:
         for name in ("actor_type", "action", "patient_id"):
             if filters.get(name) is not None:
                 query = query.where(getattr(AuditLog, name) == filters[name])
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows, total = await _page(
                 session, query, (AuditLog.ts.desc(), AuditLog.id.desc()), page, page_size
             )
@@ -430,7 +437,7 @@ class AdminService:
         view = await self._settings.get()
         start = datetime.combine(week_start, time.min, tzinfo=view.tz)
         end = start + timedelta(days=7)
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             doctors = (await session.scalars(select(Doctor).order_by(Doctor.name))).all()
             appointments = (
                 await session.scalars(
@@ -466,7 +473,7 @@ class AdminService:
     # ---- staff users (IMP-04) --------------------------------------------------------------------------
 
     async def staff_users(self, page: int, page_size: int) -> tuple[list[StaffUserOut], int]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows, total = await _page(session, select(StaffUser), (StaffUser.username,), page, page_size)
         users = [
             StaffUserOut(u.id, u.username, u.display_name, u.role, u.active, u.locked_until) for u in rows
@@ -487,7 +494,7 @@ class AdminService:
         except (WeakPasswordError, InvalidUsernameError) as exc:
             raise _refuse(str(exc)) from exc
         except IntegrityError as exc:
-            if constraint_name(exc) != "ux_staff_users_username_lower":
+            if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
                 raise
             raise OperationRefusedError("CONFLICT", "That username is already taken.") from exc
         return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, None)
@@ -501,7 +508,7 @@ class AdminService:
                 new_hash = await hash_password(changes["password"])
             except WeakPasswordError as exc:
                 raise _refuse(str(exc)) from exc
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             user = await session.get(StaffUser, user_id, with_for_update=True)
             if user is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
@@ -527,7 +534,7 @@ class AdminService:
             )
 
     async def unlock_staff_user(self, principal: StaffPrincipal, user_id: UUID) -> StaffUserOut:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             user = await session.get(StaffUser, user_id, with_for_update=True)
             if user is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")

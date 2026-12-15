@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.db.models import EmergencyAlert, HandoffTicket
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.handoff import HandoffService
+from clinic.shared.db import tenant_session
 from tests.e2e_support.common import (
     FixtureError,
     active_doctor,
@@ -38,7 +39,7 @@ LENGTH = timedelta(minutes=15)
 async def create(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, Any]:
     tz = (await ClinicSettingsService(session_factory).get()).tz
     now = datetime.now(UTC).replace(second=0, microsecond=0)
-    async with session_factory() as session, session.begin():
+    async with tenant_session(session_factory) as session:
         patient = await new_patient(session, "Attention", now)
         doctor = await active_doctor(session, None)
         wanted = now + timedelta(days=3)
@@ -57,7 +58,7 @@ async def create(session_factory: async_sessionmaker[AsyncSession]) -> dict[str,
         }
 
     await HandoffService(session_factory).request(patient.id, "patient_requested")
-    async with session_factory() as session:
+    async with tenant_session(session_factory) as session:
         ticket_id = await session.scalar(
             select(HandoffTicket.id).where(
                 HandoffTicket.patient_id == patient.id, HandoffTicket.status == "open"

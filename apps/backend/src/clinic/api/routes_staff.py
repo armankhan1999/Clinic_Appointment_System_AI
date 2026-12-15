@@ -18,6 +18,7 @@ from clinic.services.staff_ops import (
     NewPatient,
     PatientRefOut,
 )
+from clinic.shared.db import tenant_session
 
 router = APIRouter(tags=["daily"])
 
@@ -108,7 +109,7 @@ async def attention(principal: Staff, api: Api) -> AttentionPanelOut:
 async def doctors(
     principal: Staff, api: Api, active: Annotated[bool | None, Query()] = None
 ) -> Items[DoctorOut]:
-    async with api.session_factory() as session:
+    async with tenant_session(api.session_factory) as session:
         query = select(Doctor).order_by(Doctor.name)
         if active is not None:
             query = query.where(Doctor.active.is_(active))

@@ -30,8 +30,12 @@ from clinic.services.clinic_settings import ClinicSettingsService, ClinicSetting
 from clinic.services.notifications import REBOOK
 from clinic.services.patients import PatientService, PatientView, PhoneCheck, RegistrationOutcome
 from clinic.services.reminders import REMINDER_CANCEL, REMINDER_CONFIRM, REMINDER_RESCHEDULE
+from clinic.shared.tenancy import Actor, tenant_one_scope
 
 log = structlog.get_logger(__name__)
+
+# Release N0 (data LLD 4.5): Telegram updates run as tenant 1 until the channel route carries the tenant.
+TELEGRAM_BOT = Actor(kind="system", audit_id="telegram-bot")
 
 EXPIRED = "This request has expired, please ask again."
 DELETE, KEEP = "delete", "keep"
@@ -105,7 +109,10 @@ class ConversationService:
         return await self._guarded(lambda: self._callback(user, data))
 
     async def _guarded(self, work: Callable[[], Awaitable[list[Reply]]]) -> list[Reply]:
-        with bind_request_id(new_request_id()):
+        with (
+            bind_request_id(new_request_id()),
+            tenant_one_scope("bot.conversation", source="channel", actor=TELEGRAM_BOT),
+        ):
             try:
                 return await work()
             except Exception as exc:

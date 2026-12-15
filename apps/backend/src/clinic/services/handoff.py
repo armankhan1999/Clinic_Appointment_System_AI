@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.domain.results import ResultCode
 from clinic.services.audit import AuditService
 from clinic.services.tickets import TicketReason, TicketService
+from clinic.shared.db import tenant_session
 
 
 class HandoffService:
@@ -15,7 +16,7 @@ class HandoffService:
 
     async def request(self, patient_id: UUID, reason: TicketReason) -> ResultCode:
         """Open a ticket, or confirm the open one (E5-S4-AC1, AC3). The reason is an enum, never free text."""
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             code, _ = await TicketService.open_or_get(session, patient_id=patient_id, reason=reason)
             AuditService.record(
                 session,

@@ -27,6 +27,7 @@ from clinic.domain.messages import Button, Reply, callback
 from clinic.domain.slots import format_date_long, format_time_12h
 from clinic.services.availability import utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
+from clinic.shared.db import tenant_session
 
 log = structlog.get_logger(__name__)
 
@@ -136,7 +137,7 @@ class ReminderService:
         return report
 
     async def _due(self, now: datetime) -> list[DueAppointment]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             rows = (
                 await session.execute(
                     select(
@@ -179,7 +180,7 @@ class ReminderService:
         ]
 
     async def _claim(self, appointment_id: UUID, kind: ReminderType, status: str) -> bool:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             claimed = await session.scalar(
                 insert(Reminder)
                 .values(appointment_id=appointment_id, type=kind, status=status)
@@ -206,7 +207,7 @@ class ReminderService:
                 continue
             error = None
             break
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             reminder = await session.scalar(
                 select(Reminder).where(Reminder.appointment_id == due.id, Reminder.type == kind)
             )

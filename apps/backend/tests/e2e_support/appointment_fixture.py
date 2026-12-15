@@ -20,6 +20,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.db import tenant_session
 from tests.e2e_support.common import (
     Fixture,
     FixtureError,
@@ -56,7 +57,7 @@ def fixture(args: argparse.Namespace) -> Fixture:
         tz = (await ClinicSettingsService(session_factory).get()).tz
         now = datetime.now(UTC).replace(second=0, microsecond=0)
         length = timedelta(minutes=args.length)
-        async with session_factory() as session, session.begin():
+        async with tenant_session(session_factory) as session:
             patient = await new_patient(session, args.label, now)
             result: dict[str, Any] = {"patient": describe_patient(patient), "appointments": []}
             if args.count == 0:

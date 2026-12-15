@@ -84,6 +84,11 @@ async def probe_table(probe: str, migrator_engine: AsyncEngine) -> str:
 
 
 @pytest.fixture
+def as_tenant_one() -> None:
+    """Overrides the suite's tenant 1 scope: these tests set the tenant, or leave it out, themselves."""
+
+
+@pytest.fixture
 async def router(settings: Settings, migrated: None) -> AsyncIterator[DbRouter]:
     """The app role over a pool of exactly one connection, so every transaction shares one server session."""
     target = DbTarget.test(settings)

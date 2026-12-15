@@ -1,21 +1,49 @@
 """Integration fixtures (D-17): schemas `clinic_test` and `platform_test`, role `clinic_test_app`; cleanup as
-`clinic_migrator`."""
+`clinic_migrator`.
+
+Release N0 (data LLD 4.5, P2-S02-AC3): every test runs as tenant 1, as the edges of the processes do;
+sessions a test opens itself set tenant 1's context like a unit of work; and a test that uses
+`session_factory` fails if any connection of the test engine ran without the tenant context
+(`tenant_context_missing`).
+"""
 
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Literal
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction
 
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.models import Base
-from clinic.db.session import make_engine, make_session_factory
+from clinic.db.session import make_engine
+from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
+from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
+from clinic.shared.tenancy import Actor, tenant_one_context, tenant_one_scope
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+TEST_ACTOR = Actor(kind="system", audit_id="integration-test")
+# Routes of connections of the test engine that ran without the tenant context; see `session_factory`.
+CONTEXT_MISSES: list[str] = []
+
+
+class FixtureSession(Session):
+    """A session a test opens itself to arrange or inspect rows: it runs as tenant 1, like a unit of work."""
+
+
+@event.listens_for(FixtureSession, "after_begin")
+def _set_tenant_one_context(
+    session: Session, _transaction: SessionTransaction, connection: Connection
+) -> None:
+    if TENANT_FILTER_KEY in session.info:  # a unit of work sets its own context as its first statement
+        return
+    ctx = tenant_one_context(source="job", actor=TEST_ACTOR, request_id="integration-fixture")
+    connection.execute(SET_CONTEXT, context_parameters(ctx))
 
 
 def run_alembic(
@@ -48,8 +76,22 @@ def migrated(settings: Settings) -> None:
 @pytest.fixture(scope="session")
 async def test_engine(settings: Settings, migrated: None) -> AsyncIterator[AsyncEngine]:
     engine = make_engine(DbTarget.test(settings), settings)
+    install_context_guard(engine, on_miss=CONTEXT_MISSES.append)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def context_misses() -> list[str]:
+    """The routes the test engine's guard reported since this test's `session_factory` was set up."""
+    return CONTEXT_MISSES
+
+
+@pytest.fixture(autouse=True)
+def as_tenant_one() -> Iterator[None]:
+    """Tests call services directly, as an edge would after entering tenant 1's scope (release N0)."""
+    with tenant_one_scope("integration-test", source="job", actor=TEST_ACTOR):
+        yield
 
 
 @pytest.fixture(scope="session")
@@ -69,8 +111,12 @@ async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
 
 
 @pytest.fixture
-def session_factory(test_engine: AsyncEngine, clean_db: None) -> async_sessionmaker[AsyncSession]:
-    return make_session_factory(test_engine)
+def session_factory(test_engine: AsyncEngine, clean_db: None) -> Iterator[async_sessionmaker[AsyncSession]]:
+    """Shared by Phase 1 services and test scaffolding; a connection without context fails the test."""
+    CONTEXT_MISSES.clear()
+    yield async_sessionmaker(test_engine, expire_on_commit=False, sync_session_class=FixtureSession)
+    if CONTEXT_MISSES:
+        pytest.fail(f"tenant_context_missing during the test, routes: {sorted(set(CONTEXT_MISSES))}")
 
 
 @pytest.fixture(scope="session")

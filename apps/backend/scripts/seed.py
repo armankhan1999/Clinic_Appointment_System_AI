@@ -25,6 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.config import DbTarget, get_settings
 from clinic.db.models import Appointment, ClinicInfo, ClinicSettings, Doctor, DoctorSchedule, Patient
 from clinic.db.session import make_engine, make_session_factory
+from clinic.shared.db import install_context_guard, tenant_session
+from clinic.shared.tenancy import Actor, tenant_one_scope
 
 CLINIC = {
     "clinic_name": "Demo Family Clinic",
@@ -227,13 +229,16 @@ def _seed_appointments(
 async def run_seed(
     session_factory: async_sessionmaker[AsyncSession], *, clinic_timezone: str, today: date
 ) -> None:
-    async with session_factory() as session, session.begin():
-        await _seed_settings(session, clinic_timezone)
-        doctors = await _seed_doctors(session)
-        await _seed_faq(session)
-        new_patients = await _seed_patients(session)
-        if new_patients:
-            _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
+    # Release N0 (data LLD 4.5): the seed writes tenant 1's rows, the only tenant until onboarding exists.
+    seed = Actor(kind="system", audit_id="seed")
+    with tenant_one_scope("script.seed", source="job", actor=seed):
+        async with tenant_session(session_factory) as session:
+            await _seed_settings(session, clinic_timezone)
+            doctors = await _seed_doctors(session)
+            await _seed_faq(session)
+            new_patients = await _seed_patients(session)
+            if new_patients:
+                _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
 
 
 async def _main(target_name: str) -> int:
@@ -243,6 +248,7 @@ async def _main(target_name: str) -> int:
         return 2
     target = DbTarget.app(settings) if target_name == "dev" else DbTarget.test(settings)
     engine = make_engine(target, settings, null_pool=True)
+    install_context_guard(engine)
     try:
         today = datetime.now(ZoneInfo(settings.clinic_timezone)).date()
         await run_seed(make_session_factory(engine), clinic_timezone=settings.clinic_timezone, today=today)

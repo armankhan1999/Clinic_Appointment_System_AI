@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import ClinicInfo
+from clinic.shared.db import tenant_session
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class FaqService:
         self._session_factory = session_factory
 
     async def _entries(self) -> list[ClinicInfo]:
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             return list((await session.scalars(select(ClinicInfo).order_by(ClinicInfo.topic))).all())
 
     async def find(self, topic: str) -> FaqEntry | None:

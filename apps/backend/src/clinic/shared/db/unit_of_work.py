@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import Self
 
-from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction, async_sessionmaker
 
-from clinic.shared.db.router import DbRouter
+from clinic.shared.db.router import POOLED_ROUTE, DbRouter, UnknownDbRouteError
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
-from clinic.shared.tenancy import TenantContext
+from clinic.shared.db.tenant_filter import TENANT_FILTER_KEY
+from clinic.shared.tenancy import TenantContext, current_tenant
+
+# Phase 1 services hold a session factory rather than a router until they move to repositories (release N0,
+# data LLD 4.5). A factory is bound to the pooled database, so it serves the pooled route only.
+type SessionSource = DbRouter | async_sessionmaker[AsyncSession]
 
 
 class UnitOfWork:
@@ -18,9 +25,10 @@ class UnitOfWork:
 
     Leave the block to commit; do not call `session.commit()` inside it. A statement after such a commit runs
     in a new transaction without a tenant, which `clinic.current_tenant_id()` refuses with SQLSTATE 42501.
+    Every ORM query in the block also carries `WHERE tenant_id = :tenant` (tenant_filter.py).
     """
 
-    def __init__(self, router: DbRouter, ctx: TenantContext) -> None:
+    def __init__(self, router: SessionSource, ctx: TenantContext) -> None:
         self._router = router
         self._ctx = ctx
         self._session: AsyncSession | None = None
@@ -36,9 +44,16 @@ class UnitOfWork:
             raise RuntimeError("the unit of work is not open; use it as 'async with UnitOfWork(...)'")
         return self._session
 
+    def _new_session(self) -> AsyncSession:
+        if isinstance(self._router, DbRouter):
+            return AsyncSession(self._router.engine_for(self._ctx.db_route), expire_on_commit=False)
+        if self._ctx.db_route != POOLED_ROUTE:
+            raise UnknownDbRouteError(f"no database engine for route {self._ctx.db_route!r}")
+        return self._router()
+
     async def __aenter__(self) -> Self:
-        engine = self._router.engine_for(self._ctx.db_route)
-        session = AsyncSession(engine, expire_on_commit=False)
+        session = self._new_session()
+        session.info[TENANT_FILTER_KEY] = self._ctx.tenant_id
         try:
             transaction = await session.begin()
             await session.execute(SET_CONTEXT, context_parameters(self._ctx))
@@ -62,3 +77,13 @@ class UnitOfWork:
                 await transaction.rollback()
         finally:
             await session.close()
+
+
+@asynccontextmanager
+async def tenant_session(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
+    """A unit of work for the current tenant over a Phase 1 session factory; commits when the block ends.
+
+    Raises `MissingTenantContext` before connecting when no edge entered a tenant scope (P2-S02-AC3).
+    """
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        yield uow.session

@@ -24,6 +24,8 @@ from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.models import Appointment, Doctor, Patient
 from clinic.db.session import make_engine, make_session_factory
 from clinic.domain.slots import format_time_12h
+from clinic.shared.db import install_context_guard
+from clinic.shared.tenancy import Actor, tenant_one_scope
 
 MARKER = "Playwright "
 STAFF_MARKER = "e2e_tmp_"
@@ -60,8 +62,11 @@ def run(fixture: Fixture) -> int:
 
 async def _run(fixture: Fixture, settings: Settings) -> dict[str, Any]:
     engine = make_engine(DbTarget.app(settings), settings, null_pool=True)
+    install_context_guard(engine)
+    fixture_actor = Actor(kind="system", audit_id="e2e-fixture")
     try:
-        return await fixture(make_session_factory(engine))
+        with tenant_one_scope("e2e.fixture", source="job", actor=fixture_actor):  # release N0, data LLD 4.5
+            return await fixture(make_session_factory(engine))
     finally:
         await engine.dispose()
 

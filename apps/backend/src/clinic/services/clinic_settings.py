@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import ClinicSettings
+from clinic.shared.db import tenant_session
 
 
 class ClinicSettingsMissingError(RuntimeError):
@@ -51,7 +52,7 @@ class ClinicSettingsService:
         now = self._clock()
         if self._cached is not None and now - self._cached[0] < self._ttl:
             return self._cached[1]
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = await session.get(ClinicSettings, 1)
         if row is None:
             raise ClinicSettingsMissingError("clinic_settings row 1 is missing")

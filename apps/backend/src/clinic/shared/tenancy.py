@@ -14,13 +14,17 @@ from typing import Final, Literal
 from uuid import UUID
 
 from clinic.shared.errors import MissingTenantContext
-from clinic.shared.observability import bind_tenant
+from clinic.shared.observability import bind_entry_point, bind_tenant, new_request_id, request_id_var
 
 type Source = Literal["staff", "patient", "operator", "channel", "webhook", "job", "voice"]
 type ActorKind = Literal["staff", "patient", "channel_user", "operator", "system"]
 
 # Opaque ids only (UUIDs, a 64-character channel-user hash, a job name); bounds what reaches audit rows.
 MAX_ID_LENGTH: Final = 128
+
+# The first tenant: the Phase 1 clinic, whose rows revision 0004 stamps with this id (data LLD 4.3). Version 7
+# and RFC 9562 variant bits with a zero timestamp, so it sorts first and is recognisable in any log.
+TENANT_1_ID: Final = UUID("00000000-0000-7000-8000-000000000001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,3 +84,27 @@ def tenant_scope(ctx: TenantContext) -> Iterator[TenantContext]:
             yield ctx
     finally:
         _current.reset(token)
+
+
+def tenant_one_context(*, source: Source, actor: Actor, request_id: str) -> TenantContext:
+    """Release N0 (data LLD 4.5): tenant 1's context for a Phase 1 edge.
+
+    Phase 1 staff sessions and the Telegram channel do not carry a tenant yet, so their edges name tenant 1
+    explicitly; each moves to the tenant of its session, channel route or job envelope when those carry it.
+    """
+    return TenantContext(tenant_id=TENANT_1_ID, actor=actor, source=source, request_id=request_id)
+
+
+@contextmanager
+def tenant_one_scope(entry: str, *, source: Source, actor: Actor) -> Iterator[TenantContext]:
+    """Run a Phase 1 request, update, job or script as tenant 1 (release N0, data LLD 4.5).
+
+    `entry` names the path in `tenant_context_missing` lines. The request id is the one already bound for this
+    request or update, or a new one for a job or script.
+    """
+    request_id = request_id_var.get() or new_request_id()
+    with (
+        bind_entry_point(entry),
+        tenant_scope(tenant_one_context(source=source, actor=actor, request_id=request_id)) as ctx,
+    ):
+        yield ctx

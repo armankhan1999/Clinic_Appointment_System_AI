@@ -31,6 +31,7 @@ from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.services.staff_auth import StaffPrincipal
+from clinic.shared.db import tenant_session
 
 DEFAULT_PHONE_REGION = "IN"
 
@@ -199,7 +200,7 @@ class StaffOpsService:
         """E6-S2-AC1: every active doctor's appointments for one clinic day, all statuses, by start time."""
         view = await self._settings.get()
         start = datetime.combine(day, time.min, tzinfo=view.tz)
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             doctors = (
                 await session.scalars(select(Doctor).where(Doctor.active.is_(True)).order_by(Doctor.name))
             ).all()
@@ -225,7 +226,7 @@ class StaffOpsService:
     async def attention(self) -> AttentionPanelOut:
         """E6-S2-AC3: open tickets, unacknowledged emergency alerts and flagged booked appointments."""
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             tickets = (
                 await session.execute(
                     select(HandoffTicket, Patient)
@@ -269,7 +270,7 @@ class StaffOpsService:
             raise OperationRefusedError(
                 ResultCode.VALIDATION_ERROR, "That is not a valid phone number."
             ) from exc
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             patients = (
                 await session.scalars(
                     select(Patient).where(Patient.phone == normalised, Patient.deleted_at.is_(None))
@@ -279,7 +280,7 @@ class StaffOpsService:
 
     async def appointment(self, appointment_id: UUID) -> AppointmentOut:
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = await session.get(Appointment, appointment_id)
             if row is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
@@ -337,7 +338,7 @@ class StaffOpsService:
             phone = normalise_phone(new.phone, DEFAULT_PHONE_REGION)
         except (InvalidNameError, InvalidPhoneError) as exc:
             raise OperationRefusedError(ResultCode.VALIDATION_ERROR, str(exc)) from exc
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
                 raise OperationRefusedError(
                     "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
@@ -357,7 +358,7 @@ class StaffOpsService:
     async def cancel(self, principal: StaffPrincipal, appointment_id: UUID, reason: str) -> AppointmentOut:
         """E6-S4-AC3: staff are not bound by the bot cut-off (GAP-21); linked patients get notices."""
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             appointment = await session.get(Appointment, appointment_id, with_for_update=True)
             if appointment is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
@@ -399,7 +400,7 @@ class StaffOpsService:
     ) -> AppointmentOut:
         """E6-S5: only after the start; switching completed and no_show is admin-only (GAP-22)."""
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             appointment = await session.get(Appointment, appointment_id, with_for_update=True)
             if appointment is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
@@ -422,7 +423,7 @@ class StaffOpsService:
         return await self.appointment(appointment_id)
 
     async def clear_attention(self, principal: StaffPrincipal, appointment_id: UUID) -> AppointmentOut:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             appointment = await session.get(Appointment, appointment_id, with_for_update=True)
             if appointment is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
@@ -441,7 +442,7 @@ class StaffOpsService:
     async def resolve_ticket(self, principal: StaffPrincipal, ticket_id: UUID) -> dict[str, Any]:
         """E5-S4-AC2: status, resolver and time are saved."""
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             ticket = await session.get(HandoffTicket, ticket_id, with_for_update=True)
             if ticket is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
@@ -464,7 +465,7 @@ class StaffOpsService:
 
     async def acknowledge_alert(self, principal: StaffPrincipal, alert_id: UUID) -> dict[str, Any]:
         now = self._clock()
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             alert = await session.get(EmergencyAlert, alert_id, with_for_update=True)
             if alert is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Alert not found.")

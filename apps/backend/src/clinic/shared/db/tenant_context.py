@@ -14,12 +14,14 @@ from clinic.shared.tenancy import TenantContext
 
 # set_config(name, value, true) is SET LOCAL with bind parameters: each value ends at COMMIT or ROLLBACK, so a
 # pooled connection never carries one tenant's id into the next borrower's transaction (data LLD 2.6). A
-# session-level form is refused by tests/unit/test_session_settings_guard.py.
+# session-level form is refused by tests/unit/test_session_settings_guard.py. The execution option marks the
+# statement for the connection guard (context_guard.py), which reports a transaction that runs without it.
+TENANT_CONTEXT_OPTION: Final = "clinic_tenant_context"
 SET_CONTEXT: Final[TextClause] = text(
     "select set_config('app.tenant_id', :tenant_id, true),"
     " set_config('app.actor', :actor, true),"
     " set_config('app.request_id', :request_id, true)"
-)
+).execution_options(**{TENANT_CONTEXT_OPTION: True})
 
 INSUFFICIENT_PRIVILEGE: Final = "42501"
 # The SQLSTATE alone is not enough: a write into another tenant's row (RLS WITH CHECK), a missing grant and

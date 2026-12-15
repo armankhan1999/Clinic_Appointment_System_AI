@@ -27,6 +27,7 @@ from clinic.domain.slots import (
     part_of_day,
 )
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
+from clinic.shared.db import tenant_session
 
 
 def utc_now() -> datetime:
@@ -145,7 +146,7 @@ class AvailabilityService:
         view = await self._settings.get()
         now = self.now()
         window = booking_window(now, view.tz, view.booking_window_days)
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             calendar = await load_calendar(session, doctor_id, window, view.tz)
         if calendar is None:
             return DayAvailability(ResultCode.NOT_FOUND, day)

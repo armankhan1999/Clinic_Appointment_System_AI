@@ -32,6 +32,7 @@ from clinic.domain.messages import IncomingUser, Reply
 from clinic.observability import safe_exception_fields
 from clinic.services.notifications import NotificationService
 from clinic.services.reminders import DeliveryError, ReminderService
+from clinic.shared.tenancy import Actor, tenant_one_scope
 
 log = structlog.get_logger(__name__)
 
@@ -168,18 +169,23 @@ def schedule_jobs(
     if job_queue is None:
         raise RuntimeError("python-telegram-bot was installed without the job-queue extra")
 
+    # Release N0 (data LLD 4.5): each run is tenant 1's until jobs carry their tenant in the envelope.
     async def run_reminders(_: ContextTypes.DEFAULT_TYPE) -> None:
-        try:
-            await reminders.run_once()
-        except Exception as exc:  # one bad run must not stop the scheduler; logged
-            log.error("reminder_job_failed", **safe_exception_fields(exc))
-        log.info("scheduler_heartbeat", job="reminders")
+        with tenant_one_scope(
+            "job.reminders", source="job", actor=Actor(kind="system", audit_id="reminders")
+        ):
+            try:
+                await reminders.run_once()
+            except Exception as exc:  # one bad run must not stop the scheduler; logged
+                log.error("reminder_job_failed", **safe_exception_fields(exc))
+            log.info("scheduler_heartbeat", job="reminders")
 
     async def run_outbox(_: ContextTypes.DEFAULT_TYPE) -> None:
-        try:
-            await notifications.drain()
-        except Exception as exc:  # one bad run must not stop the scheduler; logged
-            log.error("outbox_job_failed", **safe_exception_fields(exc))
+        with tenant_one_scope("job.outbox", source="job", actor=Actor(kind="system", audit_id="outbox")):
+            try:
+                await notifications.drain()
+            except Exception as exc:  # one bad run must not stop the scheduler; logged
+                log.error("outbox_job_failed", **safe_exception_fields(exc))
 
     job_queue.run_repeating(run_reminders, interval=JOB_INTERVALS["reminders"], first=15, name="reminders")
     job_queue.run_repeating(run_outbox, interval=JOB_INTERVALS["outbox"], first=20, name="outbox")

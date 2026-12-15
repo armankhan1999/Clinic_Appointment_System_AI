@@ -28,6 +28,7 @@ from clinic.db.models import (
     Reminder,
     StaffUser,
 )
+from clinic.shared.db import tenant_session
 from tests.e2e_support.common import MARKER, STAFF_MARKER, Fixture, FixtureError, run
 
 
@@ -83,7 +84,7 @@ def fixture(args: argparse.Namespace) -> Fixture:
     async def clean(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, Any]:
         deleted: dict[str, list[str]] = {"patients": [], "doctors": [], "staff": []}
         missing: list[str] = []
-        async with session_factory() as session, session.begin():
+        async with tenant_session(session_factory) as session:
             for patient_id in args.patient:
                 (deleted["patients"] if await _delete_patient(session, patient_id) else missing).append(
                     str(patient_id)

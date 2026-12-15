@@ -21,6 +21,7 @@ from clinic.domain.slots import format_date_long, format_time_12h
 from clinic.services.availability import utc_now
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.reminders import DeliveryError, MessageSender
+from clinic.shared.db import tenant_session
 
 log = structlog.get_logger(__name__)
 
@@ -55,7 +56,7 @@ class NotificationService:
         return delivered
 
     async def _lease(self, now: datetime) -> list[UUID]:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             rows = (
                 await session.scalars(
                     select(Notification)
@@ -71,7 +72,7 @@ class NotificationService:
 
     async def _send_one(self, notification_id: UUID, now: datetime) -> bool:
         view = await self._settings.get()
-        async with self._session_factory() as session:
+        async with tenant_session(self._session_factory) as session:
             row = (
                 await session.execute(
                     select(Notification, Appointment, Doctor.name, Patient.telegram_user_id)
@@ -104,7 +105,7 @@ class NotificationService:
     async def _record(
         self, notification_id: UUID, now: datetime, *, error: str | None, give_up: bool = False
     ) -> None:
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             notice = await session.get(Notification, notification_id, with_for_update=True)
             if notice is None:
                 return

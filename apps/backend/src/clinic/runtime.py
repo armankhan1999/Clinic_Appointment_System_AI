@@ -19,6 +19,7 @@ from clinic.services.doctors import DoctorService
 from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
 from clinic.services.patients import PatientService
+from clinic.shared.db import install_context_guard
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class BotRuntime:
 
 def build_bot_runtime(settings: Settings) -> BotRuntime:
     engine = make_engine(DbTarget.app(settings), settings)
+    install_context_guard(engine)
     session_factory = make_session_factory(engine)
     llm = GeminiLLM(settings.gemini_api_key, settings.gemini_model, settings.llm_timeout_seconds)
     agent = AgentLoop(

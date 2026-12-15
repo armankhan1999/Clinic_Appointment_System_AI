@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import EmergencyAlert
 from clinic.services.audit import AuditService
+from clinic.shared.db import tenant_session
 
 DEDUPLICATION_WINDOW = timedelta(minutes=10)
 
@@ -18,7 +19,7 @@ class AlertService:
 
     async def raise_emergency(self, *, patient_id: UUID | None, telegram_user_id: int, now: datetime) -> bool:
         """Record one alert per sender per 10 minutes. Returns True when a new alert was created."""
-        async with self._session_factory() as session, session.begin():
+        async with tenant_session(self._session_factory) as session:
             sender = [EmergencyAlert.telegram_user_id == telegram_user_id]
             if patient_id is not None:
                 sender.append(EmergencyAlert.patient_id == patient_id)

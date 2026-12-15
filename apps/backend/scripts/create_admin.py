@@ -16,8 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.config import DbTarget, get_settings
 from clinic.db.session import make_engine, make_session_factory
+from clinic.services.admin import USERNAME_TAKEN_CONSTRAINTS
 from clinic.services.booking import constraint_name
 from clinic.services.staff_auth import InvalidUsernameError, StaffAuthService, WeakPasswordError
+from clinic.shared.db import install_context_guard
+from clinic.shared.tenancy import Actor, tenant_one_scope
 
 
 class AdminBootstrapError(Exception):
@@ -39,14 +42,17 @@ async def create_admin(
     password: str,
 ) -> None:
     auth = StaffAuthService(session_factory, secret=secret)
+    # Release N0 (data LLD 4.5): the first admin belongs to tenant 1 until onboarding creates tenants.
+    creator = Actor(kind="system", audit_id="create-admin")
     try:
-        await auth.create_user(
-            username=username, display_name=display_name, role="admin", password=password, actor_id=None
-        )
+        with tenant_one_scope("script.create-admin", source="job", actor=creator):
+            await auth.create_user(
+                username=username, display_name=display_name, role="admin", password=password, actor_id=None
+            )
     except (WeakPasswordError, InvalidUsernameError) as exc:
         raise AdminBootstrapError(f"Not created: {exc}.") from exc
     except IntegrityError as exc:
-        if constraint_name(exc) != "ux_staff_users_username_lower":
+        if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
             raise
         raise AdminBootstrapError(f"Not created: the username {username!r} already exists.") from exc
 
@@ -60,6 +66,7 @@ async def _main(target_name: str, username: str, display_name: str) -> int:
         print(exc, file=sys.stderr)
         return 1
     engine = make_engine(target, settings, null_pool=True)
+    install_context_guard(engine)
     try:
         await create_admin(
             make_session_factory(engine),
