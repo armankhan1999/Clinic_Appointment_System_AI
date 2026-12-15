@@ -22,8 +22,8 @@ P001_TABLES = {
     "platform_audit_log", "platform_outbox_events",
 }  # fmt: skip
 P002_TABLES = {
-    "operators", "operator_sessions", "operator_access_grants", "idp_connections", "staff_identity_index",
-    "staff_sessions", "oidc_login_states", "role_templates",
+    "operators", "operator_sessions", "operator_access_grants", "idp_connections", "idp_connection_domains",
+    "staff_identity_index", "staff_sessions", "oidc_login_states", "role_templates",
 }  # fmt: skip
 P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
 P004_TABLES = {"unrouted_webhooks"}
@@ -36,7 +36,9 @@ T6_TABLES = {
 # T6 tables without an ops_all policy: only the owner, through definer functions, reaches them.
 OWNER_ONLY_TABLES = {"oidc_login_states"}
 # Template T2 tenant_read (data LLD 2.5): the app role reads its own tenant's rows.
-TENANT_READ_TABLES = {"operator_access_grants", "idp_connections", "tenant_entitlements"}
+TENANT_READ_TABLES = {
+    "operator_access_grants", "idp_connections", "idp_connection_domains", "tenant_entitlements",
+}  # fmt: skip
 # Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
 RUNTIME_READ_TABLES = {"role_templates", "features", "plans", "plan_features"}
 LOOKUP_FUNCTIONS = {
@@ -48,6 +50,9 @@ LOOKUP_FUNCTIONS = {
     "create_staff_session": {"app"},
     "revoke_staff_session": {"app"},
     "staff_tenants_for_sub": {"app"},
+    "consume_oidc_login_state": {"app", "ops"},
+    "record_tenant_access_approval": {"app"},
+    "current_operator_id": {"ops"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 

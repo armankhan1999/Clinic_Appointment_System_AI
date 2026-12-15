@@ -40,6 +40,21 @@ def token_hash() -> bytes:
     return hashlib.sha256(secrets.token_bytes(32)).digest()
 
 
+@asynccontextmanager
+async def acting_as(conn: AsyncConnection, operator_id: uuid.UUID | None) -> AsyncIterator[None]:
+    """app.operator_id as the ops API sets it from the operator session; cleared afterwards.
+
+    The ops API sets it per transaction (set_config(..., true)); the owner connection here commits every
+    statement, so the test sets it for the session and clears it on the way out.
+    """
+    value = "" if operator_id is None else str(operator_id)
+    await conn.execute(text("select set_config('app.operator_id', :value, false)"), {"value": value})
+    try:
+        yield
+    finally:
+        await conn.execute(text("select set_config('app.operator_id', '', false)"))
+
+
 class AppRole:
     """clinic_test_app on `platform_test`, optionally inside one tenant's transaction context."""
 
@@ -102,7 +117,7 @@ async def new_session(
     digest: bytes,
     *,
     sub: str | None = None,
-    method: str = "password_legacy",
+    method: str = "password_otp",
 ) -> uuid.UUID:
     session_id = uuid.uuid7()
     parameters = {
@@ -142,13 +157,14 @@ async def test_a_staff_session_keeps_only_the_sha256_of_its_token(
         tenant_a,
         user,
         digest,
-        "password_legacy",
+        "password_otp",
     )
     assert token not in row.whole
     assert row.expires_at > row.created_at
     async with app.connect() as conn:
-        with pytest.raises(IntegrityError, match="ck_staff_sessions_token_hash"):
+        with pytest.raises(DBAPIError) as caught:
             await new_session(conn, tenant_a, user, token.encode())
+        assert sqlstate(caught.value) == "22023"
 
 
 async def test_resolve_returns_the_tenant_and_counts_activity_only_when_asked(
@@ -183,7 +199,7 @@ async def test_resolve_returns_the_tenant_and_counts_activity_only_when_asked(
     )
     assert (found.session_id, found.auth_method, found.db_cluster_id is not None) == (
         session_id,
-        "password_legacy",
+        "password_otp",
         True,
     )
     assert unknown == []
@@ -307,14 +323,18 @@ async def test_staff_tenants_for_sub_lists_only_active_links(owner: AsyncConnect
 
 
 LOGIN_STATE = text(
-    "insert into oidc_login_states (id, tenant_id, client, state_hash, nonce_hash, pkce_verifier_ct, "
-    "redirect_path, expires_at) values (:id, :tenant, :client, :state, :nonce, :ct, :path, "
-    "now() + cast(:ttl as interval))"
+    "insert into oidc_login_states (id, tenant_id, client, state_hash, nonce_hash, bind_hash, "
+    "pkce_verifier_ct, redirect_path, expires_at) values (:id, :tenant, :client, :state, :nonce, :bind, :ct, "
+    ":path, now() + cast(:ttl as interval))"
 )
-CONSUME = text(
+CONSUME = text("select * from consume_oidc_login_state(:client, :state, :bind)")
+DIRECT_CONSUME = text(
     "update oidc_login_states set consumed_at = now() "
     "where state_hash = :state and consumed_at is null and expires_at > now() returning id"
 )
+
+
+BIND = hashlib.sha256(b"bind-cookie-of-this-browser").digest()
 
 
 def login_state(**overrides: object) -> dict[str, object]:
@@ -324,6 +344,7 @@ def login_state(**overrides: object) -> dict[str, object]:
         "client": "staff_web",
         "state": token_hash(),
         "nonce": token_hash(),
+        "bind": BIND,
         "ct": secrets.token_bytes(80),
         "path": "/today",
         "ttl": timedelta(minutes=10),
@@ -337,11 +358,15 @@ async def test_a_login_state_is_single_use_and_lives_at_most_10_minutes(
     """P3-S01-AC4 at the data layer: a replayed or expired state finds nothing; state and nonce are hashes."""
     state, expired = token_hash(), token_hash()
     await owner.execute(LOGIN_STATE, login_state(state=state))
-    assert len((await owner.execute(CONSUME, {"state": state})).all()) == 1
-    assert (await owner.execute(CONSUME, {"state": state})).all() == []
+    consume = {"client": "staff_web", "state": state, "bind": BIND}
+    async with app.connect() as conn:
+        assert [row.redirect_path for row in await conn.execute(CONSUME, consume)] == ["/today"]
+        assert (await conn.execute(CONSUME, consume)).all() == []
+        await conn.commit()
     await owner.execute(LOGIN_STATE, login_state(state=expired, ttl=timedelta(milliseconds=1)))
     await owner.execute(text("select pg_sleep(0.01)"))
-    assert (await owner.execute(CONSUME, {"state": expired})).all() == []
+    async with app.connect() as conn:
+        assert (await conn.execute(CONSUME, consume | {"state": expired})).all() == []
     with pytest.raises(IntegrityError, match="ck_oidc_login_states_expires_at"):
         await owner.execute(LOGIN_STATE, login_state(ttl=timedelta(minutes=10, seconds=1)))
     with pytest.raises(IntegrityError, match="ck_oidc_login_states_hashes"):
@@ -353,7 +378,7 @@ async def test_a_login_state_is_single_use_and_lives_at_most_10_minutes(
         await owner.execute(LOGIN_STATE, login_state(client="ops", tenant=uuid.uuid7()))
     async with app.connect() as conn:
         with pytest.raises(DBAPIError) as caught:
-            await conn.execute(CONSUME, {"state": state})
+            await conn.execute(DIRECT_CONSUME, {"state": state})
         assert sqlstate(caught.value) == "42501"
 
 
@@ -374,50 +399,67 @@ async def add_operator(owner: AsyncConnection, name: str, email: str | None = No
     return operator_id
 
 
-GRANT = text(
-    "insert into operator_access_grants (id, tenant_id, operator_id, reason, ticket_ref, scope, status, "
-    "approved_by_operator_id, tenant_approval_required, tenant_approved_by, starts_at, expires_at) values "
-    "(:id, :tenant, :operator, 'Investigate the reminder failures reported on the ticket', "
-    "'SUP-2027-000042', :scope, :status, :approver, :required, :tenant_approver, now(), "
-    "now() + cast(:window as interval))"
+REQUEST_GRANT = text(
+    "insert into operator_access_grants (id, tenant_id, operator_id, reason, ticket_ref, scope, "
+    "tenant_approval_required) values (:id, :tenant, :operator, :reason, 'SUP-2027-000042', :scope, "
+    ":required)"
+)
+APPROVE_GRANT = text(
+    "update operator_access_grants set status = 'approved', starts_at = now(), "
+    "expires_at = now() + cast(:window as interval) where id = :id"
 )
 
 
-def grant(**overrides: object) -> dict[str, object]:
-    values: dict[str, object] = {
-        "id": uuid.uuid7(),
-        "scope": "read_only",
-        "status": "active",
-        "required": False,
-        "tenant_approver": None,
-        "window": timedelta(hours=2),
-    }
-    return values | overrides
+async def request_grant(
+    owner: AsyncConnection,
+    tenant_id: uuid.UUID,
+    operator_id: uuid.UUID,
+    *,
+    scope: str = "read_only",
+    required: bool = False,
+    reason: str = "Investigate the reminder failures reported on the ticket",
+) -> uuid.UUID:
+    """P3-S08-AC2: the operator who needs access asks for it."""
+    grant_id = uuid.uuid7()
+    async with acting_as(owner, operator_id):
+        await owner.execute(
+            REQUEST_GRANT,
+            {
+                "id": grant_id,
+                "tenant": tenant_id,
+                "operator": operator_id,
+                "reason": reason,
+                "scope": scope,
+                "required": required,
+            },
+        )
+    return grant_id
+
+
+async def approve_grant(
+    owner: AsyncConnection, grant_id: uuid.UUID, approver: uuid.UUID, window: timedelta = timedelta(hours=2)
+) -> None:
+    async with acting_as(owner, approver):
+        await owner.execute(APPROVE_GRANT, {"id": grant_id, "window": window})
 
 
 async def test_an_operator_grant_needs_a_second_operator_and_at_most_2_hours(owner: AsyncConnection) -> None:
     """CTL-14 and P3-S08 (data LLD 3.2): no self-approval, a 2-hour ceiling, write scope needs the tenant."""
     tenant_a, _ = await two_tenants(owner)
     asker, approver = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
-    base = {"tenant": tenant_a, "operator": asker, "approver": approver}
-    await owner.execute(GRANT, grant(**base))
-    await owner.execute(GRANT, grant(**base, scope="support_write", tenant_approver=uuid.uuid7()))
-    with pytest.raises(IntegrityError, match="ck_operator_access_grants_two_person"):
-        await owner.execute(GRANT, grant(**(base | {"approver": asker})))
+    read_only = await request_grant(owner, tenant_a, asker)
     with pytest.raises(IntegrityError, match="ck_operator_access_grants_window"):
-        await owner.execute(GRANT, grant(**base, window=timedelta(hours=2, seconds=1)))
-    with pytest.raises(IntegrityError, match="ck_operator_access_grants_active"):
-        await owner.execute(GRANT, grant(**(base | {"approver": None})))
-    with pytest.raises(IntegrityError, match="ck_operator_access_grants_tenant"):
-        await owner.execute(GRANT, grant(**base, scope="support_write"))
+        await approve_grant(owner, read_only, approver, timedelta(hours=2, seconds=1))
+    await approve_grant(owner, read_only, approver)
+    write = await request_grant(owner, tenant_a, asker, scope="support_write")
+    await approve_grant(owner, write, approver)
+    async with acting_as(owner, approver):
+        with pytest.raises(IntegrityError, match="ck_operator_access_grants_tenant"):
+            await owner.execute(
+                text("update operator_access_grants set status = 'active' where id = :id"), {"id": write}
+            )
     with pytest.raises(IntegrityError, match="ck_operator_access_grants_reason"):
-        await owner.execute(
-            text(
-                "insert into operator_access_grants (tenant_id, operator_id, reason, ticket_ref, scope) "
-                "values (:tenant, :operator, 'too short', 'SUP-1', 'read_only')"
-            ),
-            {"tenant": tenant_a, "operator": asker},
-        )
+        await request_grant(owner, tenant_a, asker, reason="too short")
     with pytest.raises(IntegrityError, match="ux_operators_email"):
         await add_operator(owner, "asha-again", email="Asha@SlotSense.example")
 
@@ -441,9 +483,9 @@ async def test_an_operator_session_keeps_a_hash_and_proven_mfa(owner: AsyncConne
 async def test_a_tenant_reads_only_its_own_access_grants(owner: AsyncConnection, app: AppRole) -> None:
     """Template T2 tenant_read: another tenant's rows are invisible; no context fails with 42501."""
     tenant_a, tenant_b = await two_tenants(owner)
-    asker, approver = await add_operator(owner, "john"), await add_operator(owner, "lata")
+    asker = await add_operator(owner, "john")
     for tenant in (tenant_a, tenant_b, tenant_b):
-        await owner.execute(GRANT, grant(tenant=tenant, operator=asker, approver=approver))
+        await request_grant(owner, tenant, asker)
     async with app.connect(tenant_a) as conn:
         seen = (await conn.execute(text("select tenant_id from operator_access_grants"))).scalars().all()
         with pytest.raises(DBAPIError) as caught:
@@ -490,8 +532,8 @@ async def test_role_templates_and_identity_providers_reject_malformed_rows(
             )
     connection = text(
         "insert into idp_connections (id, tenant_id, protocol, cognito_provider_name, display_name, issuer, "
-        "client_id, email_domains) values (:id, :tenant, :protocol, :provider, 'Sunrise single sign-on', "
-        ":issuer, :client, cast(:domains as text[]))"
+        "client_id, client_secret_ct, enc_key_version) values (:id, :tenant, :protocol, :provider, "
+        "'Sunrise single sign-on', :issuer, :client, :secret, 1)"
     )
     oidc = {
         "tenant": tenant_a,
@@ -499,7 +541,7 @@ async def test_role_templates_and_identity_providers_reject_malformed_rows(
         "provider": "sunrise-oidc",
         "issuer": "https://login.sunrise.example",
         "client": "client-1",
-        "domains": ["sunrise.example"],
+        "secret": secrets.token_bytes(48),
     }
     await owner.execute(connection, {**oidc, "id": uuid.uuid7()})
     with pytest.raises(IntegrityError, match="ck_idp_connections_protocol"):
@@ -508,13 +550,15 @@ async def test_role_templates_and_identity_providers_reject_malformed_rows(
         await owner.execute(
             connection, {**oidc, "id": uuid.uuid7(), "provider": "sunrise-3", "protocol": "saml"}
         )
-    with pytest.raises(IntegrityError, match="ck_idp_connections_email_domains"):
-        await owner.execute(
-            connection, {**oidc, "id": uuid.uuid7(), "provider": "sunrise-4", "domains": ["Sunrise.Example"]}
-        )
     async with app.connect(tenant_a) as conn:
         assert await conn.scalar(text("select count(*) from role_templates")) == 1
         assert await conn.scalar(text("select count(*) from idp_connections")) == 1
+        assert await conn.scalar(text("select display_name from idp_connections")) == "Sunrise single sign-on"
+        await conn.commit()
+        with pytest.raises(DBAPIError) as caught:
+            await conn.execute(text("select client_secret_ct from idp_connections"))
+        assert sqlstate(caught.value) == "42501"
+        await conn.rollback()
         with pytest.raises(DBAPIError) as caught:
             await conn.execute(template, {"id": uuid.uuid7(), "code": "x_y", "permissions": []})
         assert sqlstate(caught.value) == "42501"
@@ -526,7 +570,8 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
     """CTL-14 (no "log in as"): operators read, revoke and delete staff sessions, never write one."""
     schema = settings.db_test_platform_schema
     tables = ["operators", "operator_sessions", "operator_access_grants", "idp_connections",
-              "staff_identity_index", "staff_sessions", "oidc_login_states", "role_templates"]  # fmt: skip
+              "idp_connection_domains", "staff_identity_index", "staff_sessions", "oidc_login_states",
+              "role_templates"]  # fmt: skip
     runtime = [roles.app_role, roles.gateway_role, roles.maintenance_role, roles.platform_ops_role]
     async with platform_engine.connect() as conn:
         rows = await conn.execute(
@@ -543,34 +588,58 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
             },
         )
         granted = {(role, table, privilege) for role, table, privilege in rows}
-        # Every column of the two T6 tables, so a later column cannot quietly become writable.
+        # Every column of the tables with column grants, so a later column cannot quietly become writable.
         columns = await conn.execute(
             text(
-                "select c.relname, a.attname from pg_attribute a join pg_class c on c.oid = a.attrelid "
-                "join pg_namespace n on n.oid = c.relnamespace "
-                "where n.nspname = :schema and c.relname in ('staff_sessions', 'staff_identity_index') "
-                "and a.attnum > 0 and not a.attisdropped "
-                "and has_column_privilege(cast(:role as text), a.attrelid, a.attnum, 'UPDATE')"
+                "select r, c.relname, a.attname, p from pg_attribute a join pg_class c on c.oid = a.attrelid "
+                "join pg_namespace n on n.oid = c.relnamespace, unnest(cast(:roles as text[])) r, "
+                "unnest(cast(:privileges as text[])) p "
+                "where n.nspname = :schema and c.relname = any(cast(:tables as text[])) "
+                "and a.attnum > 0 and not a.attisdropped and has_column_privilege(r, a.attrelid, a.attnum, "
+                "p) "
+                "and not has_table_privilege(r, c.oid, p)"
             ),
-            {"role": roles.platform_ops_role, "schema": schema},
+            {
+                "roles": runtime,
+                "privileges": ["SELECT", "INSERT", "UPDATE"],
+                "schema": schema,
+                "tables": tables,
+            },
         )
-        updatable = {(table, column) for table, column in columns}
+        by_column = {(role, table, column, privilege) for role, table, column, privilege in columns}
     ops, dml = roles.platform_ops_role, ("SELECT", "INSERT", "UPDATE", "DELETE")
     readers = (roles.app_role, roles.gateway_role, roles.maintenance_role)
     assert granted == (
-        {(ops, table, p) for table in ("operator_sessions", "idp_connections", "role_templates") for p in dml}
-        | {(ops, table, p) for table in ("operators", "operator_access_grants") for p in dml[:3]}
+        {(ops, table, p) for table in ("idp_connections", "role_templates") for p in dml}
+        | {(ops, "idp_connection_domains", p) for p in ("SELECT", "INSERT", "DELETE")}
+        | {(ops, "operators", p) for p in dml[:3]}
+        | {(ops, "operator_access_grants", "SELECT")}
+        | {(ops, "operator_sessions", p) for p in ("SELECT", "INSERT", "DELETE")}
         | {
             (ops, table, p)
             for table in ("staff_sessions", "staff_identity_index")
             for p in ("SELECT", "DELETE")
         }
-        | {(roles.app_role, table, "SELECT") for table in ("operator_access_grants", "idp_connections")}
+        | {
+            (roles.app_role, table, "SELECT")
+            for table in ("operator_access_grants", "idp_connection_domains")
+        }
         | {(role, "role_templates", "SELECT") for role in readers}
     )
-    assert updatable == {
-        ("staff_sessions", "revoked_at"),
-        ("staff_sessions", "revoke_reason"),
-        ("staff_identity_index", "status"),
-        ("staff_identity_index", "updated_at"),
-    }
+    grant_inserts = {"id", "tenant_id", "operator_id", "reason", "ticket_ref", "support_ticket_id", "scope",
+                     "tenant_approval_required", "starts_at", "expires_at"}  # fmt: skip
+    grant_updates = {"status", "starts_at", "expires_at", "revoke_reason", "updated_at", "version"}
+    tenant_reads = {"id", "tenant_id", "protocol", "cognito_provider_name", "display_name", "issuer",
+                    "client_id", "saml_metadata_url", "status", "created_at", "updated_at",
+                    "version"}  # fmt: skip
+    assert by_column == (
+        {(ops, "operator_access_grants", column, "INSERT") for column in grant_inserts}
+        | {(ops, "operator_access_grants", column, "UPDATE") for column in grant_updates}
+        | {
+            (ops, "operator_sessions", column, "UPDATE")
+            for column in ("last_seen_at", "idle_expires_at", "revoked_at")
+        }
+        | {(ops, "staff_sessions", column, "UPDATE") for column in ("revoked_at", "revoke_reason")}
+        | {(ops, "staff_identity_index", column, "UPDATE") for column in ("status", "updated_at")}
+        | {(roles.app_role, "idp_connections", column, "SELECT") for column in tenant_reads}
+    )

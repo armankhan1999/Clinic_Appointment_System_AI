@@ -91,22 +91,40 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             2, "module constant: the permission-code regex of ck_role_templates_permissions"
         ),
         "{s}": Checked(
-            5, "TENANT_HELPER and FUNCTIONS templates, formatted with s=schema, which _target() checks"
+            13,
+            "TENANT_HELPER, FUNCTIONS and TRIGGER_FUNCTIONS templates, formatted with s=schema, which"
+            " _target() checks",
         ),
         "{t}": Checked(
             1, "TENANT_HELPER template, formatted with t=roles.tenant_schema, which _target() checks"
         ),
-        "schema": Checked(7, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(8, _FULLMATCH_SCHEMA_SET),
         "app": Checked(4, _FULLMATCH_ROLE.format("roles.app_role")),
-        "ops": Checked(7, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "ops": Checked(13, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "runtime[grantee]": Checked(
+            1,
+            "the app or ops role, each checked in _target(), picked by a constant FUNCTIONS grantee name",
+        ),
         "readers": Checked(2, _SET_ROLES),
         "table": Checked(
-            14,
+            11,
             "loop over the constant tuples T6_TABLES, OWNER_ONLY_TABLES, FORCED_TABLES, TENANT_READ_TABLES,"
-            " RUNTIME_READ_TABLES and TABLES, and over literal tuples of table names",
+            " RUNTIME_READ_TABLES and TABLES",
         ),
-        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "signature": Checked(4, "keys of the constant FUNCTIONS mapping"),
         "columns": Checked(1, "count subqueries built in the line above from the constant tuple TABLES"),
+        "IDP_TENANT_COLUMNS": Checked(1, "module constant: the idp_connections columns the app role reads"),
+        "GRANT_INSERT_COLUMNS": Checked(1, "module constant: the grant columns the ops role inserts"),
+        "GRANT_UPDATE_COLUMNS": Checked(1, "module constant: the grant columns the ops role updates"),
+        "OPERATOR_SESSION_UPDATE_COLUMNS": Checked(
+            1, "module constant: the operator-session columns the ops role updates"
+        ),
+        "GRANT_AUDIT_COLUMNS": Checked(
+            1, "module constant: the literal trigger arguments naming the audited grant columns"
+        ),
+        "AUDIT_IMAGE_COLUMNS": Checked(
+            1, "module constant: the two ADD COLUMN clauses of platform_audit_log"
+        ),
     },
     "migrations/platform/versions/p003_entitlements.py": {
         "_WORD": Checked(3, "module constant: the lower-case word regex of ck_features_code"),

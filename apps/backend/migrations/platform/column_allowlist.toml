@@ -37,7 +37,7 @@ tenant_data_keys = [
 # are kept for the audit trail (retention class RC-AUDIT).
 platform_audit_log = [
     "id", "occurred_at", "actor_type", "actor_id", "tenant_id", "action", "target_type", "target_id",
-    "before_hash", "after_hash", "request_id", "ip", "user_agent", "result",
+    "before_hash", "after_hash", "request_id", "ip", "user_agent", "result", "before_image", "after_image",
 ]
 # payload carries no personal data (data LLD 3.2); the event schemas are reviewed with their producers.
 platform_outbox_events = [
@@ -48,8 +48,8 @@ platform_outbox_events = [
 # p002 (P3-S01-T02). SlotSense operators are our own staff: their work email and name are personal data of
 # SlotSense employees, not of patients (retention RC-ID).
 operators = [
-    "id", "cognito_sub", "email", "display_name", "role", "status", "last_login_at", "created_at", "updated_at",
-    "version",
+    "id", "cognito_sub", "password_hash", "email", "display_name", "role", "status", "last_login_at",
+    "created_at", "updated_at", "version",
 ]
 operator_sessions = [
     "id", "operator_id", "token_hash", "created_at", "expires_at", "idle_expires_at", "last_seen_at", "mfa_at",
@@ -58,14 +58,17 @@ operator_sessions = [
 # reason is free text that must hold no patient data (data LLD 3.2).
 operator_access_grants = [
     "id", "tenant_id", "operator_id", "reason", "ticket_ref", "support_ticket_id", "scope", "status",
-    "approved_by_operator_id", "tenant_approval_required", "tenant_approved_by", "starts_at", "expires_at",
-    "revoked_at", "revoke_reason", "created_at", "updated_at", "version",
+    "approved_by_operator_id", "approved_at", "tenant_approval_required", "tenant_approved_by",
+    "tenant_approved_at", "starts_at", "expires_at", "revoked_at", "revoked_by", "revoke_reason", "created_at",
+    "updated_at", "version",
 ]
 idp_connections = [
     "id", "tenant_id", "protocol", "cognito_provider_name", "display_name", "issuer", "client_id",
-    "client_secret_ct", "enc_key_version", "saml_metadata_url", "email_domains", "status", "created_at",
-    "updated_at", "version",
+    "client_secret_ct", "enc_key_version", "saml_metadata_url", "status", "created_at", "updated_at",
+    "version",
 ]
+# A hospital's email domains for home-realm discovery: no mailbox names.
+idp_connection_domains = ["id", "connection_id", "tenant_id", "domain", "created_at"]
 # Staff work identities only (data LLD 3.3): a pseudonymous Cognito subject, the staff_users ID in the tenant's
 # cluster, and the session's IP address and user agent. Names and contact details stay in the tenant schema.
 staff_identity_index = ["id", "cognito_sub", "tenant_id", "staff_user_id", "status", "created_at", "updated_at"]
@@ -75,8 +78,8 @@ staff_sessions = [
     "revoke_reason",
 ]
 oidc_login_states = [
-    "id", "tenant_id", "client", "state_hash", "nonce_hash", "pkce_verifier_ct", "redirect_path", "created_at",
-    "expires_at", "consumed_at",
+    "id", "tenant_id", "client", "state_hash", "nonce_hash", "bind_hash", "pkce_verifier_ct", "redirect_path",
+    "created_at", "expires_at", "consumed_at",
 ]
 role_templates = [
     "id", "code", "name", "description", "permissions", "is_system", "created_at", "updated_at", "version",
@@ -107,7 +110,7 @@ unrouted_webhooks = ["id", "provider", "external_key", "event_type", "signature_
 "operators.display_name" = "name of a SlotSense operator (our own staff) shown in the ops audit trail; not a patient"
 "idp_connections.cognito_provider_name" = "identifier of a hospital's identity provider in the Cognito pool; not a person"
 "idp_connections.display_name" = "label of a hospital's identity provider, for example Sunrise single sign-on; not a person"
-"idp_connections.email_domains" = "the hospital's email domains for home-realm discovery, no mailbox names; not a person"
+"idp_connection_domains.domain" = "an email domain of the hospital for home-realm discovery, no mailbox name; not a person"
 "role_templates.name" = "name of a default staff role, for example Front-desk executive; not a person"
 "features.name" = "name of a product feature, for example AI voice receptionist; not a person"
 "plans.name" = "name of a sellable plan, for example Hospital chain; not a person"
