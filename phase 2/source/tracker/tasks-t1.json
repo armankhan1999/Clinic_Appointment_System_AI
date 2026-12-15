@@ -1082,11 +1082,12 @@
       "story": "P2-S01",
       "layer": "BE",
       "title": "Build the tenant catalog service and the ops tenant endpoints",
-      "detail": "`apps/backend/src/clinic/platform/` (`domain/tenant.py` state machine, `app/tenant_catalog.py`, `api/ops.py`): `POST`/`GET /api/ops/v1/tenants`, `GET`/`PATCH /api/ops/v1/tenants/{tenant_id}` and the `suspend` and `resume` actions of backend LLD 7.5, plus `offboard` and `close` actions (not yet in LLD 7.5). Allowed transitions `onboarding -> active -> suspended -> active`, `active|suspended -> offboarding` and `offboarding -> closed`; any other, for example `closed -> active`, returns 409 `INVALID_TENANT_TRANSITION` and leaves the status unchanged. A duplicate slug in any letter case returns 409 `TENANT_SLUG_TAKEN` and writes nothing. Writes audit `tenant.created` and `tenant.status_changed` to `platform.platform_audit_log` with actor, request ID and IP, and emit `tenant.created` to `platform.platform_outbox_events`. Done when: P2-S01-AC1, AC2, AC3 pass in `apps/backend/tests/integration/test_tenant_catalog.py`.",
+      "detail": "`apps/backend/src/clinic/platform/` (`domain/tenant.py` state machine, `app/tenant_catalog.py`, `api/ops.py`): `POST`/`GET /api/ops/v1/tenants`, `GET`/`PATCH /api/ops/v1/tenants/{tenant_id}` and the `suspend` and `resume` actions of backend LLD 7.5, plus `offboard` and `close` actions (not yet in LLD 7.5). Allowed transitions `onboarding -> active -> suspended -> active`, `active|suspended -> offboarding` and `offboarding -> closed`; any other, for example `closed -> active`, returns 409 `INVALID_TENANT_TRANSITION` and leaves the status unchanged. A duplicate slug in any letter case returns 409 `TENANT_SLUG_TAKEN` and writes nothing. Writes audit `tenant.created` and `tenant.status_changed` to `platform.platform_audit_log` with actor, request ID and IP, and emit `tenant.created` to `platform.platform_outbox_events`. Every ops endpoint requires a signed-in operator (P3-S08-T03), who is the audit actor. Done when: P2-S01-AC1, AC2, AC3 pass in `apps/backend/tests/integration/test_tenant_catalog.py`.",
       "agent": "slotsense-backend-engineer",
       "estimate_h": 8,
       "depends_on": [
-        "P2-S01-T01"
+        "P2-S01-T01",
+        "P3-S08-T03"
       ],
       "acs": [
         "P2-S01-AC1",

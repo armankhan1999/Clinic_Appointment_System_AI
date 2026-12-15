@@ -27,8 +27,9 @@ story(
       "unchanged. "
       "A duplicate slug in any letter case returns 409 `TENANT_SLUG_TAKEN` and writes nothing. Writes audit `tenant.created` and "
       "`tenant.status_changed` to `platform.platform_audit_log` with actor, request ID and IP, and emit `tenant.created` to "
-      "`platform.platform_outbox_events`. Done when: P2-S01-AC1, AC2, AC3 pass in `apps/backend/tests/integration/test_tenant_catalog.py`.",
-      8, acs=[1, 2, 3], deps=["T01"]),
+      "`platform.platform_outbox_events`. Every ops endpoint requires a signed-in operator (P3-S08-T03), who is the audit actor. "
+      "Done when: P2-S01-AC1, AC2, AC3 pass in `apps/backend/tests/integration/test_tenant_catalog.py`.",
+      8, acs=[1, 2, 3], deps=["T01", "P3-S08-T03"]),
     t("BE", "Mount the ops API only on the ops host and log staff-origin attempts",
       "In `apps/backend/src/clinic/entrypoints/api.py`, mount the `/api/ops/v1` router only for requests whose Host is the ops host; any "
       "`/api/ops/...` or `/ops/tenants` path on the staff origin returns 404 and records a security event `security.ops_route_on_staff_"
