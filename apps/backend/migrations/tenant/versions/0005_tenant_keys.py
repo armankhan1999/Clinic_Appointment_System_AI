@@ -32,12 +32,14 @@ the version is stamped only after the last step (rule M-2).
    instead of failing for want of a context. It sets both for its query only and then puts back the
    caller's values.
 
-Downgrade (section 4.3): refuses, printing counts only, while two tenants share a value of a Phase 1 global
-key, because the global key cannot be rebuilt over them (rule M-12); no flag overrides that. Otherwise it
-drops the relay's function, policy and index, then takes the same steps in reverse: global keys rebuilt
-concurrently and attached, both names swapped back to the Phase 1 shape, per-tenant keys dropped, NOT NULL
-dropped, the (tenant_id, id) constraints dropped. No row is written, so the Phase 1 fingerprints cannot
-change (scripts/rollback_proof.py checks it per table).
+Downgrade (section 4.3): refuses, printing counts only, while a second tenant holds rows in the Phase 1
+tables (rule M-12); no flag overrides that. Over two tenants' rows a rebuilt global key would let one tenant
+learn another's values from a conflict, could not be built over a value both hold, and a row written after a
+count of shared values would make the build the detector. Otherwise it drops the relay's function, policy
+and index, then takes the same steps in reverse: global keys rebuilt concurrently and attached, both names
+swapped back to the Phase 1 shape, per-tenant keys dropped, NOT NULL dropped, the (tenant_id, id)
+constraints dropped. No row is written, so the Phase 1 fingerprints cannot change
+(scripts/rollback_proof.py checks it per table).
 
 Revision ID: 0005
 Revises: 0004
@@ -94,6 +96,8 @@ LOOKUP_POLICY = "outbox_due_lookup"
 LOOKUP_LIMIT = 1000
 # No tenant has the nil UUID: inside the lookup, tenant_isolation matches nothing instead of raising 42501.
 NO_TENANT = "00000000-0000-0000-0000-000000000000"
+# search_path names pg_temp last: an empty one still searches the session's temporary schema first for
+# relations and types (data LLD template T6); every relation below is schema-qualified anyway.
 # The two settings are set inside the body: PostgreSQL refuses a SET clause naming a custom setting to a
 # non-superuser ("permission denied to set parameter", seen on PostgreSQL 17). set_config(..., true) lasts
 # until the transaction ends, so the function restores the caller's values before it returns; on an error
@@ -102,7 +106,7 @@ DUE_TENANTS = """
 CREATE OR REPLACE FUNCTION {s}.outbox_due_tenants(p_now timestamptz, p_limit integer)
 RETURNS SETOF uuid
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-SET search_path = ''
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     prior_tenant text := current_setting('app.tenant_id', true);
@@ -398,7 +402,7 @@ def upgrade() -> None:
         for name, _, _ in GLOBAL_INDEXES:
             run.drop_index(name)
         run.lock_timeout(LOCK_TIMEOUT)
-        _create_due_tenant_lookup(run, _app_role())
+        _create_due_tenant_lookup(run, _app_role())  # last: 0006 takes it as the mark of a whole 0005
     run.report()
 
 
@@ -429,26 +433,31 @@ def _drop_due_tenant_lookup(run: _Run) -> None:
     run.lock_timeout(LOCK_TIMEOUT)
 
 
-def _refuse_shared_values(run: _Run) -> None:
-    """Rule M-12: within a tenant the per-tenant key forbids a repeat, so a repeated value is two tenants'."""
+def _refuse_second_tenant(run: _Run) -> None:
+    """Rule M-12: the Phase 1 shape holds one tenant. Counts only: how many tenants, and, within a tenant the
+    per-tenant key forbids a repeat, how many values two tenants share."""
+    holders = " UNION ".join(f"SELECT tenant_id FROM {table}" for table in PHASE1_TABLES)  # noqa: S608  # constants
+    tenants = run.bind.execute(text(f"SELECT count(*) FROM ({holders}) AS holders")).scalar_one()  # noqa: S608
+    if tenants <= 1:
+        return
     shared: dict[str, int] = {}
     for key, query in SHARED_VALUES.items():
         repeated = f"SELECT count(*) FROM ({query} HAVING count(*) > 1) AS shared"  # noqa: S608  # constants
         if count := run.bind.execute(text(repeated)).scalar_one():
             shared[key] = count
-    if shared:
-        raise RuntimeError(
-            f"0005 downgrade refused: values shared by two or more tenants {shared}. The Phase 1 global keys "
-            "cannot be rebuilt over them (data LLD 4.1 rule M-12); nothing was changed."
-        )
+    raise RuntimeError(
+        f"0005 downgrade refused: rows of {tenants} tenants are in the Phase 1 tables, values shared by two "
+        f"or more tenants {shared}. The Phase 1 global keys would span tenants (data LLD 4.1 rule M-12), so "
+        "no flag overrides this: move or erase the other tenants first; nothing was changed."
+    )
 
 
 def downgrade() -> None:
     run = _Run("downgrade", _schema())
     with op.get_context().autocommit_block():
-        _refuse_shared_values(run)
+        _refuse_second_tenant(run)
         run.lock_timeout(LOCK_TIMEOUT)
-        _drop_due_tenant_lookup(run)
+        _drop_due_tenant_lookup(run)  # first, for the same reason
 
         run.lock_timeout(INDEX_LOCK_TIMEOUT)
         for name, table, key in (*GLOBAL_CONSTRAINTS, *GLOBAL_INDEXES):

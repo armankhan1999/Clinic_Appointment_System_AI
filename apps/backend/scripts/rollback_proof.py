@@ -13,9 +13,9 @@ rolled-back schema when the script says so, and requires /readyz to answer 200 w
 
 It changes the schema twice and leaves it at 0003, so it refuses ENV=production and needs --confirm with the
 tenant schema's name. The report holds revisions, counts, hashes, sequence values, timings, schema object
-definitions and the revisions' own JSON reports, never row data; on a failed step it keeps only the first
-line of the error, never its DETAIL. Keep the report with the migration run. Exit status: 0 proved, 1 not
-proved, 2 refused before any change.
+definitions and the revisions' own JSON reports, never row data; on a failed step or a failed snapshot after
+a change it keeps only the first line of the error, never its DETAIL, and still writes the report. Keep the
+report with the migration run. Exit status: 0 proved, 1 not proved, 2 refused before any change.
 """
 
 from __future__ import annotations
@@ -143,6 +143,21 @@ def take_snapshot(settings: Settings, schema: str) -> Snapshot:
     )
 
 
+def first_line(exc: BaseException) -> str:
+    """The error's type and first line: a database error's DETAIL, on a later line, can hold row values."""
+    lines = str(exc).splitlines()
+    return f"{type(exc).__name__}: {lines[0] if lines else ''}"[:500]
+
+
+def snapshot_after(settings: Settings, schema: str, step: str, report: dict[str, Any]) -> Snapshot | None:
+    """A snapshot once the schema has changed: a failure is kept in the report, filtered, not raised."""
+    try:
+        return take_snapshot(settings, schema)
+    except Exception as exc:  # the report is the only record of a run that changed the schema
+        report["snapshot_error"] = {"after": step, "error": first_line(exc)}
+        return None
+
+
 def compare(s0: Snapshot, s1: Snapshot, s2: Snapshot) -> dict[str, Any]:
     """Per table F0 = F1 = F2; F0 = F2 for sequences and schema objects; versions BASE, TARGET, BASE."""
     f0, f1, f2 = s0.fingerprint, s1.fingerprint, s2.fingerprint
@@ -243,10 +258,10 @@ def prove(
     }  # fmt: skip
 
     steps = [run_alembic(schema_set, "upgrade", TARGET)]
-    s1 = take_snapshot(settings, schema) if steps[-1].ok else None
+    s1 = snapshot_after(settings, schema, "upgrade", report) if steps[-1].ok else None
     if s1 is not None:
         steps.append(run_alembic(schema_set, "downgrade", BASE))
-    s2 = take_snapshot(settings, schema) if s1 is not None and steps[-1].ok else None
+    s2 = snapshot_after(settings, schema, "downgrade", report) if s1 is not None and steps[-1].ok else None
     report["steps"] = [asdict(step) for step in steps]
     if s1 is None or s2 is None:
         return report

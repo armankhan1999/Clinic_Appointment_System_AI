@@ -339,6 +339,9 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
         await make_clinic_settings(session)
         await make_doctor(session)
         await session.commit()
+    # Revision 0005 refuses a second tenant too (test_tenant_keys.py), so this test starts below it.
+    run_alembic(settings, "downgrade", "0004")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await conn.execute(
             text(

@@ -1,8 +1,10 @@
 """Every revision must downgrade cleanly and upgrade again (Global Constraint: reversible migrations), in
 both migration histories (data LLD 4.9)."""
 
+import json
 import subprocess
 import uuid
+from typing import Literal
 
 import pytest
 from sqlalchemy import text
@@ -260,3 +262,26 @@ async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
 
 def test_tenant_1_id_is_a_version_7_uuid() -> None:
     assert (TENANT_1_ID.version, TENANT_1_ID.variant) == (7, uuid.RFC_4122)
+
+
+def test_a_migration_session_gives_up_after_15_minutes(settings: Settings) -> None:
+    """Data LLD 2.3 (security review L-1): statement_timeout = '15min' bounds every statement of a migration
+    session, whatever it waits on; lock_timeout, set by each revision, bounds each lock wait. env.py reports
+    the setting the server applied, so the rollback proof keeps it with the revisions' reports."""
+    histories: tuple[tuple[Literal["tenant", "platform"], str], ...] = (
+        ("tenant", settings.db_test_schema),
+        ("platform", settings.db_test_platform_schema),
+    )
+    for history, schema in histories:
+        output = run_alembic(settings, "current", history=history).stdout
+        sessions = [
+            json.loads(line) for line in output.splitlines() if line.startswith('{"report": "migration_')
+        ]
+        assert sessions == [
+            {
+                "report": "migration_session",
+                "history": history,
+                "schema": schema,
+                "statement_timeout": "15min",
+            }
+        ]

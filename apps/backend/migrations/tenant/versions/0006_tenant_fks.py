@@ -5,8 +5,14 @@ Expand revision for release R0.1, run as clinic_migrator with search_path set to
 Like 0005, every statement runs on its own outside a transaction under lock_timeout = '3s' (rule M-3), and
 every step reads the catalog first, so an interrupted run is simply run again (rule M-2).
 
+0. Refuse if revision 0005 is incomplete. Its steps commit one by one, so a downgrade of it that stopped
+   half way leaves the version at 0005 without the tenant keys, and this upgrade would reach head over
+   them. 0005 creates outbox_due_tenants() last and drops it first, so the function marks a whole 0005.
 1. Refuse, printing counts only, if the new keys would reject a row: a row whose parent belongs to another
    tenant, or a root-table row whose tenant has no organisations row. Nothing has changed at that point.
+   The counts run in the revision's own transaction, before its first statement, because organisations is
+   read under each tenant's context: set_config(..., true) ends with that transaction, so no statement of
+   the revision runs with a tenant context set.
 2. For each of the 18 Phase 1 foreign keys (0001_baseline.py), add <name>_t FOREIGN KEY (tenant_id,
    <column>) REFERENCES <parent> (tenant_id, id) with the same ON DELETE, NOT VALID (SHARE ROW EXCLUSIVE on
    both tables, no scan); then VALIDATE it (SHARE UPDATE EXCLUSIVE: reads and writes go on, rule M-5); then,
@@ -18,13 +24,16 @@ every step reads the catalog first, so an interrupted run is simply run again (r
    has the key. audit_log keeps having no foreign key (hld-lld.md:312).
    VALIDATE checks the existing rows with one query run as the current role, the owner, and organisations
    is forced (rule M-11), so the tenant policy applies to that query and fails closed with no tenant
-   context (seen on PostgreSQL 17). Each validation therefore runs in one transaction that lifts FORCE on
-   organisations, validates and forces it again: no other session ever sees FORCE lifted, and a failure
-   rolls all three back. The price is ACCESS EXCLUSIVE on organisations while one root table is scanned;
-   inserts into root tables wait for it (their key check locks the organisations row).
+   context (seen on PostgreSQL 17). The revision therefore first creates tenant_directory, a SELECT policy
+   on organisations for clinic_migrator alone, USING (true) (section 4.5, which planned it for 0007; the
+   table holds names and kinds only): the validation query sees every organisations row and FORCE stays
+   on. Each VALIDATE then holds SHARE UPDATE EXCLUSIVE on its root table and ROW SHARE on organisations,
+   so reads and writes of both go on (rule M-5). CREATE POLICY itself takes ACCESS EXCLUSIVE on
+   organisations for the catalog change only, under lock_timeout.
 
-Downgrade (section 4.3): the same steps with <name>_p, the single-column Phase 1 key, then the root keys are
-dropped. Every composite key implies its single-column one, so nothing can refuse and no row is touched.
+Downgrade (section 4.3): the same steps with <name>_p, the single-column Phase 1 key, then the root keys and
+tenant_directory are dropped. Every composite key implies its single-column one, so nothing can refuse and
+no row is touched.
 
 Revision ID: 0006
 Revises: 0005
@@ -109,6 +118,8 @@ PHASE1_FOREIGN_KEYS = (
     ForeignKey("fk_clinic_info_updated_by", "clinic_info", "updated_by", "staff_users", "NO ACTION"),
 )
 ROOT_TABLES = ("staff_users", "clinic_settings", "doctors", "patients", "clinic_info", "login_failures")
+# The owner's read of every organisations row, for the root keys' validation (step 3).
+DIRECTORY_POLICY = "tenant_directory"
 # Stand-in suffixes: _t has the tenant shape, _p the Phase 1 shape.
 TENANT_SUFFIX, PHASE1_SUFFIX = "_t", "_p"
 
@@ -118,7 +129,7 @@ def _schema() -> str:
     if config is None:
         raise RuntimeError("run migrations through the Alembic command line (env.py sets the target)")
     schema: str = config.attributes["schema"]
-    names = [schema, "organisations", *ROOT_TABLES]
+    names = [schema, "organisations", DIRECTORY_POLICY, *ROOT_TABLES]
     for key in PHASE1_FOREIGN_KEYS:
         names += [key.name + TENANT_SUFFIX, key.name + PHASE1_SUFFIX, key.table, key.column, key.parent]
     for name in names:
@@ -174,6 +185,18 @@ class _Run:
         )
         return {row.conname: KeyState(tuple(row.columns), row.convalidated) for row in rows}
 
+    def has_directory_policy(self) -> bool:
+        return bool(
+            self.bind.execute(
+                text(
+                    "SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid "
+                    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = :schema AND c.relname = 'organisations' AND p.polname = :policy"
+                ),
+                {"schema": self.schema, "policy": DIRECTORY_POLICY},
+            ).scalar_one()
+        )
+
     def replace(self, key: ForeignKey, *, to_tenant: bool) -> None:
         """Add the stand-in NOT VALID, validate it, then drop the old key and rename in one statement."""
         columns = ("tenant_id", key.column) if to_tenant else (key.column,)
@@ -212,22 +235,33 @@ class _Run:
 
 
 def _tenants_without_organisation(run: _Run) -> set[str]:
-    """organisations is forced (rule M-13), so each tenant is looked up under its own context."""
+    """organisations is forced (rule M-13), so each tenant is looked up under its own context, set for the
+    revision's transaction only: the caller runs this before autocommit_block(), which ends it."""
     roots = " UNION ".join(f"SELECT tenant_id FROM {table}" for table in ROOT_TABLES)  # noqa: S608  # constants
     tenants = [str(tenant) for tenant in run.bind.execute(text(roots)).scalars()]
     missing = set()
     for tenant in tenants:
         found = run.bind.execute(
             text(
-                "SELECT set_config('app.tenant_id', :tenant, false), "
+                "SELECT set_config('app.tenant_id', :tenant, true), "
                 "EXISTS (SELECT 1 FROM organisations WHERE tenant_id = CAST(:tenant AS uuid))"
             ),
             {"tenant": tenant},
         ).one()[1]
         if not found:
             missing.add(tenant)
-    run.bind.execute(text("SELECT set_config('app.tenant_id', '', false)"))
     return missing
+
+
+def _refuse_incomplete_tenant_keys(run: _Run) -> None:
+    """Step 0: 0005's relay function is its last upgrade step and its first downgrade step."""
+    marker = f"{run.schema}.outbox_due_tenants(timestamp with time zone, integer)"
+    if run.bind.execute(text("SELECT to_regprocedure(:marker)"), {"marker": marker}).scalar_one() is None:
+        raise RuntimeError(
+            "0006 upgrade refused: revision 0005 is incomplete, because a downgrade of it stopped half way "
+            "(data LLD 4.1 rule M-2). Nothing was changed. Finish it with `downgrade 0004`, then upgrade "
+            "again."
+        )
 
 
 def _refuse_rejected_rows(run: _Run) -> None:
@@ -258,9 +292,16 @@ def _refuse_rejected_rows(run: _Run) -> None:
 
 def upgrade() -> None:
     run = _Run("upgrade", _schema())
+    _refuse_incomplete_tenant_keys(run)
+    _refuse_rejected_rows(run)  # in the revision's transaction, which autocommit_block() commits (step 1)
     with op.get_context().autocommit_block():
-        _refuse_rejected_rows(run)
         op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")  # session level: no transaction block here
+        if not run.has_directory_policy():
+            run.execute(
+                f"CREATE POLICY {DIRECTORY_POLICY} ON organisations AS PERMISSIVE FOR SELECT "
+                "TO clinic_migrator USING (true)",
+                f"created {DIRECTORY_POLICY}",
+            )
         for key in PHASE1_FOREIGN_KEYS:
             run.replace(key, to_tenant=True)
         state = run.foreign_keys()
@@ -273,12 +314,7 @@ def upgrade() -> None:
                     f"added {name}",
                 )
             if not state.get(name, KeyState((), False)).valid:
-                run.execute(
-                    "DO $$ BEGIN ALTER TABLE organisations NO FORCE ROW LEVEL SECURITY; "
-                    f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}; "
-                    "ALTER TABLE organisations FORCE ROW LEVEL SECURITY; END $$",
-                    f"validated {name}",
-                )
+                run.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}", f"validated {name}")
     run.report()
 
 
@@ -293,4 +329,6 @@ def downgrade() -> None:
             name = f"fk_{table}_tenant_id"
             if name in state:
                 run.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}", f"dropped {name}")
+        if run.has_directory_policy():
+            run.execute(f"DROP POLICY {DIRECTORY_POLICY} ON organisations", f"dropped {DIRECTORY_POLICY}")
     run.report()

@@ -27,6 +27,11 @@ from .test_tenant_keys import HEALTHY, TENANT_B_ID, add_tenant_b_organisation, s
 Factory = async_sessionmaker[AsyncSession]
 
 TENANT_C_ID = uuid.UUID("0190a5f2-0000-7000-8000-00000000000c")  # never onboarded
+TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")  # 0004_tenant_foundation.py:71
+# What 0006 creates first; the M-1 test creates it itself to resume a run that stopped right after it.
+DIRECTORY_POLICY = (
+    "create policy tenant_directory on organisations as permissive for select to clinic_migrator using (true)"
+)
 # The 18 Phase 1 foreign keys (0001_baseline.py:78-79, :108, :137-138, :152-153, :212-219, :246-247,
 # :266-269, :290-292, :306-308, :325): name -> (table, column, parent, pg_constraint.confdeltype).
 # ON DELETE stays as Phase 1 has it (data LLD 4.3): c = CASCADE, r = RESTRICT, a = NO ACTION.
@@ -97,7 +102,7 @@ async def tenant_tables(engine: AsyncEngine, schema: str) -> set[str]:
 
 
 async def organisations_forced(engine: AsyncEngine, schema: str) -> bool:
-    """0006 lifts FORCE ROW LEVEL SECURITY only inside each validation's own transaction."""
+    """0006 never lifts FORCE ROW LEVEL SECURITY: the owner reads organisations through tenant_directory."""
     async with engine.connect() as conn:
         forced = await conn.scalar(
             text(
@@ -107,6 +112,21 @@ async def organisations_forced(engine: AsyncEngine, schema: str) -> bool:
             {"s": schema},
         )
     return bool(forced)
+
+
+async def directory_policy(engine: AsyncEngine, schema: str) -> tuple[str, list[str], str] | None:
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "select cmd, roles::text[] as roles, qual from pg_policies "
+                    "where schemaname = :s and tablename = 'organisations' "
+                    "and policyname = 'tenant_directory'"
+                ),
+                {"s": schema},
+            )
+        ).one_or_none()
+    return None if row is None else (row.cmd, list(row.roles), row.qual)
 
 
 def tenant_shape() -> dict[str, dict[str, Any]]:
@@ -329,12 +349,14 @@ async def test_downgrade_restores_the_phase1_foreign_keys_without_changing_a_row
         assert on_phase1_tables(await foreign_keys(migrator_engine, schema)) == phase1_shape()
         assert await schema_health(migrator_engine, schema) == HEALTHY
         assert await fingerprints(migrator_engine, schema) == before
+        assert await directory_policy(migrator_engine, schema) is None
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
     assert on_phase1_tables(await foreign_keys(migrator_engine, schema)) == tenant_shape()
     assert await fingerprints(migrator_engine, schema) == before
     assert await organisations_forced(migrator_engine, schema)
+    assert await directory_policy(migrator_engine, schema) == ("SELECT", ["clinic_migrator"], "true")
 
 
 async def test_an_interrupted_upgrade_resumes(
@@ -363,6 +385,38 @@ async def test_an_interrupted_upgrade_resumes(
         assert on_phase1_tables(await foreign_keys(migrator_engine, schema)) == tenant_shape()
         assert await schema_health(migrator_engine, schema) == HEALTHY
         assert await organisations_forced(migrator_engine, schema)
+    finally:
+        run_alembic(settings, "upgrade", "head")
+        await reset_engines(migrator_engine, test_engine)
+
+
+async def test_root_keys_validate_while_a_session_reads_organisations(
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+) -> None:
+    """Security review M-1: each root VALIDATE takes SHARE UPDATE EXCLUSIVE on its table and ROW SHARE on
+    organisations, and reads organisations through tenant_directory, so FORCE stays on and a transaction that
+    holds organisations open does not hold the upgrade up. Lifting FORCE took ACCESS EXCLUSIVE, which waited
+    for that reader until lock_timeout. The run resumes after its first statement (CREATE POLICY, which takes
+    its own instant of ACCESS EXCLUSIVE), as a re-run after an interruption would."""
+    schema = settings.db_test_schema
+    async with session_factory() as session:
+        doctor, patient = await make_doctor(session), await make_patient(session)
+        await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
+        await session.commit()
+    try:
+        run_alembic(settings, "downgrade", "0005")
+        await reset_engines(migrator_engine, test_engine)
+        async with schema_tx(migrator_engine, schema) as conn:
+            await conn.execute(text(DIRECTORY_POLICY))
+        async with schema_tx(migrator_engine, schema, TENANT_1_ID) as reader:
+            assert await reader.scalar(text("select count(*) from organisations")) == 1
+            run_alembic(settings, "upgrade", "0006")
+            # The reader's lock was held throughout: its transaction is still open and usable.
+            assert await reader.scalar(text("select count(*) from organisations")) == 1
+        await reset_engines(migrator_engine, test_engine)
+        assert on_phase1_tables(await foreign_keys(migrator_engine, schema)) == tenant_shape()
+        assert await organisations_forced(migrator_engine, schema)
+        assert await schema_health(migrator_engine, schema) == HEALTHY
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)

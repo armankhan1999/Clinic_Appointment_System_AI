@@ -180,7 +180,9 @@ async def test_the_lookup_is_a_locked_down_definer(
             )
         ).one()
     assert (function.owner, function.prosecdef, function.result) == ("clinic_migrator", True, "SETOF uuid")
-    assert function.proconfig == ['search_path=""']
+    # pg_temp named last: an empty search_path still searches the session's temporary schema first for
+    # relations and types (PostgreSQL docs, "Writing SECURITY DEFINER Functions Safely").
+    assert function.proconfig == ["search_path=pg_catalog, pg_temp"]
     assert (function.public_exec, function.app_exec) == (False, True)
     assert (function.gateway_exec, function.maintenance_exec) == (False, False)
     # The owner reads every tenant's rows only while the lookup's setting is on (FORCE binds it otherwise).

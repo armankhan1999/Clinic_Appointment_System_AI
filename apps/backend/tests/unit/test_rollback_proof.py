@@ -150,3 +150,29 @@ def test_a_failed_step_keeps_the_error_line_and_never_its_detail(monkeypatch: py
     assert step.error.startswith("sqlalchemy.exc.IntegrityError: duplicate key value")
     assert "+919800000000" not in step.error
     assert step.reports == [{"report": "tenant_fks", "statements": 2}]
+
+
+def test_a_failed_snapshot_after_the_upgrade_is_reported_without_its_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def snapshots(*_: Any) -> Snapshot:
+        calls.append("snapshot")
+        if len(calls) == 1:
+            return snapshot(BASE)
+        raise RuntimeError("could not read patients\nDETAIL:  Key (phone)=(+919800000000) is duplicated.")
+
+    def alembic(_: str, *args: str) -> Step:
+        return Step(" ".join(args), True, 5, [], None)
+
+    monkeypatch.setattr(rollback_proof, "take_snapshot", snapshots)
+    monkeypatch.setattr(rollback_proof, "run_alembic", alembic)
+
+    report = prove(make_settings(), "test", "clinic_test", None, 1.0)
+
+    assert report["proved"] is False
+    assert "comparison" not in report
+    assert report["snapshot_error"] == {"after": "upgrade", "error": "RuntimeError: could not read patients"}
+    assert "+919800000000" not in str(report)
+    assert [step["command"] for step in report["steps"]] == [f"upgrade {TARGET}"]
