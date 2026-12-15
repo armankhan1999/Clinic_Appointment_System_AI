@@ -128,12 +128,15 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     },
     "migrations/platform/versions/p003_entitlements.py": {
         "_WORD": Checked(3, "module constant: the lower-case word regex of ck_features_code"),
-        "table": Checked(
-            9, "loop over the constant tuples TABLES, RUNTIME_READ_TABLES and TENANT_READ_TABLES"
-        ),
-        "schema": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "table": Checked(6, "loop over the constant tuples TABLES and RUNTIME_READ_TABLES"),
+        "schema": Checked(5, _FULLMATCH_SCHEMA_SET),
         "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
-        "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "ops": Checked(4, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "{s}": Checked(
+            3, "GUARD_FUNCTION and FUNCTIONS templates, formatted with s=schema, which _target() checks"
+        ),
+        "APPROVED": Checked(2, "module constant: the request-or-approved condition of overrides"),
         "readers": Checked(2, _SET_ROLES),
         "OVERRIDE_AUDIT": Checked(
             3, "module constant: the literal trigger arguments naming the audited override columns"

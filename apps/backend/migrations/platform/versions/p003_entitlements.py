@@ -10,9 +10,16 @@ touched are tenants and operators, which new foreign keys reference, so lock_tim
 - tenant_entitlements follows template T2: forced, tenant_read for the app role through
   platform.current_tenant_id() (p002), ops_all for the ops role and the owner. The service resolves an
   override first, then a pilot, then the plan (data LLD 3.2).
-- An override is asked for by one operator and approved by another, with a reason of 20 to 500 characters;
-  every insert, change and removal of an override row is audited with before and after values but not the
-  reason (audit_row_change, p002).
+- Overrides change only through two SECURITY DEFINER functions, with the acting operator taken from
+  app.operator_id (current_operator_id(), p002). request_entitlement_override adds a request: an override
+  row with its requester, a reason of 20 to 500 characters and no approver. A request has no effect: the
+  tenant does not see it and it is not a current row. approve_entitlement_override, run by a different
+  operator, ends the override it replaces and records the approver and the time. The ops role keeps SELECT
+  and DELETE on tenant_entitlements; plan and pilot rows are written by the owner (migrations, seeds).
+- guard_tenant_entitlement keeps every row's tenant, feature and source. It keeps an override's terms and
+  requester, lets a request change only by its approval and an approved override only by its end, and
+  refuses to delete an approved override. Every insert, change and removal of an override row is audited
+  with before and after values but not the reason (audit_row_change, p002).
 - Seeds the switch and limit codes the services check (backend LLD 11.3). Meter rows are seeded by the
   revision of the story that first writes them, and plans and their features by the plan catalogue
   (E05-S04), so neither is seeded here.
@@ -41,7 +48,8 @@ depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
 RUNTIME_READ_TABLES = ("features", "plans", "plan_features")
-TENANT_READ_TABLES = ("tenant_entitlements",)
+# An override without an approver is a request: not current, and not visible to the tenant.
+APPROVED = "(source <> 'override' OR approved_by_operator_id IS NOT NULL)"
 # Dropped in this order: children before the tables they reference.
 TABLES = ("tenant_entitlements", "plan_features", "plans", "features")
 _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
@@ -168,12 +176,12 @@ CREATE TABLE tenant_entitlements (
     version integer NOT NULL DEFAULT 1,
     CONSTRAINT pk_tenant_entitlements PRIMARY KEY (id),
     CONSTRAINT ck_tenant_entitlements_source CHECK (source IN ('plan', 'pilot', 'override')),
-    -- An override has its reason, the operator who asked for it and a different operator who approved it.
+    -- An override has its reason and the operator who asked for it; the approver, once there is one, is
+    -- a different operator. Without an approver it is a request and has no effect.
     CONSTRAINT ck_tenant_entitlements_override CHECK (
         source <> 'override' OR (
             reason IS NOT NULL AND requested_by_operator_id IS NOT NULL
-            AND approved_by_operator_id IS NOT NULL
-            AND approved_by_operator_id <> requested_by_operator_id
+            AND approved_by_operator_id IS DISTINCT FROM requested_by_operator_id
         )
     ),
     CONSTRAINT ck_tenant_entitlements_effective_to CHECK (effective_to > effective_from),
@@ -189,15 +197,138 @@ CREATE TABLE tenant_entitlements (
     CONSTRAINT fk_tenant_entitlements_approved_by_operator_id FOREIGN KEY (approved_by_operator_id)
         REFERENCES operators (id) ON DELETE RESTRICT
 )""",
-    # One current row per tenant, feature and source; it also serves the tenant_read policy and tenant_id.
+    # One current row per tenant, feature and source; an override request is not current. It also serves
+    # the tenant_read policy and tenant_id.
     "CREATE UNIQUE INDEX ux_tenant_entitlements_current ON tenant_entitlements "
-    "(tenant_id, feature_id, source) WHERE effective_to IS NULL",
+    f"(tenant_id, feature_id, source) WHERE effective_to IS NULL AND {APPROVED}",
     "CREATE INDEX ix_tenant_entitlements_feature_id ON tenant_entitlements (feature_id)",
     "CREATE INDEX ix_tenant_entitlements_requested_by_operator_id ON tenant_entitlements "
     "(requested_by_operator_id) WHERE requested_by_operator_id IS NOT NULL",
     "CREATE INDEX ix_tenant_entitlements_approved_by_operator_id ON tenant_entitlements "
     "(approved_by_operator_id) WHERE approved_by_operator_id IS NOT NULL",
 )
+GUARD_FUNCTION = """
+CREATE FUNCTION {s}.guard_tenant_entitlement() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = ''
+AS $$
+DECLARE
+    v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
+                                         FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID);
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.source = 'override' AND OLD.approved_by_operator_id IS NOT NULL THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'an approved override is replaced, not deleted';
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.source = 'override' AND (NOT v_owner OR NEW.approved_by_operator_id IS NOT NULL
+               OR NEW.requested_by_operator_id IS DISTINCT FROM {s}.current_operator_id()) THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'an override starts as a request by the acting operator';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF NEW.id IS DISTINCT FROM OLD.id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.feature_id IS DISTINCT FROM OLD.feature_id OR NEW.source IS DISTINCT FROM OLD.source
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+        RAISE EXCEPTION USING ERRCODE = '42501',
+            MESSAGE = 'an entitlement keeps its tenant, feature and source';
+    END IF;
+    IF OLD.source = 'override' THEN
+        IF NOT v_owner OR NEW.enabled IS DISTINCT FROM OLD.enabled
+           OR NEW.limit_value IS DISTINCT FROM OLD.limit_value OR NEW.reason IS DISTINCT FROM OLD.reason
+           OR NEW.requested_by_operator_id IS DISTINCT FROM OLD.requested_by_operator_id THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'an override keeps its terms; request a new one';
+        END IF;
+        IF OLD.approved_by_operator_id IS NULL THEN
+            IF NEW.approved_by_operator_id IS NULL OR NEW.effective_to IS NOT NULL THEN
+                RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'a request changes only by its approval';
+            END IF;
+            IF NEW.approved_by_operator_id = NEW.requested_by_operator_id THEN
+                RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
+            END IF;
+            IF NEW.approved_by_operator_id IS DISTINCT FROM {s}.current_operator_id() THEN
+                RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the approver is the acting operator';
+            END IF;
+        ELSIF NEW.approved_by_operator_id IS DISTINCT FROM OLD.approved_by_operator_id
+              OR NEW.effective_from IS DISTINCT FROM OLD.effective_from
+              OR OLD.effective_to IS NOT NULL OR NEW.effective_to IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'an approved override only ends, when another replaces it';
+        END IF;
+    END IF;
+    NEW.updated_at := now();
+    NEW.version := OLD.version + 1;
+    RETURN NEW;
+END
+$$"""
+# SECURITY DEFINER, executed by the ops role only. Each checks its arguments before it writes, so no CHECK
+# quotes a row in an error.
+FUNCTIONS = {
+    "request_entitlement_override(uuid, text, boolean, bigint, text)": """
+CREATE FUNCTION {s}.request_entitlement_override(
+    p_tenant_id uuid, p_feature_code text, p_enabled boolean, p_limit_value bigint, p_reason text)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.current_operator_id();
+    v_feature uuid;
+    v_id uuid := gen_random_uuid();
+BEGIN
+    IF p_tenant_id IS NULL OR p_feature_code IS NULL OR p_enabled IS NULL OR p_reason IS NULL
+       OR char_length(p_reason) NOT BETWEEN 20 AND 500 OR p_limit_value < 0 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'a tenant, a feature, a setting and a reason of 20 to 500 characters are required';
+    END IF;
+    SELECT f.id INTO v_feature FROM {s}.features f WHERE f.code = p_feature_code;
+    IF v_feature IS NULL OR NOT EXISTS (SELECT 1 FROM {s}.tenants t WHERE t.id = p_tenant_id) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'unknown tenant or feature';
+    END IF;
+    INSERT INTO {s}.tenant_entitlements (id, tenant_id, feature_id, source, enabled, limit_value, reason,
+                                         requested_by_operator_id)
+    VALUES (v_id, p_tenant_id, v_feature, 'override', p_enabled, p_limit_value, p_reason, v_operator);
+    RETURN v_id;
+END
+$$""",
+    "approve_entitlement_override(uuid)": """
+CREATE FUNCTION {s}.approve_entitlement_override(p_entitlement_id uuid)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.current_operator_id();
+    v_requested_by uuid;
+    v_tenant uuid;
+    v_feature uuid;
+    -- clock_timestamp(), so two approvals in one transaction still end one override before the next starts.
+    v_now timestamptz := clock_timestamp();
+BEGIN
+    IF p_entitlement_id IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'an override request is required';
+    END IF;
+    SELECT e.requested_by_operator_id, e.tenant_id, e.feature_id INTO v_requested_by, v_tenant, v_feature
+      FROM {s}.tenant_entitlements e
+     WHERE e.id = p_entitlement_id AND e.source = 'override' AND e.approved_by_operator_id IS NULL
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF v_requested_by = v_operator THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
+    END IF;
+    UPDATE {s}.tenant_entitlements e SET effective_to = v_now
+     WHERE e.tenant_id = v_tenant AND e.feature_id = v_feature AND e.source = 'override'
+       AND e.approved_by_operator_id IS NOT NULL AND e.effective_to IS NULL;
+    UPDATE {s}.tenant_entitlements e SET approved_by_operator_id = v_operator, effective_from = v_now
+     WHERE e.id = p_entitlement_id;
+    RETURN p_entitlement_id;
+END
+$$""",
+}
 # Audited values of an override: everything but the free-text reason. A trigger's WHEN cannot read OLD on
 # INSERT or NEW on DELETE, so each operation has its own trigger.
 OVERRIDE_AUDIT = (
@@ -206,6 +337,8 @@ OVERRIDE_AUDIT = (
     "'version')"
 )
 TRIGGERS = (
+    "CREATE TRIGGER tenant_entitlements_guard BEFORE INSERT OR UPDATE OR DELETE ON tenant_entitlements "
+    "FOR EACH ROW EXECUTE FUNCTION guard_tenant_entitlement()",
     "CREATE TRIGGER tenant_entitlements_audit_insert AFTER INSERT ON tenant_entitlements FOR EACH ROW "
     f"WHEN (NEW.source = 'override') EXECUTE FUNCTION {OVERRIDE_AUDIT}",
     "CREATE TRIGGER tenant_entitlements_audit_update AFTER UPDATE ON tenant_entitlements FOR EACH ROW "
@@ -244,19 +377,24 @@ def upgrade() -> None:
             f"CREATE POLICY ops_all ON {table} FOR ALL TO {ops}, clinic_migrator "
             "USING (true) WITH CHECK (true)"
         )
-        op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {ops}")
+    op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON features, plans, plan_features TO {ops}")
+    op.execute(f"GRANT SELECT, DELETE ON tenant_entitlements TO {ops}")
     readers = f"{app}, {roles.gateway_role}, {roles.maintenance_role}"
     for table in RUNTIME_READ_TABLES:
         op.execute(f"CREATE POLICY runtime_read ON {table} FOR SELECT TO {readers} USING (true)")
         op.execute(f"GRANT SELECT ON {table} TO {readers}")
-    for table in TENANT_READ_TABLES:
-        op.execute(
-            f"CREATE POLICY tenant_read ON {table} FOR SELECT TO {app} "
-            f"USING (tenant_id = (SELECT {schema}.current_tenant_id()))"
-        )
-        op.execute(f"GRANT SELECT ON {table} TO {app}")
+    op.execute(
+        f"CREATE POLICY tenant_read ON tenant_entitlements FOR SELECT TO {app} "
+        f"USING (tenant_id = (SELECT {schema}.current_tenant_id()) AND {APPROVED})"
+    )
+    op.execute(f"GRANT SELECT ON tenant_entitlements TO {app}")
+    op.execute(GUARD_FUNCTION.format(s=schema))
     for statement in TRIGGERS:
         op.execute(statement)
+    for signature, ddl in FUNCTIONS.items():
+        op.execute(ddl.format(s=schema))
+        op.execute(f"REVOKE ALL ON FUNCTION {schema}.{signature} FROM PUBLIC")
+        op.execute(f"GRANT EXECUTE ON FUNCTION {schema}.{signature} TO {ops}")
     insert = text(
         "INSERT INTO features (id, code, name, kind, unit, description) "
         "VALUES (:id, :code, :name, :kind, :unit, :description)"
@@ -304,8 +442,11 @@ def _refuse_data_loss() -> None:
 
 
 def downgrade() -> None:
-    _target()
+    schema, _ = _target()
     _refuse_data_loss()
     op.execute("SET LOCAL lock_timeout = '3s'")
+    for signature in FUNCTIONS:
+        op.execute(f"DROP FUNCTION {schema}.{signature}")
     for table in TABLES:
         op.execute(f"DROP TABLE {table}")
+    op.execute(f"DROP FUNCTION {schema}.guard_tenant_entitlement()")

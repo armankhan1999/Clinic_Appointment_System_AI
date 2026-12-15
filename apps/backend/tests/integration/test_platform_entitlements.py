@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from clinic.config import SchemaSet, Settings
 
 from .conftest import run_alembic
-from .test_platform_identity import AppRole, add_operator, two_tenants
+from .test_platform_identity import AppRole, acting_as, add_operator, two_tenants
 from .test_platform_schema import on_schema, sqlstate
 
 # Backend LLD 11.3: the switch and limit codes the services check. Meters are seeded by their own stories.
@@ -41,6 +41,9 @@ ENTITLEMENT = text(
     "requested_by_operator_id, approved_by_operator_id) "
     "values (:id, :tenant, :feature, :source, :enabled, :limit, :reason, :requester, :approver)"
 )
+REQUEST_OVERRIDE = text("select request_entitlement_override(:tenant, :code, :enabled, :limit, :reason)")
+APPROVE_OVERRIDE = text("select approve_entitlement_override(:id)")
+ADD_ON = "Extra languages add-on, order 2027-114"
 
 
 @pytest.fixture
@@ -140,61 +143,166 @@ async def test_a_plan_without_a_feature_leaves_it_off_for_the_tenant(
     assert seen_by_b == [("F11", "plan", True, None), ("limit.branches", "plan", True, 25)]
 
 
-async def test_an_override_needs_a_reason_and_an_approving_operator(
+async def request_override(
+    owner: AsyncConnection,
+    operator: uuid.UUID,
+    tenant: uuid.UUID | None,
+    code: str | None = "F10.regional",
+    *,
+    enabled: bool | None = True,
+    limit: int | None = None,
+    reason: str | None = ADD_ON,
+) -> uuid.UUID:
+    parameters = {"tenant": tenant, "code": code, "enabled": enabled, "limit": limit, "reason": reason}
+    async with acting_as(owner, operator):
+        value = await owner.scalar(REQUEST_OVERRIDE, parameters)
+    assert value is not None
+    return uuid.UUID(str(value))
+
+
+async def approve_override(owner: AsyncConnection, operator: uuid.UUID | None, request: uuid.UUID) -> object:
+    async with acting_as(owner, operator):
+        return await owner.scalar(APPROVE_OVERRIDE, {"id": request})
+
+
+async def test_an_override_is_requested_by_one_operator_and_approved_by_another(
     owner: AsyncConnection, app: AppRole
 ) -> None:
     """P2-S07-AC3 at the data layer: an ops add-on is an override row, asked for by one operator and
-    approved by another; one current row per source."""
+    approved by another through the two functions; a request has no effect until it is approved, and an
+    approved override is replaced by the next one."""
     tenant_a, _ = await two_tenants(owner)
     languages = await add_feature(owner, "F10.regional")
-    requester, operator = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
+    ravi, asha = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
     await owner.execute(ENTITLEMENT, entitlement(tenant_a, languages, enabled=False))
-    pilot = "Pilot of Tamil for the Chennai branch"
-    for reason, asker, approver in (
-        (None, requester, operator),
-        (pilot, requester, None),
-        (pilot, None, operator),
-        (pilot, operator, operator),
-    ):
-        with pytest.raises(IntegrityError, match="ck_tenant_entitlements_override"):
-            await owner.execute(
-                ENTITLEMENT,
-                entitlement(
-                    tenant_a, languages, source="override", reason=reason, requester=asker, approver=approver
-                ),
-            )
-    with pytest.raises(IntegrityError, match="ck_tenant_entitlements_reason"):
-        await owner.execute(
-            ENTITLEMENT,
-            entitlement(
-                tenant_a,
-                languages,
-                source="override",
-                reason="Tamil pilot",
-                requester=requester,
-                approver=operator,
-            ),
+    request = await request_override(owner, ravi, tenant_a)
+    async with app.connect(tenant_a) as conn:
+        assert [tuple(row) for row in await conn.execute(CURRENT_ENTITLEMENTS)] == [
+            ("F10.regional", "plan", False, None)
+        ]
+    with pytest.raises(DBAPIError) as caught:
+        await approve_override(owner, None, request)
+    assert (sqlstate(caught.value), "no operator context" in str(caught.value)) == ("42501", True)
+    with pytest.raises(DBAPIError) as caught:
+        await approve_override(owner, ravi, request)
+    assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
+    assert await approve_override(owner, asha, request) == request
+    assert await approve_override(owner, asha, request) is None
+    async with app.connect(tenant_a) as conn:
+        assert [tuple(row) for row in await conn.execute(CURRENT_ENTITLEMENTS)] == [
+            ("F10.regional", "override", True, None),
+            ("F10.regional", "plan", False, None),
+        ]
+    change = await request_override(owner, asha, tenant_a, enabled=False)
+    assert await approve_override(owner, ravi, change) == change
+    rows = await owner.execute(
+        text(
+            "select id, enabled, requested_by_operator_id, approved_by_operator_id, "
+            "effective_to is null as current from tenant_entitlements where source = 'override' "
+            "order by created_at"
         )
-    add_on = entitlement(
-        tenant_a,
-        languages,
-        source="override",
-        reason="Extra languages add-on, order 2027-114",
-        requester=requester,
-        approver=operator,
     )
-    await owner.execute(ENTITLEMENT, add_on)
+    assert {row.id: tuple(row)[1:] for row in rows} == {
+        request: (True, ravi, asha, False),
+        change: (False, asha, ravi, True),
+    }
+    async with app.connect(tenant_a) as conn:
+        assert [tuple(row) for row in await conn.execute(CURRENT_ENTITLEMENTS)] == [
+            ("F10.regional", "override", False, None),
+            ("F10.regional", "plan", False, None),
+        ]
+
+
+async def test_an_override_request_checks_its_arguments_before_it_writes(owner: AsyncConnection) -> None:
+    tenant_a, _ = await two_tenants(owner)
+    await add_feature(owner, "F10.regional")
+    ravi = await add_operator(owner, "ravi")
+    cases: list[tuple[uuid.UUID | None, str | None, bool | None, int | None, str | None]] = [
+        (tenant_a, "F10.regional", True, None, None),
+        (tenant_a, "F10.regional", True, None, "Tamil pilot"),
+        (tenant_a, "F10.regional", True, None, "x" * 501),
+        (tenant_a, "F10.regional", None, None, ADD_ON),
+        (tenant_a, None, True, None, ADD_ON),
+        (tenant_a, "F10.unknown", True, None, ADD_ON),
+        (None, "F10.regional", True, None, ADD_ON),
+        (uuid.uuid7(), "F10.regional", True, None, ADD_ON),
+        (tenant_a, "F10.regional", True, -1, ADD_ON),
+    ]
+    for tenant, code, enabled, limit, reason in cases:
+        with pytest.raises(DBAPIError) as caught:
+            await request_override(owner, ravi, tenant, code, enabled=enabled, limit=limit, reason=reason)
+        assert sqlstate(caught.value) == "22023", (code, enabled, limit, reason)
+        assert "Failing row" not in str(caught.value)
+    assert await owner.scalar(text("select count(*) from tenant_entitlements")) == 0
+
+
+async def test_an_approved_override_is_never_changed_or_deleted(owner: AsyncConnection) -> None:
+    """Review follow-up: approved rows are immutable, a change is a new request, and the ops role writes
+    overrides only through the functions."""
+    tenant_a, tenant_b = await two_tenants(owner)
+    languages = await add_feature(owner, "F10.regional")
+    voice = await add_feature(owner, "F11")
+    ravi, asha = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
+    approved = await request_override(owner, ravi, tenant_a)
+    await approve_override(owner, asha, approved)
+    pending = await request_override(owner, ravi, tenant_a, "F11")
+    changes = {
+        "update tenant_entitlements set enabled = false where id = :id": None,
+        "update tenant_entitlements set limit_value = 5 where id = :id": None,
+        "update tenant_entitlements set tenant_id = :other where id = :id": tenant_b,
+        "update tenant_entitlements set feature_id = :other where id = :id": voice,
+        "update tenant_entitlements set source = 'pilot' where id = :id": None,
+        "update tenant_entitlements set requested_by_operator_id = :other where id = :id": asha,
+        "update tenant_entitlements set approved_by_operator_id = :other where id = :id": ravi,
+        "update tenant_entitlements set reason = 'Changed reason, order 2027-115' where id = :id": None,
+        "update tenant_entitlements set effective_from = now() - interval '1 day' where id = :id": None,
+    }
+    async with acting_as(owner, asha):
+        for statement, other in changes.items():
+            parameters = {"id": approved} if other is None else {"id": approved, "other": other}
+            with pytest.raises(DBAPIError) as caught:
+                await owner.execute(text(statement), parameters)
+            assert sqlstate(caught.value) == "42501", statement
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": approved})
+        assert sqlstate(caught.value) == "42501"
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(
+                text("update tenant_entitlements set enabled = false where id = :id"), {"id": pending}
+            )
+        assert sqlstate(caught.value) == "42501"
+        for insert in (
+            entitlement(tenant_b, languages, source="override", reason=ADD_ON, requester=ravi, approver=asha),
+            entitlement(tenant_b, languages, source="override", reason=ADD_ON, requester=ravi),
+        ):
+            with pytest.raises(DBAPIError) as caught:
+                await owner.execute(ENTITLEMENT, insert)
+            assert sqlstate(caught.value) == "42501"
+    async with acting_as(owner, ravi):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(
+                text("update tenant_entitlements set approved_by_operator_id = :ravi where id = :id"),
+                {"id": pending, "ravi": ravi},
+            )
+        assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
+    assert (
+        await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": pending})
+    ).rowcount == 1
+    await owner.execute(ENTITLEMENT, entitlement(tenant_b, languages))
     with pytest.raises(IntegrityError, match="ux_tenant_entitlements_current"):
-        await owner.execute(ENTITLEMENT, add_on | {"id": uuid.uuid7()})
+        await owner.execute(ENTITLEMENT, entitlement(tenant_b, languages))
     with pytest.raises(IntegrityError, match="ck_tenant_entitlements_source"):
-        await owner.execute(ENTITLEMENT, entitlement(tenant_a, languages, source="trial"))
+        await owner.execute(ENTITLEMENT, entitlement(tenant_b, languages, source="trial"))
     with pytest.raises(IntegrityError, match="ck_tenant_entitlements_effective_to"):
         await owner.execute(
-            text("update tenant_entitlements set effective_to = effective_from - interval '1 second'")
+            text(
+                "update tenant_entitlements set effective_to = effective_from - interval '1 second' "
+                "where source = 'plan'"
+            )
         )
-    async with app.connect(tenant_a) as conn:
-        rows = [tuple(row) for row in await conn.execute(CURRENT_ENTITLEMENTS)]
-    assert rows == [("F10.regional", "override", True, None), ("F10.regional", "plan", False, None)]
+    assert await owner.scalar(
+        text("select enabled from tenant_entitlements where id = :id"), {"id": approved}
+    )
 
 
 async def test_the_feature_catalogue_keeps_kinds_units_and_aggregation_consistent(
@@ -283,38 +391,40 @@ async def test_entitlement_privileges_follow_templates_t2_and_t3(
             },
         )
         granted = {(role, table, privilege) for role, table, privilege in rows}
+        columns = await conn.execute(
+            text(
+                "select p from unnest(cast(:privileges as text[])) p where has_any_column_privilege("
+                "cast(:ops as text), format('%I.tenant_entitlements', cast(:schema as text)), p)"
+            ),
+            {"privileges": ["INSERT", "UPDATE"], "ops": roles.platform_ops_role, "schema": schema},
+        )
+        ops_column_writes = set(columns.scalars())
     ops, readers = roles.platform_ops_role, (roles.app_role, roles.gateway_role, roles.maintenance_role)
+    # The ops role writes overrides only through request_ and approve_entitlement_override.
     assert granted == (
-        {(ops, table, p) for table in tables for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+        {(ops, table, p) for table in tables[:3] for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+        | {(ops, "tenant_entitlements", "SELECT"), (ops, "tenant_entitlements", "DELETE")}
         | {(role, table, "SELECT") for table in tables[:3] for role in readers}
         | {(roles.app_role, "tenant_entitlements", "SELECT")}
     )
+    assert ops_column_writes == set()
 
 
 async def test_override_changes_are_audited_and_plan_rows_are_not(owner: AsyncConnection) -> None:
-    """Review H9: an override's insert, change and removal reach platform_audit_log, without its reason."""
+    """Review H9: an override's request, approval, replacement and withdrawal reach platform_audit_log with
+    the operator who acted, without its reason."""
     tenant_a, _ = await two_tenants(owner)
     languages = await add_feature(owner, "F10.regional")
-    requester, approver = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
+    await add_feature(owner, "F11")
+    ravi, asha = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
     await owner.execute(ENTITLEMENT, entitlement(tenant_a, languages, enabled=False))
-    add_on = entitlement(
-        tenant_a,
-        languages,
-        source="override",
-        reason="Extra languages add-on, order 2027-114",
-        requester=requester,
-        approver=approver,
-    )
-    await owner.execute(text("select set_config('app.operator_id', :id, false)"), {"id": str(approver)})
-    try:
-        await owner.execute(ENTITLEMENT, add_on)
-        await owner.execute(
-            text("update tenant_entitlements set effective_to = now() + interval '1 day' where id = :id"),
-            {"id": add_on["id"]},
-        )
-        await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": add_on["id"]})
-    finally:
-        await owner.execute(text("select set_config('app.operator_id', '', false)"))
+    first = await request_override(owner, ravi, tenant_a)
+    await approve_override(owner, asha, first)
+    second = await request_override(owner, asha, tenant_a, enabled=False)
+    await approve_override(owner, ravi, second)
+    withdrawn = await request_override(owner, ravi, tenant_a, "F11")
+    async with acting_as(owner, ravi):
+        await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": withdrawn})
     rows = (
         await owner.execute(
             text(
@@ -326,9 +436,13 @@ async def test_override_changes_are_audited_and_plan_rows_are_not(owner: AsyncCo
         )
     ).all()
     assert [(row.action, row.actor_id, row.target_id) for row in rows] == [
-        ("tenant_entitlements.insert", str(approver), str(add_on["id"])),
-        ("tenant_entitlements.update", str(approver), str(add_on["id"])),
-        ("tenant_entitlements.delete", str(approver), str(add_on["id"])),
+        ("tenant_entitlements.insert", str(ravi), str(first)),
+        ("tenant_entitlements.update", str(asha), str(first)),
+        ("tenant_entitlements.insert", str(asha), str(second)),
+        ("tenant_entitlements.update", str(ravi), str(first)),
+        ("tenant_entitlements.update", str(ravi), str(second)),
+        ("tenant_entitlements.insert", str(ravi), str(withdrawn)),
+        ("tenant_entitlements.delete", str(ravi), str(withdrawn)),
     ]
     assert all(row.tenant_id == tenant_a and row.target_type == "tenant_entitlement" for row in rows)
     assert all('"source": "override"' in row.images and "order 2027-114" not in row.images for row in rows)

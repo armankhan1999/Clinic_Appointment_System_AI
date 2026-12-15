@@ -55,6 +55,8 @@ LOOKUP_FUNCTIONS = {
     "current_operator_id": {"ops"},
     "request_channel_route_change": {"ops"},
     "approve_channel_route_change": {"ops"},
+    "request_entitlement_override": {"ops"},
+    "approve_entitlement_override": {"ops"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 
@@ -171,6 +173,14 @@ async def test_policies_follow_the_templates(
         expected[(table, "ops_all")] = ("ALL", to, "true", "true")
     for table in TENANT_READ_TABLES:
         expected[(table, "tenant_read")] = ("SELECT", {roles.app_role}, tenant, None)
+    # An override request has no effect, so the tenant does not see it until a second operator approves it.
+    approved = "((source <> 'override'::text) OR (approved_by_operator_id IS NOT NULL))"
+    expected[("tenant_entitlements", "tenant_read")] = (
+        "SELECT",
+        {roles.app_role},
+        f"({tenant} AND {approved})",
+        None,
+    )
     for table in RUNTIME_READ_TABLES:
         readers = {roles.app_role, roles.gateway_role, roles.maintenance_role}
         expected[(table, "runtime_read")] = ("SELECT", readers, "true", None)
