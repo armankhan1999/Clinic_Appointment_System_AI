@@ -4,10 +4,10 @@ import { CircleAlert, CircleHelp, Inbox, LockKeyhole, RefreshCw, type LucideIcon
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { isOutcomeUnknown, toApiError } from "@/lib/api/errors";
-import { cn } from "@/lib/utils";
+import { Button } from "@slotsense/ui/button";
+import { Skeleton } from "@slotsense/ui/skeleton";
+import { isOutcomeUnknown, toApiError } from "@slotsense/api-client/errors";
+import { cn } from "@slotsense/ui/utils";
 
 export function RequestReference({ requestId }: { requestId: string | null | undefined }) {
   if (!requestId) return null;

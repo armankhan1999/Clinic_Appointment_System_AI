@@ -7,13 +7,13 @@ import { useState, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorState, RefetchNotice } from "@/components/states";
 import { attentionReasonText, ticketReasonText } from "@/components/status";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@slotsense/ui/button";
+import { Skeleton } from "@slotsense/ui/skeleton";
 import { getAttention } from "@/lib/api/endpoints";
 import type { Appointment, EmergencyAlert, Ticket } from "@/lib/api/schemas";
 import { formatRelative, formatShortDate, formatUtcTimestamp } from "@/lib/dates";
 import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 import { PatientContact } from "./appointment-row";
 import { useDayActions } from "./use-day-actions";

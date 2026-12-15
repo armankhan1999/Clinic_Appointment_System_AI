@@ -9,8 +9,8 @@ import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState, RefetchNotice } from "@/components/states";
 import { Pill } from "@/components/status";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@slotsense/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@slotsense/ui/tabs";
 import { getDoctors } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/query";
 

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { BookingFlow } from "@/features/booking/booking-flow";
 import { AppointmentRow } from "@/features/today/appointment-row";
-import { ApiError, isOutcomeUnknown } from "@/lib/api/errors";
+import { ApiError, isOutcomeUnknown } from "@slotsense/api-client/errors";
 import type { Appointment } from "@/lib/api/schemas";
 
 import { jsonResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";

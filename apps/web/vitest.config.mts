@@ -1,19 +1,6 @@
-import { fileURLToPath } from "node:url";
+import { unitTests } from "@slotsense/config/vitest";
 
-import { defineConfig } from "vitest/config";
-
-export default defineConfig({
-  resolve: {
-    alias: { "@": fileURLToPath(new URL("./", import.meta.url)) },
-  },
-  oxc: {
-    jsx: { runtime: "automatic" },
-  },
-  test: {
-    environment: "jsdom",
-    include: ["tests/unit/**/*.test.{ts,tsx}"],
-    setupFiles: ["tests/unit/setup.ts"],
-    restoreMocks: true,
-    unstubGlobals: true,
-  },
+export default unitTests(import.meta.url, {
+  include: ["tests/unit/**/*.test.{ts,tsx}"],
+  setupFiles: ["tests/unit/setup.ts"],
 });

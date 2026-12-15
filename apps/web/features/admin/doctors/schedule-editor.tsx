@@ -16,8 +16,8 @@ import {
 
 import { ErrorState, InlineError, LoadingState, RefetchNotice } from "@/components/states";
 import { useToast } from "@/components/toaster";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Button } from "@slotsense/ui/button";
+import { Input } from "@slotsense/ui/input";
 import { getWeeklySchedule, saveWeeklySchedule } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/query";
 import {
@@ -31,7 +31,7 @@ import {
   weeklyScheduleFormSchema,
   type WeeklyScheduleForm,
 } from "@/lib/validation/schedule";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 function FieldMessage({ id, message }: { id: string; message?: string }) {
   if (!message) return null;

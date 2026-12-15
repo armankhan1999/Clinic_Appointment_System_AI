@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { AppointmentRow } from "@/features/today/appointment-row";
 import { AttentionPanel } from "@/features/today/attention-panel";
 import { loginErrorMessage } from "@/features/auth/login-form";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError } from "@slotsense/api-client/errors";
 import type { Appointment } from "@/lib/api/schemas";
 
 import { errorEnvelope, jsonResponse, stubFetch } from "./helpers";

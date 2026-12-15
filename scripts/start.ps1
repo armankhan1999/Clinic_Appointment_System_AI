@@ -52,7 +52,7 @@ foreach ($tool in 'uv', 'node', 'npm') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed or not on PATH." }
 }
 if (-not (Test-Path $envFile)) { throw '.env is missing. Copy .env.example to .env and fill it in (see README).' }
-if (-not (Test-Path (Join-Path $web 'node_modules'))) { throw 'Dashboard dependencies are missing. Run: Set-Location apps/web; npm ci' }
+if (-not (Test-Path (Join-Path $root 'node_modules/next'))) { throw 'Dashboard dependencies are missing. Run npm ci in the project folder (not in apps/web).' }
 
 $apiPortLine = Get-Content $envFile | Where-Object { $_ -match '^\s*API_PORT\s*=\s*\d+' } | Select-Object -Last 1
 $apiPort = if ($apiPortLine) { [int](($apiPortLine -split '=', 2)[1].Trim()) } else { 8000 }
@@ -109,7 +109,7 @@ $parts = [ordered]@{}
 $parts.api = Start-Part 'api' $backend $uv @('run', 'python', '-m', 'clinic.api')
 if (-not $NoBot) { $parts.bot = Start-Part 'bot' $backend $uv @('run', 'python', '-m', 'clinic.bot') }
 $nextMode = if ($Dev) { 'dev' } else { 'start' }
-$parts.web = Start-Part 'web' $web $node @('node_modules/next/dist/bin/next', $nextMode, '-p', "$WebPort")
+$parts.web = Start-Part 'web' $web $node @('../../node_modules/next/dist/bin/next', $nextMode, '-p', "$WebPort")
 
 $checks = [ordered]@{
     api = { Test-Http "http://127.0.0.1:$apiPort/readyz" }

@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { ErrorState, ForbiddenState, RefetchNotice } from "@/components/states";
-import { Skeleton } from "@/components/ui/skeleton";
-import { isApiError } from "@/lib/api/errors";
+import { Skeleton } from "@slotsense/ui/skeleton";
+import { isApiError } from "@slotsense/api-client/errors";
 import { useSession } from "@/lib/session";
 
 /** Loads the session once for all staff pages. proxy.ts only checks that a cookie exists. */

@@ -34,7 +34,7 @@ checked is marked **Not verified**, with a way to check it.
 |---|---|---|---|---|
 | SAST, Python | ruff `S` rules and the SQL formatting guard | The same ruff `S` rules, with a SARIF copy of the results | None | Any `S` finding (the same as today) |
 | SAST, TypeScript | ESLint presets, with no security rule switched on | Security rules from plugins that are already installed, plus `eslint-plugin-security` | `eslint-plugin-security` (npm dev dependency) | Any finding from these rules |
-| Dependencies (SCA) | `pip_audit` on the installed environment; `npm audit --omit=dev --audit-level=high` | Keep both, and add a Trivy scan of `apps/backend/uv.lock` and both `package-lock.json` files, dev dependencies included | Trivy | A new critical or high finding |
+| Dependencies (SCA) | `pip_audit` on the installed environment; `npm audit --omit=dev --audit-level=high` | Keep both, and add a Trivy scan of `apps/backend/uv.lock` and the root `package-lock.json`, dev dependencies included | Trivy | A new critical or high finding |
 | Secrets | Nothing in CI (SEC-SCAN-01 was a one-off scan) | TruffleHog: the pull request's commits on every PR, the full history every week, and a local pre-commit hook | TruffleHog | Any finding |
 | Container images | No images exist yet | Trivy image scan, set up when P1 adds Dockerfiles | Trivy (same tool as SCA) | A new critical or high finding |
 | IaC | The only infrastructure file is `.github/workflows/ci.yml` | zizmor for workflows now; Trivy misconfiguration scan for Terraform and Dockerfiles once they exist | zizmor; Trivy (same tool) | A new high finding (zizmor has no critical level); a new critical or high finding (Trivy) |
@@ -305,7 +305,7 @@ Considered and not recommended:
 
 - **Keep `pip_audit` and `npm audit` exactly as they are.** The owner set them up in Phase 1, and `npm audit` is
   stricter than this policy because it fails on old findings too.
-- **Add Trivy** over the three lockfiles, with dev dependencies included. The reasons:
+- **Add Trivy** over both lockfiles (`apps/backend/uv.lock` and the root `package-lock.json`), with dev dependencies included. The reasons:
   - it reads `uv.lock` directly, including the Windows-only packages that CI never installs;
   - it writes SARIF with its own severities;
   - the same binary later covers container images and Terraform, so one approval covers three scan types.
@@ -317,7 +317,7 @@ Considered and not recommended:
 ### Configuration (outline)
 
 - **Pull requests.** For the base and for the head, run `trivy fs` with `--include-dev-deps --format sarif` over
-  `apps/backend/uv.lock`, `apps/web/package-lock.json` and `apps/site/package-lock.json`. The gate compares the two
+  `apps/backend/uv.lock` and the root `package-lock.json`. The gate compares the two
   results.
 - **`dev` and weekly runs.** Scan the head only and send every finding to the register.
 - **Fixed versions.** P7-S01-AC2 asks the gate to show the fixed version. Not verified: whether Trivy's SARIF output
@@ -514,7 +514,7 @@ rule". That task is done, and its tracker note already records that the Semgrep 
 | Item | How to check |
 |---|---|
 | The GitHub plan of the account, and whether a personal account can buy Code Security or Secret Protection | The owner checks the account's billing settings on GitHub, or GitHub support confirms |
-| `lockfileVersion` 3 support in Trivy, OSV-Scanner and Grype (none of their docs states it) | T06's seeded vulnerable pin in `apps/web/package-lock.json` must appear in the scan |
+| `lockfileVersion` 3 support in Trivy, OSV-Scanner and Grype (none of their docs states it) | T06's seeded vulnerable pin in the root `package-lock.json` must appear in the scan |
 | Whether Trivy's SARIF output carries the fixed version | T02 reads one SARIF file and one JSON file for the seeded pin |
 | Whether Grype's `uv.lock` cataloger runs by default on directory scans | Only matters under Option B: `grype dir:apps/backend -o json` lists the packages from `uv.lock` |
 | Which Razorpay value formats TruffleHog's `razorpay` detector matches, and whether `--fail` fires on unverified results | T03 and T06 run the pinned binary on the seeded fixture |

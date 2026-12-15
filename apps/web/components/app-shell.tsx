@@ -19,14 +19,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
-import { BrandMark, BrandWordmark } from "@/components/brand-mark";
+import { BrandMark, BrandWordmark } from "@slotsense/ui/brand-mark";
 import { useToast } from "@/components/toaster";
-import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Button } from "@slotsense/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@slotsense/ui/sheet";
 import { logout } from "@/lib/api/endpoints";
-import { isApiError } from "@/lib/api/errors";
+import { isApiError } from "@slotsense/api-client/errors";
 import type { StaffUser } from "@/lib/api/schemas";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
 

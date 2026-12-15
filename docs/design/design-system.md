@@ -20,7 +20,7 @@ a desktop or tablet that patients at the counter can see, frequent interruptions
 - **No scroll effects.** Motion is limited to 150-250 ms CSS transitions and a short page entry; GSAP and
   Lenis are used only on the public site.
 
-Tokens live in [`apps/web/app/globals.css`](../../apps/web/app/globals.css) as CSS variables exposed to
+Tokens live in [`packages/ui/src/styles.css`](../../packages/ui/src/styles.css) as CSS variables exposed to
 Tailwind v4 through `@theme inline` (`bg-status-attention-bg`, `bg-sidebar`, `text-violet`,
 `shadow-[var(--shadow-panel)]`, ...). Components never use raw hex values. Values and contrast ratios are
 listed in [tokens.md](../../.claude/skills/slotsense-design/references/tokens.md).

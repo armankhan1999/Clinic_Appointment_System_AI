@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 
 import type { Appointment, AppointmentStatus, ReminderStatus } from "@/lib/api/schemas";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 /*
  * Status semantics (docs/design/design-system.md): every state has a text label

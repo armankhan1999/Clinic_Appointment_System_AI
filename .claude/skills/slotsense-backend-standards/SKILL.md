@@ -63,7 +63,7 @@ Full detail in [references/api-conventions.md](references/api-conventions.md).
 - Errors: RFC 9457 `application/problem+json` with extensions `code`, `request_id`, `retryable` and
   `errors[]`, raised as typed `ProblemError` subclasses and rendered in one handler (LLD 6.5). Phase 1
   endpoints return `{"error": {code, message, request_id, details}}` (`api/errors.py:33-39`) and the
-  dashboard parses that shape (`apps/web/lib/api/client.ts:91-98`): the client learns both shapes first,
+  dashboard parses that shape (`packages/api-client/src/client.ts`, `envelopeSchema`): the client learns both shapes first,
   then endpoints switch one at a time.
 - Another tenant's id and an out-of-scope branch's id inside the tenant: 404, existence never revealed
   (backlog `P2-S10-AC2`, `E13-S02-AC6`; LLD 7.2). A role without the permission: 403 `forbidden`

@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 
 import { ToastProvider } from "@/components/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@slotsense/ui/tooltip";
 
 /** Renders with fresh providers; retries off so error states appear immediately. */
 export function renderWithProviders(ui: ReactElement) {

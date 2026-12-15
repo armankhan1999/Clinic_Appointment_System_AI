@@ -2,8 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchSession } from "@/lib/api/client";
-import { isApiError } from "@/lib/api/errors";
+import { fetchSession } from "@/lib/api/staff-client";
+import { isApiError } from "@slotsense/api-client/errors";
 import { queryKeys } from "@/lib/query";
 
 /** The signed-in staff user and CSRF token, from GET /auth/me (cached for the tab's lifetime). */

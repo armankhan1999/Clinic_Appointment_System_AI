@@ -12,8 +12,8 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+} from "@slotsense/ui/alert-dialog";
+import { Button } from "@slotsense/ui/button";
 
 /**
  * Confirmation for actions that remove something from a list or that the user

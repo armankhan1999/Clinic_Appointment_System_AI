@@ -4,15 +4,15 @@
 
 | Piece | Where |
 |---|---|
-| Browser calls `/api/v1/*` on the dashboard origin | `lib/api/client.ts:13` |
-| Rewrite to FastAPI on `127.0.0.1:<API_PORT>` (validated port) | `next.config.ts:8-15`, `55-62` |
+| Browser calls `/api/v1/*` on the dashboard origin | `lib/api/staff-client.ts` (`basePath`) |
+| Rewrite to FastAPI on `127.0.0.1:<API_PORT>` (validated port) | `packages/config/local-api.mjs`, `next.config.ts` (`rewrites`) |
 | Session cookie `clinic_session`: `httponly=True`, `samesite="lax"`, `secure` in production, `path="/"` | `apps/backend/src/clinic/api/routes_auth.py:56-64` |
-| CSRF token returned by login and `GET /auth/me`, kept in memory, sent as `X-CSRF-Token` on POST/PUT/PATCH/DELETE | `client.ts:50-61`, `158-159`, `264-279` |
-| Stale CSRF (403 with reason `csrf`) refreshed once and retried | `client.ts:217-220` |
-| 401 sends the user to sign-in (except on the login call) | `client.ts:26-27` (option), `213-216` |
-| Background reads (30 s auto-refresh without user input in the last minute) do not extend the 60-minute idle timeout | `client.ts:32-48` |
+| CSRF token returned by login and `GET /auth/me`, kept in memory, sent as `X-CSRF-Token` on POST/PUT/PATCH/DELETE | `client.ts` (`send`, `fetchSession`, `refreshSession`) |
+| Stale CSRF (403 with reason `csrf`) refreshed once and retried | `client.ts` (`staleToken` in `execute`) |
+| 401 sends the user to sign-in (except on the login call) | `client.ts` (`redirectOn401`, `execute`) |
+| Background reads (30 s auto-refresh without user input in the last minute) do not extend the 60-minute idle timeout | `client.ts` (`BACKGROUND_AFTER_MS`) |
 | `proxy.ts` redirects to `/login?next=...` only when no cookie exists; skips prefetches | `proxy.ts:11-31` |
-| Security headers on pages (CSP, nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, COOP, Permissions-Policy); API responses keep the API's own headers | `next.config.ts:39-49`, `63-70` |
+| Security headers on pages (CSP, nosniff, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, COOP, Permissions-Policy); API responses keep the API's own headers | `packages/config/security-headers.mjs`, `next.config.ts` (`headers`) |
 
 ## Phase 2 sessions (ADR-206, ADR-207; LLD 12.8, 12.9 and sequence 13.6)
 
@@ -60,14 +60,14 @@
   `node_modules/next/dist/docs/app/guides/multi-tenant.md` before host-based routing in Next.js. Not
   verified (LLD): routing two tenant hostnames to the local patient app in CI.
 - Never put another tenant's data in a page cache, a static generation output or a shared server cache.
-  With `cacheComponents` on (`next.config.ts:52`), read the caching guide in
+  With `cacheComponents` on (`apps/web/next.config.ts`), read the caching guide in
   `node_modules/next/dist/docs/` before caching any server data, and only cache data that is public or
   keyed by tenant and user.
 
 ## CSP (LLD 12.3, Proposed)
 
 Phase 1 uses a static CSP with `script-src 'self' 'unsafe-inline'` because Next.js inlines its RSC payload
-scripts (`next.config.ts:19-37`). The two options in the installed Next.js guide
+scripts (`packages/config/security-headers.mjs`). The two options in the installed Next.js guide
 (`node_modules/next/dist/docs/app/guides/content-security-policy.md`):
 
 | Option | Trade-off |

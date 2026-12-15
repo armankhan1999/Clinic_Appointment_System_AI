@@ -1259,7 +1259,7 @@ sequenceDiagram
 ### B10.1 Technology
 
 Next.js **16.4.4** (App Router; `proxy.ts` replaces middleware), React 19.3.1, TypeScript 6.0.3, Tailwind CSS
-4.3.4 with shadcn/ui primitives (Radix UI 1.8.1, `components/ui/*`), TanStack Query 5.105.3, React Hook Form
+4.3.4 with shadcn/ui primitives (Radix UI 1.8.1, `packages/ui/src/*`), TanStack Query 5.105.3, React Hook Form
 7.91.0 with Zod 4.6.7, lucide-react icons, `clsx` + `tailwind-merge` behind `cn()`. Tests: Vitest 5.1.0
 (jsdom, Testing Library) and Playwright 1.64.1. All versions are exact pins in `package.json`; Node ≥ 22
 (CI uses 24). Font: Atkinson Hyperlegible Next. Light theme only; status colours are CSS tokens
@@ -1519,7 +1519,7 @@ ones). Actions are pinned by commit SHA.
 | Job | Steps |
 |---|---|
 | `backend` (ubuntu, 20 min, `postgres:17` service) | bootstrap SQL via `psql` (CI prelude creates the `extensions` schema; CI-only role passwords); `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy` (strict, over src, tests, migrations and scripts); `alembic -x schema=clinic_test upgrade head`; `pytest -q` (unit + integration; `live` and `eval` markers excluded by default); `pip_audit` |
-| `web` (ubuntu, 15 min, Node 24) | `npm ci`; `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); `npm audit --omit=dev --audit-level=high` |
+| `web` (ubuntu, 15 min, Node 24) | `npm ci` in the repository root; lint, type check and tests of `packages/*`; then in `apps/web` `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); `npm audit --omit=dev --audit-level=high` |
 
 CI uses placeholder secrets and `DB_SSL=disable`; it never reaches Telegram or Gemini.
 

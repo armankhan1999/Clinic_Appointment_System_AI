@@ -1,7 +1,7 @@
 import Link from "next/link";
 
-import { BrandMark } from "@/components/brand-mark";
-import { Button } from "@/components/ui/button";
+import { BrandMark } from "@slotsense/ui/brand-mark";
+import { Button } from "@slotsense/ui/button";
 
 export default function NotFound() {
   return (

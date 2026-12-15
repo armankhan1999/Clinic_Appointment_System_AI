@@ -2,8 +2,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { FaqEditor } from "@/features/admin/faq/faq-editor";
-import { matchApiFields } from "@/lib/api/field-errors";
-import { ApiError } from "@/lib/api/errors";
+import { matchApiFields } from "@slotsense/api-client/field-errors";
+import { ApiError } from "@slotsense/api-client/errors";
 
 import { errorEnvelope, jsonResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
 import { renderWithProviders } from "./render";

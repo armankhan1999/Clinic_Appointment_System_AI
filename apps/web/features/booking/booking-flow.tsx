@@ -10,21 +10,21 @@ import { Controller, useForm } from "react-hook-form";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, InlineError, RefetchNotice } from "@/components/states";
 import { useToast } from "@/components/toaster";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@slotsense/ui/button";
+import { Checkbox } from "@slotsense/ui/checkbox";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@slotsense/ui/field";
+import { Input } from "@slotsense/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
+import { Skeleton } from "@slotsense/ui/skeleton";
 import { createAppointment, findPatientsByPhone, getAvailability, getDoctors, type NewAppointmentPatient } from "@/lib/api/endpoints";
-import { isApiError, isOutcomeUnknown, toApiError } from "@/lib/api/errors";
-import { applyApiFieldErrors, matchApiFields } from "@/lib/api/field-errors";
+import { isApiError, isOutcomeUnknown, toApiError } from "@slotsense/api-client/errors";
+import { applyApiFieldErrors, matchApiFields } from "@slotsense/api-client/field-errors";
 import type { Appointment, PatientRef, Slot } from "@/lib/api/schemas";
 import { useClinicToday } from "@/lib/clinic-today";
 import { formatLongDate, isIsoDate } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
 import { newPatientSchema, phoneLookupSchema, type NewPatientForm, type PhoneLookupForm } from "@/lib/validation/forms";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 const NEW_PATIENT_API_FIELDS = {
   "patient.full_name": "full_name",

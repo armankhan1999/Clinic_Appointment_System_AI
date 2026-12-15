@@ -2,7 +2,7 @@
 
 import { CircleAlert, RefreshCw } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@slotsense/ui/button";
 
 export default function RouteError({ retry }: { error: unknown; retry: () => void }) {
   return (

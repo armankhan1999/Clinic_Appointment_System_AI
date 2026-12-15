@@ -24,7 +24,7 @@
 | Pool checkout | 10 s | `db/session.py:41` |
 | Readiness probe | 5 s | `api/app.py:39` |
 | One LLM call | 8 s, retried once inside a 25 s turn budget (D-54) | `config.py:43-47` |
-| Browser to API | 15 s | `apps/web/lib/api/client.ts:14` |
+| Browser to API | 15 s | `packages/api-client/src/client.ts` (`DEFAULT_TIMEOUT_MS`) |
 
 Rules: set connect and read timeouts separately on HTTP clients; derive per-call timeouts from the
 request or job deadline so retries never exceed it; webhook handlers in `gateway` do no outbound calls.
@@ -39,7 +39,7 @@ request or job deadline so retries never exceed it; webhook handlers in `gateway
 - Inside workers, prefer letting SQS redeliver (visibility timeout) over long in-process retry loops.
 - A timeout after the request was sent means **outcome unknown**: record it, and reconcile (status webhook,
   polling, daily reconciliation for payments) instead of blindly re-sending. The dashboard already treats
-  timeouts on writes as unknown (`apps/web/lib/api/errors.ts:86-92`).
+  timeouts on writes as unknown (`packages/api-client/src/errors.ts:86-92`).
 
 ## Circuit breakers
 

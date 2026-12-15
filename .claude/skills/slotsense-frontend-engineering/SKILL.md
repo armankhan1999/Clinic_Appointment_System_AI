@@ -32,27 +32,27 @@ spec; ask the designer when a state or layout is missing.
 before writing code. Installed versions (`apps/web/package.json`): next 16.5.1, react 19.3.1,
 @tanstack/react-query 5.105.3, react-hook-form 7.91.0, zod 4.6.7, @hookform/resolvers 7.0.1, radix-ui
 1.8.1, tailwindcss 4.3.4, typescript 6.0.3, vitest 5.1.0, @playwright/test 1.64.1.
-`next.config.ts:52-53` enables `cacheComponents` and `partialPrefetching`; `proxy.ts` replaces middleware.
+`apps/web/next.config.ts` enables `cacheComponents` and `partialPrefetching`; `proxy.ts` replaces middleware.
 
 ## Non-negotiables
 
 1. **Same-origin BFF.** Browser code calls its own origin only (staff `/api/v1`, patient
-   `/api/patient/v1`, ops `/api/ops/v1`; Phase 1 `lib/api/client.ts:13`). In development the Next.js
-   rewrite forwards it (`next.config.ts:55-62`); in AWS, CloudFront and the ALB route `/api/*` straight
+   `/api/patient/v1`, ops `/api/ops/v1`; Phase 1 `apps/web/lib/api/staff-client.ts`). In development the Next.js
+   rewrite forwards it (`packages/config/local-api.mjs`); in AWS, CloudFront and the ALB route `/api/*` straight
    to FastAPI (Proposed FE-01). No CORS, no backend host names in the client, no third-party runtime
    requests (no CDNs, analytics, fonts or gateway scripts from other origins; payments open the
    gateway's hosted page, FE-02).
 2. **No tokens in JavaScript.** The session is an HttpOnly cookie set by the API
    (`apps/backend/src/clinic/api/routes_auth.py:56-64`); Cognito tokens never reach the browser and the
    backend keeps none (FE-04); the CSRF token lives in memory only and is sent as `X-CSRF-Token` on
-   unsafe methods (`client.ts:6-11`, `158-159`). Never `localStorage` or `sessionStorage` for session
+   unsafe methods (`send` in `packages/api-client/src/client.ts`). Never `localStorage` or `sessionStorage` for session
    data, CSRF tokens or personal data. No Next.js Server Actions for business writes (FE-05).
 3. **The server decides.** `proxy.ts` only redirects when there is no cookie (`proxy.ts:6-10`); hiding a
    button is a convenience, never authorization. Every permission is enforced by the API.
 4. **Validate every response.** Use `apiRequest(path, schema)` with a zod schema
-   (`client.ts:247-256`); a mismatch throws `BAD_RESPONSE` and is reported. No `any`, no unchecked casts.
+   (`requestJson`); a mismatch throws `BAD_RESPONSE` and is reported. No `any`, no unchecked casts.
 5. **Four states on every screen:** loading, empty, error, success, plus outcome-unknown for writes
-   (`isOutcomeUnknown`, `lib/api/errors.ts:86-92`): a timed-out booking is "we could not confirm", never
+   (`isOutcomeUnknown`, `packages/api-client/src/errors.ts:86-92`): a timed-out booking is "we could not confirm", never
    "failed".
 6. **Tenant safety in the browser.** The tenant comes from the session (staff) or the host (patient app);
    never from a query string or client state the API trusts. Query keys and any client cache are cleared
@@ -62,7 +62,7 @@ before writing code. Installed versions (`apps/web/package.json`): next 16.5.1, 
    `console.log` of payloads; error reports carry the request id only.
 8. **Contract changes move with the backend.** Phase 2 moves to RFC 9457 problem details and adds
    `Idempotency-Key`, ETag/If-Match and cursor pagination (ADR-222). The client parses both the Phase 1
-   envelope and problem details first (`errorFromResponse`, `client.ts:124`), so endpoints can switch one
+   envelope and problem details first (`errorFromResponse`, `client.ts`), so endpoints can switch one
    at a time; the UI chooses its message by `code` from the catalogue (LLD 12.13).
 9. **Accessibility and performance are acceptance criteria:** WCAG 2.2 AA with 0 serious or critical axe
    violations per route (`NFR-A11Y-1`), 360 px and 200% zoom on patient pages (`NFR-A11Y-2`), LCP p75 <

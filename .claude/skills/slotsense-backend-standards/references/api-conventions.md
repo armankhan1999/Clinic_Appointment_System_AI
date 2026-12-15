@@ -55,7 +55,7 @@ such extensions that they don't recognize". Source: https://www.rfc-editor.org/r
 - Webhook endpoints answer providers with the status the provider expects and an empty or minimal body,
   not problem details.
 - **Transition:** Phase 1 answers `{"error": {"code", "message", "request_id", "details"}}`
-  (`api/errors.py:33-39`) and `apps/web/lib/api/client.ts:91-143` parses only that. The web client learns
+  (`api/errors.py:33-39`) and `packages/api-client/src/client.ts` (`errorFromResponse`) parses only that. The web client learns
   both shapes first (frontend task, LLD 12.13), then endpoints switch one at a time, then the old parser
   goes. Never switch an endpoint the dashboard calls without the client change in the same release.
 - **Open conflict (code strings only):** the backlog's criteria use lower-case codes in places

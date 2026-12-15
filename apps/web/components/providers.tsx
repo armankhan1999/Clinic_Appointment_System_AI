@@ -4,10 +4,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ToastProvider } from "@/components/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { setSessionChangedHandler, setSessionUserSource, setUnauthenticatedHandler } from "@/lib/api/client";
+import { TooltipProvider } from "@slotsense/ui/tooltip";
+import { setSessionChangedHandler, setSessionUserSource, setUnauthenticatedHandler } from "@/lib/api/staff-client";
 import type { Session } from "@/lib/api/schemas";
-import { loginUrlFor } from "@/lib/navigation";
+import { loginUrlFor } from "@slotsense/api-client/navigation";
 import { makeQueryClient, queryKeys } from "@/lib/query";
 
 export function Providers({ children }: { children: ReactNode }) {

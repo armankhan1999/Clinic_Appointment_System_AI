@@ -31,7 +31,7 @@ Gradients:
 - `--gradient-glow`: radial lavender/orchid/violet washes on white (`#E9DDFF`, `#F3D3EE`, `#8B6BFF` at low alpha).
 - `--gradient-data`: `#38D7BC -> #239FD2 -> #1470E6` (numbers that grow).
 
-## Semantic tokens (dashboard `apps/web/app/globals.css`)
+## Semantic tokens (`packages/ui/src/styles.css`)
 
 | Token | Value | Notes / contrast |
 |---|---|---|

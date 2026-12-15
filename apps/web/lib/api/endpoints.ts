@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { apiRequest, apiRequestNoContent, setCsrfToken } from "./client";
+import { apiRequest, apiRequestNoContent, setCsrfToken } from "./staff-client";
 import {
   alertAcknowledgedSchema,
   appointmentSchema,

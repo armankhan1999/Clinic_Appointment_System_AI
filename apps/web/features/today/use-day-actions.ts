@@ -10,7 +10,7 @@ import {
   markAttendance,
   resolveTicket,
 } from "@/lib/api/endpoints";
-import { isApiError, isOutcomeUnknown } from "@/lib/api/errors";
+import { isApiError, isOutcomeUnknown } from "@slotsense/api-client/errors";
 import { queryKeys } from "@/lib/query";
 
 /** Mutations used on the Today screen. Every success refreshes the schedule and the attention panel. */

@@ -1,0 +1,31 @@
+{
+  "name": "@slotsense/config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    "./eslint": "./eslint.mjs",
+    "./local-api": "./local-api.mjs",
+    "./playwright": "./playwright.mjs",
+    "./security-headers": "./security-headers.mjs",
+    "./tsconfig.json": "./tsconfig.base.json",
+    "./vitest": "./vitest.mjs"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.19.2",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.1",
+    "eslint-plugin-security": "4.2.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  }
+}

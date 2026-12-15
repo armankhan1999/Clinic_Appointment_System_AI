@@ -14,7 +14,7 @@ import {
   StatusPill,
   attentionReasonText,
 } from "@/components/status";
-import { Button } from "@/components/ui/button";
+import { Button } from "@slotsense/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,12 +22,12 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
+} from "@slotsense/ui/dropdown-menu";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@slotsense/ui/field";
+import { Textarea } from "@slotsense/ui/textarea";
 import type { Appointment, PatientRef } from "@/lib/api/schemas";
 import { CANCEL_REASON_MAX, cancelSchema } from "@/lib/validation/forms";
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 import { useDayActions } from "./use-day-actions";
 

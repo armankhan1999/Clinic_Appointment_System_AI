@@ -5,8 +5,8 @@ Requires Node.js 22 or newer (`package.json` `engines`; Next.js needs 20.9+, and
 ## Run (PowerShell)
 
 ```powershell
+npm ci                   # in the repository root: one install for every app and package
 Set-Location apps/web
-npm ci
 $env:API_PORT = "8010"   # the port clinic-api listens on; 8000 by default
 npm run dev              # http://localhost:3000, API reached through /api/v1 on the same origin
 ```
@@ -47,8 +47,8 @@ The specs cover every staff screen (sign-in and lockout, Today and the attention
 |---|---|
 | `app/` | Routes: `login`, `(staff)` (session gate + shell: Today, Book appointment), `(staff)/admin/*` (admin gate: doctors, FAQ, settings, staff, audit, metrics) |
 | `features/` | Screen components: `today`, `booking`, `admin/{doctors,faq,settings,staff,audit,metrics}`, `auth` |
-| `components/` | Shell, gates, states (loading/empty/error/forbidden), status pills, confirm dialog, toasts; `ui/` is shadcn source |
-| `lib/api/` | Typed client (`client.ts`), contract schemas (`schemas.ts`), endpoints, `ApiError`, field-error mapping |
+| `components/` | Shell, gates, states (loading/empty/error/forbidden), status pills, confirm dialog, toasts. The shadcn primitives and the design tokens are in [`packages/ui`](../../packages/ui) |
+| `lib/api/` | The staff API client (`staff-client.ts`, built with [`packages/api-client`](../../packages/api-client), which also has `ApiError` and field-error mapping), contract schemas (`schemas.ts`), endpoints |
 | `lib/clinic-today.ts` | `useClinicToday()`: today's date from `GET /api/v1/clinic/today` in the clinic time zone, refreshed every 5 minutes; the PC's date is used only until the first answer (D-40) |
 | `lib/validation/` | Zod form schemas, including the weekly-schedule rules |
 | `proxy.ts` | Optimistic redirect to `/login` when the session cookie is missing (authorization stays in the API) |
@@ -60,5 +60,5 @@ The specs cover every staff screen (sign-in and lockout, Today and the attention
 - Phone lookups are `POST /api/v1/patients/lookup` with the number in the body, so it never appears in a URL (D-41).
 - A 401 clears cached data and does a full navigation to `/login?next=…` (validated against open redirects). A 403 shows a "not allowed" state.
 - Errors show the API's message and its `request_id` ("Support reference"). The console never receives response values (patient names or phones); a response that breaks the contract is logged with its path and field names only.
-- Headers from `next.config.ts` on every non-API path: CSP (no `unsafe-eval` in production; `unsafe-inline` scripts are needed by Next.js without per-request nonces, accepted as a residual risk in D-42), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` + `frame-ancestors 'none'`, `Cross-Origin-Opener-Policy: same-origin`, minimal `Permissions-Policy`. HSTS belongs on the HTTPS terminator when there is one; none is configured today.
+- Headers from `next.config.ts` (built in `packages/config/security-headers.mjs`) on every non-API path: CSP (no `unsafe-eval` in production; `unsafe-inline` scripts are needed by Next.js without per-request nonces, accepted as a residual risk in D-42), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` + `frame-ancestors 'none'`, `Cross-Origin-Opener-Policy: same-origin`, minimal `Permissions-Policy`. HSTS belongs on the HTTPS terminator when there is one; none is configured today.
 - Staff accounts > New password sends `PATCH /api/v1/staff-users/{id}` with `password` (12+ characters, typed twice); the API then ends every session of that person. It is not offered on your own account.

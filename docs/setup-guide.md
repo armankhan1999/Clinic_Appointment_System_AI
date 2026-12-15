@@ -594,11 +594,10 @@ Set-Location ../..
 ## 11. Install the dashboard
 
 ```powershell
-Set-Location apps/web
 npm ci
-Set-Location ../..
 ```
 
+Run it in the project root, not in `apps/web`: one install covers the dashboard and every other web app.
 `npm ci` installs the exact versions in `package-lock.json`, which takes a few minutes. At the end npm may print
 a line about vulnerabilities and suggest `npm audit fix`. **Don't run `npm audit fix`**: it changes the tested
 versions. On a fresh copy (17 Nov 2026), `npm audit` listed 7 moderate issues, all in development tools. The
@@ -777,8 +776,7 @@ uv run python -m alembic --name platform -x schema_set=dev upgrade head
 uv run python -m alembic --name tenant -x schema_set=dev upgrade head
 uv run python -m alembic --name platform -x schema_set=test upgrade head
 uv run python -m alembic --name tenant -x schema_set=test upgrade head
-Set-Location ../web; npm ci
-Set-Location ../..
+Set-Location ../..; npm ci
 pwsh scripts/start.ps1 -Rebuild
 ```
 
@@ -859,7 +857,7 @@ except the live, evaluation and end-to-end tests.
 | `Activate.ps1 cannot be loaded because running scripts is disabled on this system` (step 10.4, Way B) | The window is the old Windows PowerShell 5, which can block all scripts. PowerShell 7 allows scripts made on your PC | Use a PowerShell 7 window (step 3.3). Or skip activating and call the environment's Python by its path, for example `.\.venv\Scripts\python.exe -m pip check`. Don't change Windows security settings |
 | `ModuleNotFoundError: No module named 'clinic'` (or another package name) after installing with pip | The virtual environment isn't active in this window, or line 5 of Way B was skipped | In `apps/backend` run `.\.venv\Scripts\Activate.ps1`, and if needed `python -m pip install --no-deps -e .` |
 | `start.ps1`: `.env is missing` | Step 8 not done, or you are in the wrong folder | Run from the project root; create `.env` |
-| `start.ps1`: `Dashboard dependencies are missing` | Step 11 not done | `Set-Location apps/web; npm ci` |
+| `start.ps1`: `Dashboard dependencies are missing` | Step 11 not done, or done in `apps/web` | In the project root: `npm ci` |
 | `start.ps1`: `The stack looks like it is already running (logs\stack.pids exists)` | It is running, or the PC restarted without `stop.ps1` | If it is running: `pwsh scripts/stop.ps1`. After a PC restart: `Remove-Item logs\stack.pids` (see step 14). Then start again |
 | `start.ps1`: `Port 8000 is already in use` or `Port 3000 is already in use` | Another program uses the port | Change `API_PORT` in `.env`, or use `-WebPort 3100` |
 | `start.ps1`: `The api process exited early` / `bot` / `web` | That program crashed at start | Read `logs\<part>.err.log`. The most common cause is a missing or wrong value in `.env` (the error names the setting) |
@@ -942,7 +940,7 @@ More known issues and what each log event means: [`docs/operations/runbook.md`](
 | Check the platform schema holds no patient data | `apps/backend`: `uv run python scripts/lint_platform_schema.py --schema-set dev` |
 | Demo data | `apps/backend`: `uv run python scripts/seed.py --target dev` |
 | New admin from the command line | `apps/backend`: `uv run python scripts/create_admin.py --target dev --username <name> --display-name "<Name>"` |
-| Install dashboard | `apps/web`: `npm ci` |
+| Install dashboard | Project root: `npm ci` |
 | Start everything | `pwsh scripts/start.ps1` (`-WebPort 3100`, `-NoBot`, `-Rebuild`, `-Dev`) |
 | Stop everything | `pwsh scripts/stop.ps1` |
 | Restart one part | `pwsh scripts/restart.ps1 -Part api` or `-Part bot` |

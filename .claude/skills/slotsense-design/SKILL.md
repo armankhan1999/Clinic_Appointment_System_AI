@@ -52,7 +52,7 @@ Work as one senior design team. Before you finish, review the work through every
 
 1. Read the relevant reference files: [tokens](references/tokens.md), [components](references/components.md),
    [motion](references/motion.md), and finish with the [review checklist](references/review-checklist.md).
-2. Read the existing component or page first and reuse primitives from `components/ui/*` (dashboard)
+2. Read the existing component or page first and reuse primitives from `packages/ui/src/*` (`@slotsense/ui/*`)
    or `components/*` (site). Extend variants instead of copying classes.
 3. For Next.js APIs, read `node_modules/next/dist/docs/` in the app you are changing (Next 16 differs
    from older versions). For library APIs (GSAP, Lenis, Radix), check current docs (Context7) first.

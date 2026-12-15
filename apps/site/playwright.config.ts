@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { browserTests } from "@slotsense/config/playwright";
 
 /*
  * End-to-end tests against the production build of the product site. The site has no backend, so the
@@ -6,16 +7,15 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const port = Number(process.env.SITE_E2E_PORT ?? 3200);
 
+const shared = browserTests(!!process.env.CI);
+
 export default defineConfig({
-  testDir: "./tests/e2e",
+  ...shared,
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
-  forbidOnly: !!process.env.CI,
-  reporter: [["list"], ["html", { open: "never" }]],
   use: {
+    ...shared.use,
     baseURL: `http://localhost:${port}`,
-    trace: "retain-on-failure",
-    screenshot: "only-on-failure",
   },
   webServer: {
     command: `npm run start -- --port ${port}`,

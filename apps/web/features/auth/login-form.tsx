@@ -8,12 +8,12 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { RequestReference } from "@/components/states";
-import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Button } from "@slotsense/ui/button";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@slotsense/ui/field";
+import { Input } from "@slotsense/ui/input";
 import { login } from "@/lib/api/endpoints";
-import { ApiError, toApiError } from "@/lib/api/errors";
-import { safeNextPath } from "@/lib/navigation";
+import { ApiError, toApiError } from "@slotsense/api-client/errors";
+import { safeNextPath } from "@slotsense/api-client/navigation";
 import { queryKeys } from "@/lib/query";
 import { loginSchema, type LoginForm as LoginValues } from "@/lib/validation/forms";
 

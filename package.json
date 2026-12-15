@@ -1,0 +1,12 @@
+{
+  "name": "slotsense-ai",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "apps/web",
+    "apps/site",
+    "packages/*"
+  ]
+}

@@ -9,11 +9,11 @@ import { Controller, useForm } from "react-hook-form";
 
 import { PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState, RefetchNotice } from "@/components/states";
-import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Button } from "@slotsense/ui/button";
+import { Field, FieldError, FieldLabel } from "@slotsense/ui/field";
+import { Input } from "@slotsense/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@slotsense/ui/table";
 import { AUDIT_PAGE_SIZE, getAuditLog, type AuditFilters } from "@/lib/api/endpoints";
 import { formatUtcTimestamp } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";

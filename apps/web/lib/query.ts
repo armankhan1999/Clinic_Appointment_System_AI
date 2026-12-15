@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-import { isApiError } from "@/lib/api/errors";
+import { isApiError } from "@slotsense/api-client/errors";
 
 /** Schedule and attention refresh often enough that new bot bookings appear within a minute (E6-S2-AC2). */
 export const LIVE_REFRESH_MS = 30_000;

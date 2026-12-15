@@ -1,13 +1,16 @@
 # Data layer: API client, TanStack Query and rendering
 
-## The API client (`apps/web/lib/api/client.ts`)
+## The API client (`packages/api-client/src/client.ts`)
+
+Each app builds its own instance with `createApiClient` (for example `apps/web/lib/api/staff-client.ts`) and
+keeps its own session schema and CSRF token.
 
 - `apiRequest(path, schema, options)` sends the request and validates the JSON with a zod schema; a
-  mismatch throws `ApiError` code `BAD_RESPONSE` and is reported with the request id (`client.ts:247-256`).
-- `apiRequestNoContent` for 204 responses (`client.ts:259`).
-- Default timeout 15 s (`client.ts:14`), overridable with `timeoutMs`; callers pass `signal` from TanStack
+  mismatch throws `ApiError` code `BAD_RESPONSE` and is reported with the request id (`requestJson`).
+- `apiRequestNoContent` for 204 responses.
+- Default timeout 15 s (`DEFAULT_TIMEOUT_MS`), overridable with `timeoutMs`; callers pass `signal` from TanStack
   Query so cancelled queries abort.
-- Errors are always `ApiError` (`lib/api/errors.ts`); `toApiError` wraps anything thrown.
+- Errors are always `ApiError` (`@slotsense/api-client/errors`); `toApiError` wraps anything thrown.
 - Endpoint functions live in `lib/api/endpoints.ts`, schemas in `lib/api/schemas.ts`. Components never
   call `fetch` directly.
 
@@ -54,13 +57,13 @@ Phase 1 polls every 30 s (`lib/query.ts:5-6`), too slow for "call next" or a wai
 - 15 s heartbeat, server recycle after 30 minutes, reconnect with `Last-Event-ID`, a 5-minute replay
   buffer, `event: resync` after a longer gap (refetch everything visible).
 - After three failed reconnects in two minutes the tab drops to 30-second polling with
-  `X-Background-Refresh` (`client.ts:161-163`) and says so in text.
+  `X-Background-Refresh` (`send` in `client.ts`) and says so in text.
 - Not verified (LLD): CloudFront and ALB pass-through of `text/event-stream` without buffering, SSE
   through the Next.js dev rewrite, and the 2,000-stream load target.
 
 ## Server and client components
 
-- Next.js 16 with `cacheComponents` and `partialPrefetching` on (`next.config.ts:52-53`). Read
+- Next.js 16 with `cacheComponents` and `partialPrefetching` on (`apps/web/next.config.ts`). Read
   `node_modules/next/dist/docs/` (caching, Server and Client Components, `proxy`) before choosing where
   data loads.
 - Server Components render the shell; the browser owns live tenant data through TanStack Query (LLD

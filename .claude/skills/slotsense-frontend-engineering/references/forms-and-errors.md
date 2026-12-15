@@ -16,7 +16,7 @@
 
 - The server is authoritative. Phase 1: 422 `VALIDATION_ERROR` names fields in `details.fields` using
   FastAPI locations such as `body.patient.full_name`; `applyApiFieldErrors(error, setError, map)` marks the
-  mapped form fields and focuses the first (`lib/api/field-errors.ts:25-33`); unmapped fields fall back to
+  mapped form fields and focuses the first (`packages/api-client/src/field-errors.ts:25-33`); unmapped fields fall back to
   a form-level message.
 - Phase 2 (LLD 12.13): the same helper reads RFC 9457 `errors[].pointer` (JSON Pointer, for example
   `/patient/dob`) as well, during the move from the Phase 1 envelope. Schemas come from the shared
@@ -34,7 +34,7 @@ and never for 5xx. The request id is always shown as "Support reference".
 | `VALIDATION_ERROR` (422) | Mark fields, focus the first |
 | `UNAUTHENTICATED` (401) | Clear the cache, go to sign-in with `next` (handled by the client) |
 | `REAUTH_REQUIRED` (401) | Re-authentication redirect, then retry the action |
-| `FORBIDDEN` (403) | No-access state; a CSRF reason is refreshed and retried once (`client.ts:217-237`) |
+| `FORBIDDEN` (403) | No-access state; a CSRF reason is refreshed and retried once (`execute` in `client.ts`) |
 | `ENTITLEMENT_REQUIRED` (403) | Plan state with the admin contact (the backlog's code string differs: `slotsense-backend-standards`) |
 | `TENANT_SUSPENDED` (403) | Full-page state |
 | `NOT_FOUND` (404) | "Not found or no longer available"; also returned for another tenant's or another branch's ids, so ids cannot be probed |
@@ -55,7 +55,7 @@ LLD section 11 confirms them.
 ## Outcome unknown
 
 `isOutcomeUnknown(error)` is true when a request got no HTTP answer (timeout or dropped connection)
-(`lib/api/errors.ts:86-92`). For a write the server may have done it, so:
+(`packages/api-client/src/errors.ts:86-92`). For a write the server may have done it, so:
 
 1. Tell the user "We could not confirm this. Check before trying again."
 2. Refetch the affected data (for a booking, the patient's appointments for that day).

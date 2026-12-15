@@ -25,8 +25,8 @@ malformed value fails `next build` instead of shipping a broken link.
 ## Run and check (PowerShell)
 
 ```powershell
+npm ci                               # in the repository root: one install for every app and package
 Set-Location apps/site
-npm ci
 Copy-Item .env.example .env.local   # then edit the two values
 npm run dev                          # http://localhost:3200
 npm run lint

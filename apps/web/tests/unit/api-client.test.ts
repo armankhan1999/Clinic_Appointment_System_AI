@@ -4,17 +4,16 @@ import { z } from "zod";
 import {
   apiRequest,
   buildUrl,
-  errorFromResponse,
   fetchSession,
   getCsrfToken,
-  noteUserInput,
   setCsrfToken,
   setSessionChangedHandler,
   setSessionUserSource,
   setUnauthenticatedHandler,
-} from "@/lib/api/client";
+} from "@/lib/api/staff-client";
 import { cancelAppointment, findPatientsByPhone, login, logout } from "@/lib/api/endpoints";
-import { ApiError } from "@/lib/api/errors";
+import { errorFromResponse, noteUserInput } from "@slotsense/api-client/client";
+import { ApiError } from "@slotsense/api-client/errors";
 
 import { errorEnvelope, jsonResponse, sessionBody, stubFetch } from "./helpers";
 

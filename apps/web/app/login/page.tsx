@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { BrandMark, BrandWordmark } from "@/components/brand-mark";
+import { BrandMark, BrandWordmark } from "@slotsense/ui/brand-mark";
 import { SlotBoardArt } from "@/components/slot-board-art";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@slotsense/ui/skeleton";
 import { LoginForm } from "@/features/auth/login-form";
 
 export const metadata: Metadata = { title: "Sign in" };

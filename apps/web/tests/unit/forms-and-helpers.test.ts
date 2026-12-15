@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addDays, formatRelative, formatUtcTimestamp, isIsoDate, mondayOf, toHourMinute, todayIso } from "@/lib/dates";
-import { loginUrlFor, safeNextPath } from "@/lib/navigation";
+import { loginUrlFor, safeNextPath } from "@slotsense/api-client/navigation";
 import {
   auditFilterSchema,
   cancelSchema,

@@ -31,8 +31,8 @@ uv run python -m pip_audit --skip-editable
 ## Frontends (`apps/web`, `apps/site`, and later `apps/patient`, `apps/ops`)
 
 ```powershell
+npm ci             # in the repository root: npm workspaces, one lockfile
 cd apps/web
-npm ci
 npm run lint
 npx tsc --noEmit
 npm run test
@@ -40,6 +40,9 @@ npm run build
 npm audit --omit=dev --audit-level=high
 npm run test:e2e   # Playwright against the real running stack
 ```
+
+Changed `packages/*`? Run `npm run lint`, `npm run typecheck` and `npm run test` in that package, then the checks
+of every app that uses it.
 
 `apps/web` Playwright tests run against the real stack with the seed loaded, one worker, desktop and
 tablet projects (`apps/web/playwright.config.ts`). CI runs Playwright only for `apps/site`

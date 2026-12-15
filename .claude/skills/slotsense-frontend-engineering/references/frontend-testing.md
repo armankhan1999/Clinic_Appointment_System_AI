@@ -45,7 +45,7 @@ npm run test:e2e    # playwright test (needs the running stack)
   ABHA patterns; only `/embed/*` frameable and only by registered origins; an SSE event updates the screen
   within 2 seconds and a blocked stream falls back to polling with its notice; Hindi locale rendering;
   the patient OTP flow (3 wrong attempts then the 15-minute block); a keyboard-only pass of the main
-  flows. Any "[api] response did not match the contract" log (`lib/api/client.ts:145-152`) fails the
+  flows. Any "[api] response did not match the contract" log (`reportBadResponse` in `packages/api-client/src/client.ts`) fails the
   run. Not verified (LLD): routing two tenant hostnames to the local patient app in CI.
 
 ## Live check before hand-off

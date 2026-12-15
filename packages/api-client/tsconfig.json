@@ -1,0 +1,7 @@
+{
+  "extends": "@slotsense/config/tsconfig.json",
+  "compilerOptions": {
+    "incremental": false
+  },
+  "include": ["src", "tests", "*.mts"]
+}

@@ -108,14 +108,26 @@ Application Control blocks the `pytest.exe` launcher (os error 4551), use `uv ru
 The staff dashboard is a Next.js app in [`apps/web`](apps/web/README.md) (Node.js 22 or newer, as `package.json` `engines` says; the test tooling's jsdom 30.1.3 declares Node `^22.22.2 || ^24.15.0 || >=26.0.0`, and Next.js alone needs 20.9+; CI uses Node 24). The browser only talks to the dashboard's origin; `/api/v1/*` is rewritten to the API on `127.0.0.1:%API_PORT%`, so set `API_PORT` to the same value as the API (8010 on the original dev PC) **before** `npm run dev` or `npm run build`.
 
 ```powershell
+npm ci                 # in the repository root: one install for every app and package
 Set-Location apps/web
-npm ci
 $env:API_PORT = "8010"
 npm run dev            # terminal 3: http://localhost:3000
 npm run lint; npx tsc --noEmit; npm run test; npm run build
 ```
 
 Playwright E2E specs (`npm run test:e2e`) need the API, the dashboard and seeded staff accounts; see [`apps/web/README.md`](apps/web/README.md). Design rules: [`docs/design/design-system.md`](docs/design/design-system.md).
+
+## Frontend workspaces
+
+The frontends are npm workspaces with one `package-lock.json` in the repository root (decision FE-03). Run `npm ci` there; run each app's `npm run lint`, `test`, `build` and `dev` in its own folder as before.
+
+| Package | Contents |
+|---|---|
+| [`packages/ui`](packages/ui) | Design tokens (`styles.css`), UI primitives, brand mark, `cn` |
+| [`packages/api-client`](packages/api-client) | Same-origin API client (`createApiClient`), `ApiError`, form field errors, safe `next` paths |
+| [`packages/config`](packages/config) | ESLint, TypeScript, Vitest and Playwright presets, the security-header builder, the local API rewrite |
+
+Packages never import an app. `apps/site` uses only `packages/config`. Check the packages from the repository root with `npm run lint --workspace packages/ui` (also `typecheck` and `test`).
 
 ## Product site
 

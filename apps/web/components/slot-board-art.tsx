@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@slotsense/ui/utils";
 
 /*
  * Decorative "day board" for the sign-in panel: a morning of 30-minute slots across three doctors.
