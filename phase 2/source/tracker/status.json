@@ -497,6 +497,78 @@
    "date": "15 Dec 2026",
    "commit": "355d37b",
    "note": "The SQL-formatting guard scans every module under src/clinic and migrations (pinned by a test) and now fails on f-string, %, .format, + or join in any argument of a call that runs SQL, keyword or not. Probe files in both trees failed the build and were removed; 3 schema-name templates found and allow-listed with reasons."
+  },
+  "P3-S01-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P3-S08-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P4-S02-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P2-S08-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P5-S01-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P5-S05-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P5-S07-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P6-S01-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P6-S04-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P7-S01-T02": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P7-S02-T04": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
+  },
+  "P7-S03-T01": {
+   "status": "deferred",
+   "date": "15 Dec 2026",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
   }
  },
  "log": [
@@ -803,6 +875,26 @@
    "status": "done",
    "commit": "ea2ec78",
    "note": "Separate api, gateway, worker and scheduler entrypoints (clinic.entrypoints.*). Since P1-S03-T02 the worker and scheduler stay up on their health port and exit 0 on SIGTERM; they no longer exit 69. Dockerfile deferred with the cloud work."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P3-S01-T01",
+    "P3-S08-T01",
+    "P4-S02-T01",
+    "P2-S08-T01",
+    "P5-S01-T01",
+    "P5-S05-T01",
+    "P5-S07-T01",
+    "P6-S01-T01",
+    "P6-S04-T01",
+    "P7-S01-T02",
+    "P7-S02-T04",
+    "P7-S03-T01"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred with the other cloud and CI/CD work (owner's request, 15 Dec 2026): needs an AWS or GCP account, a deployed environment or a CI workflow. Tasks that depend on it are built now against the local adapter (D-69) and get their cloud adapter when this task runs."
   }
  ]
 }
