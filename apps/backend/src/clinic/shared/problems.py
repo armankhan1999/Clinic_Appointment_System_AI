@@ -1,9 +1,10 @@
 """Renders `ProblemError` as RFC 9457 `application/problem+json` (backend LLD 6.5, catalogue 11.1).
 
 Every body has `type` (urn:slotsense:problem:<code in kebab case>), `title`, `status`, `detail`, `instance`
-and the extensions `code`, `request_id` and `retryable`, plus the problem's own extensions (`errors` on a
-VALIDATION_ERROR); nothing else, so no data, SQL or stack trace can reach a client. Phase 1 endpoints keep
-their `{"error": ...}` envelope until they move (frontend 12.13); their 422 carries both shapes.
+and the extensions `code`, `request_id` and `retryable`, plus the ones the error itself declares, such as
+`feature` or a VALIDATION_ERROR's `errors`; nothing else, so no data, SQL or stack trace can reach a client.
+Phase 1 endpoints keep their `{"error": ...}` envelope until they move (frontend 12.13); their 422 carries
+both shapes.
 """
 
 from collections.abc import Collection
@@ -26,6 +27,7 @@ PROBLEM_TYPE_PREFIX: Final = "urn:slotsense:problem:"
 def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> JSONResponse:
     """`phase1` adds the members that clients of the Phase 1 envelope still read."""
     body: dict[str, Any] = {
+        **problem.extensions,  # first, so no extension replaces a standard member
         "type": PROBLEM_TYPE_PREFIX + problem.code.lower().replace("_", "-"),
         "title": problem.title,
         "status": problem.status,
@@ -37,7 +39,6 @@ def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> 
         code=problem.code,
         request_id=request_id_var.get(),
         retryable=problem.retryable,
-        **problem.extensions,
         **phase1,
     )
     return JSONResponse(body, status_code=problem.status, media_type=PROBLEM_MEDIA_TYPE)

@@ -15,7 +15,7 @@ class ProblemError(Exception):
     """A failure with a stable, upper snake case wire code.
 
     `detail` is plain English for staff; it never holds personal data, SQL, stack traces or provider bodies.
-    `extensions` are extra members of the problem body and follow the same rule.
+    The same holds for `extensions`, the extra members of the problem body the code's catalogue row names.
     """
 
     code: ClassVar[str]
@@ -63,3 +63,27 @@ class MissingTenantContext(ProblemError):  # noqa: N818  # name fixed by backend
     def __init__(self, *, source: MissingContextSource = "process") -> None:
         super().__init__("Something went wrong. Please try again.")
         self.source: MissingContextSource = source
+
+
+class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """The tenant does not have a plan feature (P2-S07-AC1); says nothing about other plans or tenants.
+
+    `confirmed` is False when an outage decided it: the hospital may well be paying for the feature, so the
+    detail does not claim otherwise.
+    """
+
+    code = "FEATURE_NOT_IN_PLAN"
+    status = 403
+    title = "Not in plan"
+
+    def __init__(self, feature: str, *, name: str | None = None, confirmed: bool = True) -> None:
+        label = name or "This feature"
+        if confirmed:
+            detail = f"{label} is not included in your hospital's plan."
+        else:
+            detail = (
+                f"We can't confirm right now that your hospital's plan includes {name or 'this feature'}. "
+                "Please try again in a few minutes."
+            )
+        super().__init__(detail, feature=feature)
+        self.feature = feature
