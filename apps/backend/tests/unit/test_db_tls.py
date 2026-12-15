@@ -59,3 +59,14 @@ def test_driver_timeouts_bound_every_connection_and_command() -> None:
     assert args["timeout"] == 10
     assert args["command_timeout"] == 15, "longer than the role statement_timeout (10 s)"
     assert args["server_settings"] == {"application_name": "clinic-clinic_test_app"}
+
+
+def test_migrations_can_lift_the_client_command_timeout() -> None:
+    """migrations/env.py passes None: lock_timeout bounds its waits (data LLD 4.1 rules M-3, M-4)."""
+    from clinic.config import DbTarget
+    from clinic.db.session import connect_args
+
+    settings = make_settings(env="test", db_ssl="disable")
+    args = connect_args(DbTarget.migrator(settings, settings.db_test_schema), settings, command_timeout=None)
+    assert args["command_timeout"] is None
+    assert args["timeout"] == 10, "connecting stays bounded"

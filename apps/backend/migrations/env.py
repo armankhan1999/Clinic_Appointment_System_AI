@@ -67,7 +67,9 @@ def _run(connection: Connection) -> None:
 
 
 async def _run_async() -> None:
-    engine = make_engine(target, settings, null_pool=True)
+    # No client-side statement limit: lock_timeout bounds every wait (data LLD 4.1 rules M-3, M-4), and a
+    # concurrent index build waits for each open writer of its table; cancelling it leaves it half built.
+    engine = make_engine(target, settings, null_pool=True, command_timeout=None)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(_run)

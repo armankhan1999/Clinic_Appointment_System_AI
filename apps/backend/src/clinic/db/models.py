@@ -76,9 +76,9 @@ def _tenant_id() -> Mapped[uuid.UUID]:
     return mapped_column(server_default=FetchedValue())
 
 
-def _phase1_tenant_id() -> Mapped[uuid.UUID | None]:
-    # Nullable, defaulting to tenant 1, until revisions 0005 and 0009. An explicit NULL from the ORM would
-    # bypass that default, hence FetchedValue.
+def _phase1_tenant_id() -> Mapped[uuid.UUID]:
+    # NOT NULL from revision 0005; the default stays tenant 1's constant until revision 0009. FetchedValue
+    # keeps the ORM from sending a value, so the database default applies.
     return mapped_column(server_default=FetchedValue())
 
 
@@ -88,10 +88,13 @@ def _version() -> Mapped[int]:
 
 class StaffUser(Base):
     __tablename__ = "staff_users"
-    __table_args__ = (Index("ux_staff_users_username_lower", func.lower(text("username")), unique=True),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index("ux_staff_users_tenant_username", "tenant_id", func.lower(text("username")), unique=True),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     username: Mapped[str]
     display_name: Mapped[str]
     password_hash: Mapped[str]
@@ -108,10 +111,13 @@ class StaffUser(Base):
 
 class StaffSession(Base):
     __tablename__ = "staff_sessions"
-    __table_args__ = (Index("ix_staff_sessions_staff_user_id", "staff_user_id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index("ix_staff_sessions_staff_user_id", "staff_user_id"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     staff_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("staff_users.id", ondelete="CASCADE"))
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     created_at: Mapped[datetime] = _created_at()
@@ -122,9 +128,10 @@ class StaffSession(Base):
 
 class ClinicSettings(Base):
     __tablename__ = "clinic_settings"
+    __table_args__ = (UniqueConstraint("tenant_id", "id"),)
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     clinic_name: Mapped[str]
     phone: Mapped[str]
     address: Mapped[str]
@@ -145,10 +152,10 @@ class ClinicSettings(Base):
 
 class Doctor(Base):
     __tablename__ = "doctors"
-    __table_args__ = (Index("ix_doctors_active", "active"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "id"), Index("ix_doctors_active", "active"))
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     name: Mapped[str]
     specialty: Mapped[str]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
@@ -159,10 +166,13 @@ class Doctor(Base):
 
 class DoctorSchedule(Base):
     __tablename__ = "doctor_schedules"
-    __table_args__ = (Index("ix_doctor_schedules_doctor_id_weekday", "doctor_id", "weekday"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index("ix_doctor_schedules_doctor_id_weekday", "doctor_id", "weekday"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"))
     weekday: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
@@ -175,10 +185,10 @@ class DoctorSchedule(Base):
 
 class DoctorLeave(Base):
     __tablename__ = "doctor_leaves"
-    __table_args__ = (UniqueConstraint("doctor_id", "leave_date"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "id"), UniqueConstraint("doctor_id", "leave_date"))
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"))
     leave_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(server_default=text("''"))
@@ -188,11 +198,28 @@ class DoctorLeave(Base):
 
 class Patient(Base):
     __tablename__ = "patients"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index(
+            "ux_patients_tenant_phone",
+            "tenant_id",
+            "phone",
+            unique=True,
+            postgresql_where=text("phone IS NOT NULL"),
+        ),
+        Index(
+            "ux_patients_tenant_telegram",
+            "tenant_id",
+            "telegram_user_id",
+            unique=True,
+            postgresql_where=text("telegram_user_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
-    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
-    phone: Mapped[str | None] = mapped_column(unique=True)
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
+    phone: Mapped[str | None]
     full_name: Mapped[str | None]
     consent_at: Mapped[datetime | None]
     consent_source: Mapped[str | None]
@@ -206,8 +233,11 @@ class Patient(Base):
 class Appointment(Base):
     __tablename__ = "appointments"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        Index("ux_appointments_tenant_ref", "tenant_id", "ref", unique=True),
         Index(
             "ux_appt_doctor_start_booked",
+            "tenant_id",
             "doctor_id",
             "start_time",
             unique=True,
@@ -219,9 +249,9 @@ class Appointment(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     ref: Mapped[str] = mapped_column(
-        unique=True, server_default=text("format_appointment_ref(nextval('appointment_ref_seq'))")
+        server_default=text("format_appointment_ref(nextval('appointment_ref_seq'))")
     )
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"))
@@ -246,10 +276,10 @@ class Appointment(Base):
 
 class Reminder(Base):
     __tablename__ = "reminders"
-    __table_args__ = (UniqueConstraint("appointment_id", "type"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "id"), UniqueConstraint("appointment_id", "type"))
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     appointment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("appointments.id", ondelete="RESTRICT"))
     type: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'pending'"))
@@ -263,6 +293,7 @@ class Reminder(Base):
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("appointment_id", "kind"),
         Index(
             "ix_notifications_pending_next_attempt_at",
@@ -272,7 +303,7 @@ class Notification(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     appointment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("appointments.id", ondelete="RESTRICT"))
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     kind: Mapped[str]
@@ -288,6 +319,7 @@ class Notification(Base):
 class HandoffTicket(Base):
     __tablename__ = "handoff_tickets"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
         Index(
             "ux_handoff_tickets_open_per_patient",
             "patient_id",
@@ -297,7 +329,7 @@ class HandoffTicket(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
@@ -310,6 +342,7 @@ class HandoffTicket(Base):
 class EmergencyAlert(Base):
     __tablename__ = "emergency_alerts"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
         Index(
             "ix_emergency_alerts_unacknowledged",
             "created_at",
@@ -318,7 +351,7 @@ class EmergencyAlert(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     patient_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created_at()
@@ -328,10 +361,15 @@ class EmergencyAlert(Base):
 
 class ClinicInfo(Base):
     __tablename__ = "clinic_info"
+    # The Phase 1 name, now per tenant: services/admin.py maps it to "topic taken" (rule M-10).
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "topic", name="uq_clinic_info_topic"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
-    topic: Mapped[str] = mapped_column(unique=True)
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
@@ -343,12 +381,13 @@ class ClinicInfo(Base):
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
         Index("ix_audit_log_ts", text("ts DESC")),
         Index("ix_audit_log_patient_id_ts", "patient_id", text("ts DESC")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     ts: Mapped[datetime] = mapped_column(server_default=func.now())
     actor_type: Mapped[str]
     actor_id: Mapped[str | None]
@@ -367,7 +406,7 @@ class LoginFailure(Base):
     __table_args__ = (Index("ix_login_failures_updated_at", "updated_at"),)
 
     username_hash: Mapped[bytes] = mapped_column(primary_key=True)
-    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]
