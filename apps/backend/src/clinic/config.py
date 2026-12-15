@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BeforeValidator, Field, FilePath, SecretStr, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Field,
+    FilePath,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -31,25 +39,51 @@ class ProcessSettings(BaseSettings):
 
 
 MAX_ROTATING_SECRETS = 2
+# An HMAC key shorter than the hash output (32 bytes for SHA-256) is "strongly discouraged" (RFC 2104,
+# section 3); AUTH_SECRET keys an HMAC too.
+MIN_SECRET_CHARS = 32
 # Meta's webhook payloads can be up to 3 MB (backend LLD 7.6); a lower cap would refuse real deliveries.
 MIN_WEBHOOK_BODY_BYTES = 3 * 1024 * 1024
+# Template values from .env.example (replace-with-..., change-me) and the LLD catalogue
+# (<from-secrets-manager>, <current>,<previous>). A host started from the template would otherwise accept
+# signatures anyone can forge.
+_PLACEHOLDER = re.compile(r"replace-with|change-?me|<[^<>]*>", re.IGNORECASE)
 
 
-def _rotating_secrets(value: object) -> object:
-    """Comma-separated values from the environment; an empty value means none configured."""
+def _not_a_placeholder(value: SecretStr) -> SecretStr:
+    if _PLACEHOLDER.search(value.get_secret_value()):
+        raise ValueError("is a template placeholder, not a secret")
+    return value
+
+
+def _webhook_secret(value: SecretStr) -> SecretStr:
+    if len(value.get_secret_value()) < MIN_SECRET_CHARS:
+        raise ValueError(f"each value needs at least {MIN_SECRET_CHARS} characters")
+    return _not_a_placeholder(value)
+
+
+def _split_rotating(value: object) -> object:
+    """Comma-separated values from the environment, trimmed; an empty or blank value means none configured."""
     if not isinstance(value, str):
         return value
-    if not value.strip():
-        return ()
-    parts = [part.strip() for part in value.split(",")]
-    if not all(parts) or len(parts) > MAX_ROTATING_SECRETS:
-        raise ValueError(f"expected 1 to {MAX_ROTATING_SECRETS} comma-separated non-empty values")
-    return tuple(parts)
+    return tuple(part.strip() for part in value.split(",")) if value.strip() else ()
 
 
-# Current value first, then the previous one while a rotation is in progress (backend LLD 7.6, 11.2). NoDecode
-# keeps pydantic-settings from reading the comma-separated value as JSON.
-RotatingSecrets = Annotated[tuple[SecretStr, ...], NoDecode, BeforeValidator(_rotating_secrets)]
+def _at_most_two(secrets: tuple[SecretStr, ...]) -> tuple[SecretStr, ...]:
+    if len(secrets) > MAX_ROTATING_SECRETS:
+        raise ValueError(f"expected at most {MAX_ROTATING_SECRETS} values (current, then previous)")
+    return secrets
+
+
+# Current value first, then the previous one while a rotation is in progress (backend LLD 7.6, 11.2). Every
+# element is checked whatever the input type (an environment string or Python values). NoDecode keeps
+# pydantic-settings from reading the comma-separated value as JSON.
+RotatingSecrets = Annotated[
+    tuple[Annotated[SecretStr, AfterValidator(_webhook_secret)], ...],
+    NoDecode,
+    BeforeValidator(_split_rotating),
+    AfterValidator(_at_most_two),
+]
 
 
 class GatewaySettings(ProcessSettings):
@@ -96,7 +130,7 @@ class Settings(ProcessSettings):
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr
     # Keys the hashes of attempted staff usernames (never stored in the database). 32+ random characters.
-    auth_secret: SecretStr = Field(min_length=32)
+    auth_secret: SecretStr = Field(min_length=MIN_SECRET_CHARS)
     gemini_model: str
     # One model call attempt. A call past it is sent once more (D-54); a provider that never answers gives
     # the patient the fallback reply after two timeouts, about 16 s (E1-S1-AC3 was 10 s before D-54).
@@ -126,6 +160,11 @@ class Settings(ProcessSettings):
                 "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
             )
         return self
+
+    @field_validator("auth_secret")
+    @classmethod
+    def _auth_secret_is_not_a_placeholder(cls, value: SecretStr) -> SecretStr:
+        return _not_a_placeholder(value)
 
     @field_validator("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
     @classmethod

@@ -7,12 +7,15 @@ never needs a Phase 1 variable such as TELEGRAM_BOT_TOKEN to start.
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from clinic.config import GatewaySettings, ProcessSettings, Settings
 
-META_NEW = "meta-app-secret-new-value"
-META_OLD = "meta-app-secret-old-value"
+# Made-up values; every webhook secret needs 32+ characters.
+META_NEW = "meta-app-secret-new-value-0123456789"
+META_OLD = "meta-app-secret-old-value-0123456789"
+RZP_NEW = "razorpay-webhook-secret-new-0123456789"
+RZP_OLD = "razorpay-webhook-secret-old-0123456789"
 
 
 def gateway_settings(**overrides: Any) -> GatewaySettings:
@@ -37,10 +40,10 @@ def test_the_gateway_starts_without_phase_1_variables(monkeypatch: pytest.Monkey
 
 def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("META_APP_SECRETS", f"{META_NEW}, {META_OLD}")
-    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRETS", "rzp-new,rzp-old")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRETS", f"{RZP_NEW},{RZP_OLD}")
     settings = GatewaySettings(_env_file=None)
     assert [s.get_secret_value() for s in settings.meta_app_secrets] == [META_NEW, META_OLD]
-    assert [s.get_secret_value() for s in settings.razorpay_webhook_secrets] == ["rzp-new", "rzp-old"]
+    assert [s.get_secret_value() for s in settings.razorpay_webhook_secrets] == [RZP_NEW, RZP_OLD]
 
 
 def test_the_meta_app_secret_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,9 +67,9 @@ def test_razorpay_secrets_are_optional_and_empty_means_none_configured() -> None
 
 
 def test_secrets_never_appear_in_repr_or_str() -> None:
-    settings = gateway_settings(meta_app_secrets=f"{META_NEW},{META_OLD}", razorpay_webhook_secrets="rzp-x")
+    settings = gateway_settings(meta_app_secrets=f"{META_NEW},{META_OLD}", razorpay_webhook_secrets=RZP_NEW)
     rendered = repr(settings) + str(settings)
-    for secret in (META_NEW, META_OLD, "rzp-x"):
+    for secret in (META_NEW, META_OLD, RZP_NEW):
         assert secret not in rendered
 
 
@@ -80,3 +83,85 @@ def test_the_gateway_port_is_its_own_setting() -> None:
     assert gateway_settings(gateway_port=8092).gateway_port == 8092
     with pytest.raises(ValidationError):
         gateway_settings(gateway_port=80)
+
+
+# Made-up values of 32+ characters, the length every webhook secret needs (an HMAC-SHA256 key shorter than the
+# 32-byte hash output is "strongly discouraged", RFC 2104 section 3).
+LONG_NEW = "made-up-webhook-secret-new-0123456789"
+LONG_OLD = "made-up-webhook-secret-old-0123456789"
+LONG_THIRD = "made-up-webhook-secret-3rd-0123456789"
+WEBHOOK_SECRET_FIELDS = ("meta_app_secrets", "razorpay_webhook_secrets")
+PLACEHOLDERS = [
+    "replace-with-meta-app-secret",
+    "replace-with-razorpay-webhook-secret",
+    "Replace-With-A-Webhook-Secret-That-Is-Long-Enough",
+    "change-me",
+    "change-me-to-a-long-enough-webhook-secret-value",
+    "changeme-to-a-long-enough-webhook-secret-value",
+    "<from-secrets-manager>",
+    "<current>,<previous>",
+    "<a-placeholder-long-enough-to-pass-the-length-rule>",
+    f"{LONG_NEW},replace-with-previous-secret-of-32-characters",
+]
+
+
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+@pytest.mark.parametrize("field", WEBHOOK_SECRET_FIELDS)
+@pytest.mark.parametrize("value", PLACEHOLDERS)
+def test_template_placeholders_are_never_accepted_as_webhook_secrets(
+    env: str, field: str, value: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        gateway_settings(env=env, **{field: value})
+    assert {error["loc"][0] for error in caught.value.errors()} == {field}
+
+
+@pytest.mark.parametrize("field", WEBHOOK_SECRET_FIELDS)
+@pytest.mark.parametrize("value", ["x", "a" * 31, f"{LONG_NEW},short-previous-secret"])
+def test_webhook_secrets_shorter_than_32_characters_are_refused(field: str, value: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        gateway_settings(**{field: value})
+    assert {error["loc"][0] for error in caught.value.errors()} == {field}
+
+
+@pytest.mark.parametrize("field", WEBHOOK_SECRET_FIELDS)
+@pytest.mark.parametrize(
+    "value",
+    [
+        [""],
+        [SecretStr("")],
+        ["x"],
+        (SecretStr("replace-with-a-long-enough-meta-app-secret"),),
+        [LONG_NEW, LONG_OLD, LONG_THIRD],
+    ],
+    ids=["empty-str", "empty-secretstr", "short", "placeholder", "three-values"],
+)
+def test_webhook_secrets_given_as_python_values_get_the_same_checks(field: str, value: object) -> None:
+    with pytest.raises(ValidationError) as caught:
+        gateway_settings(**{field: value})
+    assert {error["loc"][0] for error in caught.value.errors()} == {field}
+
+
+def test_two_real_looking_secrets_of_32_or_more_characters_are_accepted() -> None:
+    hex_32 = "0123456789abcdef0123456789abcdef"
+    settings = gateway_settings(meta_app_secrets=f"{hex_32},{LONG_OLD}", razorpay_webhook_secrets=[LONG_NEW])
+    assert [s.get_secret_value() for s in settings.meta_app_secrets] == [hex_32, LONG_OLD]
+    assert [s.get_secret_value() for s in settings.razorpay_webhook_secrets] == [LONG_NEW]
+
+
+def env_example_value(name: str) -> str:
+    """The value a variable has in the repository-root .env.example, commented out or not."""
+    from clinic.config import REPO_ROOT_ENV
+
+    lines = REPO_ROOT_ENV.with_name(".env.example").read_text(encoding="utf-8").splitlines()
+    [value] = [
+        line.lstrip("# ").split("=", 1)[1] for line in lines if line.lstrip("# ").startswith(f"{name}=")
+    ]
+    return value
+
+
+@pytest.mark.parametrize("variable", ["META_APP_SECRETS", "RAZORPAY_WEBHOOK_SECRETS"])
+def test_the_env_example_values_of_the_webhook_secrets_are_refused(variable: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        gateway_settings(**{variable.lower(): env_example_value(variable)})
+    assert {error["loc"][0] for error in caught.value.errors()} == {variable.lower()}

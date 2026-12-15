@@ -149,6 +149,28 @@ def test_auth_secret_is_required_long_and_hidden() -> None:
         make_settings(auth_secret="too-short")
 
 
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "replace-with-at-least-32-random-characters",
+        "change-me-change-me-change-me-change-me",
+        "<from-secrets-manager-a-placeholder-value>",
+    ],
+)
+def test_auth_secret_template_placeholders_are_refused_in_every_environment(env: str, value: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        make_settings(env=env, auth_secret=value)
+    assert [error["loc"] for error in caught.value.errors()] == [("auth_secret",)]
+
+
+def test_the_env_example_auth_secret_is_refused() -> None:
+    from .test_process_settings import env_example_value
+
+    with pytest.raises(ValidationError, match="auth_secret"):
+        make_settings(auth_secret=env_example_value("AUTH_SECRET"))
+
+
 def test_env_example_lists_every_setting() -> None:
     """E7-S1-AC2: every setting is documented in .env.example (set, or commented out with its default)."""
     import re

@@ -171,8 +171,11 @@ async def test_an_invalid_or_missing_signature_answers_401_stores_nothing_and_lo
 
 
 async def test_razorpay_accepts_the_previous_secret_from_configuration_during_rotation() -> None:
+    rzp_new, rzp_old = "razorpay-webhook-secret-new-0123456789", "razorpay-webhook-secret-old-0123456789"
     settings = GatewaySettings(
-        _env_file=None, meta_app_secrets="meta-secret", razorpay_webhook_secrets="rzp-new,rzp-old"
+        _env_file=None,
+        meta_app_secrets="meta-app-secret-made-up-0123456789",
+        razorpay_webhook_secrets=f"{rzp_new},{rzp_old}",
     )
     configured = WebhookVerifier(
         secrets={"meta": settings.meta_app_secrets, "razorpay": settings.razorpay_webhook_secrets},
@@ -184,7 +187,7 @@ async def test_razorpay_accepts_the_previous_secret_from_configuration_during_ro
         old = await c.post(
             "/v1/payments/razorpay/acc-1",
             content=body,
-            headers={"X-Razorpay-Signature": sign("rzp-old", body)},
+            headers={"X-Razorpay-Signature": sign(rzp_old, body)},
         )
         retired = await c.post(
             "/v1/payments/razorpay/acc-1",

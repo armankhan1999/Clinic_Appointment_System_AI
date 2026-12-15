@@ -103,7 +103,7 @@ def test_the_gateway_process_listens_on_its_own_port(
 ) -> None:
     server = ServerCall()
     monkeypatch.setattr("uvicorn.run", server)
-    monkeypatch.setenv("META_APP_SECRETS", "meta-secret-for-start")
+    monkeypatch.setenv("META_APP_SECRETS", "made-up-meta-secret-for-start-0123456789")
     monkeypatch.setenv("GATEWAY_PORT", "8092")
     gateway.main()
     assert (server.kwargs["host"], server.kwargs["port"]) == ("127.0.0.1", 8092)
