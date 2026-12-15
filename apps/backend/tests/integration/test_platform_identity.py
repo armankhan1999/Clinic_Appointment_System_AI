@@ -40,19 +40,37 @@ def token_hash() -> bytes:
     return hashlib.sha256(secrets.token_bytes(32)).digest()
 
 
+# The one refusal of every operator function for a session that is not live (data LLD 2.5).
+NO_SESSION = "no live operator session"
+SIGN_IN = text(
+    "insert into operator_sessions (operator_id, token_hash, expires_at, idle_expires_at, mfa_at) "
+    "values (:operator, :hash, now() + interval '8 hours', now() + interval '15 minutes', now())"
+)
+
+
+async def sign_in(owner: AsyncConnection, operator_id: uuid.UUID) -> bytes:
+    """A live session as the ops API opens it after the sign-in and MFA; returns the token's hash."""
+    digest = token_hash()
+    await owner.execute(SIGN_IN, {"operator": operator_id, "hash": digest})
+    return digest
+
+
 @asynccontextmanager
 async def acting_as(conn: AsyncConnection, operator_id: uuid.UUID | None) -> AsyncIterator[None]:
-    """app.operator_id as the ops API sets it from the operator session; cleared afterwards.
+    """The acting operator for rows a test arranges directly as the owner; cleared afterwards.
 
-    The ops API sets it per transaction (set_config(..., true)); the owner connection here commits every
-    statement, so the test sets it for the session and clears it on the way out.
+    The operator functions set slotsense.acting_operator_id from the presented session, per transaction. The
+    guards and the audit trigger honour it only for writes made as the table owner, which no runtime role
+    is, so only the owner can stand in for an operator, as these tests do.
     """
     value = "" if operator_id is None else str(operator_id)
-    await conn.execute(text("select set_config('app.operator_id', :value, false)"), {"value": value})
+    await conn.execute(
+        text("select set_config('slotsense.acting_operator_id', :value, false)"), {"value": value}
+    )
     try:
         yield
     finally:
-        await conn.execute(text("select set_config('app.operator_id', '', false)"))
+        await conn.execute(text("select set_config('slotsense.acting_operator_id', '', false)"))
 
 
 class AppRole:
@@ -400,14 +418,9 @@ async def add_operator(owner: AsyncConnection, name: str, email: str | None = No
 
 
 REQUEST_GRANT = text(
-    "insert into operator_access_grants (id, tenant_id, operator_id, reason, ticket_ref, scope, "
-    "tenant_approval_required) values (:id, :tenant, :operator, :reason, 'SUP-2027-000042', :scope, "
-    ":required)"
+    "select request_operator_access(:session, :tenant, :reason, 'SUP-2027-000042', null, :scope, :required)"
 )
-APPROVE_GRANT = text(
-    "update operator_access_grants set status = 'approved', starts_at = now(), "
-    "expires_at = now() + cast(:window as interval) where id = :id"
-)
+APPROVE_GRANT = text("select approve_operator_access(:session, :id, :window)")
 
 
 async def request_grant(
@@ -419,28 +432,27 @@ async def request_grant(
     required: bool = False,
     reason: str = "Investigate the reminder failures reported on the ticket",
 ) -> uuid.UUID:
-    """P3-S08-AC2: the operator who needs access asks for it."""
-    grant_id = uuid.uuid7()
-    async with acting_as(owner, operator_id):
-        await owner.execute(
-            REQUEST_GRANT,
-            {
-                "id": grant_id,
-                "tenant": tenant_id,
-                "operator": operator_id,
-                "reason": reason,
-                "scope": scope,
-                "required": required,
-            },
-        )
-    return grant_id
+    """P3-S08-AC2: the operator who needs access asks for it, from a session of their own."""
+    parameters = {
+        "session": await sign_in(owner, operator_id),
+        "tenant": tenant_id,
+        "reason": reason,
+        "scope": scope,
+        "required": required,
+    }
+    value = await owner.scalar(REQUEST_GRANT, parameters)
+    assert value is not None
+    return uuid.UUID(str(value))
 
 
 async def approve_grant(
-    owner: AsyncConnection, grant_id: uuid.UUID, approver: uuid.UUID, window: timedelta = timedelta(hours=2)
-) -> None:
-    async with acting_as(owner, approver):
-        await owner.execute(APPROVE_GRANT, {"id": grant_id, "window": window})
+    owner: AsyncConnection,
+    grant_id: uuid.UUID,
+    approver: uuid.UUID,
+    window: timedelta | None = timedelta(hours=2),
+) -> object:
+    parameters = {"session": await sign_in(owner, approver), "id": grant_id, "window": window}
+    return await owner.scalar(APPROVE_GRANT, parameters)
 
 
 async def test_an_operator_grant_needs_a_second_operator_and_at_most_2_hours(owner: AsyncConnection) -> None:
@@ -448,18 +460,37 @@ async def test_an_operator_grant_needs_a_second_operator_and_at_most_2_hours(own
     tenant_a, _ = await two_tenants(owner)
     asker, approver = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
     read_only = await request_grant(owner, tenant_a, asker)
+    for window in (timedelta(hours=2, seconds=1), timedelta(0), None):
+        with pytest.raises(DBAPIError) as caught:
+            await approve_grant(owner, read_only, approver, window)
+        assert sqlstate(caught.value) == "22023", window
     with pytest.raises(IntegrityError, match="ck_operator_access_grants_window"):
-        await approve_grant(owner, read_only, approver, timedelta(hours=2, seconds=1))
-    await approve_grant(owner, read_only, approver)
+        await owner.execute(
+            text(
+                "update operator_access_grants set starts_at = now(), "
+                "expires_at = now() + interval '2 hours 1 second' where id = :id"
+            ),
+            {"id": read_only},
+        )
+    assert await approve_grant(owner, read_only, approver) == read_only
     write = await request_grant(owner, tenant_a, asker, scope="support_write")
     await approve_grant(owner, write, approver)
-    async with acting_as(owner, approver):
-        with pytest.raises(IntegrityError, match="ck_operator_access_grants_tenant"):
-            await owner.execute(
-                text("update operator_access_grants set status = 'active' where id = :id"), {"id": write}
-            )
-    with pytest.raises(IntegrityError, match="ck_operator_access_grants_reason"):
+    with pytest.raises(IntegrityError, match="ck_operator_access_grants_tenant"):
+        await owner.execute(
+            text("update operator_access_grants set status = 'active' where id = :id"), {"id": write}
+        )
+    with pytest.raises(DBAPIError) as caught:
         await request_grant(owner, tenant_a, asker, reason="too short")
+    assert sqlstate(caught.value) == "22023"
+    async with acting_as(owner, asker):
+        with pytest.raises(IntegrityError, match="ck_operator_access_grants_reason"):
+            await owner.execute(
+                text(
+                    "insert into operator_access_grants (tenant_id, operator_id, reason, ticket_ref, scope) "
+                    "values (:tenant, :operator, 'too short', 'SUP-1', 'read_only')"
+                ),
+                {"tenant": tenant_a, "operator": asker},
+            )
     with pytest.raises(IntegrityError, match="ux_operators_email"):
         await add_operator(owner, "asha-again", email="Asha@SlotSense.example")
 
@@ -567,7 +598,9 @@ async def test_role_templates_and_identity_providers_reject_malformed_rows(
 async def test_operators_cannot_mint_staff_sessions_or_identity_links(
     settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
 ) -> None:
-    """CTL-14 (no "log in as"): operators read, revoke and delete staff sessions, never write one."""
+    """CTL-14 (no "log in as"): operators read, revoke and delete staff sessions, never write one. No
+    runtime role reads an operator session's token hash, and grants change through the operator functions
+    apart from their start and expiry."""
     schema = settings.db_test_platform_schema
     tables = ["operators", "operator_sessions", "operator_access_grants", "idp_connections",
               "idp_connection_domains", "staff_identity_index", "staff_sessions", "oidc_login_states",
@@ -614,7 +647,7 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
         | {(ops, "idp_connection_domains", p) for p in ("SELECT", "INSERT", "DELETE")}
         | {(ops, "operators", p) for p in dml[:3]}
         | {(ops, "operator_access_grants", "SELECT")}
-        | {(ops, "operator_sessions", p) for p in ("SELECT", "INSERT", "DELETE")}
+        | {(ops, "operator_sessions", p) for p in ("INSERT", "DELETE")}
         | {
             (ops, table, p)
             for table in ("staff_sessions", "staff_identity_index")
@@ -626,19 +659,15 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
         }
         | {(role, "role_templates", "SELECT") for role in readers}
     )
-    grant_inserts = {"id", "tenant_id", "operator_id", "reason", "ticket_ref", "support_ticket_id", "scope",
-                     "tenant_approval_required", "starts_at", "expires_at"}  # fmt: skip
-    grant_updates = {"status", "starts_at", "expires_at", "revoke_reason", "updated_at", "version"}
+    session_reads = {"id", "operator_id", "created_at", "expires_at", "idle_expires_at", "last_seen_at",
+                     "mfa_at", "created_ip", "user_agent", "revoked_at"}  # fmt: skip
     tenant_reads = {"id", "tenant_id", "protocol", "cognito_provider_name", "display_name", "issuer",
                     "client_id", "saml_metadata_url", "status", "created_at", "updated_at",
                     "version"}  # fmt: skip
     assert by_column == (
-        {(ops, "operator_access_grants", column, "INSERT") for column in grant_inserts}
-        | {(ops, "operator_access_grants", column, "UPDATE") for column in grant_updates}
-        | {
-            (ops, "operator_sessions", column, "UPDATE")
-            for column in ("last_seen_at", "idle_expires_at", "revoked_at")
-        }
+        {(ops, "operator_access_grants", "status", "UPDATE")}
+        | {(ops, "operator_sessions", column, "SELECT") for column in session_reads}
+        | {(ops, "operator_sessions", "revoked_at", "UPDATE")}
         | {(ops, "staff_sessions", column, "UPDATE") for column in ("revoked_at", "revoke_reason")}
         | {(ops, "staff_identity_index", column, "UPDATE") for column in ("status", "updated_at")}
         | {(roles.app_role, "idp_connections", column, "SELECT") for column in tenant_reads}

@@ -91,7 +91,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             2, "module constant: the permission-code regex of ck_role_templates_permissions"
         ),
         "{s}": Checked(
-            13,
+            18,
             "TENANT_HELPER, FUNCTIONS and TRIGGER_FUNCTIONS templates, formatted with s=schema, which"
             " _target() checks",
         ),
@@ -114,10 +114,8 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "signature": Checked(4, "keys of the constant FUNCTIONS mapping"),
         "columns": Checked(1, "count subqueries built in the line above from the constant tuple TABLES"),
         "IDP_TENANT_COLUMNS": Checked(1, "module constant: the idp_connections columns the app role reads"),
-        "GRANT_INSERT_COLUMNS": Checked(1, "module constant: the grant columns the ops role inserts"),
-        "GRANT_UPDATE_COLUMNS": Checked(1, "module constant: the grant columns the ops role updates"),
-        "OPERATOR_SESSION_UPDATE_COLUMNS": Checked(
-            1, "module constant: the operator-session columns the ops role updates"
+        "OPERATOR_SESSION_READ_COLUMNS": Checked(
+            1, "module constant: the operator-session columns the ops role reads, all but the token hash"
         ),
         "GRANT_AUDIT_COLUMNS": Checked(
             1, "module constant: the literal trigger arguments naming the audited grant columns"
@@ -134,7 +132,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "ops": Checked(4, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
         "{s}": Checked(
-            3, "GUARD_FUNCTION and FUNCTIONS templates, formatted with s=schema, which _target() checks"
+            4, "GUARD_FUNCTION and FUNCTIONS templates, formatted with s=schema, which _target() checks"
         ),
         "APPROVED": Checked(2, "module constant: the request-or-approved condition of overrides"),
         "readers": Checked(2, _SET_ROLES),

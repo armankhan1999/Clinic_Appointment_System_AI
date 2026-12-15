@@ -10,16 +10,18 @@ touched are tenants and operators, which new foreign keys reference, so lock_tim
 - tenant_entitlements follows template T2: forced, tenant_read for the app role through
   platform.current_tenant_id() (p002), ops_all for the ops role and the owner. The service resolves an
   override first, then a pilot, then the plan (data LLD 3.2).
-- Overrides change only through two SECURITY DEFINER functions, with the acting operator taken from
-  app.operator_id (current_operator_id(), p002). request_entitlement_override adds a request: an override
-  row with its requester, a reason of 20 to 500 characters and no approver. A request has no effect: the
-  tenant does not see it and it is not a current row. approve_entitlement_override, run by a different
-  operator, ends the override it replaces and records the approver and the time. The ops role keeps SELECT
-  and DELETE on tenant_entitlements; plan and pilot rows are written by the owner (migrations, seeds).
+- Overrides change only through three SECURITY DEFINER functions, each given the hash of the operator's
+  session and taking the operator from it (operator_for_session(), p002). request_entitlement_override adds
+  a request: an override row with its requester, a reason of 20 to 500 characters and no approver. A
+  request has no effect: the tenant does not see it and it is not a current row.
+  approve_entitlement_override, run by a different operator, ends the override it replaces and records the
+  approver and the time. withdraw_entitlement_request deletes a request, for its requester only. The ops
+  role only reads tenant_entitlements; plan and pilot rows are written by the owner (migrations, seeds).
 - guard_tenant_entitlement keeps every row's tenant, feature and source. It keeps an override's terms and
   requester, lets a request change only by its approval and an approved override only by its end, and
-  refuses to delete an approved override. Every insert, change and removal of an override row is audited
-  with before and after values but not the reason (audit_row_change, p002).
+  deletes nothing but a request that is not yet approved: plan, pilot and approved rows stay. Every insert,
+  change and removal of an override row is audited with before and after values but not the reason
+  (audit_row_change, p002).
 - Seeds the switch and limit codes the services check (backend LLD 11.3). Meter rows are seeded by the
   revision of the story that first writes them, and plans and their features by the plan catalogue
   (E05-S04), so neither is seeded here.
@@ -214,17 +216,23 @@ AS $$
 DECLARE
     v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
                                          FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID);
+    -- The operator of the session an operator function resolved (operator_for_session, p002). Honoured only
+    -- for the owner: only the owner's definer functions set it after checking a session.
+    v_actor uuid;
 BEGIN
+    IF v_owner THEN
+        v_actor := NULLIF(current_setting('slotsense.acting_operator_id', true), '')::uuid;
+    END IF;
     IF TG_OP = 'DELETE' THEN
-        IF OLD.source = 'override' AND OLD.approved_by_operator_id IS NOT NULL THEN
+        IF OLD.source IS DISTINCT FROM 'override' OR OLD.approved_by_operator_id IS NOT NULL THEN
             RAISE EXCEPTION USING ERRCODE = '42501',
-                MESSAGE = 'an approved override is replaced, not deleted';
+                MESSAGE = 'only an override request not yet approved is deleted; entitlements end instead';
         END IF;
         RETURN OLD;
     END IF;
     IF TG_OP = 'INSERT' THEN
         IF NEW.source = 'override' AND (NOT v_owner OR NEW.approved_by_operator_id IS NOT NULL
-               OR NEW.requested_by_operator_id IS DISTINCT FROM {s}.current_operator_id()) THEN
+               OR NEW.requested_by_operator_id IS DISTINCT FROM v_actor) THEN
             RAISE EXCEPTION USING ERRCODE = '42501',
                 MESSAGE = 'an override starts as a request by the acting operator';
         END IF;
@@ -250,7 +258,7 @@ BEGIN
             IF NEW.approved_by_operator_id = NEW.requested_by_operator_id THEN
                 RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
             END IF;
-            IF NEW.approved_by_operator_id IS DISTINCT FROM {s}.current_operator_id() THEN
+            IF NEW.approved_by_operator_id IS DISTINCT FROM v_actor THEN
                 RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the approver is the acting operator';
             END IF;
         ELSIF NEW.approved_by_operator_id IS DISTINCT FROM OLD.approved_by_operator_id
@@ -265,17 +273,18 @@ BEGIN
     RETURN NEW;
 END
 $$"""
-# SECURITY DEFINER, executed by the ops role only. Each checks its arguments before it writes, so no CHECK
-# quotes a row in an error.
+# SECURITY DEFINER, executed by the ops role only. Each takes the operator from the presented session first,
+# then checks its arguments before it writes, so no CHECK quotes a row in an error.
 FUNCTIONS = {
-    "request_entitlement_override(uuid, text, boolean, bigint, text)": """
+    "request_entitlement_override(bytea, uuid, text, boolean, bigint, text)": """
 CREATE FUNCTION {s}.request_entitlement_override(
-    p_tenant_id uuid, p_feature_code text, p_enabled boolean, p_limit_value bigint, p_reason text)
+    p_session_token_hash bytea, p_tenant_id uuid, p_feature_code text, p_enabled boolean,
+    p_limit_value bigint, p_reason text)
 RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-    v_operator uuid := {s}.current_operator_id();
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
     v_feature uuid;
     v_id uuid := gen_random_uuid();
 BEGIN
@@ -294,13 +303,13 @@ BEGIN
     RETURN v_id;
 END
 $$""",
-    "approve_entitlement_override(uuid)": """
-CREATE FUNCTION {s}.approve_entitlement_override(p_entitlement_id uuid)
+    "approve_entitlement_override(bytea, uuid)": """
+CREATE FUNCTION {s}.approve_entitlement_override(p_session_token_hash bytea, p_entitlement_id uuid)
 RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-    v_operator uuid := {s}.current_operator_id();
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
     v_requested_by uuid;
     v_tenant uuid;
     v_feature uuid;
@@ -325,6 +334,32 @@ BEGIN
        AND e.approved_by_operator_id IS NOT NULL AND e.effective_to IS NULL;
     UPDATE {s}.tenant_entitlements e SET approved_by_operator_id = v_operator, effective_from = v_now
      WHERE e.id = p_entitlement_id;
+    RETURN p_entitlement_id;
+END
+$$""",
+    "withdraw_entitlement_request(bytea, uuid)": """
+CREATE FUNCTION {s}.withdraw_entitlement_request(p_session_token_hash bytea, p_entitlement_id uuid)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
+    v_requested_by uuid;
+BEGIN
+    IF p_entitlement_id IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'an override request is required';
+    END IF;
+    SELECT e.requested_by_operator_id INTO v_requested_by
+      FROM {s}.tenant_entitlements e
+     WHERE e.id = p_entitlement_id AND e.source = 'override' AND e.approved_by_operator_id IS NULL
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF v_requested_by IS DISTINCT FROM v_operator THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'only the requester withdraws a request';
+    END IF;
+    DELETE FROM {s}.tenant_entitlements e WHERE e.id = p_entitlement_id;
     RETURN p_entitlement_id;
 END
 $$""",
@@ -378,7 +413,7 @@ def upgrade() -> None:
             "USING (true) WITH CHECK (true)"
         )
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON features, plans, plan_features TO {ops}")
-    op.execute(f"GRANT SELECT, DELETE ON tenant_entitlements TO {ops}")
+    op.execute(f"GRANT SELECT ON tenant_entitlements TO {ops}")
     readers = f"{app}, {roles.gateway_role}, {roles.maintenance_role}"
     for table in RUNTIME_READ_TABLES:
         op.execute(f"CREATE POLICY runtime_read ON {table} FOR SELECT TO {readers} USING (true)")

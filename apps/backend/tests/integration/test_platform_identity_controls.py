@@ -1,13 +1,15 @@
 """Security-review controls of platform revision p002 on `platform_test` (P3-S01-T02, P3-S08; data LLD 3.2,
 3.3; controls CTL-09 and CTL-14; decision D-69).
 
-Operators hold a Cognito subject or a local argon2id password hash that only the ops role reads. An access
-grant is requested by the acting operator (app.operator_id), approved by another, frozen once decided,
-audited without free text, and approved for the tenant only through record_tenant_access_approval. Session
-functions refuse limits beyond the policy and check every argument before writing; revoked sessions and
-disabled links stay so. Login states are bound to the browser and consumed once; one email domain leads to
-one identity provider. Rows are arranged as clinic_migrator, the owner, acting as an operator where the ops
-API would; the ops role has no login in the test sets, so its privileges are read from the catalog.
+Operators hold a Cognito subject or a local argon2id password hash that only the ops role reads. An
+operator acts only through a definer function given the hash of a live session of theirs with MFA; no
+runtime role reads those hashes. An access grant is requested by the operator of the session, approved or
+rejected by another operator, frozen once decided, audited without free text, and approved for the tenant
+only through record_tenant_access_approval. Session functions refuse limits beyond the policy and check every
+argument before writing; revoked sessions and disabled links stay so. Login states are bound to the browser
+and consumed once; one email domain leads to one identity provider. Rows are arranged as clinic_migrator,
+the owner, standing in for an operator where a test writes directly; the ops role has no login in the test
+sets, so its privileges are read from the catalog.
 """
 
 import hashlib
@@ -30,6 +32,7 @@ from .test_platform_identity import (
     CONSUME,
     IDLE,
     LOGIN_STATE,
+    NO_SESSION,
     RESOLVE,
     REVOKE,
     TOUCH_AFTER,
@@ -41,6 +44,7 @@ from .test_platform_identity import (
     login_state,
     new_session,
     request_grant,
+    sign_in,
     token_hash,
     two_tenants,
 )
@@ -149,14 +153,15 @@ REQUEST_AS = text(
 )
 
 
-async def test_an_access_request_comes_from_the_acting_operator(owner: AsyncConnection) -> None:
-    """P3-S08-AC2: the operator who needs access asks for it, in the operator context the ops API sets."""
+async def test_an_access_request_comes_from_the_operator_of_the_session(owner: AsyncConnection) -> None:
+    """P3-S08-AC2: the operator who needs access asks for it. Through the function the request records the
+    operator of the presented session; a direct write as the owner needs the acting operator."""
     tenant_a, _ = await two_tenants(owner)
     asker, other = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
     request = {"tenant": tenant_a, "operator": asker, "status": "requested"}
     with pytest.raises(DBAPIError) as caught:
         await owner.execute(REQUEST_AS, request)
-    assert (sqlstate(caught.value), "no operator context" in str(caught.value)) == ("42501", True)
+    assert sqlstate(caught.value) == "42501"
     async with acting_as(owner, other):
         with pytest.raises(DBAPIError) as caught:
             await owner.execute(REQUEST_AS, request)
@@ -166,19 +171,20 @@ async def test_an_access_request_comes_from_the_acting_operator(owner: AsyncConn
             await owner.execute(REQUEST_AS, request | {"status": "active"})
         assert sqlstate(caught.value) == "42501"
         await owner.execute(REQUEST_AS, request)
+    await request_grant(owner, tenant_a, other)
     await owner.execute(text("update operators set status = 'disabled' where id = :id"), {"id": other})
-    async with acting_as(owner, other):
-        with pytest.raises(DBAPIError) as caught:
-            await owner.execute(REQUEST_AS, request | {"operator": other})
-        assert (sqlstate(caught.value), "not active" in str(caught.value)) == ("42501", True)
-    row = (
+    with pytest.raises(DBAPIError) as caught:
+        await request_grant(owner, tenant_a, other)
+    assert (sqlstate(caught.value), NO_SESSION in str(caught.value)) == ("42501", True)
+    rows = (
         await owner.execute(
             text(
-                "select status, created_at > now() - interval '1 minute' as fresh from operator_access_grants"
+                "select operator_id, status, created_at > now() - interval '1 minute' as fresh "
+                "from operator_access_grants order by created_at"
             )
         )
-    ).one()
-    assert (row.status, row.fresh) == ("requested", True)
+    ).all()
+    assert [tuple(row) for row in rows] == [(asker, "requested", True), (other, "requested", True)]
 
 
 APPROVE_ONLY = text("update operator_access_grants set status = 'approved' where id = :id")
@@ -188,8 +194,9 @@ APPROVE_NAMING = text(
 )
 
 
-async def test_a_second_operator_approves_and_the_context_records_who(owner: AsyncConnection) -> None:
-    """CTL-14 and P3-S08: self-approval is segregation_of_duties; the approver comes from the context."""
+async def test_a_second_operator_approves_and_the_session_records_who(owner: AsyncConnection) -> None:
+    """CTL-14 and P3-S08: self-approval is segregation_of_duties. The function records the operator of the
+    session as the approver; a direct write as the owner records the acting operator, never a named one."""
     tenant_a, _ = await two_tenants(owner)
     asker, approver = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
     bystander = await add_operator(owner, "john")
@@ -204,6 +211,10 @@ async def test_a_second_operator_approves_and_the_context_records_who(owner: Asy
     row = (await owner.execute(GRANT_ROW, {"id": grant_id})).one()
     assert (row.status, row.approved_by_operator_id, row.version) == ("approved", approver, 2)
     assert row.approved_at is not None
+    second = await request_grant(owner, tenant_a, asker)
+    assert await approve_grant(owner, second, approver) == second
+    row = (await owner.execute(GRANT_ROW, {"id": second})).one()
+    assert (row.status, row.approved_by_operator_id) == ("approved", approver)
 
 
 FROZEN_CHANGES = (
@@ -332,11 +343,28 @@ async def test_the_tenant_approves_only_through_a_live_staff_session_of_its_own(
         assert await conn.scalar(APPROVE_AS_TENANT, {"grant": write, "session": other_digest}) == 0
         await conn.commit()
     async with app.connect(tenant_a) as conn:
+        # A setting names no one: the definer function clears it, so the audit records the system.
+        await conn.execute(
+            text("select set_config('slotsense.acting_operator_id', :operator, true)"),
+            {"operator": str(approver)},
+        )
         assert await conn.scalar(APPROVE_AS_TENANT, {"grant": write, "session": digest}) == 1
         assert await conn.scalar(APPROVE_AS_TENANT, {"grant": write, "session": digest}) == 0
         await conn.commit()
     row = (await owner.execute(GRANT_ROW, {"id": write})).one()
     assert (row.tenant_approved_by, row.tenant_approved_at is not None) == (admin, True)
+    audited = (
+        await owner.execute(
+            text(
+                "select actor_type, actor_id from platform_audit_log "
+                "where action = 'operator_access_grants.update' "
+                "and after_image ->> 'tenant_approved_by' is not null "
+                "and before_image ->> 'tenant_approved_by' is null"
+            )
+        )
+    ).all()
+    assert [row.actor_type for row in audited] == ["system"]
+    assert audited[0].actor_id != str(approver)
     async with acting_as(owner, approver):
         await owner.execute(
             text("update operator_access_grants set status = 'active' where id = :id"), {"id": write}
@@ -397,6 +425,190 @@ async def test_every_grant_change_is_audited_with_values_but_no_free_text(owner:
         assert "reminder failures" not in row.images
         assert "hospital admin" not in row.images
         assert {"reason", "revoke_reason"}.isdisjoint((row.before_image or {}) | (row.after_image or {}))
+
+
+REQUEST_ACCESS = text(
+    "select request_operator_access(:session, :tenant, :reason, :ticket, null, :scope, :required)"
+)
+APPROVE_ACCESS = text("select approve_operator_access(:session, :id, interval '1 hour')")
+REJECT_ACCESS = text("select reject_operator_access(:session, :id)")
+REVOKE_ACCESS = text("select revoke_operator_access(:session, :id, :reason)")
+RESOLVE_OPERATOR = text("select * from resolve_operator_session(:hash, :idle)")
+# A session past its absolute limit, past its idle limit, revoked, and one whose MFA is not yet proven.
+STALE_SESSIONS = (
+    "update operator_sessions set expires_at = created_at + interval '1 microsecond', "
+    "idle_expires_at = created_at + interval '1 microsecond' where token_hash = :hash",
+    "update operator_sessions set idle_expires_at = created_at + interval '1 microsecond' "
+    "where token_hash = :hash",
+    "update operator_sessions set revoked_at = now() where token_hash = :hash",
+    "update operator_sessions set mfa_at = now() + interval '5 minutes' where token_hash = :hash",
+)
+# Every operator-acting function, with arguments that would otherwise pass.
+OPERATOR_FUNCTIONS = (
+    "select request_operator_access(:session, :tenant, 'Investigate the reminder failures reported', "
+    "'SUP-1', null, 'read_only', false)",
+    "select approve_operator_access(:session, :id, interval '1 hour')",
+    "select reject_operator_access(:session, :id)",
+    "select revoke_operator_access(:session, :id, 'Closed by the hospital admin')",
+    "select request_channel_route_change(:session, 'whatsapp', '1234567890', :tenant, null, null)",
+    "select approve_channel_route_change(:session, :id)",
+    "select request_entitlement_override(:session, :tenant, 'F10.regional', true, null, "
+    "'Extra languages add-on, order 2027-114')",
+    "select approve_entitlement_override(:session, :id)",
+    "select withdraw_entitlement_request(:session, :id)",
+)
+GRANT_REQUEST: dict[str, object] = {
+    "reason": "Investigate the reminder failures reported on the ticket",
+    "ticket": "SUP-2027-000042",
+    "scope": "read_only",
+    "required": False,
+}
+
+
+async def test_an_operator_acts_only_from_a_live_session_with_mfa(owner: AsyncConnection) -> None:
+    """Review follow-up: the acting operator is the one whose live session hash is presented. A missing,
+    malformed, unknown, expired, idle, revoked or MFA-less session, and a disabled operator's, all get one
+    refusal that says nothing about which hashes exist."""
+    tenant_a, _ = await two_tenants(owner)
+    asker, approver = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
+    leaver = await add_operator(owner, "john")
+    grant_id = await request_grant(owner, tenant_a, asker)
+    refused: list[bytes | None] = [None, b"too-short", token_hash()]
+    for statement in STALE_SESSIONS:
+        stale = await sign_in(owner, approver)
+        await owner.execute(text(statement), {"hash": stale})
+        refused.append(stale)
+    refused.append(await sign_in(owner, leaver))
+    await owner.execute(text("update operators set status = 'disabled' where id = :id"), {"id": leaver})
+    for digest in refused:
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(APPROVE_ACCESS, {"session": digest, "id": grant_id})
+        assert (sqlstate(caught.value), NO_SESSION in str(caught.value)) == ("42501", True), digest
+    # A session without MFA evidence cannot exist at all.
+    with pytest.raises(IntegrityError, match="mfa_at"):
+        await owner.execute(
+            text(
+                "insert into operator_sessions (operator_id, token_hash, expires_at, idle_expires_at) "
+                "values (:operator, :hash, now() + interval '1 hour', now() + interval '15 minutes')"
+            ),
+            {"operator": approver, "hash": token_hash()},
+        )
+    assert (await owner.execute(GRANT_ROW, {"id": grant_id})).one().status == "requested"
+    assert await owner.scalar(
+        APPROVE_ACCESS, {"session": await sign_in(owner, approver), "id": grant_id}
+    ) == (grant_id)
+
+
+async def test_every_operator_function_refuses_a_forged_session(owner: AsyncConnection) -> None:
+    """Review follow-up: grant, route and override functions all take the operator from the session only; an
+    acting-operator setting made by the caller names no one."""
+    tenant_a, _ = await two_tenants(owner)
+    asha = await add_operator(owner, "asha")
+    values: dict[str, object] = {"tenant": tenant_a, "id": uuid.uuid7()}
+    async with acting_as(owner, asha):
+        for statement in OPERATOR_FUNCTIONS:
+            parameters = {key: value for key, value in values.items() if f":{key}" in statement}
+            with pytest.raises(DBAPIError) as caught:
+                await owner.execute(text(statement), parameters | {"session": token_hash()})
+            assert (sqlstate(caught.value), NO_SESSION in str(caught.value)) == ("42501", True), statement
+
+
+async def test_two_operators_decide_a_grant_but_one_operator_never_with_two_sessions(
+    owner: AsyncConnection,
+) -> None:
+    """CTL-14: another session of the requester is still the requester. Another operator's session approves
+    or rejects; any operator's session revokes; each decision records the operator of the session."""
+    tenant_a, _ = await two_tenants(owner)
+    asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
+    first, second, ravis = await sign_in(owner, asha), await sign_in(owner, asha), await sign_in(owner, ravi)
+    request = GRANT_REQUEST | {"tenant": tenant_a, "session": first}
+    approved = await owner.scalar(REQUEST_ACCESS, request)
+    rejected = await owner.scalar(REQUEST_ACCESS, request)
+    for statement in (APPROVE_ACCESS, REJECT_ACCESS):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(statement, {"session": second, "id": approved})
+        assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
+    assert await owner.scalar(APPROVE_ACCESS, {"session": ravis, "id": approved}) == approved
+    assert await owner.scalar(APPROVE_ACCESS, {"session": ravis, "id": approved}) is None
+    assert await owner.scalar(REJECT_ACCESS, {"session": ravis, "id": rejected}) == rejected
+    assert await owner.scalar(REJECT_ACCESS, {"session": ravis, "id": rejected}) is None
+    for reason in (None, "", "x" * 501):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(REVOKE_ACCESS, {"session": second, "id": approved, "reason": reason})
+        assert sqlstate(caught.value) == "22023", reason
+    revoke = {"session": second, "id": approved, "reason": "Finished early"}
+    assert await owner.scalar(REVOKE_ACCESS, revoke) == approved
+    assert await owner.scalar(REVOKE_ACCESS, revoke) is None
+    rows = await owner.execute(
+        text(
+            "select id, operator_id, status, approved_by_operator_id, revoked_by, revoke_reason "
+            "from operator_access_grants"
+        )
+    )
+    assert {row.id: tuple(row)[1:] for row in rows} == {
+        approved: (asha, "revoked", ravi, asha, "Finished early"),
+        rejected: (asha, "rejected", None, None, None),
+    }
+
+
+async def test_an_access_request_checks_its_arguments_before_it_writes(owner: AsyncConnection) -> None:
+    tenant_a, _ = await two_tenants(owner)
+    valid = GRANT_REQUEST | {
+        "tenant": tenant_a,
+        "session": await sign_in(owner, await add_operator(owner, "asha")),
+    }
+    changes: list[dict[str, object]] = [
+        {"tenant": None}, {"tenant": uuid.uuid7()}, {"reason": None}, {"reason": "too short"},
+        {"reason": "x" * 501}, {"ticket": None}, {"ticket": ""}, {"ticket": "S" * 65}, {"scope": "admin"},
+        {"scope": None}, {"required": None},
+    ]  # fmt: skip
+    for change in changes:
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(REQUEST_ACCESS, valid | change)
+        assert sqlstate(caught.value) == "22023", change
+        assert "Failing row" not in str(caught.value)
+    assert await owner.scalar(text("select count(*) from operator_access_grants")) == 0
+
+
+async def test_the_ops_api_resolves_a_session_by_its_hash_and_reads_no_hashes(
+    owner: AsyncConnection, settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
+) -> None:
+    """Review follow-up: no runtime role reads token_hash, so the ops API finds and touches a session through
+    resolve_operator_session, at most 15 minutes idle (frontend LLD 13.6, Proposed)."""
+    meera, leaver = await add_operator(owner, "meera"), await add_operator(owner, "john")
+    live, revoked, left = (
+        await sign_in(owner, meera),
+        await sign_in(owner, meera),
+        await sign_in(owner, leaver),
+    )
+    await owner.execute(
+        text("update operator_sessions set revoked_at = now() where token_hash = :hash"), {"hash": revoked}
+    )
+    await owner.execute(text("update operators set status = 'disabled' where id = :id"), {"id": leaver})
+    row = (await owner.execute(RESOLVE_OPERATOR, {"hash": live, "idle": timedelta(minutes=10)})).one()
+    assert row.operator_id == meera
+    touched = (
+        await owner.execute(
+            text(
+                "select last_seen_at > created_at as seen, idle_expires_at <= now() + interval '10 minutes' "
+                "as idle from operator_sessions where token_hash = :hash"
+            ),
+            {"hash": live},
+        )
+    ).one()
+    assert (touched.seen, touched.idle) == (True, True)
+    for digest in (revoked, left, token_hash(), b"short", None):
+        assert (
+            await owner.execute(RESOLVE_OPERATOR, {"hash": digest, "idle": timedelta(minutes=15)})
+        ).all() == []
+    for limit in (timedelta(minutes=16), timedelta(0), None):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(RESOLVE_OPERATOR, {"hash": live, "idle": limit})
+        assert sqlstate(caught.value) == "22023", limit
+    readers = await column_readers(
+        platform_engine, settings, roles, "operator_sessions", "token_hash", "SELECT"
+    )
+    assert readers == set()
 
 
 async def test_resolve_refuses_limits_beyond_the_session_policy(owner: AsyncConnection, app: AppRole) -> None:

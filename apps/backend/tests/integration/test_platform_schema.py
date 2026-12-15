@@ -52,11 +52,18 @@ LOOKUP_FUNCTIONS = {
     "staff_tenants_for_sub": {"app"},
     "consume_oidc_login_state": {"app", "ops"},
     "record_tenant_access_approval": {"app"},
-    "current_operator_id": {"ops"},
+    # Internal: resolves the operator of a presented session for the functions below; no runtime role runs it.
+    "operator_for_session": set(),
+    "resolve_operator_session": {"ops"},
+    "request_operator_access": {"ops"},
+    "approve_operator_access": {"ops"},
+    "reject_operator_access": {"ops"},
+    "revoke_operator_access": {"ops"},
     "request_channel_route_change": {"ops"},
     "approve_channel_route_change": {"ops"},
     "request_entitlement_override": {"ops"},
     "approve_entitlement_override": {"ops"},
+    "withdraw_entitlement_request": {"ops"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 

@@ -17,11 +17,17 @@ before_image and after_image columns (a catalog-only change); lock_timeout bound
   secret); role_templates adds template T3 runtime_read.
 - Operators sign in through Cognito later or, while Phase 2 runs locally, with a password plus email OTP
   (D-69): each row has a Cognito subject, an argon2id password hash, or both. Only the ops role reads it.
-- The ops API names the acting operator per transaction in app.operator_id (set_config(..., true));
-  current_operator_id() accepts it only for an active operator. An access grant is requested by that
-  operator, approved by another (segregation of duties), and its terms freeze once it leaves requested
-  (guard_operator_access_grant). The tenant's approval is recorded only by record_tenant_access_approval,
-  for the staff user of a live session in the caller's tenant.
+- An operator acts only through SECURITY DEFINER functions given the SHA-256 of the operator's session
+  token. operator_for_session() resolves it to the operator of a live session (not revoked, within its
+  absolute and idle limits, MFA proven, the operator active) or refuses with one fixed message, and sets
+  slotsense.acting_operator_id for the rest of the transaction. The guards and audit_row_change() honour
+  that setting only for writes made as the table owner, which no runtime role is. No runtime role reads
+  operator_sessions.token_hash; the ops API resolves and touches a session with resolve_operator_session().
+- An access grant is requested by the operator of the session (request_operator_access), approved or
+  rejected by another (segregation of duties), revoked by any, and its terms freeze once it leaves requested
+  (guard_operator_access_grant). The ops role itself only starts and expires a grant. The tenant's approval
+  is recorded only by record_tenant_access_approval, for the staff user of a live session in the caller's
+  tenant.
 - audit_row_change() writes a platform_audit_log row, with before and after values of the listed columns
   and never free text, for every change of an access grant; p003 and p004 attach it to their tables too.
 - Session tokens, sign-in state, nonces and browser bindings are stored as SHA-256 digests only (32 bytes,
@@ -72,18 +78,17 @@ TABLES = (
     "operator_access_grants", "operator_sessions", "operators", "oidc_login_states", "staff_sessions",
     "staff_identity_index", "idp_connection_domains", "idp_connections", "role_templates",
 )  # fmt: skip
-# Column grants. The app role reads an identity provider without its client secret; the ops API writes an
-# access grant's request and decision, while the trigger stamps who approved or revoked it and when.
+# Column grants. The app role reads an identity provider without its client secret. The ops role reads an
+# operator session without its token hash and only starts and expires an access grant; requests and
+# decisions go through the operator functions.
 IDP_TENANT_COLUMNS = (
     "id, tenant_id, protocol, cognito_provider_name, display_name, issuer, client_id, saml_metadata_url, "
     "status, created_at, updated_at, version"
 )
-GRANT_INSERT_COLUMNS = (
-    "id, tenant_id, operator_id, reason, ticket_ref, support_ticket_id, scope, tenant_approval_required, "
-    "starts_at, expires_at"
+OPERATOR_SESSION_READ_COLUMNS = (
+    "id, operator_id, created_at, expires_at, idle_expires_at, last_seen_at, mfa_at, created_ip, user_agent, "
+    "revoked_at"
 )
-GRANT_UPDATE_COLUMNS = "status, starts_at, expires_at, revoke_reason, updated_at, version"
-OPERATOR_SESSION_UPDATE_COLUMNS = "last_seen_at, idle_expires_at, revoked_at"
 # Audited values of an access grant: identifiers, states and times, never the free-text reasons.
 GRANT_AUDIT_COLUMNS = (
     "'operator_access_grant', 'id', 'tenant_id', 'operator_id', 'ticket_ref', 'support_ticket_id', 'scope', "
@@ -458,7 +463,16 @@ TRIGGER_FUNCTIONS = {
 CREATE FUNCTION {s}.guard_operator_access_grant() RETURNS trigger
     LANGUAGE plpgsql SET search_path = ''
 AS $$
+DECLARE
+    v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
+                                         FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID);
+    -- The operator of the session an operator function resolved (operator_for_session). Honoured only for
+    -- the owner: only the owner's definer functions set it after checking a session.
+    v_actor uuid;
 BEGIN
+    IF v_owner THEN
+        v_actor := NULLIF(current_setting('slotsense.acting_operator_id', true), '')::uuid;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         IF OLD.status IN ('approved', 'active') THEN
             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'a live access grant is revoked, not deleted';
@@ -472,7 +486,7 @@ BEGIN
             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'an access grant starts as a request';
         END IF;
         -- P3-S08-AC2: the operator who needs the access asks for it.
-        IF NEW.operator_id IS DISTINCT FROM {s}.current_operator_id() THEN
+        IF NEW.operator_id IS DISTINCT FROM v_actor THEN
             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'operators request access for themselves';
         END IF;
         NEW.created_at := now();
@@ -504,9 +518,19 @@ BEGIN
     ) THEN
         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'an access grant moves forward only';
     END IF;
-    -- Who approved or revoked, and when, come from the operator context and the clock, never the caller.
+    -- A runtime role only starts and expires a grant; every decision comes through an operator function.
+    IF NOT v_owner AND (NEW.status IS NOT DISTINCT FROM OLD.status OR NEW.status NOT IN ('active', 'expired'))
+    THEN
+        RAISE EXCEPTION USING ERRCODE = '42501',
+            MESSAGE = 'access grants are decided through the operator functions';
+    END IF;
+    -- Who approved or revoked comes from the operator's session, and when from the clock, never the caller.
     IF OLD.status = 'requested' AND NEW.status = 'approved' THEN
-        NEW.approved_by_operator_id := {s}.current_operator_id();
+        IF v_actor IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'a decision needs the operator of a live session';
+        END IF;
+        NEW.approved_by_operator_id := v_actor;
         IF NEW.approved_by_operator_id = OLD.operator_id THEN
             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
         END IF;
@@ -517,7 +541,11 @@ BEGIN
             MESSAGE = 'an approval is recorded when the grant is approved';
     END IF;
     IF NEW.status = 'revoked' THEN
-        NEW.revoked_by := {s}.current_operator_id();
+        IF v_actor IS NULL THEN
+            RAISE EXCEPTION USING ERRCODE = '42501',
+                MESSAGE = 'a decision needs the operator of a live session';
+        END IF;
+        NEW.revoked_by := v_actor;
         NEW.revoked_at := now();
     ELSIF NEW.revoked_by IS DISTINCT FROM OLD.revoked_by
           OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
@@ -584,19 +612,24 @@ BEGIN
 END
 $$""",
     # TG_ARGV[0] is the audit target type, the rest the columns whose values are recorded. The actor is the
-    # operator the ops API named in app.operator_id, otherwise the system with the database role that acted.
+    # operator whose session an operator function resolved, for a write made as the table owner; otherwise
+    # the system, with the database role that acted.
     "audit_row_change()": """
 CREATE FUNCTION {s}.audit_row_change() RETURNS trigger
     LANGUAGE plpgsql SET search_path = ''
 AS $$
 DECLARE
     v_columns text[] := TG_ARGV[1:TG_NARGS - 1];
-    v_operator text := NULLIF(current_setting('app.operator_id', true), '');
+    v_operator text;
     v_is_operator boolean;
     v_row jsonb;
     v_before jsonb;
     v_after jsonb;
 BEGIN
+    IF current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
+                         FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        v_operator := NULLIF(current_setting('slotsense.acting_operator_id', true), '');
+    END IF;
     v_is_operator := coalesce(v_operator ~* '^[0-9a-f]{{8}}-([0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}$', false);
     IF TG_OP <> 'INSERT' THEN
         v_row := to_jsonb(OLD);
@@ -624,24 +657,186 @@ $$""",
 # Column references carry a table alias because the RETURNS TABLE columns are variables inside a PL/pgSQL
 # body.
 FUNCTIONS = {
-    "current_operator_id()": (
-        ("ops",),
+    # Internal: run by the definer functions below, which the owner also owns; no runtime role executes it.
+    "operator_for_session(bytea)": (
+        (),
         """
-CREATE FUNCTION {s}.current_operator_id() RETURNS uuid
-    LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''
+CREATE FUNCTION {s}.operator_for_session(p_session_token_hash bytea) RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-    v_setting text := NULLIF(current_setting('app.operator_id', true), '');
-    v_id uuid;
+    v_operator uuid;
 BEGIN
-    IF v_setting IS NULL OR v_setting !~* '^[0-9a-f]{{8}}-([0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}$' THEN
-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'no operator context';
+    -- A live session: not revoked, within its absolute and idle limits, MFA proven, its operator active.
+    -- FOR SHARE holds back a revocation or a disabling until the action commits.
+    SELECT o.id INTO v_operator
+      FROM {s}.operator_sessions s
+      JOIN {s}.operators o ON o.id = s.operator_id
+     WHERE s.token_hash = p_session_token_hash AND s.revoked_at IS NULL AND s.expires_at > now()
+       AND s.idle_expires_at > now() AND s.mfa_at <= now() AND o.status = 'active'
+       FOR SHARE;
+    -- One answer for a missing, malformed, unknown, expired, idle, revoked or MFA-less session and for a
+    -- disabled operator, so the error says nothing about which hashes exist.
+    IF v_operator IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'no live operator session';
     END IF;
-    SELECT o.id INTO v_id FROM {s}.operators o WHERE o.id = v_setting::uuid AND o.status = 'active';
-    IF v_id IS NULL THEN
-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the acting operator is not active';
+    -- For the guards and audit_row_change(), which honour it only for writes made as the table owner.
+    PERFORM pg_catalog.set_config('slotsense.acting_operator_id', v_operator::text, true);
+    RETURN v_operator;
+END
+$$""",
+    ),
+    "resolve_operator_session(bytea, interval)": (
+        ("ops",),
+        """
+CREATE FUNCTION {s}.resolve_operator_session(p_token_hash bytea, p_idle_timeout interval)
+RETURNS TABLE (session_id uuid, operator_id uuid, expires_at timestamptz)
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+BEGIN
+    -- Frontend LLD 13.6 (Proposed): at most 15 minutes idle, whatever the caller passes.
+    IF p_idle_timeout IS NULL OR p_idle_timeout <= interval '0' OR p_idle_timeout > interval '15 minutes' THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'idle timeout must be over 0 and at most 15 minutes';
     END IF;
+    -- A live session, as operator_for_session() defines it, counts as active: its idle limit moves on, never
+    -- past its absolute limit. Any other hash returns no row.
+    RETURN QUERY
+        WITH touched AS (
+            UPDATE {s}.operator_sessions s
+               SET last_seen_at = now(), idle_expires_at = least(now() + p_idle_timeout, s.expires_at)
+              FROM {s}.operators o
+             WHERE s.token_hash = p_token_hash AND o.id = s.operator_id AND o.status = 'active'
+               AND s.revoked_at IS NULL AND s.expires_at > now() AND s.idle_expires_at > now()
+               AND s.mfa_at <= now()
+            RETURNING s.id, s.operator_id, s.expires_at
+        )
+        SELECT t.id, t.operator_id, t.expires_at FROM touched t;
+END
+$$""",
+    ),
+    "request_operator_access(bytea, uuid, text, text, uuid, text, boolean)": (
+        ("ops",),
+        """
+CREATE FUNCTION {s}.request_operator_access(
+    p_session_token_hash bytea, p_tenant_id uuid, p_reason text, p_ticket_ref text, p_support_ticket_id uuid,
+    p_scope text, p_tenant_approval_required boolean)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    -- P3-S08-AC2: the operator who needs the access asks for it.
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
+    v_id uuid := gen_random_uuid();
+BEGIN
+    IF p_tenant_id IS NULL OR p_reason IS NULL OR char_length(p_reason) NOT BETWEEN 20 AND 500
+       OR p_ticket_ref IS NULL OR char_length(p_ticket_ref) NOT BETWEEN 1 AND 64
+       OR p_scope IS NULL OR p_scope NOT IN ('read_only', 'support_write')
+       OR p_tenant_approval_required IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'a tenant, a reason of 20 to 500 characters, a ticket and a scope are required';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM {s}.tenants t WHERE t.id = p_tenant_id) THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'unknown tenant';
+    END IF;
+    INSERT INTO {s}.operator_access_grants (id, tenant_id, operator_id, reason, ticket_ref, support_ticket_id,
+                                            scope, tenant_approval_required)
+    VALUES (v_id, p_tenant_id, v_operator, p_reason, p_ticket_ref, p_support_ticket_id, p_scope,
+            p_tenant_approval_required);
     RETURN v_id;
+END
+$$""",
+    ),
+    "approve_operator_access(bytea, uuid, interval)": (
+        ("ops",),
+        """
+CREATE FUNCTION {s}.approve_operator_access(p_session_token_hash bytea, p_grant_id uuid, p_window interval)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
+    v_requested_by uuid;
+BEGIN
+    -- P3-S08: at most 2 hours, counted from the approval.
+    IF p_grant_id IS NULL OR p_window IS NULL OR p_window <= interval '0'
+       OR p_window > interval '2 hours' THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'an access grant and a window over 0 and up to 2 hours are required';
+    END IF;
+    SELECT g.operator_id INTO v_requested_by
+      FROM {s}.operator_access_grants g
+     WHERE g.id = p_grant_id AND g.status = 'requested'
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF v_requested_by = v_operator THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
+    END IF;
+    UPDATE {s}.operator_access_grants g
+       SET status = 'approved', approved_by_operator_id = v_operator, starts_at = now(),
+           expires_at = now() + p_window
+     WHERE g.id = p_grant_id;
+    RETURN p_grant_id;
+END
+$$""",
+    ),
+    "reject_operator_access(bytea, uuid)": (
+        ("ops",),
+        """
+CREATE FUNCTION {s}.reject_operator_access(p_session_token_hash bytea, p_grant_id uuid)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
+    v_requested_by uuid;
+BEGIN
+    IF p_grant_id IS NULL THEN
+        RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'an access grant is required';
+    END IF;
+    SELECT g.operator_id INTO v_requested_by
+      FROM {s}.operator_access_grants g
+     WHERE g.id = p_grant_id AND g.status = 'requested'
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    -- A rejection is another operator's decision; the requester withdraws with revoke_operator_access.
+    IF v_requested_by = v_operator THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
+    END IF;
+    UPDATE {s}.operator_access_grants g SET status = 'rejected' WHERE g.id = p_grant_id;
+    RETURN p_grant_id;
+END
+$$""",
+    ),
+    "revoke_operator_access(bytea, uuid, text)": (
+        ("ops",),
+        """
+CREATE FUNCTION {s}.revoke_operator_access(p_session_token_hash bytea, p_grant_id uuid, p_reason text)
+RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
+AS $$
+DECLARE
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
+BEGIN
+    IF p_grant_id IS NULL OR p_reason IS NULL OR char_length(p_reason) NOT BETWEEN 1 AND 500 THEN
+        RAISE EXCEPTION USING ERRCODE = '22023',
+            MESSAGE = 'an access grant and a reason of 1 to 500 characters are required';
+    END IF;
+    PERFORM 1
+       FROM {s}.operator_access_grants g
+      WHERE g.id = p_grant_id AND g.status IN ('requested', 'approved', 'active')
+        FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    UPDATE {s}.operator_access_grants g
+       SET status = 'revoked', revoked_by = v_operator, revoke_reason = p_reason
+     WHERE g.id = p_grant_id;
+    RETURN p_grant_id;
 END
 $$""",
     ),
@@ -834,6 +1029,8 @@ BEGIN
     IF p_grant_id IS NULL OR octet_length(p_session_token_hash) IS DISTINCT FROM 32 THEN
         RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'grant and session token hash are required';
     END IF;
+    -- A tenant's approval is no operator's act: a setting the caller made must not name one in the audit.
+    PERFORM pg_catalog.set_config('slotsense.acting_operator_id', '', true);
     -- P3-S08-AC5: the approver is the staff user signed in to a live session of this tenant.
     SELECT s.staff_user_id INTO v_staff_user_id
       FROM {s}.staff_sessions s
@@ -908,10 +1105,11 @@ def upgrade() -> None:
     # Operators disable rather than delete people and keep grants as evidence (retention RC-ID, RC-AUDIT).
     op.execute(f"GRANT SELECT, INSERT, UPDATE ON operators TO {ops}")
     op.execute(f"GRANT SELECT ON operator_access_grants TO {ops}")
-    op.execute(f"GRANT INSERT ({GRANT_INSERT_COLUMNS}) ON operator_access_grants TO {ops}")
-    op.execute(f"GRANT UPDATE ({GRANT_UPDATE_COLUMNS}) ON operator_access_grants TO {ops}")
-    op.execute(f"GRANT SELECT, INSERT, DELETE ON operator_sessions TO {ops}")
-    op.execute(f"GRANT UPDATE ({OPERATOR_SESSION_UPDATE_COLUMNS}) ON operator_sessions TO {ops}")
+    op.execute(f"GRANT UPDATE (status) ON operator_access_grants TO {ops}")
+    # Never the token hash: a role that could read hashes could present another operator's session.
+    op.execute(f"GRANT SELECT ({OPERATOR_SESSION_READ_COLUMNS}) ON operator_sessions TO {ops}")
+    op.execute(f"GRANT INSERT, DELETE ON operator_sessions TO {ops}")
+    op.execute(f"GRANT UPDATE (revoked_at) ON operator_sessions TO {ops}")
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON idp_connections, role_templates TO {ops}")
     op.execute(f"GRANT SELECT, INSERT, DELETE ON idp_connection_domains TO {ops}")
     # No INSERT and no update of the hash or the link: an operator cannot sign in as a staff member.

@@ -17,7 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from clinic.config import SchemaSet, Settings
 
 from .conftest import run_alembic
-from .test_platform_identity import AppRole, acting_as, add_operator, two_tenants
+from .test_platform_identity import (
+    NO_SESSION,
+    AppRole,
+    acting_as,
+    add_operator,
+    sign_in,
+    token_hash,
+    two_tenants,
+)
 from .test_platform_schema import on_schema, sqlstate
 
 # Backend LLD 11.3: the switch and limit codes the services check. Meters are seeded by their own stories.
@@ -41,8 +49,11 @@ ENTITLEMENT = text(
     "requested_by_operator_id, approved_by_operator_id) "
     "values (:id, :tenant, :feature, :source, :enabled, :limit, :reason, :requester, :approver)"
 )
-REQUEST_OVERRIDE = text("select request_entitlement_override(:tenant, :code, :enabled, :limit, :reason)")
-APPROVE_OVERRIDE = text("select approve_entitlement_override(:id)")
+REQUEST_OVERRIDE = text(
+    "select request_entitlement_override(:session, :tenant, :code, :enabled, :limit, :reason)"
+)
+APPROVE_OVERRIDE = text("select approve_entitlement_override(:session, :id)")
+WITHDRAW_REQUEST = text("select withdraw_entitlement_request(:session, :id)")
 ADD_ON = "Extra languages add-on, order 2027-114"
 
 
@@ -153,16 +164,25 @@ async def request_override(
     limit: int | None = None,
     reason: str | None = ADD_ON,
 ) -> uuid.UUID:
-    parameters = {"tenant": tenant, "code": code, "enabled": enabled, "limit": limit, "reason": reason}
-    async with acting_as(owner, operator):
-        value = await owner.scalar(REQUEST_OVERRIDE, parameters)
+    parameters = {
+        "session": await sign_in(owner, operator),
+        "tenant": tenant,
+        "code": code,
+        "enabled": enabled,
+        "limit": limit,
+        "reason": reason,
+    }
+    value = await owner.scalar(REQUEST_OVERRIDE, parameters)
     assert value is not None
     return uuid.UUID(str(value))
 
 
-async def approve_override(owner: AsyncConnection, operator: uuid.UUID | None, request: uuid.UUID) -> object:
-    async with acting_as(owner, operator):
-        return await owner.scalar(APPROVE_OVERRIDE, {"id": request})
+async def approve_override(owner: AsyncConnection, operator: uuid.UUID, request: uuid.UUID) -> object:
+    return await owner.scalar(APPROVE_OVERRIDE, {"session": await sign_in(owner, operator), "id": request})
+
+
+async def withdraw_request(owner: AsyncConnection, operator: uuid.UUID, request: uuid.UUID) -> object:
+    return await owner.scalar(WITHDRAW_REQUEST, {"session": await sign_in(owner, operator), "id": request})
 
 
 async def test_an_override_is_requested_by_one_operator_and_approved_by_another(
@@ -181,8 +201,8 @@ async def test_an_override_is_requested_by_one_operator_and_approved_by_another(
             ("F10.regional", "plan", False, None)
         ]
     with pytest.raises(DBAPIError) as caught:
-        await approve_override(owner, None, request)
-    assert (sqlstate(caught.value), "no operator context" in str(caught.value)) == ("42501", True)
+        await owner.scalar(APPROVE_OVERRIDE, {"session": token_hash(), "id": request})
+    assert (sqlstate(caught.value), NO_SESSION in str(caught.value)) == ("42501", True)
     with pytest.raises(DBAPIError) as caught:
         await approve_override(owner, ravi, request)
     assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
@@ -305,6 +325,38 @@ async def test_an_approved_override_is_never_changed_or_deleted(owner: AsyncConn
     )
 
 
+async def test_only_the_requester_withdraws_a_request_and_entitlements_are_otherwise_kept(
+    owner: AsyncConnection,
+) -> None:
+    """Review follow-up: an override request is withdrawn through the function by the operator who made it;
+    approved overrides and plan rows are never deleted, by any role."""
+    tenant_a, _ = await two_tenants(owner)
+    await add_feature(owner, "F10.regional")
+    voice = await add_feature(owner, "F11")
+    ravi, asha = await add_operator(owner, "ravi"), await add_operator(owner, "asha")
+    plan_id = uuid.uuid7()
+    await owner.execute(ENTITLEMENT, entitlement(tenant_a, voice, id=plan_id))
+    pending = await request_override(owner, ravi, tenant_a)
+    with pytest.raises(DBAPIError) as caught:
+        await withdraw_request(owner, asha, pending)
+    assert (sqlstate(caught.value), "requester" in str(caught.value)) == ("42501", True)
+    with pytest.raises(DBAPIError) as caught:
+        await owner.scalar(WITHDRAW_REQUEST, {"session": await sign_in(owner, ravi), "id": None})
+    assert sqlstate(caught.value) == "22023"
+    assert await withdraw_request(owner, ravi, pending) == pending
+    assert await withdraw_request(owner, ravi, pending) is None
+    approved = await request_override(owner, ravi, tenant_a)
+    await approve_override(owner, asha, approved)
+    assert await withdraw_request(owner, ravi, approved) is None
+    assert await withdraw_request(owner, ravi, plan_id) is None
+    for row_id in (approved, plan_id):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": row_id})
+        assert sqlstate(caught.value) == "42501", row_id
+    remaining = await owner.execute(text("select id from tenant_entitlements"))
+    assert set(remaining.scalars()) == {approved, plan_id}
+
+
 async def test_the_feature_catalogue_keeps_kinds_units_and_aggregation_consistent(
     owner: AsyncConnection,
 ) -> None:
@@ -400,10 +452,10 @@ async def test_entitlement_privileges_follow_templates_t2_and_t3(
         )
         ops_column_writes = set(columns.scalars())
     ops, readers = roles.platform_ops_role, (roles.app_role, roles.gateway_role, roles.maintenance_role)
-    # The ops role writes overrides only through request_ and approve_entitlement_override.
+    # The ops role changes overrides only through the request, approve and withdraw functions.
     assert granted == (
         {(ops, table, p) for table in tables[:3] for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
-        | {(ops, "tenant_entitlements", "SELECT"), (ops, "tenant_entitlements", "DELETE")}
+        | {(ops, "tenant_entitlements", "SELECT")}
         | {(role, table, "SELECT") for table in tables[:3] for role in readers}
         | {(roles.app_role, "tenant_entitlements", "SELECT")}
     )
@@ -423,8 +475,7 @@ async def test_override_changes_are_audited_and_plan_rows_are_not(owner: AsyncCo
     second = await request_override(owner, asha, tenant_a, enabled=False)
     await approve_override(owner, ravi, second)
     withdrawn = await request_override(owner, ravi, tenant_a, "F11")
-    async with acting_as(owner, ravi):
-        await owner.execute(text("delete from tenant_entitlements where id = :id"), {"id": withdrawn})
+    assert await withdraw_request(owner, ravi, withdrawn) == withdrawn
     rows = (
         await owner.execute(
             text(

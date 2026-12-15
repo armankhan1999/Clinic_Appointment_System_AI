@@ -16,7 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from clinic.config import SchemaSet, Settings
 
 from .conftest import run_alembic
-from .test_platform_identity import AppRole, acting_as, add_operator, two_tenants
+from .test_platform_identity import (
+    NO_SESSION,
+    AppRole,
+    acting_as,
+    add_operator,
+    sign_in,
+    token_hash,
+    two_tenants,
+)
 from .test_platform_schema import on_schema, sqlstate
 
 ROUTE_CONSTRAINTS = {
@@ -25,8 +33,8 @@ ROUTE_CONSTRAINTS = {
     "fk_channel_routes_approved_by_operator_id",
 }  # fmt: skip
 RESOLVE_ROUTE = text("select tenant_id from resolve_channel_route('whatsapp', :key)")
-REQUEST_ROUTE = text("select request_channel_route_change('whatsapp', :key, :tenant, null, null)")
-APPROVE_ROUTE = text("select approve_channel_route_change(:id)")
+REQUEST_ROUTE = text("select request_channel_route_change(:session, 'whatsapp', :key, :tenant, null, null)")
+APPROVE_ROUTE = text("select approve_channel_route_change(:session, :id)")
 UNROUTED = text(
     "insert into unrouted_webhooks (provider, external_key, event_type) values (:provider, :key, :event_type)"
 )
@@ -81,10 +89,14 @@ async def add_route(
 async def request_route(
     owner: AsyncConnection, operator: uuid.UUID, tenant_id: uuid.UUID, key: str
 ) -> uuid.UUID:
-    async with acting_as(owner, operator):
-        route_id = await owner.scalar(REQUEST_ROUTE, {"key": key, "tenant": tenant_id})
+    parameters = {"session": await sign_in(owner, operator), "key": key, "tenant": tenant_id}
+    route_id = await owner.scalar(REQUEST_ROUTE, parameters)
     assert route_id is not None
     return uuid.UUID(str(route_id))
+
+
+async def approve_route(owner: AsyncConnection, operator: uuid.UUID, route_id: uuid.UUID) -> object:
+    return await owner.scalar(APPROVE_ROUTE, {"session": await sign_in(owner, operator), "id": route_id})
 
 
 async def test_an_operator_route_change_takes_effect_only_with_a_second_operator(
@@ -96,17 +108,15 @@ async def test_an_operator_route_change_takes_effect_only_with_a_second_operator
     old = await add_route(owner, tenant_a, "1234567890")
     change = await request_route(owner, asha, tenant_b, "1234567890")
     with pytest.raises(DBAPIError) as caught:
-        await owner.scalar(APPROVE_ROUTE, {"id": change})
-    assert (sqlstate(caught.value), "no operator context" in str(caught.value)) == ("42501", True)
-    async with acting_as(owner, asha):
-        with pytest.raises(DBAPIError) as caught:
-            await owner.scalar(APPROVE_ROUTE, {"id": change})
-        assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
+        await owner.scalar(APPROVE_ROUTE, {"session": token_hash(), "id": change})
+    assert (sqlstate(caught.value), NO_SESSION in str(caught.value)) == ("42501", True)
+    with pytest.raises(DBAPIError) as caught:
+        await approve_route(owner, asha, change)
+    assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
     async with app.connect() as conn:
         assert await conn.scalar(RESOLVE_ROUTE, {"key": "1234567890"}) == tenant_a
-    async with acting_as(owner, ravi):
-        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) == change
-        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) is None
+    assert await approve_route(owner, ravi, change) == change
+    assert await approve_route(owner, ravi, change) is None
     async with app.connect() as conn:
         assert await conn.scalar(RESOLVE_ROUTE, {"key": "1234567890"}) == tenant_b
     rows = await owner.execute(
@@ -143,7 +153,8 @@ async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncC
         {"id": shut, "cluster": cluster},
     )
     await owner.execute(text("update tenants set status = 'closed' where id = :id"), {"id": shut})
-    request = text("select request_channel_route_change(:channel, :key, :tenant, null, null)")
+    request = text("select request_channel_route_change(:session, :channel, :key, :tenant, null, null)")
+    session = await sign_in(owner, asha)
     cases = (
         ({"channel": "pigeon", "key": "1", "tenant": tenant_a}, "22023"),
         ({"channel": "whatsapp", "key": "", "tenant": tenant_a}, "22023"),
@@ -153,12 +164,11 @@ async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncC
         ({"channel": "whatsapp", "key": "1", "tenant": closed}, "42501"),
         ({"channel": "whatsapp", "key": "1", "tenant": shut}, "42501"),
     )
-    async with acting_as(owner, asha):
-        for parameters, code in cases:
-            with pytest.raises(DBAPIError) as caught:
-                await owner.scalar(request, parameters)
-            assert sqlstate(caught.value) == code, parameters
-            assert "Failing row" not in str(caught.value)
+    for parameters, code in cases:
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(request, parameters | {"session": session})
+        assert sqlstate(caught.value) == code, parameters
+        assert "Failing row" not in str(caught.value)
     assert await owner.scalar(text("select count(*) from channel_routes")) == 0
 
 
@@ -173,10 +183,10 @@ async def test_a_route_is_approved_only_while_its_tenant_can_receive_messages(ow
         text("update tenants set status = 'suspended', suspended_reason = 'non_payment' where id = :id"),
         {"id": tenant_b},
     )
+    with pytest.raises(DBAPIError) as caught:
+        await approve_route(owner, ravi, change)
+    assert sqlstate(caught.value) == "42501"
     async with acting_as(owner, ravi):
-        with pytest.raises(DBAPIError) as caught:
-            await owner.scalar(APPROVE_ROUTE, {"id": change})
-        assert sqlstate(caught.value) == "42501"
         with pytest.raises(DBAPIError) as caught:
             await owner.execute(
                 text(
@@ -192,8 +202,7 @@ async def test_a_route_is_approved_only_while_its_tenant_can_receive_messages(ow
         change: ("pending_approval", None),
     }
     await owner.execute(text("update tenants set status = 'active' where id = :id"), {"id": tenant_b})
-    async with acting_as(owner, ravi):
-        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) == change
+    assert await approve_route(owner, ravi, change) == change
 
 
 async def test_a_route_keeps_its_target_moves_forward_only_and_is_not_deleted_while_active(
@@ -260,8 +269,7 @@ async def test_route_changes_are_audited_with_before_and_after_values(owner: Asy
     asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
     old = await add_route(owner, tenant_a, "1234567890")
     change = await request_route(owner, asha, tenant_b, "1234567890")
-    async with acting_as(owner, ravi):
-        await owner.scalar(APPROVE_ROUTE, {"id": change})
+    await approve_route(owner, ravi, change)
     rows = (
         await owner.execute(
             text(

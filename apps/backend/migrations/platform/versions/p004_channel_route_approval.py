@@ -15,9 +15,10 @@ existing tables:
 If the connection drops after step 1 commits, the revision is not yet stamped; running it again sees
 unrouted_webhooks and goes straight to step 2, which is safe to repeat.
 
-Operators change routes only through two SECURITY DEFINER functions, with the acting operator taken from
-app.operator_id (current_operator_id(), p002): request_channel_route_change adds a pending_approval row
-requested by that operator, and approve_channel_route_change, run by a different operator, disables the
+Operators change routes only through two SECURITY DEFINER functions, each given the hash of the
+operator's session and taking the operator from it (operator_for_session(), p002):
+request_channel_route_change adds a pending_approval row requested by that operator, and
+approve_channel_route_change, run by a different operator, disables the
 active row it replaces and activates the change with effective_at (P2-S03-AC6). Both accept only a tenant
 that is onboarding or active. Approval checks it again with the tenant row locked FOR SHARE, which a
 concurrent status change (FOR NO KEY UPDATE) waits for, so a tenant suspended after the request gets no new
@@ -118,7 +119,15 @@ CREATE FUNCTION {s}.guard_channel_route() RETURNS trigger
 AS $$
 DECLARE
     v_tenant_status text;
+    v_owner boolean := current_user = (SELECT pg_catalog.pg_get_userbyid(c.relowner)
+                                         FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID);
+    -- The operator of the session an operator function resolved (operator_for_session, p002). Honoured only
+    -- for the owner: only the owner's definer functions set it after checking a session.
+    v_actor uuid;
 BEGIN
+    IF v_owner THEN
+        v_actor := NULLIF(current_setting('slotsense.acting_operator_id', true), '')::uuid;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         IF OLD.status = 'active' THEN
             RAISE EXCEPTION USING ERRCODE = '42501',
@@ -130,12 +139,11 @@ BEGIN
         IF NEW.changed_by_kind = 'operator' THEN
             IF NEW.status <> 'pending_approval' OR NEW.approved_by_operator_id IS NOT NULL
                OR NEW.effective_at IS NOT NULL
-               OR NEW.requested_by_operator_id IS DISTINCT FROM {s}.current_operator_id() THEN
+               OR NEW.requested_by_operator_id IS DISTINCT FROM v_actor THEN
                 RAISE EXCEPTION USING ERRCODE = '42501',
                     MESSAGE = 'an operator route change starts as a request by the acting operator';
             END IF;
-        ELSIF current_user <> (SELECT pg_catalog.pg_get_userbyid(c.relowner)
-                                 FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+        ELSIF NOT v_owner THEN
             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'system routes come from migrations and seeds';
         END IF;
         RETURN NEW;
@@ -163,7 +171,7 @@ BEGIN
             IF NEW.approved_by_operator_id = NEW.requested_by_operator_id THEN
                 RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'segregation_of_duties';
             END IF;
-            IF NEW.approved_by_operator_id IS DISTINCT FROM {s}.current_operator_id() THEN
+            IF NEW.approved_by_operator_id IS DISTINCT FROM v_actor THEN
                 RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the approver is the acting operator';
             END IF;
         END IF;
@@ -183,17 +191,19 @@ TRIGGERS = (
     "CREATE TRIGGER channel_routes_audit AFTER INSERT OR UPDATE OR DELETE ON channel_routes "
     f"FOR EACH ROW EXECUTE FUNCTION audit_row_change({ROUTE_AUDIT_COLUMNS})",
 )
-# SECURITY DEFINER, executed by the ops role only. Each checks its arguments before it writes, so a CHECK on
-# this unforced table never quotes a row in an error.
+# SECURITY DEFINER, executed by the ops role only. Each takes the operator from the presented session first,
+# then checks its arguments before it writes, so a CHECK on this unforced table never quotes a row in an
+# error.
 FUNCTIONS = {
-    "request_channel_route_change(text, text, uuid, uuid, uuid)": """
+    "request_channel_route_change(bytea, text, text, uuid, uuid, uuid)": """
 CREATE FUNCTION {s}.request_channel_route_change(
-    p_channel text, p_external_key text, p_tenant_id uuid, p_branch_id uuid, p_channel_account_id uuid)
+    p_session_token_hash bytea, p_channel text, p_external_key text, p_tenant_id uuid, p_branch_id uuid,
+    p_channel_account_id uuid)
 RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-    v_operator uuid := {s}.current_operator_id();
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
     v_tenant_status text;
     v_id uuid := gen_random_uuid();
 BEGIN
@@ -216,13 +226,13 @@ BEGIN
     RETURN v_id;
 END
 $$""",
-    "approve_channel_route_change(uuid)": """
-CREATE FUNCTION {s}.approve_channel_route_change(p_route_id uuid)
+    "approve_channel_route_change(bytea, uuid)": """
+CREATE FUNCTION {s}.approve_channel_route_change(p_session_token_hash bytea, p_route_id uuid)
 RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
-    v_operator uuid := {s}.current_operator_id();
+    v_operator uuid := {s}.operator_for_session(p_session_token_hash);
     v_requested_by uuid;
     v_tenant uuid;
     v_tenant_status text;
