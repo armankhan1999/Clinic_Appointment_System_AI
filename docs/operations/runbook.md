@@ -23,6 +23,19 @@ pwsh scripts/stop.ps1                  # stops every process start.ps1 started (
 `start.ps1` gives up after 120 s, stops whatever it started and names the part that failed. Logs:
 `logs\<part>.out.log` (JSON lines) and `logs\<part>.err.log`; process ids in `logs\stack.pids`.
 
+### Phase 2 process commands (backend LLD 6.8)
+
+One codebase, one command per process, run from `apps\backend`. Each validates its own settings first and
+exits 78 with `process_config_invalid` (variable names only, never values) when one is missing or malformed.
+
+| Command | Today |
+|---|---|
+| `uv run python -m clinic.entrypoints.api` | The staff API; the same server as `python -m clinic.api` and `clinic-api` |
+| `uv run python -m clinic.entrypoints.gateway` | Webhook gateway on `GATEWAY_PORT` (default 8000, so set another port next to the API); needs `META_APP_SECRETS`. Serves `/healthz` only until the provider routes arrive (P4-S04-T02) |
+| `uv run python -m clinic.entrypoints.worker --queues <list>` | Logs `process_has_no_work` and exits 69: no outbox relay or queue consumer is built yet |
+| `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` and exits 69: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
+| `uv run python -m clinic.entrypoints.migrate [--schema-set dev\|test]` | Upgrades the platform history, then the tenant history, to head (human-run; see [Database](#database)) |
+
 ## First sign-in to the dashboard
 
 Create your own admin account once (the password is typed twice and never shown):
@@ -69,7 +82,7 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
 | `EADDRINUSE` after stopping a background run, or tests failing with 401s | A stopped shell left its `node`/`python` child running (it may also keep truncating `clinic_test`) | Find it: `Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='python.exe'"`; stop only that PID |
 | Bot replies "Sorry, I can't answer right now…" | Gemini slower than `LLM_TIMEOUT_SECONDS` per call, or the whole reply over `AGENT_TURN_BUDGET_SECONDS` | Provider latency (R-GEM-02); measured 11–37 s per minimal call on 2026-11-04 afternoon |
 | Every bot reply is the fallback; logs show `llm_unavailable … status=429` | Gemini free-tier daily quota used up (500 requests per day per model, QUOTA-01); evaluation runs count against the same quota | Wait for the reset (midnight Pacific time; `retryDelay` in the 429), or use a paid tier; run evaluations in their own Google Cloud project (limits are per project, not per key). Check each model's free limit in AI Studio before switching: `gemini-3.5-flash` allows only 20/day |
-| Dashboard shows an error and the dashboard log has `Failed to proxy … ECONNRESET` | Before D-48 the API closed idle connections after 5 s, the same time the dashboard proxy reused them | Fixed (API keep-alive 65 s). If it returns, check `timeout_keep_alive` in `apps/backend/src/clinic/api/__main__.py` is still longer than the proxy's idle time |
+| Dashboard shows an error and the dashboard log has `Failed to proxy … ECONNRESET` | Before D-48 the API closed idle connections after 5 s, the same time the dashboard proxy reused them | Fixed (API keep-alive 65 s). If it returns, check `KEEP_ALIVE_SECONDS` in `apps/backend/src/clinic/entrypoints/startup.py` is still longer than the proxy's idle time |
 | Slow dashboard actions (booking ≈ 6 s) | Database in `eu-west-3`, ~128 ms per round trip (R-LAT-01) | Host the API next to the database, or move the project to `ap-south-1` |
 
 ## Database
@@ -79,7 +92,8 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
   `platform`.
 - Migrations: two histories, run platform first: `uv run alembic --name platform -x schema_set=dev upgrade
   head`, then `--name tenant` (and both with `schema_set=test`); reversible (`downgrade -1`). The Phase 1 form
-  `uv run alembic -x schema=clinic upgrade head` still runs the tenant history. The platform downgrade of p001
+  `uv run alembic -x schema=clinic upgrade head` still runs the tenant history, and
+  `uv run python -m clinic.entrypoints.migrate --schema-set dev` runs both upgrades in order. The platform downgrade of p001
   stops when it would delete rows it did not create; `-x allow_data_loss=p001` overrides it only with an
   approved change record.
 - After any migration: `uv run python scripts/lint_platform_schema.py --schema-set dev` (no patient data in
