@@ -7017,7 +7017,7 @@
       "story": "P7-S07",
       "layer": "SEC",
       "title": "Map SlotSense AI controls to ISO/IEC 27001 Annex A with owners and evidence sources",
-      "detail": "`security/iso27001-register.yaml`: every applicable Annex A control with owner, implementation description (linked to CTL ids) and evidence source; non-applicable controls with justification. Certification itself is decision 4 in the features document. Done when: P7-S07-AC1 holds.",
+      "detail": "`security/iso27001-register.toml`: every applicable Annex A control with owner, implementation description (linked to CTL ids) and evidence source; non-applicable controls with justification. Certification itself is decision 4 in the features document. Done when: P7-S07-AC1 holds.",
       "agent": "slotsense-healthcare-compliance-analyst",
       "estimate_h": 8,
       "depends_on": [],
