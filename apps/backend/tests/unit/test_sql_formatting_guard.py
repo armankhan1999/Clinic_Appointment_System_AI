@@ -143,8 +143,17 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "', '.join(ROUTE_COLUMNS)": Checked(1, "the clauses of the constant tuple ROUTE_COLUMNS"),
         "name": Checked(2, "keys of the constant ROUTE_CONSTRAINTS mapping"),
         "definition": Checked(1, "values of the constant ROUTE_CONSTRAINTS mapping"),
-        "roles.platform_ops_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "roles.platform_ops_role": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "ops": Checked(4, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "roles.gateway_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(4, _FULLMATCH_SCHEMA_SET),
+        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "{s}": Checked(
+            3, "GUARD_FUNCTION and FUNCTIONS templates, formatted with s=schema, which _target() checks"
+        ),
+        "ROUTE_AUDIT_COLUMNS": Checked(
+            1, "module constant: the literal trigger arguments naming the audited route columns"
+        ),
         "', '.join(drops)": Checked(
             1,
             "DROP CONSTRAINT and DROP COLUMN clauses built from the constant ROUTE_CONSTRAINTS keys and"

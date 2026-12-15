@@ -53,6 +53,8 @@ LOOKUP_FUNCTIONS = {
     "consume_oidc_login_state": {"app", "ops"},
     "record_tenant_access_approval": {"app"},
     "current_operator_id": {"ops"},
+    "request_channel_route_change": {"ops"},
+    "approve_channel_route_change": {"ops"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 
@@ -208,10 +210,12 @@ async def test_runtime_roles_reach_the_catalog_only_through_the_lookup_functions
         )
         granted = {(role, table, privilege) for role, table, privilege in rows}
     ops = roles.platform_ops_role
+    # channel_routes: p004 takes back INSERT and UPDATE; operators change routes through its functions.
     expected = {
         (ops, table, privilege)
         for table in P001_TABLES - {"platform_audit_log", "platform_outbox_events"}
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+        if (table, privilege) not in {("channel_routes", "INSERT"), ("channel_routes", "UPDATE")}
     } | {
         (ops, "platform_audit_log", "SELECT"),
         (ops, "platform_audit_log", "INSERT"),

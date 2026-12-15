@@ -98,9 +98,9 @@ tenant_entitlements = [
     "reason", "requested_by_operator_id", "approved_by_operator_id", "created_at", "updated_at", "version",
 ]
 
-# p004 (P2-S03-T01). Nothing about the sender of an unrouted webhook: our own account's key, the provider's
-# event type and the signature result only (P2-S03-AC2).
-unrouted_webhooks = ["id", "provider", "external_key", "event_type", "signature_valid", "received_at"]
+# p004 (P2-S03-T01). Nothing about the sender of an unrouted webhook: our own account's key and the provider's
+# event type only (P2-S03-AC2, D-60).
+unrouted_webhooks = ["id", "provider", "external_key", "event_type", "received_at"]
 
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"

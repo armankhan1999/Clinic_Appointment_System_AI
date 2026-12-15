@@ -207,8 +207,8 @@ async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
     async with on_schema(platform_engine, schema, autocommit=True) as conn:
         await conn.execute(
             text(
-                "insert into unrouted_webhooks (provider, external_key, event_type, signature_valid) "
-                "values ('whatsapp', '5550001111', 'messages', true)"
+                "insert into unrouted_webhooks (provider, external_key, event_type) "
+                "values ('whatsapp', '5550001111', 'messages')"
             )
         )
     try:

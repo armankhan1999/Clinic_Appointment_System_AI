@@ -10,14 +10,14 @@ from collections.abc import AsyncIterator
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.config import SchemaSet, Settings
 
 from .conftest import run_alembic
-from .test_platform_identity import AppRole, add_operator, two_tenants
-from .test_platform_schema import on_schema
+from .test_platform_identity import AppRole, acting_as, add_operator, two_tenants
+from .test_platform_schema import on_schema, sqlstate
 
 ROUTE_CONSTRAINTS = {
     "ck_channel_routes_changed_by_kind", "ck_channel_routes_requested_by", "ck_channel_routes_two_person",
@@ -25,13 +25,10 @@ ROUTE_CONSTRAINTS = {
     "fk_channel_routes_approved_by_operator_id",
 }  # fmt: skip
 RESOLVE_ROUTE = text("select tenant_id from resolve_channel_route('whatsapp', :key)")
-APPROVE = text(
-    "update channel_routes set status = 'active', approved_by_operator_id = :approver, "
-    "effective_at = case when :effective then now() end where id = :id"
-)
+REQUEST_ROUTE = text("select request_channel_route_change('whatsapp', :key, :tenant, null, null)")
+APPROVE_ROUTE = text("select approve_channel_route_change(:id)")
 UNROUTED = text(
-    "insert into unrouted_webhooks (provider, external_key, event_type, signature_valid) "
-    "values (:provider, :key, :event_type, true)"
+    "insert into unrouted_webhooks (provider, external_key, event_type) values (:provider, :key, :event_type)"
 )
 
 
@@ -81,6 +78,15 @@ async def add_route(
     return route_id
 
 
+async def request_route(
+    owner: AsyncConnection, operator: uuid.UUID, tenant_id: uuid.UUID, key: str
+) -> uuid.UUID:
+    async with acting_as(owner, operator):
+        route_id = await owner.scalar(REQUEST_ROUTE, {"key": key, "tenant": tenant_id})
+    assert route_id is not None
+    return uuid.UUID(str(route_id))
+
+
 async def test_an_operator_route_change_takes_effect_only_with_a_second_operator(
     owner: AsyncConnection, app: AppRole
 ) -> None:
@@ -88,92 +94,161 @@ async def test_an_operator_route_change_takes_effect_only_with_a_second_operator
     tenant_a, tenant_b = await two_tenants(owner)
     asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
     old = await add_route(owner, tenant_a, "1234567890")
-    change = await add_route(
-        owner, tenant_b, "1234567890", status="pending_approval", changed_by_kind="operator", requested=asha
-    )
-    for approver, effective, constraint in (
-        (asha, True, "ck_channel_routes_two_person"),
-        (None, True, "ck_channel_routes_two_person"),
-        (ravi, False, "ck_channel_routes_effective_at"),
-    ):
-        with pytest.raises(IntegrityError, match=constraint):
-            await owner.execute(APPROVE, {"id": change, "approver": approver, "effective": effective})
+    change = await request_route(owner, asha, tenant_b, "1234567890")
+    with pytest.raises(DBAPIError) as caught:
+        await owner.scalar(APPROVE_ROUTE, {"id": change})
+    assert (sqlstate(caught.value), "no operator context" in str(caught.value)) == ("42501", True)
+    async with acting_as(owner, asha):
+        with pytest.raises(DBAPIError) as caught:
+            await owner.scalar(APPROVE_ROUTE, {"id": change})
+        assert (sqlstate(caught.value), "segregation_of_duties" in str(caught.value)) == ("42501", True)
     async with app.connect() as conn:
         assert await conn.scalar(RESOLVE_ROUTE, {"key": "1234567890"}) == tenant_a
-    await owner.execute(text("update channel_routes set status = 'disabled' where id = :id"), {"id": old})
-    await owner.execute(APPROVE, {"id": change, "approver": ravi, "effective": True})
+    async with acting_as(owner, ravi):
+        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) == change
+        assert await owner.scalar(APPROVE_ROUTE, {"id": change}) is None
     async with app.connect() as conn:
         assert await conn.scalar(RESOLVE_ROUTE, {"key": "1234567890"}) == tenant_b
-    row = (
-        await owner.execute(
-            text(
-                "select changed_by_kind, requested_by_operator_id, approved_by_operator_id, "
-                "effective_at is not null as effective from channel_routes where id = :id"
-            ),
-            {"id": change},
+    rows = await owner.execute(
+        text(
+            "select id, status, changed_by_kind, requested_by_operator_id, approved_by_operator_id, "
+            "effective_at is not null as effective from channel_routes order by created_at"
         )
-    ).one()
-    assert tuple(row) == ("operator", asha, ravi, True)
-
-
-async def test_route_rules_cover_who_changed_it(owner: AsyncConnection) -> None:
-    tenant_a, _ = await two_tenants(owner)
-    system_route = await add_route(owner, tenant_a, "1111111111")
-    kind = await owner.scalar(
-        text("select changed_by_kind from channel_routes where id = :id"), {"id": system_route}
     )
-    assert kind == "system"
-    with pytest.raises(IntegrityError, match="ck_channel_routes_requested_by"):
-        await add_route(owner, tenant_a, "2222222222", status="pending_approval", changed_by_kind="operator")
+    assert {row.id: tuple(row)[1:] for row in rows} == {
+        old: ("disabled", "system", None, None, False),
+        change: ("active", "operator", asha, ravi, True),
+    }
+
+
+async def test_a_route_request_checks_its_arguments_and_the_tenant(owner: AsyncConnection) -> None:
+    tenant_a, _ = await two_tenants(owner)
+    cluster = await owner.scalar(text("select db_cluster_id from tenants where id = :id"), {"id": tenant_a})
+    asha = await add_operator(owner, "asha")
+    closed = uuid.uuid7()
+    await owner.execute(
+        text(
+            "insert into tenants (id, slug, legal_name, display_name, db_cluster_id, kms_key_arn) values "
+            "(:id, 'closed-clinic', 'Closed Clinic Pvt Ltd', 'Closed Clinic', :cluster, 'local:key-file')"
+        ),
+        {"id": closed, "cluster": cluster},
+    )
+    await owner.execute(text("update tenants set status = 'offboarding' where id = :id"), {"id": closed})
+    request = text("select request_channel_route_change(:channel, :key, :tenant, null, null)")
+    cases = (
+        ({"channel": "pigeon", "key": "1", "tenant": tenant_a}, "22023"),
+        ({"channel": "whatsapp", "key": "", "tenant": tenant_a}, "22023"),
+        ({"channel": "whatsapp", "key": "9" * 201, "tenant": tenant_a}, "22023"),
+        ({"channel": "whatsapp", "key": "1", "tenant": None}, "22023"),
+        ({"channel": "whatsapp", "key": "1", "tenant": uuid.uuid7()}, "42501"),
+        ({"channel": "whatsapp", "key": "1", "tenant": closed}, "42501"),
+    )
+    async with acting_as(owner, asha):
+        for parameters, code in cases:
+            with pytest.raises(DBAPIError) as caught:
+                await owner.scalar(request, parameters)
+            assert sqlstate(caught.value) == code, parameters
+            assert "Failing row" not in str(caught.value)
+    assert await owner.scalar(text("select count(*) from channel_routes")) == 0
+
+
+async def test_a_route_keeps_its_target_moves_forward_only_and_is_not_deleted_while_active(
+    owner: AsyncConnection,
+) -> None:
+    """Review H3: an active row never changes; a change is a new pending row that replaces it on approval."""
+    tenant_a, tenant_b = await two_tenants(owner)
+    asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
+    active = await add_route(owner, tenant_a, "5550001111")
+    pending = await request_route(owner, asha, tenant_a, "5550002222")
+    for statement in (
+        "update channel_routes set external_key = '5550009999' where id = :id",
+        "update channel_routes set tenant_id = :other where id = :id",
+        "update channel_routes set changed_by_kind = 'operator' where id = :id",
+        "update channel_routes set status = 'pending_approval' where id = :id",
+        "update channel_routes set updated_at = now() where id = :id",
+        "delete from channel_routes where id = :id",
+    ):
+        parameters = {"id": active, "other": tenant_b} if ":other" in statement else {"id": active}
+        with pytest.raises(DBAPIError) as caught:
+            await owner.execute(text(statement), parameters)
+        assert sqlstate(caught.value) == "42501", statement
+    async with acting_as(owner, ravi):
+        for statement in (
+            "update channel_routes set status = 'active', approved_by_operator_id = :asha, effective_at = "
+            "now() "
+            "where id = :id",
+            "update channel_routes set changed_by_kind = 'system', status = 'active' where id = :id",
+        ):
+            with pytest.raises(DBAPIError) as caught:
+                await owner.execute(
+                    text(statement),
+                    {"id": pending, "asha": asha} if ":asha" in statement else {"id": pending},
+                )
+            assert sqlstate(caught.value) == "42501", statement
+    async with acting_as(owner, asha):
+        for statement in (
+            "insert into channel_routes (tenant_id, channel, external_key, status, changed_by_kind, "
+            "requested_by_operator_id) values (:tenant, 'whatsapp', '5550003333', 'active', 'operator', "
+            ":asha)",
+            "insert into channel_routes (tenant_id, channel, external_key, status, changed_by_kind, "
+            "requested_by_operator_id) values (:tenant, 'whatsapp', '5550003333', 'pending_approval', "
+            "'operator', :ravi)",
+        ):
+            with pytest.raises(DBAPIError) as caught:
+                await owner.execute(text(statement), {"tenant": tenant_a, "asha": asha, "ravi": ravi})
+            assert sqlstate(caught.value) == "42501", statement
+    await owner.execute(text("update channel_routes set status = 'disabled' where id = :id"), {"id": active})
+    with pytest.raises(DBAPIError) as caught:
+        await owner.execute(
+            text("update channel_routes set status = 'active' where id = :id"), {"id": active}
+        )
+    assert sqlstate(caught.value) == "42501"
+    assert (
+        await owner.execute(text("delete from channel_routes where id = :id"), {"id": pending})
+    ).rowcount == 1
     with pytest.raises(IntegrityError, match="ck_channel_routes_changed_by_kind"):
         await add_route(owner, tenant_a, "3333333333", changed_by_kind="robot")
-    with pytest.raises(IntegrityError, match="fk_channel_routes_requested_by_operator_id"):
-        await add_route(
-            owner,
-            tenant_a,
-            "4444444444",
-            status="pending_approval",
-            changed_by_kind="operator",
-            requested=uuid.uuid7(),
-        )
 
 
-async def test_an_unrouted_webhook_keeps_nothing_about_the_sender(
-    settings: Settings, owner: AsyncConnection
-) -> None:
-    """P2-S03-AC2 at the data layer: our account, the event type and the signature result, nothing else."""
-    columns = await owner.execute(
-        text(
-            "select column_name from information_schema.columns "
-            "where table_schema = :schema and table_name = 'unrouted_webhooks'"
-        ),
-        {"schema": settings.db_test_platform_schema},
-    )
-    assert set(columns.scalars()) == {
-        "id", "provider", "external_key", "event_type", "signature_valid", "received_at",
-    }  # fmt: skip
-    await owner.execute(UNROUTED, {"provider": "whatsapp", "key": "1234567890", "event_type": "messages"})
-    await owner.execute(UNROUTED, {"provider": "razorpay", "key": None, "event_type": "payment.captured"})
-    for event_type in ("Hi I am Ravi, call me on 98765 43210", "x" * 101, ""):
-        with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_event_type"):
-            await owner.execute(
-                UNROUTED, {"provider": "whatsapp", "key": "1234567890", "event_type": event_type}
+async def test_route_changes_are_audited_with_before_and_after_values(owner: AsyncConnection) -> None:
+    """P2-S03-AC6: audited with before and after values, and with the operator who acted."""
+    tenant_a, tenant_b = await two_tenants(owner)
+    asha, ravi = await add_operator(owner, "asha"), await add_operator(owner, "ravi")
+    old = await add_route(owner, tenant_a, "1234567890")
+    change = await request_route(owner, asha, tenant_b, "1234567890")
+    async with acting_as(owner, ravi):
+        await owner.scalar(APPROVE_ROUTE, {"id": change})
+    rows = (
+        await owner.execute(
+            text(
+                "select actor_type, actor_id, action, target_type, target_id, tenant_id, "
+                "before_image ->> 'status' as before_status, after_image ->> 'status' as after_status "
+                "from platform_audit_log order by id"
             )
-    with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_provider"):
-        await owner.execute(UNROUTED, {"provider": "WhatsApp Cloud", "key": None, "event_type": None})
-    with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_external_key"):
-        await owner.execute(UNROUTED, {"provider": "whatsapp", "key": "9" * 201, "event_type": None})
-    assert await owner.scalar(text("select count(*) from unrouted_webhooks")) == 2
+        )
+    ).all()
+    assert [tuple(row) for row in rows] == [
+        ("system", "clinic_migrator", "channel_routes.insert", "channel_route", str(old), tenant_a, None,
+         "active"),
+        ("operator", str(asha), "channel_routes.insert", "channel_route", str(change), tenant_b, None,
+         "pending_approval"),
+        ("operator", str(ravi), "channel_routes.update", "channel_route", str(old), tenant_a, "active",
+         "disabled"),
+        ("operator", str(ravi), "channel_routes.update", "channel_route", str(change), tenant_b,
+         "pending_approval", "active"),
+    ]  # fmt: skip
 
 
-async def test_the_gateway_only_records_unrouted_webhooks(
+async def test_operators_reach_routes_only_through_the_two_functions(
     settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
 ) -> None:
     async with platform_engine.connect() as conn:
         rows = await conn.execute(
             text(
                 "select r, p from unnest(cast(:roles as text[])) r, unnest(cast(:privileges as text[])) p "
-                "where has_table_privilege(r, format('%I.unrouted_webhooks', cast(:schema as text)), p)"
+                "where case when p = 'DELETE' "
+                "then has_table_privilege(r, format('%I.channel_routes', cast(:schema as text)), p) "
+                "else has_any_column_privilege(r, format('%I.channel_routes', cast(:schema as text)), p) end"
             ),
             {
                 "roles": [
@@ -182,16 +257,77 @@ async def test_the_gateway_only_records_unrouted_webhooks(
                     roles.maintenance_role,
                     roles.platform_ops_role,
                 ],
-                "privileges": ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"],
+                "privileges": ["INSERT", "UPDATE", "DELETE"],
                 "schema": settings.db_test_platform_schema,
             },
         )
         granted = {(role, privilege) for role, privilege in rows}
-    assert granted == {
-        (roles.gateway_role, "INSERT"),
-        (roles.platform_ops_role, "SELECT"),
-        (roles.platform_ops_role, "DELETE"),
-    }
+    assert granted == {(roles.platform_ops_role, "DELETE")}
+
+
+async def test_an_unrouted_webhook_keeps_nothing_about_the_sender(
+    settings: Settings, owner: AsyncConnection
+) -> None:
+    """P2-S03-AC2 and D-60 at the data layer: our account and the event type, nothing else; a request whose
+    signature fails is refused before anything is written, so no signature result is kept."""
+    columns = await owner.execute(
+        text(
+            "select column_name from information_schema.columns "
+            "where table_schema = :schema and table_name = 'unrouted_webhooks'"
+        ),
+        {"schema": settings.db_test_platform_schema},
+    )
+    assert set(columns.scalars()) == {"id", "provider", "external_key", "event_type", "received_at"}
+    await owner.execute(UNROUTED, {"provider": "whatsapp", "key": "1234567890", "event_type": "messages"})
+    await owner.execute(UNROUTED, {"provider": "razorpay", "key": None, "event_type": "payment.captured"})
+    await owner.execute(UNROUTED, {"provider": "voice", "key": "+918045550100", "event_type": "call.started"})
+    await owner.execute(
+        UNROUTED, {"provider": "email", "key": "bookings@sunrise.example", "event_type": None}
+    )
+    for event_type in ("Hi I am Ravi, call me on 98765 43210", "x" * 101, ""):
+        with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_event_type"):
+            await owner.execute(
+                UNROUTED, {"provider": "whatsapp", "key": "1234567890", "event_type": event_type}
+            )
+    with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_provider"):
+        await owner.execute(UNROUTED, {"provider": "WhatsApp Cloud", "key": None, "event_type": None})
+    for key in ("9" * 201, "Ravi 98765 43210", "", "-leading-dash", "key\nwith-newline"):
+        with pytest.raises(IntegrityError, match="ck_unrouted_webhooks_external_key"):
+            await owner.execute(UNROUTED, {"provider": "whatsapp", "key": key, "event_type": None})
+    assert await owner.scalar(text("select count(*) from unrouted_webhooks")) == 4
+
+
+async def test_the_gateway_only_records_unrouted_webhooks(
+    settings: Settings, platform_engine: AsyncEngine, roles: SchemaSet
+) -> None:
+    """D-60: the gateway inserts the provider, our account's key and the event type, and nothing else."""
+    runtime = [roles.app_role, roles.gateway_role, roles.maintenance_role, roles.platform_ops_role]
+    schema = settings.db_test_platform_schema
+    async with platform_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select r, p from unnest(cast(:roles as text[])) r, unnest(cast(:privileges as text[])) p "
+                "where has_table_privilege(r, format('%I.unrouted_webhooks', cast(:schema as text)), p)"
+            ),
+            {
+                "roles": runtime,
+                "privileges": ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"],
+                "schema": schema,
+            },
+        )
+        granted = {(role, privilege) for role, privilege in rows}
+        columns = await conn.execute(
+            text(
+                "select r, a.attname from unnest(cast(:roles as text[])) r, pg_attribute a "
+                "where a.attrelid = format('%I.unrouted_webhooks', cast(:schema as text))::regclass "
+                "and a.attnum > 0 and not a.attisdropped and has_column_privilege(r, a.attrelid, a.attnum, "
+                "'INSERT')"
+            ),
+            {"roles": runtime, "schema": schema},
+        )
+        inserts = {(role, column) for role, column in columns}
+    assert granted == {(roles.platform_ops_role, "SELECT"), (roles.platform_ops_role, "DELETE")}
+    assert inserts == {(roles.gateway_role, column) for column in ("provider", "external_key", "event_type")}
 
 
 async def route_constraints(engine: AsyncEngine, schema: str) -> dict[str, bool]:
