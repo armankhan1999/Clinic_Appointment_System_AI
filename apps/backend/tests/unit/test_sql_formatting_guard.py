@@ -98,7 +98,8 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "{t}": Checked(
             1, "TENANT_HELPER template, formatted with t=roles.tenant_schema, which _target() checks"
         ),
-        "schema": Checked(10, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(13, _FULLMATCH_SCHEMA_SET + "; 3 of the 13 into the function templates (.format)"),
+        "roles.tenant_schema": Checked(1, _FULLMATCH_SCHEMA_SET + "; into the TENANT_HELPER template"),
         "app": Checked(4, _FULLMATCH_ROLE.format("roles.app_role")),
         "ops": Checked(13, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "runtime[grantee]": Checked(
@@ -115,6 +116,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "lookup": Checked(2, "loop over the constant tuple P001_LOOKUPS"),
         "columns": Checked(1, "count subqueries built in the line above from the constant tuple TABLES"),
         "IDP_TENANT_COLUMNS": Checked(1, "module constant: the idp_connections columns the app role reads"),
+        "OPERATOR_READ_COLUMNS": Checked(
+            1, "module constant: the operator columns the ops role reads, all but the password hash"
+        ),
         "OPERATOR_SESSION_READ_COLUMNS": Checked(
             1, "module constant: the operator-session columns the ops role reads, all but the token hash"
         ),
@@ -128,7 +132,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     "migrations/platform/versions/p003_entitlements.py": {
         "_WORD": Checked(3, "module constant: the lower-case word regex of ck_features_code"),
         "table": Checked(6, "loop over the constant tuples TABLES and RUNTIME_READ_TABLES"),
-        "schema": Checked(5, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(7, _FULLMATCH_SCHEMA_SET + "; 2 of the 7 into the function templates (.format)"),
         "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
         "ops": Checked(4, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
@@ -148,7 +152,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "roles.platform_ops_role": Checked(1, _FULLMATCH_SCHEMA_SET),
         "ops": Checked(4, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "roles.gateway_role": Checked(2, _FULLMATCH_SCHEMA_SET),
-        "schema": Checked(4, _FULLMATCH_SCHEMA_SET),
+        "schema": Checked(6, _FULLMATCH_SCHEMA_SET + "; 2 of the 6 into the function templates (.format)"),
         "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
         "{s}": Checked(
             3, "GUARD_FUNCTION and FUNCTIONS templates, formatted with s=schema, which _target() checks"
