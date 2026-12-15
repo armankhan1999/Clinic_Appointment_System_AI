@@ -12,8 +12,14 @@ What it checks:
   `.env.example`, except variables the platform sets (NODE_ENV, CI). Any other `process.env` use must be
   declared in DYNAMIC_READS with the names it can read.
 - Every variable in an example sits in a block (lines between blank lines) with a prose comment above it,
-  and is listed once. A secret (a SecretStr field, or a name with PASSWORD, SECRET or TOKEN, or ending in
-  _KEY) holds no value or only placeholders, commented out or not.
+  and is listed once. A secret (a SecretStr field, or a name with PASSWORD, PASSWD, PWD, SECRET, TOKEN,
+  CREDENTIAL, PRIVATE or DSN, or ending in _KEY or _KEYS) holds no value or only placeholders, commented out
+  or not.
+- Whatever its name, no value holds a URL with a password (scheme://user:password@host, unless the password
+  is a placeholder) or a known credential shape (AWS access key id, GitHub, Slack, live API and Razorpay
+  keys, JWT, PEM private key, a Telegram-like bot token). The shapes are prefixes, not an exhaustive list.
+- A line that looks like a variable but is not NAME=value with an upper-case name (`export NAME=`,
+  `NAME = value`, a lower-case or hyphenated name) fails, so no variable slips past these checks unread.
 
 Not covered: tests (their tuning knobs such as EVAL_RUNS are documented beside them), PowerShell scripts,
 and names assembled at run time outside the declared dynamic reads. Prints names and paths only, never
@@ -56,8 +62,20 @@ SKIPPED_DIRS = frozenset(
 BACKEND_CODE_DIRS = ("src", "scripts", "migrations")
 
 _LINE = re.compile(r"^(?P<commented>#\s*)?(?P<name>[A-Z][A-Z0-9_]*)=(?P<value>.*)$")
-_SECRET_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|_KEY$")
-_PLACEHOLDER = re.compile(r"change-me|.*replace-with.*|<[^<>]+>")
+_NAME_LIKE = re.compile(r"(?:#\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_-]*\s*=")
+_SECRET_NAME = re.compile(r"PASSWORD|PASSWD|PWD|SECRET|TOKEN|CREDENTIAL|PRIVATE|DSN|_KEYS?$")
+# <kid>:<key> is the LLD 11.2 form for keys listed with their ids.
+_PLACEHOLDER = re.compile(r"change-me|.*replace-with.*|<[^<>]+>(?::<[^<>]+>)*")
+_URL_PASSWORD = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/?#@\s]*:(?P<password>[^/?#@\s]+)@")
+_TOKEN_SHAPE = re.compile(
+    r"\b(?:AKIA|ASIA)[0-9A-Z]{16}"
+    r"|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}"
+    r"|\bxox[abposr]-[\w-]{10,}"
+    r"|\b(?:sk|rk)_(?:live|test)_\w{10,}|\brzp_(?:live|test)_\w{8,}|\bsk-[\w-]{20,}"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}\."
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\b\d{6,12}:[\w-]{30,}"
+)
 _ENV_DOT = re.compile(r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)")
 _ENV_LITERAL = re.compile(r"""process\.env\[\s*(["'`])([A-Za-z_][A-Za-z0-9_]*)\1\s*\]""")
 _ENV_ANY = re.compile(r"process\.env\b")
@@ -70,6 +88,7 @@ class Entry:
     commented: bool
     has_value: bool
     placeholder_only: bool
+    credential_like: bool
     documented: bool
 
 
@@ -78,6 +97,7 @@ class Example:
     path: Path
     entries: dict[str, Entry] = field(default_factory=dict)
     duplicates: list[Entry] = field(default_factory=list)
+    unreadable: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -107,6 +127,14 @@ def is_placeholder(value: str) -> bool:
     return all(not part.strip() or _PLACEHOLDER.fullmatch(part.strip()) for part in value.split(","))
 
 
+def looks_like_credential(value: str) -> bool:
+    """A URL with a real password, or a known credential shape, whatever the variable is called."""
+    url_password = any(
+        not _PLACEHOLDER.fullmatch(match["password"]) for match in _URL_PASSWORD.finditer(value)
+    )
+    return url_password or _TOKEN_SHAPE.search(value) is not None
+
+
 def read_example(path: Path) -> Example:
     example = Example(path)
     block_has_prose = False
@@ -117,6 +145,8 @@ def read_example(path: Path) -> Example:
             continue
         match = _LINE.match(line)
         if match is None:
+            if _NAME_LIKE.match(line):
+                example.unreadable.append(number)
             block_has_prose = block_has_prose or line.startswith("#")
             continue
         value = match["value"].strip()
@@ -126,6 +156,7 @@ def read_example(path: Path) -> Example:
             commented=match["commented"] is not None,
             has_value=bool(value),
             placeholder_only=is_placeholder(value),
+            credential_like=looks_like_credential(value),
             documented=block_has_prose,
         )
         if entry.name in example.entries:
@@ -149,6 +180,19 @@ def check_example(example: Example, secrets: set[str], report: Report) -> None:
                 f"line {entry.line} holds a value that is not a placeholder "
                 "(leave it empty, or use change-me, replace-with-..., <...>)",
             )
+        elif entry.credential_like:
+            report.add(
+                example.path,
+                entry.name,
+                f"line {entry.line} holds what looks like a credential (a URL with a password or a known "
+                "token shape); use a placeholder such as <password>",
+            )
+    for number in example.unreadable:
+        report.add(
+            example.path,
+            f"line {number}",
+            "looks like a variable but is not in NAME=value form (upper-case name, no export, no spaces)",
+        )
     for entry in example.duplicates:
         report.add(example.path, entry.name, f"listed twice (again on line {entry.line})")
 

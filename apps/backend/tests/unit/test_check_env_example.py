@@ -125,6 +125,88 @@ def test_placeholders_are_accepted_for_secrets(tmp_path: Path, value: str) -> No
     assert check(fake_repo(tmp_path, root_example=example)).returncode == 0
 
 
+def with_line(line: str) -> str:
+    """ROOT_EXAMPLE plus one documented, uncommented line."""
+    return ROOT_EXAMPLE + "\n# A variable the code does not read.\n" + line + "\n"
+
+
+# Built at run time so this file holds no token-shaped literal for a secret scanner to flag. All made up.
+FAKE = "Xk9" + "q" * 37
+TOKEN_SHAPES = {
+    "aws-access-key-id": "AK" + "IA" + "Q" * 16,
+    "github-token": "gh" + "p_" + FAKE,
+    "slack-token": "xo" + "xb-" + FAKE,
+    "live-api-key": "sk" + "_live_" + FAKE,
+    "razorpay-key": "rz" + "p_live_" + FAKE,
+    "jwt": "ey" + "J" + FAKE + ".ey" + "J" + FAKE + "." + FAKE,
+    "private-key": "-----BEGIN " + "PRIVATE KEY-----" + FAKE,
+}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "SENTRY_DSN=Xk9-real-looking-value",
+        "GOOGLE_CREDENTIAL_JSON=Xk9-real-looking-value",
+        "PRIVATE_SIGNING_MATERIAL=Xk9-real-looking-value",
+        "SMTP_PWD=Xk9-real-looking-value",
+        "SERVICE_TOKEN_KEYS=kid1:Xk9-real-looking-value",
+        "OLD_SIGNING_KEYS=Xk9-real-looking-value",
+    ],
+)
+def test_more_secret_names_must_hold_placeholders(tmp_path: Path, line: str) -> None:
+    result = check(fake_repo(tmp_path, root_example=with_line(line)))
+    assert_fails(result, line.split("=", 1)[0], "placeholder")
+    assert "Xk9" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "postgresql://app:Xk9-real-password@db.internal:5432/postgres",
+        "rediss://:Xk9-real-token@cache.internal:6379",
+        "https://user:Xk9-real-password@hooks.example.com/v1",
+    ],
+)
+def test_a_credential_inside_a_url_fails_whatever_the_name(tmp_path: Path, value: str) -> None:
+    result = check(fake_repo(tmp_path, root_example=with_line(f"# SERVICE_URL={value}")))
+    assert_fails(result, "SERVICE_URL", "credential")
+    assert "Xk9" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("value", TOKEN_SHAPES.values(), ids=TOKEN_SHAPES.keys())
+def test_a_known_token_shape_fails_whatever_the_name(tmp_path: Path, value: str) -> None:
+    result = check(
+        fake_repo(tmp_path, web_example=WEB_EXAMPLE + "# Analytics setting.\nANALYTICS_ID=" + value + "\n")
+    )
+    assert_fails(result, "ANALYTICS_ID", "credential")
+    assert FAKE not in result.stdout + result.stderr
+    assert "Q" * 16 not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "SERVICE_URL=postgresql://app:<password>@db.internal:5432/postgres",
+        "SERVICE_URL=https://api.example.com/v1?mode=1",
+        "SERVICE_URL=rediss://<cluster-endpoint>:6379",
+        "SENTRY_DSN=",
+        "OLD_SIGNING_KEYS=<kid>:<key>,<kid>:<key>",
+    ],
+)
+def test_placeholders_and_plain_urls_pass(tmp_path: Path, line: str) -> None:
+    result = check(fake_repo(tmp_path, root_example=with_line(line)))
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(
+    "line", ["export EXTRA_FLAG=1", "EXTRA_FLAG = 1", "# export EXTRA_FLAG=1", "extra_flag=1", "EXTRA-FLAG=1"]
+)
+def test_a_variable_line_the_check_cannot_read_fails(tmp_path: Path, line: str) -> None:
+    result = check(fake_repo(tmp_path, root_example=with_line(line)))
+    assert_fails(result, "line 9", "NAME=value")
+
+
 def test_a_variable_without_a_comment_fails(tmp_path: Path) -> None:
     example = ROOT_EXAMPLE.replace("# Login password of the runtime role.\n", "")
     assert_fails(check(fake_repo(tmp_path, root_example=example)), "DB_PASSWORD", "comment")
