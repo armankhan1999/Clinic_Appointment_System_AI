@@ -215,13 +215,30 @@ def test_migrate_refuses_an_unknown_schema_set() -> None:
     assert exited.value.code == 2
 
 
-@pytest.mark.parametrize(("history", "head"), [("platform", "p001"), ("tenant", "0003")])
-def test_migrate_reads_each_history_from_alembic_ini(history: str, head: str) -> None:
+MIGRATIONS = migrate.BACKEND_DIR / "migrations"
+
+
+def heads_in_versions_folder(history: str) -> list[str]:
+    """The history's heads read from its own versions folder, without alembic.ini, so a new revision needs
+    no edit here."""
+    folder = MIGRATIONS / history / "versions"
+    return ScriptDirectory(str(MIGRATIONS), version_locations=[str(folder)]).get_heads()
+
+
+@pytest.mark.parametrize("history", migrate.HISTORIES)
+def test_migrate_reads_each_history_from_alembic_ini(history: str) -> None:
     config = migrate.alembic_config(history, "dev")
     assert config.get_main_option("history") == history
     assert config.cmd_opts is not None
     assert config.cmd_opts.x == ["schema_set=dev"]
-    assert ScriptDirectory.from_config(config).get_heads() == [head]
+    expected = heads_in_versions_folder(history)
+    assert len(expected) == 1, f"{history} must have one head, not {expected}"
+    assert ScriptDirectory.from_config(config).get_heads() == expected
+
+
+def test_the_platform_and_tenant_histories_are_separate() -> None:
+    platform, tenant = (heads_in_versions_folder(history) for history in ("platform", "tenant"))
+    assert platform != tenant
 
 
 @pytest.mark.parametrize(("module", "code"), [("worker", EXIT_UNAVAILABLE), ("scheduler", EXIT_UNAVAILABLE)])
