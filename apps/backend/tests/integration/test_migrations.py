@@ -322,5 +322,6 @@ def test_a_migration_session_gives_up_after_15_minutes(settings: Settings) -> No
                 "history": history,
                 "schema": schema,
                 "statement_timeout": "15min",
+                "unfinished": None,
             }
         ]

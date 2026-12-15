@@ -3,11 +3,12 @@ data LLD 1.1, 1.2, 4.1 rules M-2, M-3, M-5, M-12, 4.3).
 
 Expand revision for release R0.1, run as clinic_migrator with search_path set to the tenant schema (env.py).
 Like 0005, every statement runs on its own outside a transaction under lock_timeout = '3s' (rule M-3), and
-every step reads the catalog first, so an interrupted run is simply run again (rule M-2).
+every step reads the catalog first, so an interrupted run is simply run again. Until it has finished, its mark
+makes env.py refuse every other run (rule M-2, clinic.db.unfinished).
 
-0. Refuse if revision 0005 is incomplete. Its steps commit one by one, so a downgrade of it that stopped
-   half way leaves the version at 0005 without the tenant keys, and this upgrade would reach head over
-   them. 0005 creates outbox_due_tenants() last and drops it first, so the function marks a whole 0005.
+0. Refuse if revision 0005 is incomplete. The mark covers a run that stopped; this reads the schema itself,
+   for what leaves no mark: a version stamped by hand, or a dump restored without its comments. 0005 creates
+   outbox_due_tenants() last and drops it first, so the function stands for a whole 0005.
 1. Refuse, printing counts only, if the new keys would reject a row: a row whose parent belongs to another
    tenant, or a root-table row whose tenant has no organisations row. Nothing has changed at that point.
    The counts run in the revision's own transaction, before its first statement, because organisations is
@@ -51,6 +52,8 @@ from alembic import op
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
+from clinic.db.unfinished import step_by_step
+
 revision: str = "0006"
 down_revision: str | None = "0005"
 branch_labels: str | Sequence[str] | None = None
@@ -58,7 +61,7 @@ depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
 LOCK_TIMEOUT = "3s"
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
 @dataclass(frozen=True)
@@ -133,7 +136,7 @@ def _schema() -> str:
     for key in PHASE1_FOREIGN_KEYS:
         names += [key.name + TENANT_SUFFIX, key.name + PHASE1_SUFFIX, key.table, key.column, key.parent]
     for name in names:
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
     return schema
 
@@ -236,7 +239,7 @@ class _Run:
 
 def _tenants_without_organisation(run: _Run) -> set[str]:
     """organisations is forced (rule M-13), so each tenant is looked up under its own context, set for the
-    revision's transaction only: the caller runs this before autocommit_block(), which ends it."""
+    revision's transaction only: the caller runs this before step_by_step(), which ends it."""
     roots = " UNION ".join(f"SELECT tenant_id FROM {table}" for table in ROOT_TABLES)  # noqa: S608  # constants
     tenants = [str(tenant) for tenant in run.bind.execute(text(roots)).scalars()]
     missing = set()
@@ -258,9 +261,9 @@ def _refuse_incomplete_tenant_keys(run: _Run) -> None:
     marker = f"{run.schema}.outbox_due_tenants(timestamp with time zone, integer)"
     if run.bind.execute(text("SELECT to_regprocedure(:marker)"), {"marker": marker}).scalar_one() is None:
         raise RuntimeError(
-            "0006 upgrade refused: revision 0005 is incomplete, because a downgrade of it stopped half way "
-            "(data LLD 4.1 rule M-2). Nothing was changed. Finish it with `downgrade 0004`, then upgrade "
-            "again."
+            "0006 upgrade refused: revision 0005 is incomplete: its last step, outbox_due_tenants(), is "
+            "missing although the version says 0005 (data LLD 4.1 rule M-2). Nothing was changed. Run "
+            "`downgrade 0004`, then upgrade again."
         )
 
 
@@ -293,8 +296,8 @@ def _refuse_rejected_rows(run: _Run) -> None:
 def upgrade() -> None:
     run = _Run("upgrade", _schema())
     _refuse_incomplete_tenant_keys(run)
-    _refuse_rejected_rows(run)  # in the revision's transaction, which autocommit_block() commits (step 1)
-    with op.get_context().autocommit_block():
+    _refuse_rejected_rows(run)  # in the revision's transaction, which the block below commits (step 1)
+    with step_by_step(op.get_context(), run.schema, "upgrade", "0005", revision):
         op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")  # session level: no transaction block here
         if not run.has_directory_policy():
             run.execute(
@@ -320,7 +323,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     run = _Run("downgrade", _schema())
-    with op.get_context().autocommit_block():
+    with step_by_step(op.get_context(), run.schema, "downgrade", revision, "0005"):
         op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")
         for key in PHASE1_FOREIGN_KEYS:
             run.replace(key, to_tenant=False)

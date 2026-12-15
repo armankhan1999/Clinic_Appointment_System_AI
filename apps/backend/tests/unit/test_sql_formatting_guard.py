@@ -294,6 +294,15 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
         ),
     },
+    "src/clinic/db/unfinished.py": {
+        "schema": Checked(2, "step_by_step() checks it with _IDENTIFIER.fullmatch first; quoted"),
+        "comment": Checked(
+            1,
+            "PREFIX, a Direction literal and two revisions, which step_by_step() checks with"
+            " _REVISION.fullmatch first: letters, digits and underscores only",
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
 }
 
 # DML anywhere in the text; DDL, DCL and session commands only where a statement starts, so prose such as
