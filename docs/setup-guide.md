@@ -911,7 +911,8 @@ More known issues and what each log event means: [`docs/operations/runbook.md`](
   every commit: neither file may appear.
 - Don't paste tokens, keys or passwords into chats, tickets or screenshots. If one leaks, replace it: a new bot
   token with BotFather `/token`, a new Gemini key in AI Studio (delete the old one), and new database passwords
-  in `.env` followed by step 10.2.
+  in `.env` followed by step 10.2. The full steps, including how to check that the old value is dead, are in the
+  [secrets rotation runbook](operations/runbooks/secrets-rotation.md).
 - The free Gemini tier is for **test data only**. Before real patients use the system, move to a paid tier and
   review [`docs/security/security-review.md`](security/security-review.md) and
   [`docs/security/threat-model.md`](security/threat-model.md).

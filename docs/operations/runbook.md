@@ -53,6 +53,11 @@ On the dev PC an `owner` admin already exists; its password is in the git-ignore
 `e2e_admin` / `e2e_desk` exist in the dev schema; their passwords are only in the git-ignored
 `apps/web/.env.local`.
 
+## Secrets
+
+To replace a password, key or token, on a schedule or after a leak, follow
+[`runbooks/secrets-rotation.md`](runbooks/secrets-rotation.md). Stop the stack before changing a database password.
+
 ## Health checks
 
 ```powershell
