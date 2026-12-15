@@ -41,21 +41,32 @@ COMMAND_TIMEOUT_S = 15
 POOL_TIMEOUT_S = 10
 
 
-def connect_args(target: DbTarget, settings: Settings) -> dict[str, Any]:
-    return {
+def connect_args(
+    target: DbTarget, settings: Settings, *, statement_cache_size: int | None = None
+) -> dict[str, Any]:
+    args: dict[str, Any] = {
         "ssl": database_ssl(settings),
         "timeout": CONNECT_TIMEOUT_S,
         "command_timeout": COMMAND_TIMEOUT_S,
         "server_settings": {"application_name": f"clinic-{target.role}"},
     }
+    if statement_cache_size is not None:
+        # asyncpg's cache and SQLAlchemy's asyncpg adapter cache are separate. With both at 0, asyncpg also
+        # prepares unnamed statements, which a transaction-mode pooler can serve (backend LLD 6.4).
+        args["statement_cache_size"] = statement_cache_size
+        args["prepared_statement_cache_size"] = statement_cache_size
+    return args
 
 
-def make_engine(target: DbTarget, settings: Settings, *, null_pool: bool = False) -> AsyncEngine:
+def make_engine(
+    target: DbTarget, settings: Settings, *, null_pool: bool = False, statement_cache_size: int | None = None
+) -> AsyncEngine:
+    """`statement_cache_size=None` keeps the drivers' defaults, as every Phase 1 engine does."""
     options: dict[str, Any] = {
         "pool_pre_ping": True,
         # SQL errors must never carry bound values such as phone numbers into logs.
         "hide_parameters": True,
-        "connect_args": connect_args(target, settings),
+        "connect_args": connect_args(target, settings, statement_cache_size=statement_cache_size),
         "execution_options": {"schema_translate_map": {None: target.schema}},
     }
     if null_pool:

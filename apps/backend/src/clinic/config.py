@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     db_ssl_root_cert: FilePath | None = None
     # "disable" exists only for the throwaway CI container; production refuses it.
     db_ssl: Literal["auto", "disable"] = "auto"
+    # Prepared statements cached per connection by the tenant unit of work's engine (shared/db). 0 behind a
+    # transaction-mode pooler, where a named statement prepared on one server connection is missing on the
+    # next; raise it only after a load test on a pooler that supports them (backend LLD 6.4, data LLD 2.6).
+    db_statement_cache_size: int = Field(default=0, ge=0, le=1000)
 
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr

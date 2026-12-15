@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -29,6 +30,8 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.staff_auth import StaffAuthService
 from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
+from clinic.shared.errors import ProblemError
+from clinic.shared.problems import database_error_handler, problem_handler
 
 log = structlog.get_logger(__name__)
 
@@ -135,6 +138,10 @@ def create_app(
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(ApiError, api_error_handler)
     app.add_exception_handler(OperationRefusedError, refused_handler)
+    # Phase 2 problem details (backend LLD 6.5). Only a missing tenant context turns a database error into a
+    # problem; every other database error still reaches the generic 500 in request_context below.
+    app.add_exception_handler(ProblemError, problem_handler)
+    app.add_exception_handler(DBAPIError, database_error_handler)
     app.include_router(routes_auth.router, prefix="/api/v1")
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")
