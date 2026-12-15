@@ -75,8 +75,12 @@ story(
       "`@endpoint(entitlement=...)` metadata in `apps/backend/src/clinic/shared/api/` with a route-table test that fails on a route "
       "without a declaration (backend LLD 6.2), and `Entitlements.limit('limit.branches')` checked in the org branch activation use "
       "case: a 4th branch on a 3-facility plan returns 409 `PLAN_LIMIT_REACHED` with reason `branches`, the limit and an upgrade-request "
-      "link. Done when: P2-S07-AC1 and AC4 pass.",
-      6, acs=[1, 4], deps=["T02", "E01-S01-T02"]),
+      "link. One `Entitlements` per process, and the `tenant.entitlements_changed` consumer calls its `invalidate` (until then a change "
+      "takes up to 60 s). Before any route enforces an entitlement, a reviewed and reversible data step creates the plans and plan features "
+      "of the BRD's plan table and tenant 1's `tenant_entitlements` rows: a tenant without rows is refused every gated feature, and with "
+      "no plans an outage also closes the compliance features. Done when: P2-S07-AC1 and AC4 pass, and a test proves that tenant 1 keeps "
+      "every Phase 1 endpoint.",
+      8, acs=[1, 4], deps=["T02", "E01-S01-T02"]),
     t("BE", "Report a feature switched off by the tenant's admin separately from 'not in plan'",
       "Entitlements returns state `off_by_admin` when the plan includes a feature but `clinic.feature_switches` (or "
       "`platform.tenant_controls.voice_enabled` for voice) turns it off; `GET /api/v1/auth/me` and `GET /api/v1/tenant` return per-feature "
@@ -164,10 +168,10 @@ story(
 
 story(
     "P2-S09",
-    t("BE", "Fan out recurring jobs per tenant and skip patient-facing jobs for suspended tenants",
+    t("BE", "Fan out recurring jobs per tenant and skip optional patient-facing jobs for suspended tenants",
       "In the scheduler (`apps/backend/src/clinic/entrypoints/scheduler.py`, backend LLD 8.5): each registered job declares a category "
-      "(`patient_facing` or `compliance`); the leader lists tenants through `platform.list_active_tenants()` (returning status), inserts "
-      "one `platform.job_runs` row per (job, tenant, window) and enqueues it; suspended tenants get compliance jobs only. Done when: "
+      "(`reminder`, `patient_facing` or `compliance`); the leader lists tenants through `platform.list_active_tenants()` (returning status), inserts "
+      "one `platform.job_runs` row per (job, tenant, window) and enqueues it; suspended tenants get compliance jobs and reminders for appointments already booked, nothing else (D-72). Done when: "
       "P2-S09-AC3 passes.",
       6, acs=[3], deps=["P4-S03-T02", "P2-S03-T03"]),
     t("BE", "Isolate one tenant's job failure and retry it with backoff",
@@ -184,13 +188,13 @@ story(
       "dashboard in `infrastructure/terraform/modules/observability/` shows them per job and per tenant. Done when: P2-S09-AC4 holds.",
       4, acs=[4], deps=["T02", "P5-S01-T01"]),
     t("SEC", "Review per-tenant job context",
-      "Verifies CTL-17 (tenant context fails closed): one transaction per tenant, no job reads two tenants, suspended tenants receive no "
-      "patient messages. Done when: findings closed (P2-S09-AC2, AC3).",
+      "Verifies CTL-17 (tenant context fails closed): one transaction per tenant, no job reads two tenants, patients of a suspended tenant receive "
+      "only reminders for appointments already booked (D-72). Done when: findings closed (P2-S09-AC2, AC3).",
       2, acs=[2, 3], deps=["T02"]),
     qa("Automate the per-tenant scheduling acceptance tests",
        "`apps/backend/tests/integration/test_tenant_jobs.py` with a fixed clock: reminders for Kolkata and Dubai branches sent within 5 "
        "minutes of due (AC1); tenant A's job raises, others complete, A retried and alerted after 3 failures and listed in the report "
-       "(AC2); a suspended tenant gets retention and rights-timer jobs but no reminder or survey (AC3); dashboard widgets return per-job "
+       "(AC2); a suspended tenant gets retention and rights-timer jobs and its booked-appointment reminders but no survey or waitlist offer (AC3); dashboard widgets return per-job "
        "and per-tenant series (AC4). Done when: all pass.",
        8, deps=["T03", "T04", "T05"]),
 )

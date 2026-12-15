@@ -629,7 +629,7 @@
 <ol class="ac">
 <li id="P2-S09-AC1"><div class="gwt"><span>Given</span><div>the 24-hour and 2-hour reminder rules and branches with IANA time zones (including a test branch in <code>Asia/Dubai</code> to prove the conversion)</div><span>When</span><div>the reminder job runs</div><span>Then</span><div>each reminder is computed from the branch&#x27;s time zone and sent within 5 minutes of its due time</div></div></li>
 <li id="P2-S09-AC2"><div class="gwt"><span>Given</span><div>the job for tenant A raises an error</div><span>When</span><div>the run continues</div><span>Then</span><div>jobs for all other tenants complete, tenant A is retried with backoff and alerted after 3 failures, and the run report lists it</div></div></li>
-<li id="P2-S09-AC3"><div class="gwt"><span>Given</span><div>a suspended tenant</div><span>When</span><div>the scheduler fans out</div><span>Then</span><div>patient-facing jobs (reminders, surveys) are skipped and compliance jobs (retention, rights-request timers) still run</div></div></li>
+<li id="P2-S09-AC3"><div class="gwt"><span>Given</span><div>a suspended tenant</div><span>When</span><div>the scheduler fans out</div><span>Then</span><div>reminders for appointments already booked still go out (E05-S05), other patient-facing jobs (surveys, waitlist offers) are skipped, and compliance jobs (retention, rights-request timers) still run</div></div></li>
 <li id="P2-S09-AC4"><div class="gwt"><span>Given</span><div>job metrics</div><span>When</span><div>an operator opens the jobs dashboard</div><span>Then</span><div>duration, success and failure counts are shown per job and per tenant</div></div></li>
 </ol>
 

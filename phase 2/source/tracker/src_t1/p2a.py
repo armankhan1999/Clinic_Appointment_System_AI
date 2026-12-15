@@ -326,7 +326,7 @@ story(
     t("DB", "Write contract revision 0029: tenant 1 onto its counter, then drop the reference sequence and `clinic_settings.id`",
       "Tenant revision `0029` with `PHASE = \"contract\"` (data LLD 4.3, 4.6 row 0029; Phase D in 4.2): after the pre-contract logical "
       "dump of `tenant_counters`, `appointments` and `clinic_settings` to S3 (rule M-12), re-seed tenant 1's `appointment` counter "
-      "from the next value of `appointment_ref_seq` (as revision 0004 did) and switch tenant 1 to it by the mechanism T11 fixed; drop "
+      "(insert the row when it is missing: a database that was empty at 0004 and seeded later has none) from the next value of `appointment_ref_seq` (as revision 0004 did) and switch tenant 1 to it by the mechanism T11 fixed; drop "
       "the `appointments.ref` default, `appointment_ref_seq` and `format_appointment_ref`; drop `clinic_settings.id`. The migration "
       "gate (P1-S06-T03) holds it until the release of T11 has run for 7 days. Downgrade restores structure: the sequence re-created "
       "at the counter's value, the function, the default and the `id` column (rule M-12; values come from the dump). Done when: "

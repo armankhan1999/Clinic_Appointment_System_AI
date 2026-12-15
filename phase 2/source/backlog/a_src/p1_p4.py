@@ -872,7 +872,7 @@ P2 = epic(
                 ac(
                     "a suspended tenant",
                     "the scheduler fans out",
-                    "patient-facing jobs (reminders, surveys) are skipped and compliance jobs (retention, rights-request timers) still run",
+                    "reminders for appointments already booked still go out (E05-S05), other patient-facing jobs (surveys, waitlist offers) are skipped, and compliance jobs (retention, rights-request timers) still run",
                 ),
                 ac(
                     "job metrics",

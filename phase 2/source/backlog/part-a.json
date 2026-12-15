@@ -1495,7 +1495,7 @@
             {
               "given": "a suspended tenant",
               "when": "the scheduler fans out",
-              "then": "patient-facing jobs (reminders, surveys) are skipped and compliance jobs (retention, rights-request timers) still run"
+              "then": "reminders for appointments already booked still go out (E05-S05), other patient-facing jobs (surveys, waitlist offers) are skipped, and compliance jobs (retention, rights-request timers) still run"
             },
             {
               "given": "job metrics",

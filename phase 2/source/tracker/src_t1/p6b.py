@@ -40,8 +40,8 @@ story(
        "model (AC4). Done when: all pass.",
        6, deps=["T04", "T05"]),
     t("DB", "Create `platform.prompt_versions` and `platform.prompt_rollouts` in R0",
-      "Added in the update pass (no task in any part created them): both tables in platform revision p002 (data LLD 3.2 and 4.9), "
-      "added after P3-S01-T02 writes that revision's identity tables. `prompt_versions`: `prompt_key`, `version`, `content_sha256`, "
+      "Added in the update pass (no task in any part created them): both tables in platform revision p005 (data LLD 3.2 and 4.9), "
+      "after p002 to p004, which were already tested when this task started. `prompt_versions`: `prompt_key`, `version`, `content_sha256`, "
       "`source_ref`, `status` (`draft`, `evaluated`, `approved`, `retired`), `eval_report_ref`, `approved_by_operator_id`, unique "
       "(prompt_key, version); `prompt_rollouts`: `prompt_version_id`, `tenant_id` (NULL means every tenant), `percent` CHECK 0-100, "
       "`status` (`planned`, `active`, `paused`, `completed`, `rolled_back`), start and end times. RLS template T3 (runtime read, "
