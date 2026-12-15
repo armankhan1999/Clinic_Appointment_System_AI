@@ -600,7 +600,8 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
 ) -> None:
     """CTL-14 (no "log in as"): operators read, revoke and delete staff sessions, never write one. No
     runtime role reads an operator session's token hash, and grants change through the operator functions
-    apart from their start and expiry."""
+    apart from their start and expiry. The ops role opens no operator session, changes no operator and reads
+    no password hash, or it could sign in as a second operator and approve its own request (D-71)."""
     schema = settings.db_test_platform_schema
     tables = ["operators", "operator_sessions", "operator_access_grants", "idp_connections",
               "idp_connection_domains", "staff_identity_index", "staff_sessions", "oidc_login_states",
@@ -645,9 +646,8 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
     assert granted == (
         {(ops, table, p) for table in ("idp_connections", "role_templates") for p in dml}
         | {(ops, "idp_connection_domains", p) for p in ("SELECT", "INSERT", "DELETE")}
-        | {(ops, "operators", p) for p in dml[:3]}
         | {(ops, "operator_access_grants", "SELECT")}
-        | {(ops, "operator_sessions", p) for p in ("INSERT", "DELETE")}
+        | {(ops, "operator_sessions", "DELETE")}
         | {
             (ops, table, p)
             for table in ("staff_sessions", "staff_identity_index")
@@ -659,6 +659,8 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
         }
         | {(role, "role_templates", "SELECT") for role in readers}
     )
+    operator_reads = {"id", "cognito_sub", "email", "display_name", "role", "status", "last_login_at",
+                      "created_at", "updated_at", "version"}  # fmt: skip
     session_reads = {"id", "operator_id", "created_at", "expires_at", "idle_expires_at", "last_seen_at",
                      "mfa_at", "created_ip", "user_agent", "revoked_at"}  # fmt: skip
     tenant_reads = {"id", "tenant_id", "protocol", "cognito_provider_name", "display_name", "issuer",
@@ -666,6 +668,7 @@ async def test_operators_cannot_mint_staff_sessions_or_identity_links(
                     "version"}  # fmt: skip
     assert by_column == (
         {(ops, "operator_access_grants", "status", "UPDATE")}
+        | {(ops, "operators", column, "SELECT") for column in operator_reads}
         | {(ops, "operator_sessions", column, "SELECT") for column in session_reads}
         | {(ops, "operator_sessions", "revoked_at", "UPDATE")}
         | {(ops, "staff_sessions", column, "UPDATE") for column in ("revoked_at", "revoke_reason")}

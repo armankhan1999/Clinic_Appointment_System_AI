@@ -16,7 +16,9 @@ before_image and after_image columns (a catalog-only change); lock_timeout bound
   idp_connection_domains add template T2 tenant_read (idp_connections column by column, never the client
   secret); role_templates adds template T3 runtime_read.
 - Operators sign in through Cognito later or, while Phase 2 runs locally, with a password plus email OTP
-  (D-69): each row has a Cognito subject, an argon2id password hash, or both. Only the ops role reads it.
+  (D-69): each row has a Cognito subject, an argon2id password hash, or both. No runtime role reads the
+  hash, opens an operator session or changes an operator: a role that could do so and also decide requests
+  could approve its own as a second operator. P3-S08-T03 adds a separate sign-in role for that (D-71).
 - An operator acts only through SECURITY DEFINER functions given the SHA-256 of the operator's session
   token. operator_for_session() resolves it to the operator of a live session (not revoked, within its
   absolute and idle limits, MFA proven, the operator active) or refuses with one fixed message, and sets
@@ -95,6 +97,9 @@ TABLES = (
 IDP_TENANT_COLUMNS = (
     "id, tenant_id, protocol, cognito_provider_name, display_name, issuer, client_id, saml_metadata_url, "
     "status, created_at, updated_at, version"
+)
+OPERATOR_READ_COLUMNS = (
+    "id, cognito_sub, email, display_name, role, status, last_login_at, created_at, updated_at, version"
 )
 OPERATOR_SESSION_READ_COLUMNS = (
     "id, operator_id, created_at, expires_at, idle_expires_at, last_seen_at, mfa_at, created_ip, user_agent, "
@@ -937,8 +942,10 @@ BEGIN
             MESSAGE = 'absolute timeout must be over 0 and at most 12 hours';
     END IF;
     SELECT t.status INTO v_tenant_status FROM {s}.tenants t WHERE t.id = p_tenant_id;
-    IF v_tenant_status IS DISTINCT FROM 'active' THEN
-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the tenant is not active';
+    -- Staff also sign in while their tenant is onboarding (the chain admin accepts the DPA before activation,
+    -- E05-S01), suspended (compliance features keep working) and offboarding (data export, both E05-S05).
+    IF v_tenant_status IS NULL OR v_tenant_status = 'closed' THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'the tenant is closed or unknown';
     END IF;
     -- A Phase 1 password signs in to the Phase 1 tenant (p001's tenant 1) only.
     IF p_auth_method = 'password_legacy' AND p_tenant_id <> '00000000-0000-7000-8000-000000000001' THEN
@@ -1113,13 +1120,13 @@ def upgrade() -> None:
         op.execute(f"CREATE POLICY runtime_read ON {table} FOR SELECT TO {readers} USING (true)")
         op.execute(f"GRANT SELECT ON {table} TO {readers}")
 
-    # Operators disable rather than delete people and keep grants as evidence (retention RC-ID, RC-AUDIT).
-    op.execute(f"GRANT SELECT, INSERT, UPDATE ON operators TO {ops}")
+    # Read-only, without the password hash (D-71). Grants are kept as evidence (retention RC-AUDIT).
+    op.execute(f"GRANT SELECT ({OPERATOR_READ_COLUMNS}) ON operators TO {ops}")
     op.execute(f"GRANT SELECT ON operator_access_grants TO {ops}")
     op.execute(f"GRANT UPDATE (status) ON operator_access_grants TO {ops}")
     # Never the token hash: a role that could read hashes could present another operator's session.
     op.execute(f"GRANT SELECT ({OPERATOR_SESSION_READ_COLUMNS}) ON operator_sessions TO {ops}")
-    op.execute(f"GRANT INSERT, DELETE ON operator_sessions TO {ops}")
+    op.execute(f"GRANT DELETE ON operator_sessions TO {ops}")
     op.execute(f"GRANT UPDATE (revoked_at) ON operator_sessions TO {ops}")
     op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON idp_connections, role_templates TO {ops}")
     op.execute(f"GRANT SELECT, INSERT, DELETE ON idp_connection_domains TO {ops}")

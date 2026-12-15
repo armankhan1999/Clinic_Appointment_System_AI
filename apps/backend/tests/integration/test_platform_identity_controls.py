@@ -141,7 +141,7 @@ async def test_an_operator_signs_in_with_cognito_or_a_local_password_never_neith
             await conn.execute(text("select password_hash from operators"))
         assert sqlstate(caught.value) == "42501"
     readers = await column_readers(platform_engine, settings, roles, "operators", "password_hash", "SELECT")
-    assert readers == {roles.platform_ops_role}
+    assert readers == set()
 
 
 GRANT_ROW = text("select * from operator_access_grants where id = :id")
@@ -656,7 +656,7 @@ async def test_create_checks_every_argument_before_it_writes(owner: AsyncConnect
     """Review M3 and M5: fixed-message refusals, so no error quotes a row; tenant and method rules hold."""
     tenant_a, _ = await two_tenants(owner)
     cluster = await add_cluster(owner, "shared-2")
-    suspended = await add_tenant(owner, cluster, "night-clinic", status="suspended")
+    closed = await add_tenant(owner, cluster, "night-clinic", status="closed")
     await owner.execute(
         text(
             "insert into tenants (id, slug, legal_name, display_name, db_cluster_id, kms_key_arn) "
@@ -679,7 +679,7 @@ async def test_create_checks_every_argument_before_it_writes(owner: AsyncConnect
         {"tenant": None},
     )
     refused = (
-        {"tenant": suspended},
+        {"tenant": closed},
         {"tenant": uuid.uuid7()},
         {"method": "password_legacy", "mfa_age": None},
     )
@@ -694,6 +694,23 @@ async def test_create_checks_every_argument_before_it_writes(owner: AsyncConnect
         assert await conn.scalar(CREATE_WITH, legacy) == legacy["id"]
         await conn.commit()
     assert await owner.scalar(text("select count(*) from staff_sessions")) == 1
+
+
+@pytest.mark.parametrize("status", ["onboarding", "suspended", "offboarding"])
+async def test_staff_sign_in_while_their_tenant_is_not_yet_or_no_longer_active(
+    owner: AsyncConnection, app: AppRole, status: str
+) -> None:
+    """An onboarding tenant's chain admin accepts the DPA before it can be activated (E05-S01), suspended
+    tenants keep their compliance features and offboarding ones export their data (E05-S05). The session
+    carries the status, so the application limits what each may do."""
+    tenant = await add_tenant(owner, await add_cluster(owner, "shared-2"), "night-clinic", status=status)
+    token = token_hash()
+    async with app.connect() as conn:
+        await new_session(conn, tenant, uuid.uuid7(), token)
+        await conn.commit()
+    async with app.connect() as conn:
+        session = (await conn.execute(RESOLVE, {"hash": token, "idle": IDLE, "touch": TOUCH_AFTER})).one()
+    assert (session.tenant_id, session.tenant_status) == (tenant, status)
 
 
 async def test_revoked_sessions_and_disabled_links_stay_that_way(
