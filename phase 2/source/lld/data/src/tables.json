@@ -42,6 +42,7 @@
   "identity": [
    "staff_identity_index",
    "idp_connections",
+   "idp_connection_domains",
    "oidc_login_states",
    "operators",
    "operator_access_grants",
@@ -269,6 +270,7 @@
    "platform.tenant_data_keys",
    "platform.staff_identity_index",
    "platform.idp_connections",
+   "platform.idp_connection_domains",
    "platform.oidc_login_states",
    "platform.plans",
    "platform.features",
@@ -528,6 +530,7 @@
   "tenant_data_keys": "platform",
   "staff_identity_index": "platform",
   "idp_connections": "platform",
+  "idp_connection_domains": "platform",
   "oidc_login_states": "platform",
   "plans": "platform",
   "features": "platform",

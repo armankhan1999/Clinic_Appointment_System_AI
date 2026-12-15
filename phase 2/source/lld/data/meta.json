@@ -167,6 +167,7 @@
     "identity": [
       "access_review_items",
       "access_reviews",
+      "idp_connection_domains",
       "idp_connections",
       "idp_group_mappings",
       "login_failures",
@@ -383,7 +384,7 @@
       "webhook_inbox"
     ]
   },
-  "table_count": 225,
+  "table_count": 226,
   "table_aliases": {
     "agent_checkpoints": "checkpoints",
     "persons": "patients",

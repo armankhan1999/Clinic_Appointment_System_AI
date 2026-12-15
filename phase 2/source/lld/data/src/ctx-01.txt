@@ -19,6 +19,7 @@ erd Platform tables. Arrows point from the referencing table to the referenced o
  Evidence: platform_audit_log ◀─ platform_audit_chain; audit_anchors; security_incidents; dpa_acceptances;
            sub_processors ◀─ sub_processor_tenant_notices
  Operations: platform_outbox_events, unrouted_webhooks, job_runs, invoice_series, cost_allocations, status_page_subscribers
+ Identity: idp_connections ◀─ idp_connection_domains
 end
 
 T tenants | platform | P | T6 (enabled, not forced) + ops_all | RC-CFG | none | New
@@ -91,6 +92,9 @@ fk approved_by_operator_id -> platform.operators(id) restrict
 ix ix_channel_routes_tenant_id (tenant_id)
 fk tenant_id -> platform.tenants(id) restrict
 n The route-approval columns ({{changed_by_kind}}, both operator IDs and {{effective_at}}), their CHECKs (with the section <a href="#s1-5">1.5</a> enumeration CHECK {{ck_channel_routes_changed_by_kind}}) and the two foreign keys reach this existing table in the platform revision of P2-S03-T01 ({{p004}}): the columns with a constant or no default (rule M-7), the constraints {{NOT VALID}} and then validated outside the {{ALTER TABLE}} lock (rule M-5). An operator's change is a {{pending_approval}} row naming its requester; it becomes {{active}} only with a different approving operator and {{effective_at}}, and {{resolve_channel_route}} returns active rows only, so a pending change routes nothing.
+tr channel_routes_guard BEFORE INSERT OR UPDATE OR DELETE EXECUTE FUNCTION guard_channel_route() -- keeps a route's tenant, branch, channel, key, account, kind, requester and creation time; moves status forward only ({{pending_approval}}, {{active}}, {{disabled}}; disabled is final); refuses to delete an active route; accepts an operator row only as a request by the acting operator, and a {{system}} row only from the table owner (migrations and seeds); on activation checks that the approver is the acting operator and not the requester, and that the tenant is {{onboarding}} or {{active}}
+tr channel_routes_audit AFTER INSERT OR UPDATE OR DELETE EXECUTE FUNCTION audit_row_change('channel_route', ...) -- every column, before and after, in [[platform_audit_log]] (P2-S03-AC6)
+n Operators change routes only through two {{SECURITY DEFINER}} functions that the ops role executes; it keeps SELECT and DELETE on the table, and {{p004}} revokes the INSERT and UPDATE that {{p001}} granted. Both take the acting operator from {{app.operator_id}} through {{platform.current_operator_id()}} (section <a href="#s2-5">2.5</a>) and check their arguments before they write. {{request_channel_route_change(channel, external_key, tenant_id, branch_id, channel_account_id)}} adds a {{pending_approval}} row for an {{onboarding}} or {{active}} tenant. {{approve_channel_route_change(route_id)}} refuses the requester ({{segregation_of_duties}}), locks the tenant's row {{FOR SHARE}} and refuses unless the tenant is still {{onboarding}} or {{active}}, then disables the active route for the same channel and key and activates the change with {{effective_at}}, in one transaction. {{FOR SHARE}} is the weakest lock that a status change waits for: an UPDATE of a non-key column takes {{FOR NO KEY UPDATE}}, which conflicts with {{FOR SHARE}} but not with {{FOR KEY SHARE}} (PostgreSQL 17 manual, section 13.3.2). So a tenant suspended, offboarding or closed after the request gets no new route. Its existing routes stay, because a suspended tenant still answers patients with emergency replies and the hospital's number (E05). The backlog names no statuses for new routes; onboarding and active is this design's choice. Removing a route without a replacement has no function yet.
 
 T tenant_controls | platform | X | T2 tenant_read + ops_all | RC-CFG | none | New
 d Emergency switches the operations team or the tenant's admin can flip without a deploy (F5): the AI kill switch, voice, outbound messaging and read-only mode for tenant moves.
@@ -133,7 +137,8 @@ c updated_at | timestamptz | N | now() |
 pk pk_staff_identity_index (id)
 uq uq_staff_identity_index_cognito_sub_tenant_id (cognito_sub, tenant_id)
 fk tenant_id -> platform.tenants(id) restrict
-n Kept in step by the identity service through the outbox when a staff user is created, disabled or removed. Read only through {{platform.staff_tenants_for_sub(sub)}}.
+tr staff_identity_index_guard BEFORE UPDATE EXECUTE FUNCTION guard_identity_link() -- a {{disabled}} link stays disabled; a returning person gets a new link
+n Kept in step by the identity service through the outbox when a staff user is created, disabled or removed. Read only through {{platform.staff_tenants_for_sub(sub)}}. The ops role may update only {{status}} and {{updated_at}}.
 
 T idp_connections | platform | P | T2 tenant_read + ops_all; T6 for realm discovery | RC-CFG | none | New | identity
 d A chain's own identity provider federated into the staff Cognito pool (SAML or OIDC, F1 SSO).
@@ -146,12 +151,28 @@ c client_id | text | Y | | OIDC client ID
 c client_secret_ct | bytea | Y | | encrypted (section <a href="#s5-5">5.5</a>)
 c enc_key_version | smallint | Y | |
 c saml_metadata_url | text | Y | |
-c email_domains | text[] | N | '{}' | lower-case domains for home-realm discovery
 c status | text | N | 'draft' | {{draft}}, {{testing}}, {{active}}, {{disabled}}
 uq uq_idp_connections_cognito_provider_name (cognito_provider_name)
+uq uq_idp_connections_id_tenant_id (id, tenant_id) -- target of the composite foreign key of [[idp_connection_domains]], so a domain belongs to a connection of its own tenant
 ck ck_idp_connections_protocol CHECK ((protocol = 'oidc') = (issuer IS NOT NULL AND client_id IS NOT NULL))
 fk tenant_id -> platform.tenants(id) restrict
-ix ix_idp_connections_email_domains USING gin (email_domains)
+n The app role reads every column except {{client_secret_ct}} and {{enc_key_version}} (column-level SELECT under {{tenant_read}}); only the ops role and the owner read the secret. The email domains moved to [[idp_connection_domains]] in the security review of {{p002}}, so that one domain leads to one connection.
+
+T idp_connection_domains | platform | X | T2 tenant_read + ops_all | RC-CFG | none | New | identity
+d The email domains of a chain's identity provider, for home-realm discovery: the sign-in page sends a work email's domain to the one connection that owns it.
+c id | uuid | N | gen_random_uuid() |
+c connection_id | uuid | N | | the [[idp_connections]] row
+c tenant_id | uuid | N | | the connection's tenant
+c domain | text | N | | lower case, for example {{sunrisehospitals.in}}; no mailbox name
+c created_at | timestamptz | N | now() |
+pk pk_idp_connection_domains (id)
+uq uq_idp_connection_domains_domain (domain) -- one domain, one connection across every tenant
+ck ck_idp_connection_domains_domain CHECK (char_length(domain) BETWEEN 3 AND 253 AND domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$') -- a lower-case host name
+fk connection_id, tenant_id -> platform.idp_connections(id, tenant_id) cascade
+fk tenant_id -> platform.tenants(id) restrict
+ix ix_idp_connection_domains_connection (connection_id, tenant_id)
+ix ix_idp_connection_domains_tenant_id (tenant_id)
+n Created by {{p002}}. The ops role inserts and deletes rows; the app role reads its own tenant's. Proving that the tenant controls a domain (a DNS TXT record before a row is added) is application work for the SSO story (F1); the table only makes a domain unique.
 
 T oidc_login_states | platform | X | T6 only | RC-TMP | none | New | identity
 d Single-use state for an OIDC sign-in in progress (staff console and operations console): the hashed state and nonce and the encrypted PKCE verifier.
@@ -160,15 +181,19 @@ c tenant_id | uuid | Y | | NULL for operator sign-in
 c client | text | N | | {{staff_web}}, {{ops}}
 c state_hash | bytea | N | | SHA-256 of the {{state}} parameter
 c nonce_hash | bytea | N | |
+c bind_hash | bytea | N | | SHA-256 of the {{__Host-oidc_bind}} cookie value, which ties the callback to the browser that started the sign-in (TH-101)
 c pkce_verifier_ct | bytea | N | | encrypted with the platform key
-c redirect_path | text | N | '/' | relative path only, CHECK {{redirect_path ~ '^/[^/]'}} or {{'/'}}
+c redirect_path | text | N | '/' | relative path on our own host only
 c created_at | timestamptz | N | now() |
 c expires_at | timestamptz | N | | 10 minutes after creation
 c consumed_at | timestamptz | Y | |
 pk pk_oidc_login_states (id)
 uq uq_oidc_login_states_state_hash (state_hash)
 ix ix_oidc_login_states_expires_at (expires_at)
-n Consumed with one statement, {{UPDATE ... SET consumed_at = now() WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > now() RETURNING ...}}, so a replayed callback finds nothing. Rows are deleted one hour after expiry.
+ck ck_oidc_login_states_hashes CHECK (octet_length(state_hash) = 32 AND octet_length(nonce_hash) = 32 AND octet_length(bind_hash) = 32)
+ck ck_oidc_login_states_redirect_path CHECK (char_length(redirect_path) <= 2048 AND redirect_path ~ '^/([^/]|$)' AND position('//' IN redirect_path) = 0 AND position(chr(92) IN redirect_path) = 0 AND redirect_path !~ '[[:space:][:cntrl:]]' AND redirect_path !~* '%(2f|5c)' AND redirect_path !~* '(^|/)([.]|%2e){1,2}([/?#]|$)') -- no second slash anywhere, no backslash, no encoded slash or backslash in any case, no dot segment
+ck ck_oidc_login_states_consumed_at CHECK (consumed_at IS NULL OR (consumed_at >= created_at AND consumed_at <= expires_at)) -- never consumed after it expired
+n Consumed only through {{platform.consume_oidc_login_state(client, state_hash, bind_hash)}}, a definer function the app and ops roles execute. It runs one statement, {{UPDATE ... SET consumed_at = now() WHERE client = $1 AND state_hash = $2 AND bind_hash = $3 AND consumed_at IS NULL AND expires_at > now() RETURNING ...}}, so a replayed callback, another browser and a late callback all find nothing. Rows are deleted one hour after expiry.
 
 T plans | platform | P | T3 | RC-FIN | none | New
 d Sellable plans (Clinic, Hospital, Hospital chain). Prices are not here: they live in versioned [[price_books]], so a price change never rewrites what a tenant contracted (E05-S04).
@@ -303,12 +328,17 @@ c enabled | boolean | N | |
 c limit_value | bigint | Y | |
 c effective_from | timestamptz | N | now() |
 c effective_to | timestamptz | Y | |
-c reason | text | Y | | required for overrides
-c approved_by_operator_id | uuid | Y | | required for overrides
-uq ux_tenant_entitlements_current (tenant_id, feature_id, source) WHERE effective_to IS NULL
-ck ck_tenant_entitlements_override CHECK (source <> 'override' OR (reason IS NOT NULL AND approved_by_operator_id IS NOT NULL))
-ck ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 1 AND 500)
+c reason | text | Y | | required for overrides, 20 to 500 characters, no patient data
+c requested_by_operator_id | uuid | Y | | required for overrides: the operator who asked
+c approved_by_operator_id | uuid | Y | | a different operator; an override without one is a request and has no effect
+uq ux_tenant_entitlements_current (tenant_id, feature_id, source) WHERE effective_to IS NULL AND (source <> 'override' OR approved_by_operator_id IS NOT NULL) -- a request is not a current row
+ck ck_tenant_entitlements_override CHECK (source <> 'override' OR (reason IS NOT NULL AND requested_by_operator_id IS NOT NULL AND approved_by_operator_id IS DISTINCT FROM requested_by_operator_id))
+ck ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 20 AND 500)
+fk requested_by_operator_id -> platform.operators(id) restrict
 fk approved_by_operator_id -> platform.operators(id) restrict -- the approving operator; [[operators]] exists because {{p002}} runs before the revision of P2-S07-T01 ({{p003}})
+tr tenant_entitlements_guard BEFORE INSERT OR UPDATE OR DELETE EXECUTE FUNCTION guard_tenant_entitlement() -- keeps every row's tenant, feature and source; keeps an override's terms and requester; lets a request change only by its approval (by the acting operator, not the requester) and an approved override only by its end; refuses to delete an approved override
+tr tenant_entitlements_audit_insert, _update, _delete AFTER ... WHEN the row is an override, EXECUTE FUNCTION audit_row_change('tenant_entitlement', ...) -- every column but {{reason}}, before and after
+n Overrides change only through two {{SECURITY DEFINER}} functions that the ops role executes, with the acting operator from {{app.operator_id}} (section <a href="#s2-5">2.5</a>). {{request_entitlement_override(tenant_id, feature_code, enabled, limit_value, reason)}} checks its arguments and adds a request. {{approve_entitlement_override(entitlement_id)}} refuses the requester ({{segregation_of_duties}}), ends the approved override it replaces and sets the approver and {{effective_from}}. A change is a new request. The {{tenant_read}} policy adds {{AND (source <> 'override' OR approved_by_operator_id IS NOT NULL)}}, so the tenant and the entitlement check never see a request. The ops role keeps SELECT and DELETE (a request can be withdrawn; an approved override cannot be deleted). Plan and pilot rows are written by the owner (migrations and seeds); the plan-change path of the ops API (E05-S04) will need a definer function of its own.
 fk tenant_id -> platform.tenants(id) restrict
 fk feature_id -> platform.features(id) restrict
 
@@ -614,14 +644,18 @@ fk plan_id -> platform.plans(id) restrict
 
 T operators | platform | P | ops_all only | RC-ID | personal | New | identity
 d Our own staff who use the operations console ({{apps/ops}}), signed in through the separate operator Cognito pool (ADR-206).
-c cognito_sub | text | N | |
+c cognito_sub | text | Y | | the operator pool's subject; NULL for an operator who signs in with a local password while Phase 2 runs without Cognito (D-69)
+c password_hash | text | Y | | argon2id in the PHC string format of {{argon2-cffi}}, as Phase 1 staff passwords ({{services/staff_auth.py}}); never the password
 c email | text | N | | lower case
 c display_name | text | N | |
 c role | text | N | | {{support}}, {{engineer}}, {{billing}}, {{compliance}}, {{admin}}
 c status | text | N | 'active' | {{active}}, {{disabled}}
 c last_login_at | timestamptz | Y | |
-uq uq_operators_cognito_sub (cognito_sub)
-uq ux_operators_email (lower(email))
+uq uq_operators_cognito_sub (cognito_sub) -- unique where present
+uq ux_operators_email (lower(email)) -- one operator per email in any letter case
+ck ck_operators_credential CHECK (cognito_sub IS NOT NULL OR password_hash IS NOT NULL) -- an operator signs in with Cognito, a local password, or both (D-69)
+ck ck_operators_password_hash CHECK (char_length(password_hash) <= 255 AND password_hash ~ ('^[$]argon2id[$]v=19[$]m=[0-9]{1,7},t=[0-9]{1,3},p=[0-9]{1,3}' || '[$][A-Za-z0-9+/]{11,64}[$][A-Za-z0-9+/]{22,128}$'))
+n Only the ops role and the owner read {{password_hash}}: the app and gateway roles have no privilege on this table. A local operator signs in with the password and an email OTP, and the session records MFA ({{operator_sessions.mfa_at}} is NOT NULL).
 
 T operator_access_grants | platform | P | T2 tenant_read + ops_all | RC-AUDIT | personal | New | identity
 d Just-in-time access by an operator to one tenant: requested with a reason, approved by a second operator, read-only by default, at most 2 hours, and visible to the tenant (P3-S08-AC2, ADR-225). Write scope also needs the tenant's chain admin to approve it in the staff console (P3-S08-AC5); a read-only grant needs that only when the tenant's contract says so.
@@ -632,23 +666,32 @@ c ticket_ref | text | N | |
 c support_ticket_id | uuid | Y | | the [[support_tickets]] row when the request comes from a ticket
 c scope | text | N | | {{read_only}}, {{support_write}}
 c status | text | N | 'requested' | {{requested}}, {{approved}}, {{rejected}}, {{active}}, {{expired}}, {{revoked}}
-c approved_by_operator_id | uuid | Y | |
+c approved_by_operator_id | uuid | Y | | set by the guard to the acting operator on approval
+c approved_at | timestamptz | Y | | set by the guard on approval
 c tenant_approval_required | boolean | N | false |
-c tenant_approved_by | uuid | Y | | staff user ID in the tenant
+c tenant_approved_by | uuid | Y | | staff user ID in the tenant, set once through {{record_tenant_access_approval}}
+c tenant_approved_at | timestamptz | Y | |
 c starts_at | timestamptz | Y | |
 c expires_at | timestamptz | Y | |
 c revoked_at | timestamptz | Y | |
+c revoked_by | uuid | Y | | the operator who revoked it, set by the guard
 c revoke_reason | text | Y | |
 ck ck_operator_access_grants_two_person CHECK (approved_by_operator_id IS NULL OR approved_by_operator_id <> operator_id)
 ck ck_operator_access_grants_reason CHECK (char_length(reason) BETWEEN 20 AND 500) -- the length rule of {{reason}}
 ck ck_operator_access_grants_window CHECK (expires_at IS NULL OR (starts_at IS NOT NULL AND expires_at > starts_at AND expires_at <= starts_at + interval '2 hours')) -- the 2-hour ceiling of P3-S08-AC2 (Proposed there); an end time needs a start, so the ceiling cannot be skipped; extending needs a new request
-ck ck_operator_access_grants_active CHECK (status NOT IN ('approved', 'active') OR approved_by_operator_id IS NOT NULL)
+ck ck_operator_access_grants_active CHECK (status NOT IN ('approved', 'active') OR (approved_by_operator_id IS NOT NULL AND approved_at IS NOT NULL AND starts_at IS NOT NULL AND expires_at IS NOT NULL)) -- an approved or active grant has its approver and a window within the 2-hour ceiling
+ck ck_operator_access_grants_tenant_approval CHECK ((tenant_approved_by IS NULL) = (tenant_approved_at IS NULL))
+ck ck_operator_access_grants_revoked CHECK ((status = 'revoked') = (revoked_at IS NOT NULL) AND (revoked_at IS NULL) = (revoked_by IS NULL))
 ck ck_operator_access_grants_tenant CHECK (status <> 'active' OR tenant_approved_by IS NOT NULL OR (scope = 'read_only' AND NOT tenant_approval_required)) -- write scope always needs the tenant's approval (P3-S08-AC5)
 ix ix_operator_access_grants_tenant_id_status (tenant_id, status)
 fk tenant_id -> platform.tenants(id) restrict
 fk operator_id -> platform.operators(id) restrict
 fk approved_by_operator_id -> platform.operators(id) restrict
 fk support_ticket_id -> platform.support_tickets(id) restrict
+fk revoked_by -> platform.operators(id) restrict
+tr operator_access_grants_guard BEFORE INSERT OR UPDATE OR DELETE EXECUTE FUNCTION guard_operator_access_grant() -- see the note
+tr operator_access_grants_audit AFTER INSERT OR UPDATE OR DELETE EXECUTE FUNCTION audit_row_change('operator_access_grant', ...) -- every column but {{reason}} and {{revoke_reason}}, before and after
+n The guard enforces the grant's life in the database, whatever the ops API does. A grant is inserted as {{requested}} by the acting operator ({{operator_id = platform.current_operator_id()}}), with no decision fields. Once it leaves {{requested}}, its terms (reason, ticket, scope, tenant-approval flag and window) are frozen. Its status moves forward only: {{requested}} to {{approved}}, {{rejected}} or {{revoked}}; {{approved}} to {{active}}, {{expired}} or {{revoked}}; {{active}} to {{expired}} or {{revoked}}; the closed states never change. Approval stamps the acting operator and {{approved_at}} and refuses the grantee ({{segregation_of_duties}}); a revoke stamps {{revoked_by}} and {{revoked_at}}. {{active}} is refused after {{expires_at}} and {{expired}} before it. Approved and active grants cannot be deleted. The ops role inserts and updates only the columns it needs (column-level grants). The tenant's approval is recorded only through {{platform.record_tenant_access_approval(grant_id, session_token_hash)}}, a definer function the app role executes. It takes the tenant from {{current_tenant_id()}} and the staff user from a live staff session of that tenant, and sets the approval once. That the staff user is the tenant's chain admin is checked by the application.
 
 T operator_sessions | platform | X | ops_all only | RC-TMP | personal | New | identity
 d Server-side sessions for the operations console, same model as [[staff_sessions]].
@@ -665,8 +708,10 @@ c user_agent | text | Y | | at most 300 characters
 c revoked_at | timestamptz | Y | |
 pk pk_operator_sessions (id)
 uq uq_operator_sessions_token_hash (token_hash)
+ck ck_operator_sessions_expires_at CHECK (expires_at > created_at AND expires_at <= created_at + interval '8 hours' AND idle_expires_at > created_at AND idle_expires_at <= expires_at) -- the 8-hour absolute limit of frontend LLD 13.6 (Proposed there)
 fk operator_id -> platform.operators(id) cascade
-n Deleted 30 days after expiry; sign-in and sign-out events stay in [[platform_audit_log]].
+tr operator_sessions_guard BEFORE INSERT OR UPDATE EXECUTE FUNCTION guard_operator_session() -- pins {{created_at}} to the insert time; a revoked session stays revoked
+n The ops role updates only {{last_seen_at}}, {{idle_expires_at}} and {{revoked_at}}. Deleted 30 days after expiry; sign-in and sign-out events stay in [[platform_audit_log]].
 
 T tenant_assignments | platform | P | ops_all only | RC-AUDIT | none | New | identity
 d Which operators work on a tenant outside an access grant: the implementation engineer who onboards it (E05-S01-AC5). An engineer opening a tenant without an active assignment gets 404. The ops lead makes and ends assignments, and each change is in [[platform_audit_log]]. An assignment gives no access to the tenant's data plane; that still needs an [[operator_access_grants]] row.
@@ -695,12 +740,15 @@ c target_type | text | N | |
 c target_id | text | Y | |
 c before_hash | bytea | Y | | SHA-256 of the canonical before-image
 c after_hash | bytea | Y | |
+c before_image | jsonb | Y | | the audited columns before the change, from {{audit_row_change}}; never free text or personal data
+c after_image | jsonb | Y | | the audited columns after the change
 c request_id | text | Y | |
 c ip | inet | Y | |
 c user_agent | text | Y | |
 c result | text | N | | {{ok}}, {{denied}}, {{error}}
 pk pk_platform_audit_log (id)
 ix ix_platform_audit_log_tenant_id_occurred_at (tenant_id, occurred_at DESC)
+n Access grants, entitlement overrides and route changes are audited by the trigger function {{platform.audit_row_change(target_type, column, ...)}} ({{p002}}), an invoker function with an empty {{search_path}}. Its arguments name the target type and the columns to record, so free text (reasons) never enters an image. The actor is the operator in {{app.operator_id}}, or {{system}} with the database role when there is none. The action is the table and operation (for example {{tenant_entitlements.update}}), and the hashes are SHA-256 of the images.
 
 T platform_audit_chain | platform | X | ops_all (SELECT), sealer INSERT, T5 | RC-AUDIT | none | New | compliance
 d Hash-chain entries for [[platform_audit_log]], written by the sealer job with the algorithm of section <a href="#s5-7">5.7</a> (scope {{platform}}).
@@ -853,11 +901,13 @@ c id | uuid | N | gen_random_uuid() |
 c provider | text | N | | {{whatsapp}}, {{telegram}}, {{razorpay}}, ...
 c external_key | text | Y | | our own account's identity (for example the WhatsApp phone number ID), never the sender's
 c event_type | text | Y | | the provider's event type only
-c signature_valid | boolean | N | |
 c received_at | timestamptz | N | now() |
 pk pk_unrouted_webhooks (id)
 ix ix_unrouted_webhooks_received_at (received_at)
-n Deleted after 7 days.
+ck ck_unrouted_webhooks_provider CHECK (provider ~ '^[a-z][a-z0-9_]{1,39}$')
+ck ck_unrouted_webhooks_external_key CHECK (external_key ~ '^[A-Za-z0-9+][A-Za-z0-9_.:+@-]{0,199}$') -- an account number, phone number ID or address of ours; no spaces, so no text
+ck ck_unrouted_webhooks_event_type CHECK (event_type ~ '^[A-Za-z0-9_.:-]{1,100}$')
+n There is no signature column: a request whose signature fails is refused and writes no row (D-60, backend LLD 7.6). The gateway may insert only {{provider}}, {{external_key}} and {{event_type}} (column-level grant). Deleted after 7 days.
 
 T platform_outbox_events | platform | X | ops_all; INSERT by clinic_platform_ops and clinic_maintenance | RC-TMP | none | New | shared
 d Transactional outbox for platform events (tenant created, plan changed, entitlement changed, invoice issued), published to SQS by the worker (ADR-208).

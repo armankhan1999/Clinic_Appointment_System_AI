@@ -124,6 +124,13 @@
    "anchor": "tbl-features"
   },
   {
+   "name": "idp_connection_domains",
+   "schema": "platform",
+   "owner": "identity",
+   "section": "s3-2",
+   "anchor": "tbl-idp_connection_domains"
+  },
+  {
    "name": "idp_connections",
    "schema": "platform",
    "owner": "identity",
@@ -1636,7 +1643,7 @@
    "anchor": "tbl-webhook_inbox"
   }
  ],
- "table_count": 225,
+ "table_count": 226,
  "aliases": {
   "agent_checkpoints": "checkpoints",
   "persons": "patients",

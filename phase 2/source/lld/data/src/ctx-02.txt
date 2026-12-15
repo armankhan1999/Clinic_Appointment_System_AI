@@ -118,10 +118,10 @@ d Server-side staff sessions behind the cookie, with CSRF derived from the token
 c id | uuid | N | gen_random_uuid() |
 c tenant_id | uuid | N | | the tenant chosen at sign-in; switching tenant creates a new session
 c staff_user_id | uuid | N | | the [[staff_users]] row in the tenant's cluster; no foreign key (section <a href="#s3-1">3.1</a>)
-c cognito_sub | text | Y | | NULL only for a legacy password session during the move (P3-S03)
+c cognito_sub | text | Y | | required for {{cognito}} and {{cognito_federated}}, NULL for the password methods (P3-S03)
 c token_hash | bytea | N | | SHA-256 of the cookie token; the raw token is never stored
-c auth_method | text | N | | {{cognito}}, {{cognito_federated}}, {{password_legacy}}
-c mfa_at | timestamptz | Y | | when MFA was last proven
+c auth_method | text | N | | {{cognito}}, {{cognito_federated}}, {{password_otp}} (local password plus email OTP, while Phase 2 runs without Cognito), {{password_legacy}} (tenant 1's Phase 1 sessions only)
+c mfa_at | timestamptz | Y | | when MFA was last proven; required for {{password_otp}}; never in the future
 c reauth_at | timestamptz | Y | | last MFA step-up; high-risk actions need one within 5 minutes, otherwise 401 {{step_up_required}} (P3-S09-AC1, AC2)
 c active_branch_id | uuid | Y | | branch the user is working in
 c created_at | timestamptz | N | now() |
@@ -136,8 +136,12 @@ uq uq_staff_sessions_token_hash (token_hash)
 ix ix_staff_sessions_tenant_user (tenant_id, staff_user_id) WHERE revoked_at IS NULL -- list and revoke a user's sessions (P3-S06, P3-S07)
 ix ix_staff_sessions_expires_at (expires_at)
 fk tenant_id -> platform.tenants(id) restrict
+ck ck_staff_sessions_auth_method CHECK (auth_method IN ('cognito', 'cognito_federated', 'password_otp', 'password_legacy'))
+ck ck_staff_sessions_cognito_sub CHECK ((auth_method IN ('cognito', 'cognito_federated')) = (cognito_sub IS NOT NULL) AND char_length(cognito_sub) BETWEEN 1 AND 128)
+ck ck_staff_sessions_mfa CHECK (auth_method <> 'password_otp' OR mfa_at IS NOT NULL)
+tr staff_sessions_guard BEFORE UPDATE EXECUTE FUNCTION guard_staff_session() -- a revoked session keeps its {{revoked_at}} and {{revoke_reason}}
 n Runtime roles have no table privilege. They call {{platform.resolve_staff_session(token_hash, idle_timeout, touch_after)}}, {{create_staff_session(...)}} and {{revoke_staff_session(...)}} (section <a href="#s2-5">2.5</a>, T6) and {{list_staff_sessions(staff_user_id)}}; revoke and list take the tenant from the caller's context, so an admin sees and revokes only their own tenant's sessions. An MFA reset or deprovisioning revokes every session of the user in the same request (P3-S02-AC3, P3-S07). Rows are deleted 30 days after expiry or revocation; sign-in and sign-out events stay in the tenant's [[audit_log]].
-n The idle limit and the activity interval are arguments, so they stay in service configuration as in Phase 1 ({{services/staff_auth.py:42-44}}). {{resolve_staff_session}} returns no row for a revoked session or one past {{expires_at}}. For a session idle longer than {{idle_timeout}} it also sets {{revoked_at}} with {{revoke_reason = 'idle'}} and returns no row (P3-S01-AC3). It moves {{last_seen_at}} only when that is older than {{touch_after}}, so activity is written at most once per interval; a NULL {{touch_after}} checks the session without counting as activity, so a background poll cannot keep an idle session alive. A NULL or non-positive {{idle_timeout}} raises SQLSTATE 22023. Created by platform revision {{p002}} (P3-S01-T02).
+n The idle limit and the activity interval are arguments, so they stay in service configuration as in Phase 1 ({{services/staff_auth.py:42-44}}). {{resolve_staff_session}} returns no row for a revoked session or one past {{expires_at}}. For a session idle longer than {{idle_timeout}} it also sets {{revoked_at}} with {{revoke_reason = 'idle'}} and returns no row (P3-S01-AC3). It moves {{last_seen_at}} only when that is older than {{touch_after}}, so activity is written at most once per interval; a NULL {{touch_after}} checks the session without counting as activity, so a background poll cannot keep an idle session alive. SQLSTATE 22023 is raised for an {{idle_timeout}} that is NULL, not positive or over 60 minutes, and for a {{touch_after}} that is given but not between zero and {{idle_timeout}}. {{create_staff_session}} checks every argument before it writes, with fixed messages: SQLSTATE 22023 for an unknown method, a token hash that is not 32 bytes, an MFA time in the future, {{password_otp}} without one, or an absolute limit outside (0, 12 hours]; SQLSTATE 42501 for a tenant that is not {{active}} in the catalog, {{password_legacy}} for any tenant but tenant 1, or a Cognito method without an active identity link. So a CHECK never puts the stored row in an error, and the backend also drops the driver's DETAIL text from logs ({{shared/observability.py}}). The ops role may update only {{revoked_at}} and {{revoke_reason}}. Created by platform revision {{p002}} (P3-S01-T02).
 n Phase 1's {{clinic.staff_sessions}} keeps serving legacy password sign-in until every staff member has moved to Cognito (P3-S03); contract migration {{0028}} then drops it. While both exist they share a name in two schemas, the one exception to the unique-name rule of section <a href="#s1-1">1.1</a>.
 
 T login_failures | clinic | X | T1 | RC-TMP | none | Phase 1 ({{0003_login_failures.py:37-46}}), retired in contract {{0028}}
