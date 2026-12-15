@@ -605,6 +605,30 @@
    "date": "15 Dec 2026",
    "commit": "5b5e360",
    "note": "Every LLD 11.2 variable is in .env.example and the rotation runbook is written. Waits for the security lead's review (part of done-when). A real rotation has not been performed; the points not verified are marked in the runbook."
+  },
+  "P7-S10-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "2684e6d",
+   "note": "Strict request models: unknown and out-of-range fields refused; unit 1167 and integration 50 passed; live dashboard run 26 passed, 1 skipped (no appointment tomorrow in the seed)."
+  },
+  "P3-S01-T02": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "5cf6496",
+   "note": "Platform revision p002 with its security review fixes; full suite 335 integration and 1206 unit passed; applied to the Mumbai dev database, clinic rows unchanged."
+  },
+  "P2-S07-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "5cf6496",
+   "note": "Platform revision p003; overrides change only through two-operator functions; applied to the Mumbai dev database."
+  },
+  "P2-S03-T01": {
+   "status": "done",
+   "date": "15 Dec 2026",
+   "commit": "5cf6496",
+   "note": "Platform revision p004; route changes need two operators and a share lock; applied to the Mumbai dev database."
   }
  },
  "log": [
@@ -977,6 +1001,42 @@
    "status": "review",
    "commit": "5b5e360",
    "note": "Every LLD 11.2 variable is in .env.example and the rotation runbook is written. Waits for the security lead's review (part of done-when). A real rotation has not been performed; the points not verified are marked in the runbook."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P7-S10-T01"
+   ],
+   "status": "done",
+   "commit": "2684e6d",
+   "note": "Strict request models: unknown and out-of-range fields refused; unit 1167 and integration 50 passed; live dashboard run 26 passed, 1 skipped (no appointment tomorrow in the seed)."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P3-S01-T02"
+   ],
+   "status": "done",
+   "commit": "5cf6496",
+   "note": "Platform revision p002 with its security review fixes; full suite 335 integration and 1206 unit passed; applied to the Mumbai dev database, clinic rows unchanged."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S07-T01"
+   ],
+   "status": "done",
+   "commit": "5cf6496",
+   "note": "Platform revision p003; overrides change only through two-operator functions; applied to the Mumbai dev database."
+  },
+  {
+   "date": "15 Dec 2026",
+   "tasks": [
+    "P2-S03-T01"
+   ],
+   "status": "done",
+   "commit": "5cf6496",
+   "note": "Platform revision p004; route changes need two operators and a share lock; applied to the Mumbai dev database."
   }
  ]
 }
