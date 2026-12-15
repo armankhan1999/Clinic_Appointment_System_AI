@@ -44,7 +44,7 @@ such extensions that they don't recognize". Source: https://www.rfc-editor.org/r
 ```
 
 - Domain and application code raise typed `ProblemError` subclasses (`VALIDATION_ERROR` 422,
-  `UNAUTHENTICATED` 401, `REAUTH_REQUIRED` 401, `FORBIDDEN` 403, `ENTITLEMENT_REQUIRED` 403, `NOT_FOUND`
+  `UNAUTHENTICATED` 401, `REAUTH_REQUIRED` 401, `FORBIDDEN` 403, `FEATURE_NOT_IN_PLAN` 403, `NOT_FOUND`
   404, `CONFLICT`/`SLOT_TAKEN` 409, `PRECONDITION_FAILED` 412, `RATE_LIMITED` 429, `UPSTREAM_UNAVAILABLE`
   503); one handler in `shared.errors` renders them; no handler builds JSON by hand.
 - `type` is a stable URN per code (Proposed); `code` is upper snake case and catalogued in LLD 11.1;
@@ -58,9 +58,8 @@ such extensions that they don't recognize". Source: https://www.rfc-editor.org/r
   (`api/errors.py:33-39`) and `packages/api-client/src/client.ts` (`errorFromResponse`) parses only that. The web client learns
   both shapes first (frontend task, LLD 12.13), then endpoints switch one at a time, then the old parser
   goes. Never switch an endpoint the dashboard calls without the client change in the same release.
-- **Open conflict (code strings only):** the backlog's criteria use lower-case codes in places
-  (`feature_not_in_plan`, `forbidden`); the LLD uses `ENTITLEMENT_REQUIRED` and `FORBIDDEN`. Statuses
-  agree. Ask before implementing such a criterion and record the decision in LLD 11.1.
+- **Code strings:** the backlog's criteria use lower-case codes in places (`feature_not_in_plan`,
+  `forbidden`). The wire code is the upper-case one in LLD 11.1, which lists the backlog's name beside it.
 
 ## Status codes
 

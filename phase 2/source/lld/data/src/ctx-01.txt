@@ -252,7 +252,7 @@ c limit_value | bigint | Y | | for {{limit}} features
 pk pk_plan_features (plan_id, feature_id)
 fk plan_id -> platform.plans(id) cascade
 fk feature_id -> platform.features(id) restrict
-n A published change reaches the entitlement check within 60 seconds (E05-S04-AC4), because services cache [[tenant_entitlements]] for at most 30 seconds.
+n A published change reaches the entitlement check within 60 seconds (E05-S04-AC4), because services cache [[tenant_entitlements]] for at most 60 seconds (P2-S07-T02) and drop a tenant's rows on {{tenant.entitlements_changed}}.
 
 T price_books | platform | P | ops_all; tenants read their contracted version through a T6 function | RC-FIN | none | New
 d A versioned price book for a plan: per-facility price, onboarding fee, tax and proration (E05-S04). A published version never changes: an edit creates the next version, and a tenant stays on its contracted version until renewal or a signed change (E05-S04-AC2).

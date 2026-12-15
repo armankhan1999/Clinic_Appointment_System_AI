@@ -170,7 +170,7 @@
   <li><b>Primary key:</b> <code>pk_plan_features (plan_id, feature_id)</code></li>
   <li><b>Foreign key:</b> <code>(plan_id)</code> &rarr; <a href="#tbl-plans"><code>platform.plans</code></a> <code>(id)</code> ON DELETE CASCADE</li>
   <li><b>Foreign key:</b> <code>(feature_id)</code> &rarr; <a href="#tbl-features"><code>platform.features</code></a> <code>(id)</code> ON DELETE RESTRICT</li>
-  <li><b>Note:</b> A published change reaches the entitlement check within 60 seconds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S04">E05-S04-AC4</a>), because services cache <a href="#tbl-tenant_entitlements"><code>tenant_entitlements</code></a> for at most 30 seconds.</li>
+  <li><b>Note:</b> A published change reaches the entitlement check within 60 seconds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S04">E05-S04-AC4</a>), because services cache <a href="#tbl-tenant_entitlements"><code>tenant_entitlements</code></a> for at most 60 seconds (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S07">P2-S07</a>-T02) and drop a tenant's rows on <code>tenant.entitlements_changed</code>.</li>
 </ul>
 <h4 id="tbl-price_books"><code>platform.price_books</code></h4>
 <p>A versioned price book for a plan: per-facility price, onboarding fee, tax and proration (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S04">E05-S04</a>). A published version never changes: an edit creates the next version, and a tenant stays on its contracted version until renewal or a signed change (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E05-S04">E05-S04-AC2</a>).</p>

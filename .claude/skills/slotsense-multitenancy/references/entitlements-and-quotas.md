@@ -31,9 +31,8 @@ no third-party flag service). The `platform` context owns it. Plans are Clinic, 
    `platform.usage_events` on the shared cluster keyed by the event id, so retries never double-count and
    dedicated-database tenants take the same path (no transaction spans two clusters, LLD 2.7, 8.4).
    Billing reads the ledger, never logs or metrics (`NFR-COST-1`: invoiced quantities equal the ledger).
-4. **Errors are explicit and distinct.** Not entitled: 403 (LLD code `ENTITLEMENT_REQUIRED`; the backlog's
-   criteria, for example `E01-S02-AC5`, say `feature_not_in_plan`: the code string is an open conflict, so
-   ask before implementing and assert whatever the decided catalogue says). Safety quota exhausted: 429
+4. **Errors are explicit and distinct.** Not entitled: 403 `FEATURE_NOT_IN_PLAN` (LLD 11.1; the
+   backlog's `feature_not_in_plan`), raised by `Entitlements.require`. Safety quota exhausted: 429
    `QUOTA_EXCEEDED` with `Retry-After`. Never reuse `FORBIDDEN` for "your plan does not include this".
 5. **The UI mirrors, the server decides.** The BFF reads the tenant's entitlements to hide or disable
    features and explain why; the API still refuses the call.

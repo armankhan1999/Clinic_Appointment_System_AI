@@ -69,8 +69,8 @@ engineer may hit:
   branch's object** (`P2-S10-AC2`, `P3-S05-AC2`, `E13-S02-AC6`, `E19-S05-AC5`; LLD 7.2 agrees); 403 only
   when the role lacks the permission (`P3-S05-AC3`). Some agent files written earlier may still say 403
   for out-of-scope; the backlog wins.
-- **Plan-gate error code.** Backlog (`E01-S02-AC5`, `E01-S03-AC4`): 403 `feature_not_in_plan`. LLD 6.5 and
-  7.2: 403 `ENTITLEMENT_REQUIRED`. Status agrees; the code string does not. Ask before implementing.
+- **Settled: the plan-gate error is 403 `FEATURE_NOT_IN_PLAN`** (LLD 6.5 and 11.1; `FeatureNotInPlan` in
+  `shared/errors.py`). The backlog's `feature_not_in_plan` (`E01-S02-AC5`, `E01-S03-AC4`) is the same code.
 - **Settled values (backlog, 12 December 2026)** that some LLD rows still contradict: patient OTP 6 digits,
   5 minutes, 3 wrong attempts per code, then a 15-minute block, at most 5 codes per number per hour
   (`P8-S03-AC2`; LLD 7.2 class O still says 5 attempts); patient session 30 minutes idle and 2 hours

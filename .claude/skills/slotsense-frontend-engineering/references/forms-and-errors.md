@@ -35,7 +35,7 @@ and never for 5xx. The request id is always shown as "Support reference".
 | `UNAUTHENTICATED` (401) | Clear the cache, go to sign-in with `next` (handled by the client) |
 | `REAUTH_REQUIRED` (401) | Re-authentication redirect, then retry the action |
 | `FORBIDDEN` (403) | No-access state; a CSRF reason is refreshed and retried once (`execute` in `client.ts`) |
-| `ENTITLEMENT_REQUIRED` (403) | Plan state with the admin contact (the backlog's code string differs: `slotsense-backend-standards`) |
+| `FEATURE_NOT_IN_PLAN` (403) | Plan state with the admin contact; `feature` in the body is the feature's code. During an outage `detail` says the plan cannot be confirmed right now, so show `detail` |
 | `TENANT_SUSPENDED` (403) | Full-page state |
 | `NOT_FOUND` (404) | "Not found or no longer available"; also returned for another tenant's or another branch's ids, so ids cannot be probed |
 | `SLOT_TAKEN` / `SLOT_UNAVAILABLE` / `HOLD_EXPIRED` (409) | Show the alternatives, keep the form; back to the slot step with patient details kept |
