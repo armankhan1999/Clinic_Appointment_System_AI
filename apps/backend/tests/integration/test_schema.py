@@ -32,6 +32,9 @@ EXPECTED_TABLES = {
     "clinic_settings", "staff_users", "staff_sessions", "doctors", "doctor_schedules", "doctor_leaves",
     "patients", "appointments", "reminders", "notifications", "handoff_tickets", "emergency_alerts",
     "clinic_info", "audit_log", "login_failures",
+    # Revision 0004: the tenant root, its counters and the shared kernel (data LLD 3.4, 3.17).
+    "organisations", "tenant_counters", "outbox_events", "webhook_inbox", "consumed_events",
+    "idempotency_keys", "scheduled_jobs", "dead_letters",
 }  # fmt: skip
 
 Factory = async_sessionmaker[AsyncSession]
@@ -75,6 +78,7 @@ async def test_patients_store_only_identity_consent_and_bookkeeping(
         "id", "telegram_user_id", "phone", "full_name",  # identity
         "consent_at", "consent_source", "registered_via",  # consent (E1-S3)
         "created_at", "updated_at", "deleted_at",  # bookkeeping and anonymisation (E1-S4)
+        "tenant_id", "version",  # tenancy and row version (data LLD 1.2, 1.7; revision 0004)
     }  # fmt: skip
 
 

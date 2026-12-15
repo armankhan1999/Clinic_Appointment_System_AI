@@ -4,6 +4,9 @@ The Alembic migrations are the source of truth for the schema, including CHECK c
 the exclusion constraint, row-level security, grants and the audit trigger. These models carry
 no schema name; the runtime schema is chosen with `schema_translate_map` (D-17).
 `tests/integration/test_schema.py::test_models_match_the_migrated_schema` keeps both in step.
+
+Every tenant table has tenant_id (data LLD 1.2). The database fills it: tenant 1's constant on the Phase 1
+tables until revision 0009, the transaction's tenant context (clinic.current_tenant_id()) everywhere else.
 """
 
 import uuid
@@ -16,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    FetchedValue,
     ForeignKey,
     Identity,
     Index,
@@ -66,11 +70,28 @@ def _updated_at() -> Mapped[datetime]:
     return mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+def _tenant_id() -> Mapped[uuid.UUID]:
+    # FetchedValue: the ORM leaves the column out of INSERT and reads it back; the database fills it from the
+    # transaction's tenant context (data LLD 2.4).
+    return mapped_column(server_default=FetchedValue())
+
+
+def _phase1_tenant_id() -> Mapped[uuid.UUID | None]:
+    # Nullable, defaulting to tenant 1, until revisions 0005 and 0009. An explicit NULL from the ORM would
+    # bypass that default, hence FetchedValue.
+    return mapped_column(server_default=FetchedValue())
+
+
+def _version() -> Mapped[int]:
+    return mapped_column(Integer, server_default=text("1"))
+
+
 class StaffUser(Base):
     __tablename__ = "staff_users"
     __table_args__ = (Index("ux_staff_users_username_lower", func.lower(text("username")), unique=True),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     username: Mapped[str]
     display_name: Mapped[str]
     password_hash: Mapped[str]
@@ -82,6 +103,7 @@ class StaffUser(Base):
     last_login_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class StaffSession(Base):
@@ -89,6 +111,7 @@ class StaffSession(Base):
     __table_args__ = (Index("ix_staff_sessions_staff_user_id", "staff_user_id"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     staff_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("staff_users.id", ondelete="CASCADE"))
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     created_at: Mapped[datetime] = _created_at()
@@ -101,6 +124,7 @@ class ClinicSettings(Base):
     __tablename__ = "clinic_settings"
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     clinic_name: Mapped[str]
     phone: Mapped[str]
     address: Mapped[str]
@@ -116,6 +140,7 @@ class ClinicSettings(Base):
     afternoon_end: Mapped[time] = mapped_column(Time, server_default=text("'17:00'"))
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class Doctor(Base):
@@ -123,11 +148,13 @@ class Doctor(Base):
     __table_args__ = (Index("ix_doctors_active", "active"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     name: Mapped[str]
     specialty: Mapped[str]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class DoctorSchedule(Base):
@@ -135,6 +162,7 @@ class DoctorSchedule(Base):
     __table_args__ = (Index("ix_doctor_schedules_doctor_id_weekday", "doctor_id", "weekday"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"))
     weekday: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
@@ -142,6 +170,7 @@ class DoctorSchedule(Base):
     slot_minutes: Mapped[int] = mapped_column(SmallInteger, server_default=text("15"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class DoctorLeave(Base):
@@ -149,6 +178,7 @@ class DoctorLeave(Base):
     __table_args__ = (UniqueConstraint("doctor_id", "leave_date"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"))
     leave_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(server_default=text("''"))
@@ -160,6 +190,7 @@ class Patient(Base):
     __tablename__ = "patients"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
     phone: Mapped[str | None] = mapped_column(unique=True)
     full_name: Mapped[str | None]
@@ -169,6 +200,7 @@ class Patient(Base):
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     deleted_at: Mapped[datetime | None]
+    version: Mapped[int] = _version()
 
 
 class Appointment(Base):
@@ -187,6 +219,7 @@ class Appointment(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     ref: Mapped[str] = mapped_column(
         unique=True, server_default=text("format_appointment_ref(nextval('appointment_ref_seq'))")
     )
@@ -208,6 +241,7 @@ class Appointment(Base):
     attendance_marked_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class Reminder(Base):
@@ -215,6 +249,7 @@ class Reminder(Base):
     __table_args__ = (UniqueConstraint("appointment_id", "type"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     appointment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("appointments.id", ondelete="RESTRICT"))
     type: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'pending'"))
@@ -237,6 +272,7 @@ class Notification(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     appointment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("appointments.id", ondelete="RESTRICT"))
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     kind: Mapped[str]
@@ -261,12 +297,14 @@ class HandoffTicket(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
     created_at: Mapped[datetime] = _created_at()
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
     resolved_at: Mapped[datetime | None]
+    version: Mapped[int] = _version()
 
 
 class EmergencyAlert(Base):
@@ -280,6 +318,7 @@ class EmergencyAlert(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     patient_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created_at()
@@ -291,12 +330,14 @@ class ClinicInfo(Base):
     __tablename__ = "clinic_info"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     topic: Mapped[str] = mapped_column(unique=True)
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
 
 
 class AuditLog(Base):
@@ -307,6 +348,7 @@ class AuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     ts: Mapped[datetime] = mapped_column(server_default=func.now())
     actor_type: Mapped[str]
     actor_id: Mapped[str | None]
@@ -325,7 +367,206 @@ class LoginFailure(Base):
     __table_args__ = (Index("ix_login_failures_updated_at", "updated_at"),)
 
     username_hash: Mapped[bytes] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID | None] = _phase1_tenant_id()
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Organisation(Base):
+    """The tenant's root row in the tenant cluster (data LLD 3.4); its key is the tenant ID."""
+
+    __tablename__ = "organisations"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    legal_name: Mapped[str]
+    display_name: Mapped[str]
+    kind: Mapped[str]
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+    version: Mapped[int] = _version()
+
+
+class TenantCounter(Base):
+    """Per-tenant reference numbers (data LLD 3.4)."""
+
+    __tablename__ = "tenant_counters"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organisations.tenant_id", ondelete="RESTRICT"),
+        primary_key=True,
+        server_default=FetchedValue(),
+    )
+    counter: Mapped[str] = mapped_column(primary_key=True)
+    prefix: Mapped[str]
+    next_value: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    updated_at: Mapped[datetime] = _updated_at()
+
+
+class OutboxEvent(Base):
+    """The transactional outbox (data LLD 3.17, ADR-208)."""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_outbox_events_idempotency"),
+        Index(
+            "ix_outbox_events_unpublished", "next_attempt_at", postgresql_where=text("published_at IS NULL")
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    event_type: Mapped[str]
+    event_version: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    aggregate_type: Mapped[str]
+    aggregate_id: Mapped[uuid.UUID]
+    payload: Mapped[dict[str, Any]]
+    idempotency_key: Mapped[str]
+    fifo_group: Mapped[str | None]
+    trace_context: Mapped[str | None]
+    occurred_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    published_at: Mapped[datetime | None]
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_error: Mapped[str | None]
+
+
+class WebhookInbox(Base):
+    """Every verified inbound webhook, deduplicated on the provider's event ID (data LLD 3.17, ADR-209)."""
+
+    __tablename__ = "webhook_inbox"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint(
+            "tenant_id", "provider", "provider_event_id", name="uq_webhook_inbox_provider_event"
+        ),
+        Index(
+            "ix_webhook_inbox_pending",
+            "received_at",
+            postgresql_where=text("status IN ('received', 'failed')"),
+        ),
+        Index("ix_webhook_inbox_purge", "purge_after", postgresql_where=text("payload_ct IS NOT NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    provider: Mapped[str]
+    provider_event_id: Mapped[str]
+    event_type: Mapped[str | None]
+    received_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    payload_ct: Mapped[bytes | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    payload_sha256: Mapped[bytes]
+    status: Mapped[str] = mapped_column(server_default=text("'received'"))
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    processed_at: Mapped[datetime | None]
+    last_error: Mapped[str | None]
+    purge_after: Mapped[datetime]
+
+
+class ConsumedEvent(Base):
+    """Consumer-side deduplication of at-least-once delivery (data LLD 3.17)."""
+
+    __tablename__ = "consumed_events"
+    __table_args__ = (Index("ix_consumed_events_consumed_at", "consumed_at"),)
+
+    consumer: Mapped[str] = mapped_column(primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    consumed_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class IdempotencyKey(Base):
+    """Stored results of POST requests that carry an Idempotency-Key (data LLD 3.17, ADR-222)."""
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (Index("ix_idempotency_keys_expires_at", "expires_at"),)
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=FetchedValue())
+    scope: Mapped[str] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(primary_key=True)
+    actor: Mapped[str]
+    request_hash: Mapped[bytes]
+    status: Mapped[str] = mapped_column(server_default=text("'in_progress'"))
+    response_status: Mapped[int | None] = mapped_column(SmallInteger)
+    response_ct: Mapped[bytes | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    resource_type: Mapped[str | None]
+    resource_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime]
+
+
+class ScheduledJob(Base):
+    """One-off timers fired once, oldest first (data LLD 3.17)."""
+
+    __tablename__ = "scheduled_jobs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_scheduled_jobs_idempotency"),
+        Index("ix_scheduled_jobs_due", "due_at", postgresql_where=text("status = 'scheduled'")),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    job_kind: Mapped[str]
+    branch_id: Mapped[uuid.UUID | None]
+    subject_type: Mapped[str]
+    subject_id: Mapped[uuid.UUID]
+    due_at: Mapped[datetime]
+    idempotency_key: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default=text("'scheduled'"))
+    claimed_at: Mapped[datetime | None]
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    last_error: Mapped[str | None]
+
+
+class DeadLetter(Base):
+    """Messages that failed after their retries, kept for diagnosis and replay (data LLD 3.17, profile M)."""
+
+    __tablename__ = "dead_letters"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "source", "message_id", name="uq_dead_letters_message"),
+        Index(
+            "ix_dead_letters_purge",
+            "tenant_id",
+            "first_failed_at",
+            postgresql_where=text("held_until IS NULL"),
+        ),
+        Index(
+            "ix_dead_letters_open",
+            "tenant_id",
+            "source",
+            "first_failed_at",
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    source: Mapped[str]
+    queue_name: Mapped[str | None]
+    connector_id: Mapped[uuid.UUID | None]
+    message_id: Mapped[str]
+    payload_ct: Mapped[bytes]
+    enc_key_version: Mapped[int] = mapped_column(SmallInteger)
+    error_code: Mapped[str]
+    error_class: Mapped[str] = mapped_column(server_default=text("'transient'"))
+    error_detail: Mapped[str | None]
+    correlation_id: Mapped[str | None]
+    payload_object_key: Mapped[str | None]
+    held_until: Mapped[datetime | None]
+    held_by: Mapped[uuid.UUID | None]
+    first_failed_at: Mapped[datetime]
+    attempts: Mapped[int] = mapped_column(SmallInteger)
+    status: Mapped[str] = mapped_column(server_default=text("'open'"))
+    replayed_at: Mapped[datetime | None]
+    replayed_by: Mapped[uuid.UUID | None]
+    discard_reason: Mapped[str | None]
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
+    version: Mapped[int] = _version()

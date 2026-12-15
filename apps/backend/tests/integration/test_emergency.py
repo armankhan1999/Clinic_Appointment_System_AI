@@ -114,4 +114,5 @@ def test_alerts_store_no_message_text() -> None:
         "created_at",
         "acknowledged_by",
         "acknowledged_at",
+        "tenant_id",
     }

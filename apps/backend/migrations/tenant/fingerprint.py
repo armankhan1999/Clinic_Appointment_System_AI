@@ -21,9 +21,9 @@ AsyncConnection.run_sync).
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final, Literal, TypedDict
 
 from sqlalchemy import Connection, text
 
@@ -209,3 +209,79 @@ def differences(before: Mapping[str, TableFingerprint], after: Mapping[str, Tabl
         or name not in after
         or (before[name].row_count, before[name].row_hash) != (after[name].row_count, after[name].row_hash)
     )
+
+
+def other_tenant_sql(schema: str, table: str) -> str:
+    return (
+        "SELECT count(*) FILTER (WHERE tenant_id IS DISTINCT FROM CAST(:tenant_id AS uuid)) "  # noqa: S608
+        f"FROM {_quoted(schema)}.{_quoted(table)}"  # identifiers checked and quoted; the tenant is bound
+    )
+
+
+def other_tenant_rows(conn: Connection, schema: str, tenant_id: str, tables: Iterable[str]) -> dict[str, int]:
+    """Rows per table whose tenant_id is not `tenant_id` (a NULL counts). Like fingerprint_tables, it reads
+    every row, so it means something only for a role that sees them all: the owner before FORCE (revision
+    0009)."""
+    return {
+        table: int(conn.execute(text(other_tenant_sql(schema, table)), {"tenant_id": tenant_id}).scalar_one())
+        for table in tables
+    }
+
+
+class TableCheck(TypedDict):
+    table: str
+    rows_before: int | None
+    rows_after: int | None
+    hash_before: str | None
+    hash_after: str | None
+    other_tenant_rows: int | None
+
+
+class VerificationReport(TypedDict):
+    report: Literal["phase1_fingerprint"]
+    revision: str
+    step: Literal["upgrade", "downgrade"]
+    schema: str
+    ok: bool
+    changed_tables: list[str]
+    other_tenant_tables: list[str]
+    check_ms: int
+    tables: list[TableCheck]
+
+
+def verification_report(
+    revision: str,
+    step: Literal["upgrade", "downgrade"],
+    schema: str,
+    before: Mapping[str, TableFingerprint],
+    after: Mapping[str, TableFingerprint],
+    other_tenants: Mapping[str, int],
+    check_ms: int,
+) -> VerificationReport:
+    """The before/after comparison a revision prints as one JSON line (data LLD 4.3): counts, hashes and
+    other-tenant counts only, never a row value (rule M-14). `ok` is false when any table's count or hash
+    changed, or any row reads another tenant."""
+    changed = differences(before, after)
+    foreign = sorted(name for name, count in other_tenants.items() if count)
+    tables: list[TableCheck] = [
+        {
+            "table": name,
+            "rows_before": before[name].row_count if name in before else None,
+            "rows_after": after[name].row_count if name in after else None,
+            "hash_before": before[name].row_hash if name in before else None,
+            "hash_after": after[name].row_hash if name in after else None,
+            "other_tenant_rows": other_tenants.get(name),
+        }
+        for name in sorted(set(before) | set(after))
+    ]
+    return {
+        "report": "phase1_fingerprint",
+        "revision": revision,
+        "step": step,
+        "schema": schema,
+        "ok": not changed and not foreign,
+        "changed_tables": changed,
+        "other_tenant_tables": foreign,
+        "check_ms": check_ms,
+        "tables": tables,
+    }

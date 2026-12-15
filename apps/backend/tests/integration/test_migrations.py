@@ -26,8 +26,9 @@ async def _tables(engine: AsyncEngine, schema: str) -> set[str]:
 
 
 async def test_upgrade_downgrade_upgrade(
-    settings: Settings, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
+    # Empty first: revision 0004's downgrade refuses while rows it did not create exist (rule M-12).
     schema = settings.db_test_schema
     try:
         run_alembic(settings, "downgrade", "base")
