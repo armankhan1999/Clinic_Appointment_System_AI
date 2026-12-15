@@ -81,6 +81,19 @@ role_templates = [
     "id", "code", "name", "description", "permissions", "is_system", "created_at", "updated_at", "version",
 ]
 
+# p003 (P2-S07-T01). The plan catalogue and each tenant's entitlements; an override's reason must hold no
+# patient data (data LLD 3.2).
+features = [
+    "id", "code", "name", "kind", "unit", "aggregation", "billable", "description", "created_at", "updated_at",
+    "version",
+]
+plans = ["id", "code", "name", "status", "sort_order", "created_at", "updated_at", "version"]
+plan_features = ["plan_id", "feature_id", "enabled", "limit_value"]
+tenant_entitlements = [
+    "id", "tenant_id", "feature_id", "source", "enabled", "limit_value", "effective_from", "effective_to",
+    "reason", "approved_by_operator_id", "created_at", "updated_at", "version",
+]
+
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
 "tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"
@@ -91,3 +104,5 @@ role_templates = [
 "idp_connections.display_name" = "label of a hospital's identity provider, for example Sunrise single sign-on; not a person"
 "idp_connections.email_domains" = "the hospital's email domains for home-realm discovery, no mailbox names; not a person"
 "role_templates.name" = "name of a default staff role, for example Front-desk executive; not a person"
+"features.name" = "name of a product feature, for example AI voice receptionist; not a person"
+"plans.name" = "name of a sellable plan, for example Hospital chain; not a person"

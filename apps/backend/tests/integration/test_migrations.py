@@ -168,5 +168,34 @@ async def test_p002_downgrade_refuses_while_identity_rows_exist(
         await platform_engine.dispose()
 
 
+async def test_p003_downgrade_drops_only_the_features_it_seeded(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    """Rule M-12: plans and entitlements are contracts; the seeded features alone may go."""
+    schema = settings.db_test_platform_schema
+    async with on_schema(platform_engine, schema, autocommit=True) as conn:
+        await conn.execute(
+            text("insert into plans (id, code, name) values (:id, 'hospital', 'Hospital')"),
+            {"id": uuid.uuid7()},
+        )
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "p002", history="platform")
+        assert "p003 downgrade refused" in caught.value.stderr
+        assert "'plans': 1" in caught.value.stderr
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+
+        run_alembic(settings, "-x", "allow_data_loss=p003", "downgrade", "p002", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == P001_TABLES | P002_TABLES
+        run_alembic(settings, "upgrade", "head", history="platform")
+        run_alembic(settings, "downgrade", "p002", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == P001_TABLES | P002_TABLES
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
 def test_tenant_1_id_is_a_version_7_uuid() -> None:
     assert (TENANT_1_ID.version, TENANT_1_ID.variant) == (7, uuid.RFC_4122)

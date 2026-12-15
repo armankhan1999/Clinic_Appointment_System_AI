@@ -1,0 +1,279 @@
+"""Plan entitlements: the feature catalogue, plans, plan features and tenant entitlements (P2-S07-T01; data
+LLD 2.5, 3.2, 4.9; backend LLD 11.3; ADR-227).
+
+Platform history, shared cluster only. Every table is new and born final (rule M-11); the existing tables
+touched are tenants and operators, which new foreign keys reference, so lock_timeout bounds the wait
+(rule M-3).
+
+- features, plans and plan_features follow template T3: forced, runtime_read for the app, gateway and
+  maintenance roles, ops_all for the ops role and the owner.
+- tenant_entitlements follows template T2: forced, tenant_read for the app role through
+  platform.current_tenant_id() (p002), ops_all for the ops role and the owner. The service resolves an
+  override first, then a pilot, then the plan (data LLD 3.2).
+- Seeds the switch and limit codes the services check (backend LLD 11.3). Meter rows are seeded by the
+  revision of the story that first writes them, and plans and their features by the plan catalogue
+  (E05-S04), so neither is seeded here.
+
+Downgrade drops everything only while nothing but the seeded features exists (rule M-12), unless run with
+-x allow_data_loss=p003.
+
+Revision ID: p003
+Revises: p002
+Create Date: 2026-12-15
+"""
+
+import re
+import uuid
+from collections.abc import Sequence
+
+from alembic import context, op
+from sqlalchemy import text
+
+from clinic.config import SchemaSet
+
+revision: str = "p003"
+down_revision: str | None = "p002"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+PHASE = "expand"
+
+RUNTIME_READ_TABLES = ("features", "plans", "plan_features")
+TENANT_READ_TABLES = ("tenant_entitlements",)
+# Dropped in this order: children before the tables they reference.
+TABLES = ("tenant_entitlements", "plan_features", "plans", "features")
+_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_WORD = "[a-z][a-z0-9_]*"
+
+# Backend LLD 11.3: (code, kind, unit, name, description). F15.dictation is switched on only by SlotSense
+# operations, through an approved override row.
+SEED_FEATURES = (
+    ("F1.chain", "switch", None, "Hospital chain",
+     "Several hospitals and branches, cross-branch availability, SSO connections"),
+    ("F1.departments", "switch", None, "Departments", "Department catalogue and branch switches"),
+    ("F4", "switch", None, "HIS connector", "One standard HIS connector, mappings, sync runs, dead letters"),
+    ("F4.hub", "switch", None, "Integration hub", "Several and custom connectors, outbound webhooks"),
+    ("F8", "switch", None, "ABDM", "ABHA verification and creation, Scan & Share, pre-visit documents"),
+    ("F10.regional", "switch", None, "Regional languages", "Regional languages beyond English and Hindi"),
+    ("F11", "switch", None, "AI voice receptionist", "AI voice receptionist"),
+    ("F12", "switch", None, "Contact centre",
+     "Calls, callbacks, wallboard, enquiries, referrals, skill routing"),
+    ("F13", "switch", None, "OPD queue", "OPD queue, displays, ETA, KPI 22 view"),
+    ("F14.risk", "switch", None, "No-show risk", "No-show risk scores, call list, overbooking"),
+    ("F14.risk_model", "switch", None, "Learned no-show risk model",
+     "Use of an activated learned risk model; off returns scoring to the rules"),
+    ("F15", "switch", None, "E-prescriptions",
+     "E-prescriptions, reports, holds, pharmacy shares, delegations"),
+    ("F15.dictation", "switch", None, "AI dictation",
+     "AI dictation of prescription lines; switched on only by SlotSense operations"),
+    ("F16", "switch", None, "Video teleconsultation", "Video teleconsultation"),
+    ("F17", "switch", None, "Follow-up journeys", "Follow-up and discharge journeys, nurse queue"),
+    ("F18.scorecards", "switch", None, "Scorecards", "Doctor and branch scorecards, public rating summaries"),
+    ("F19", "switch", None, "Hospital payment gateway", "Payments through the hospital's own gateway"),
+    ("F20", "switch", None, "Estimates and cashless insurance",
+     "Estimates and the cashless-insurance companion"),
+    ("F21", "switch", None, "Staff knowledge hub", "Staff knowledge hub"),
+    ("F22", "switch", None, "Chain analytics", "Chain analytics, exports and schedules, league table"),
+    ("F22.embedded_bi", "switch", None, "Embedded BI", "Embedded BI guest tokens; a paid add-on"),
+    ("limit.branches", "limit", "branch", "Active branches", "Active facilities (branches)"),
+    ("limit.connectors", "limit", "connector", "Active production connectors",
+     "Active production connectors: 1 with F4, more with F4.hub"),
+)  # fmt: skip
+
+TABLE_DDL = (
+    f"""
+CREATE TABLE features (
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    code text NOT NULL,
+    name text NOT NULL,
+    kind text NOT NULL,
+    unit text,
+    aggregation text,
+    billable boolean NOT NULL DEFAULT true,
+    description text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    version integer NOT NULL DEFAULT 1,
+    CONSTRAINT pk_features PRIMARY KEY (id),
+    CONSTRAINT uq_features_code UNIQUE (code),
+    CONSTRAINT ck_features_kind CHECK (kind IN ('switch', 'limit', 'meter')),
+    -- The kind is the code's prefix (backend LLD 11.3, decision BE-34): F<n>[.word], limit.word, meter.word.
+    CONSTRAINT ck_features_code CHECK (
+        char_length(code) <= 64
+        AND code ~ '^(F[1-9][0-9]?([.]{_WORD})?|limit[.]{_WORD}|meter[.]{_WORD})$'
+        AND (kind = 'switch') = (code ~ '^F') AND (kind = 'limit') = (code ~ '^limit[.]')
+    ),
+    CONSTRAINT ck_features_unit CHECK (kind = 'switch' OR unit IS NOT NULL),
+    CONSTRAINT ck_features_unit_value CHECK (unit IN (
+        'message', 'second', 'minute', 'token', 'document', 'sms', 'seat', 'branch', 'day', 'connector',
+        'conversation', 'count', 'megabyte', 'gb_month'
+    )),
+    CONSTRAINT ck_features_aggregation CHECK (
+        (kind = 'meter') = (aggregation IS NOT NULL) AND aggregation IN ('sum', 'max')
+    ),
+    CONSTRAINT ck_features_billable CHECK (kind = 'meter' OR billable),
+    CONSTRAINT ck_features_text CHECK (
+        char_length(name) BETWEEN 1 AND 120 AND char_length(description) <= 1000
+    ),
+    CONSTRAINT ck_features_version CHECK (version >= 1)
+)""",
+    """
+CREATE TABLE plans (
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    code text NOT NULL,
+    name text NOT NULL,
+    status text NOT NULL DEFAULT 'draft',
+    sort_order smallint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    version integer NOT NULL DEFAULT 1,
+    CONSTRAINT pk_plans PRIMARY KEY (id),
+    CONSTRAINT uq_plans_code UNIQUE (code),
+    CONSTRAINT ck_plans_code CHECK (code ~ '^[a-z][a-z0-9_]{1,39}$'),
+    CONSTRAINT ck_plans_name CHECK (char_length(name) BETWEEN 1 AND 80),
+    CONSTRAINT ck_plans_status CHECK (status IN ('draft', 'active', 'retired')),
+    CONSTRAINT ck_plans_sort_order CHECK (sort_order >= 0),
+    CONSTRAINT ck_plans_version CHECK (version >= 1)
+)""",
+    """
+CREATE TABLE plan_features (
+    plan_id uuid NOT NULL,
+    feature_id uuid NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    limit_value bigint,
+    CONSTRAINT pk_plan_features PRIMARY KEY (plan_id, feature_id),
+    CONSTRAINT ck_plan_features_limit_value CHECK (limit_value >= 0),
+    CONSTRAINT fk_plan_features_plan_id FOREIGN KEY (plan_id) REFERENCES plans (id) ON DELETE CASCADE,
+    CONSTRAINT fk_plan_features_feature_id FOREIGN KEY (feature_id)
+        REFERENCES features (id) ON DELETE RESTRICT
+)""",
+    "CREATE INDEX ix_plan_features_feature_id ON plan_features (feature_id)",
+    """
+CREATE TABLE tenant_entitlements (
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    feature_id uuid NOT NULL,
+    source text NOT NULL,
+    enabled boolean NOT NULL,
+    limit_value bigint,
+    effective_from timestamptz NOT NULL DEFAULT now(),
+    effective_to timestamptz,
+    reason text,
+    approved_by_operator_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    version integer NOT NULL DEFAULT 1,
+    CONSTRAINT pk_tenant_entitlements PRIMARY KEY (id),
+    CONSTRAINT ck_tenant_entitlements_source CHECK (source IN ('plan', 'pilot', 'override')),
+    CONSTRAINT ck_tenant_entitlements_override CHECK (
+        source <> 'override' OR (reason IS NOT NULL AND approved_by_operator_id IS NOT NULL)
+    ),
+    CONSTRAINT ck_tenant_entitlements_effective_to CHECK (effective_to > effective_from),
+    CONSTRAINT ck_tenant_entitlements_limit_value CHECK (limit_value >= 0),
+    CONSTRAINT ck_tenant_entitlements_reason CHECK (char_length(reason) BETWEEN 1 AND 500),
+    CONSTRAINT ck_tenant_entitlements_version CHECK (version >= 1),
+    CONSTRAINT fk_tenant_entitlements_tenant_id FOREIGN KEY (tenant_id)
+        REFERENCES tenants (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_entitlements_feature_id FOREIGN KEY (feature_id)
+        REFERENCES features (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_entitlements_approved_by_operator_id FOREIGN KEY (approved_by_operator_id)
+        REFERENCES operators (id) ON DELETE RESTRICT
+)""",
+    # One current row per tenant, feature and source; it also serves the tenant_read policy and tenant_id.
+    "CREATE UNIQUE INDEX ux_tenant_entitlements_current ON tenant_entitlements "
+    "(tenant_id, feature_id, source) WHERE effective_to IS NULL",
+    "CREATE INDEX ix_tenant_entitlements_feature_id ON tenant_entitlements (feature_id)",
+)
+
+
+def _target() -> tuple[str, SchemaSet]:
+    config = op.get_context().config
+    if config is None:
+        raise RuntimeError("run migrations through the Alembic command line (env.py sets the target)")
+    schema: str = config.attributes["schema"]
+    schema_set: SchemaSet = config.attributes["schema_set"]
+    names = (
+        schema, schema_set.app_role, schema_set.gateway_role, schema_set.platform_ops_role,
+        schema_set.maintenance_role,
+    )  # fmt: skip
+    for name in names:
+        if not _IDENTIFIER.match(name):
+            raise ValueError(f"unsafe identifier {name!r}")
+    return schema, schema_set
+
+
+def upgrade() -> None:
+    schema, roles = _target()
+    ops, app = roles.platform_ops_role, roles.app_role
+    op.execute("SET LOCAL lock_timeout = '3s'")
+    for statement in TABLE_DDL:
+        op.execute(statement)
+    for table in TABLES:
+        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+        op.execute(
+            f"CREATE POLICY ops_all ON {table} FOR ALL TO {ops}, clinic_migrator "
+            "USING (true) WITH CHECK (true)"
+        )
+        op.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {ops}")
+    readers = f"{app}, {roles.gateway_role}, {roles.maintenance_role}"
+    for table in RUNTIME_READ_TABLES:
+        op.execute(f"CREATE POLICY runtime_read ON {table} FOR SELECT TO {readers} USING (true)")
+        op.execute(f"GRANT SELECT ON {table} TO {readers}")
+    for table in TENANT_READ_TABLES:
+        op.execute(
+            f"CREATE POLICY tenant_read ON {table} FOR SELECT TO {app} "
+            f"USING (tenant_id = (SELECT {schema}.current_tenant_id()))"
+        )
+        op.execute(f"GRANT SELECT ON {table} TO {app}")
+    insert = text(
+        "INSERT INTO features (id, code, name, kind, unit, description) "
+        "VALUES (:id, :code, :name, :kind, :unit, :description)"
+    )
+    for code, kind, unit, name, description in SEED_FEATURES:
+        op.get_bind().execute(
+            insert,
+            {
+                "id": uuid.uuid7(),
+                "code": code,
+                "name": name,
+                "kind": kind,
+                "unit": unit,
+                "description": description,
+            },
+        )
+
+
+def _refuse_data_loss() -> None:
+    """Rule M-12: only the seeded features may be dropped; plans and entitlements are customer contracts."""
+    if context.get_x_argument(as_dictionary=True).get("allow_data_loss") == revision:
+        return
+    counts = (
+        op.get_bind()
+        .execute(
+            text(
+                "SELECT"
+                " (SELECT count(*) FROM tenant_entitlements) AS tenant_entitlements,"
+                " (SELECT count(*) FROM plan_features) AS plan_features,"
+                " (SELECT count(*) FROM plans) AS plans,"
+                " (SELECT count(*) FROM features"
+                "   WHERE code <> ALL (CAST(:seeded AS text[]))) AS other_features"
+            ),
+            {"seeded": [code for code, *_ in SEED_FEATURES]},
+        )
+        .one()
+    )
+    found = {name: value for name, value in counts._mapping.items() if value}
+    if found:
+        raise RuntimeError(
+            f"p003 downgrade refused: rows this revision did not create exist {found}. Plans and "
+            "entitlements are customer contracts (data LLD 4.1 rule M-12); with an approved change record "
+            "run again with -x allow_data_loss=p003."
+        )
+
+
+def downgrade() -> None:
+    _target()
+    _refuse_data_loss()
+    op.execute("SET LOCAL lock_timeout = '3s'")
+    for table in TABLES:
+        op.execute(f"DROP TABLE {table}")

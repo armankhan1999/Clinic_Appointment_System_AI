@@ -25,7 +25,8 @@ P002_TABLES = {
     "operators", "operator_sessions", "operator_access_grants", "idp_connections", "staff_identity_index",
     "staff_sessions", "oidc_login_states", "role_templates",
 }  # fmt: skip
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES
+P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
+EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
@@ -34,9 +35,9 @@ T6_TABLES = {
 # T6 tables without an ops_all policy: only the owner, through definer functions, reaches them.
 OWNER_ONLY_TABLES = {"oidc_login_states"}
 # Template T2 tenant_read (data LLD 2.5): the app role reads its own tenant's rows.
-TENANT_READ_TABLES = {"operator_access_grants", "idp_connections"}
+TENANT_READ_TABLES = {"operator_access_grants", "idp_connections", "tenant_entitlements"}
 # Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
-RUNTIME_READ_TABLES = {"role_templates"}
+RUNTIME_READ_TABLES = {"role_templates", "features", "plans", "plan_features"}
 LOOKUP_FUNCTIONS = {
     "resolve_channel_route": {"app", "gateway"},
     "resolve_tenant_domain": {"app"},
