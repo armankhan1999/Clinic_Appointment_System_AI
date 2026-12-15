@@ -289,14 +289,8 @@ async def test_downgrade_restores_phase1_and_continues_the_reference_numbers(
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()
+    # clean_db onboarded tenant 1 (its organisations row); its counter is set here.
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
-        await conn.execute(
-            text(
-                "insert into organisations (tenant_id, legal_name, display_name, kind) "
-                "values (:t, 'Demo Family Clinic', 'Demo Family Clinic', 'clinic')"
-            ),
-            {"t": TENANT_1_ID},
-        )
         await conn.execute(
             text(
                 "insert into tenant_counters (counter, prefix, next_value) values ('appointment', 'APT', 50)"
@@ -327,6 +321,8 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
     loss is approved."""
     schema = settings.db_test_schema
     async with session_factory() as session:
+        # The settings row lets the re-upgrade's 0004 recreate tenant 1's organisation for the doctor (0006).
+        await make_clinic_settings(session)
         await make_doctor(session)
         await session.commit()
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
