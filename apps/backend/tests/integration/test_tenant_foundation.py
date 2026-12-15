@@ -369,10 +369,13 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
 async def test_an_upgrade_that_cannot_get_its_lock_rolls_back_whole_and_reruns(
     settings: Settings, at_0003: None, migrator_engine: AsyncEngine
 ) -> None:
-    """Rules M-2 and M-3: lock_timeout stops the revision, nothing of it stays, and a re-run completes."""
+    """Rules M-2 and M-3: lock_timeout stops the revision, nothing of it stays, and a re-run completes.
+    P2-S05-AC3: after the re-run every row is tenant 1's through the constant default, with no table rewritten
+    and no row updated (no batches)."""
     schema = settings.db_test_schema
     await seed_phase1(migrator_engine, schema)
     f0 = await fingerprints(migrator_engine, schema)
+    identity_before = await physical_identity(migrator_engine, schema)
     async with schema_tx(migrator_engine, schema) as holder:
         # A reader that stays in its transaction: SHARE is compatible, ALTER TABLE's ACCESS EXCLUSIVE is not.
         await holder.execute(text("lock table audit_log in access share mode"))
@@ -388,6 +391,12 @@ async def test_an_upgrade_that_cannot_get_its_lock_rolls_back_whole_and_reruns(
     await reset_engines(migrator_engine)
     assert await tables_with_column(migrator_engine, schema, "tenant_id") >= set(PHASE1_TABLES)
     assert await fingerprints(migrator_engine, schema) == f0
+    assert await physical_identity(migrator_engine, schema) == identity_before
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        for table in PHASE1_TABLES:
+            # A name from the frozen Phase 1 list; the tenant is bound.
+            others = f"select count(*) from {table} where tenant_id is distinct from :t"  # noqa: S608
+            assert await conn.scalar(text(others), {"t": TENANT_1_ID}) == 0, table
 
 
 async def test_current_tenant_id_fails_closed_without_a_context(
