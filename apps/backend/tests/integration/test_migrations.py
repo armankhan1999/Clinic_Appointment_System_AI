@@ -19,6 +19,7 @@ from .test_platform_schema import (
     P001_TABLES,
     P002_TABLES,
     P004_TABLES,
+    P005_TABLES,
     TENANT_1_ID,
     add_cluster,
     add_tenant,
@@ -208,8 +209,8 @@ async def test_p003_downgrade_drops_only_the_features_it_seeded(
             run_alembic(settings, "downgrade", "p002", history="platform")
         assert "p003 downgrade refused" in caught.value.stderr
         assert "'plans': 1" in caught.value.stderr
-        # p004 held no rows, so it stepped down before p003 refused.
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES
+        # p004 and p005 held no rows, so they stepped down before p003 refused.
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES
 
         run_alembic(settings, "-x", "allow_data_loss=p003", "downgrade", "p002", history="platform")
         await platform_engine.dispose()
@@ -241,11 +242,12 @@ async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
         assert "p004 downgrade refused" in caught.value.stderr
         assert "'unrouted_webhooks': 1" in caught.value.stderr
         assert "5550001111" not in caught.value.stderr
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+        # p005 held no rows, so it stepped down before p004 refused.
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P005_TABLES
 
         run_alembic(settings, "-x", "allow_data_loss=p004", "downgrade", "p003", history="platform")
         await platform_engine.dispose()
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES
         async with platform_engine.connect() as conn:
             columns = await conn.execute(
                 text(
@@ -255,6 +257,43 @@ async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
                 {"schema": schema},
             )
             assert {"changed_by_kind", "effective_at"}.isdisjoint(columns.scalars())
+    finally:
+        run_alembic(settings, "upgrade", "head", history="platform")
+        await platform_engine.dispose()
+
+
+async def test_p005_downgrade_keeps_the_prompt_registry(
+    settings: Settings, platform_engine: AsyncEngine, clean_platform: None
+) -> None:
+    """Rule M-12: the registry records which prompt each tenant ran, so it goes only with a change record.
+    The same revision goes down and up again."""
+    schema = settings.db_test_platform_schema
+    async with on_schema(platform_engine, schema, autocommit=True) as conn:
+        await conn.execute(
+            text(
+                "insert into prompt_versions (prompt_key, version, content_sha256, source_ref) "
+                "values ('router', 1, sha256('text'), 'assistant/prompts/router/v001.md@0f1e2d3')"
+            )
+        )
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "p004", history="platform")
+        assert "p005 downgrade refused" in caught.value.stderr
+        assert "'prompt_versions': 1" in caught.value.stderr
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES
+
+        run_alembic(settings, "-x", "allow_data_loss=p005", "downgrade", "p004", history="platform")
+        await platform_engine.dispose()
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P005_TABLES
+        async with platform_engine.connect() as conn:
+            left = await conn.scalar(
+                text(
+                    "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                    "where n.nspname = :schema and p.proname like '%prompt%'"
+                ),
+                {"schema": schema},
+            )
+        assert left == 0
     finally:
         run_alembic(settings, "upgrade", "head", history="platform")
         await platform_engine.dispose()

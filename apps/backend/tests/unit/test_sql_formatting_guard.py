@@ -166,6 +166,25 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             " ROUTE_COLUMNS names",
         ),
     },
+    "migrations/platform/versions/p005_prompt_registry.py": {
+        "table": Checked(5, "loop over the constant tuple TABLES"),
+        "ops": Checked(5, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
+        "readers": Checked(2, _SET_ROLES),
+        "schema": Checked(7, _FULLMATCH_SCHEMA_SET + "; 2 of the 7 into the function templates (.format)"),
+        "signature": Checked(1, "keys of the constant GUARD_FUNCTIONS mapping"),
+        "APPROVE_SIGNATURE": Checked(3, "module constant: the signature of approve_prompt_version"),
+        "{s}": Checked(
+            3,
+            "GUARD_FUNCTIONS and APPROVE_FUNCTION templates, formatted with s=schema, which _target() checks",
+        ),
+        "VERSION_AUDIT": Checked(
+            1, "module constant: the literal trigger arguments naming the audited version columns"
+        ),
+        "ROLLOUT_AUDIT": Checked(
+            1, "module constant: the literal trigger arguments naming the audited rollout columns"
+        ),
+    },
     "migrations/tenant/fingerprint.py": {
         "row": Checked(
             2, "column names from the constant TABLES specs, each checked and quoted by _quoted()"

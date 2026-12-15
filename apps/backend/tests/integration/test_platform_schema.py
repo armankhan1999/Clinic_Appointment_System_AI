@@ -27,7 +27,8 @@ P002_TABLES = {
 }  # fmt: skip
 P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
 P004_TABLES = {"unrouted_webhooks"}
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES
+P005_TABLES = {"prompt_versions", "prompt_rollouts"}
+EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
@@ -40,7 +41,7 @@ TENANT_READ_TABLES = {
     "operator_access_grants", "idp_connections", "idp_connection_domains", "tenant_entitlements",
 }  # fmt: skip
 # Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
-RUNTIME_READ_TABLES = {"role_templates", "features", "plans", "plan_features"}
+RUNTIME_READ_TABLES = {"role_templates", "features", "plans", "plan_features", "prompt_versions"}
 LOOKUP_FUNCTIONS = {
     "resolve_channel_route": {"app", "gateway"},
     "resolve_tenant_domain": {"app"},
@@ -64,6 +65,7 @@ LOOKUP_FUNCTIONS = {
     "request_entitlement_override": {"ops"},
     "approve_entitlement_override": {"ops"},
     "withdraw_entitlement_request": {"ops"},
+    "approve_prompt_version": {"ops"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 
@@ -191,6 +193,13 @@ async def test_policies_follow_the_templates(
     for table in RUNTIME_READ_TABLES:
         readers = {roles.app_role, roles.gateway_role, roles.maintenance_role}
         expected[(table, "runtime_read")] = ("SELECT", readers, "true", None)
+    # A rollout for one tenant is that tenant's: only the assistant reads rollouts, its own and the shared.
+    expected[("prompt_rollouts", "runtime_read")] = (
+        "SELECT",
+        {roles.app_role},
+        f"({tenant} OR (tenant_id IS NULL))",
+        None,
+    )
     expected[("unrouted_webhooks", "gateway_insert")] = ("INSERT", {roles.gateway_role}, None, "true")
     expected[("platform_outbox_events", "maintenance_insert")] = (
         "INSERT",
@@ -306,8 +315,8 @@ async def test_functions_that_run_inside_a_definer_function_also_search_pg_temp_
         name: ["search_path=pg_catalog, pg_temp"]
         for name in (
             "audit_row_change", "current_tenant_id", "guard_channel_route", "guard_identity_link",
-            "guard_operator_access_grant", "guard_operator_session", "guard_staff_session",
-            "guard_tenant_entitlement",
+            "guard_operator_access_grant", "guard_operator_session", "guard_prompt_rollout",
+            "guard_prompt_version", "guard_staff_session", "guard_tenant_entitlement",
         )
     }  # fmt: skip
 
