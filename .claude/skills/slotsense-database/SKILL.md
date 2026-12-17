@@ -7,7 +7,7 @@ when_to_use: '"migration", "alembic", "schema", "table", "column", "index", "que
 # Database standards for SlotSense AI
 
 Postgres is the system of record. Today: Supabase Postgres (dev project in Paris, moving to Mumbai
-`ap-south-1`, where new projects get Postgres 17); CI uses a `postgres:17` container
+`ap-south-1`, where new projects get Postgres 17); CI uses a `pgvector/pgvector:0.8.2-pg17` container
 (`.github/workflows/ci.yml:19-27`). The application must stay portable to Amazon RDS/Aurora PostgreSQL
 (dedicated customer-managed-key tenants, and the open ADR-203 re-check), so use plain Postgres only.
 LLD sections 1-5 (owner: LLD-data) are authoritative: 1 conventions, 2 topology, roles, RLS templates and
