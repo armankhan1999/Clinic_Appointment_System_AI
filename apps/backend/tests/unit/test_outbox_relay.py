@@ -14,11 +14,12 @@ import pytest
 
 from clinic.db.models import OutboxEvent
 from clinic.shared import events
+from clinic.shared.db import UnitOfWork
 from clinic.shared.events import APPOINTMENT_BOOKED, EventSchema, registry
 from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.messaging import backoff
 from clinic.shared.messaging import relay as relay_module
-from clinic.shared.messaging.envelope import parse_envelope
+from clinic.shared.messaging.envelope import Envelope, parse_envelope
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.queue import (
@@ -28,6 +29,7 @@ from clinic.shared.messaging.queue import (
     ReceivedMessage,
 )
 from clinic.shared.messaging.relay import EventSender
+from clinic.shared.messaging.subscriptions import Subscription, subscriptions
 from clinic.shared.observability import configure_logging
 
 from .messaging_doubles import TENANT_B, FakeClock, log_events, outbox_row
@@ -43,6 +45,17 @@ BOTH = EventSchema(
     {"appointment_id": "id"},
     ("events-ordered", "events"),
     fifo_key="appointment_id",
+)
+
+
+async def never_called(_envelope: Envelope, _uow: UnitOfWork) -> None:
+    raise AssertionError
+
+
+# One handler on each queue; several on one queue are in test_queue_subscriptions.py.
+HANDLERS = subscriptions(
+    Subscription("tests.ordered", ORDERED, (APPOINTMENT_BOOKED, BOTH), never_called),
+    Subscription("tests.standard", "events", (NOTED, BOTH), never_called),
 )
 
 
@@ -101,7 +114,8 @@ def port() -> Port:
 
 @pytest.fixture
 def sender(port: Port, clock: FakeClock, tmp_path: Path) -> EventSender:
-    return EventSender(QueueProducer(port=port, objects=LocalObjectStore(tmp_path)), clock=clock)
+    producer = QueueProducer(port=port, objects=LocalObjectStore(tmp_path))
+    return EventSender(producer, HANDLERS, clock=clock)
 
 
 def row(appointment: UUID | None = None, *, event: EventSchema = APPOINTMENT_BOOKED) -> OutboxEvent:
@@ -114,12 +128,12 @@ def row(appointment: UUID | None = None, *, event: EventSchema = APPOINTMENT_BOO
 
 
 async def send_all(sender: EventSender, rows: Sequence[OutboxEvent]) -> list[UUID]:
-    """One visit of the relay: the rows that were sent to every queue of their type."""
+    """One visit of the relay: the rows that were sent to every handler of their type."""
     held: set[str] = set()
     return [each.id for each in rows if await sender.send(each, held)]
 
 
-async def test_rows_are_sent_in_order_to_every_queue_of_their_type(sender: EventSender, port: Port) -> None:
+async def test_rows_are_sent_in_order_to_every_handler_of_their_type(sender: EventSender, port: Port) -> None:
     rows = [row(), row(event=NOTED), row(event=BOTH)]
     assert await send_all(sender, rows) == [each.id for each in rows]
     assert port.sent == [
@@ -230,7 +244,7 @@ async def test_a_send_that_never_answers_is_given_up(
             raise AssertionError
 
     monkeypatch.setattr(relay_module, "SEND_TIMEOUT_S", 0.05)
-    slow = EventSender(QueueProducer(port=Silent(), objects=LocalObjectStore(tmp_path)))
+    slow = EventSender(QueueProducer(port=Silent(), objects=LocalObjectStore(tmp_path)), HANDLERS)
     waiting = row()
     assert not await asyncio.wait_for(slow.send(waiting, set()), 2)
     assert waiting.last_error == "TimeoutError"
@@ -284,4 +298,4 @@ async def test_a_row_of_another_tenant_goes_out_under_that_tenant(sender: EventS
     assert await sender.send(theirs, set())
     [message] = await port.receive(ORDERED, max_messages=1, wait_seconds=0)
     assert message.attributes["tenant_id"] == str(TENANT_B)
-    assert message.group_id == theirs.fifo_group
+    assert message.group_id == f"{theirs.fifo_group}:tests.ordered"

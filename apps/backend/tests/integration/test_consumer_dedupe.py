@@ -23,11 +23,23 @@ from clinic.shared.messaging.consumer import Handler, QueueConsumer
 from clinic.shared.messaging.envelope import Envelope, outbox_message
 from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.relay import OutboxRelay
+from clinic.shared.messaging.subscriptions import QueueHandlers
 from clinic.shared.observability import configure_logging
 from clinic.shared.outbox import DomainEvent
 
 from ..unit.messaging_doubles import FakeClock, log_events
-from .test_outbox_relay import QUEUE, TENANT_A, TENANT_B, Crash, Queue, commit, context, never, rows_of
+from .test_outbox_relay import (
+    QUEUE,
+    TENANT_A,
+    TENANT_B,
+    Crash,
+    Queue,
+    commit,
+    context,
+    never,
+    relayed_to,
+    rows_of,
+)
 
 type Build = Callable[..., QueueConsumer]
 
@@ -112,23 +124,32 @@ async def effects_and_consumed(router: DbRouter, tenant_id: UUID, *events: UUID)
 
 
 async def test_ac4_an_event_republished_after_a_relay_crash_is_handled_once(
-    router: DbRouter, queue: Queue, build: Build, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    router: DbRouter, queue: Queue, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The relay dies after the queue took the event and before the row was marked."""
     [event_id] = await commit(router, TENANT_A, uuid7())
-    producer = QueueProducer(port=queue, objects=LocalObjectStore(tmp_path))
+    effect = Effect()
+    handlers = [relayed_to(effect, "tests.dedupe")]
+    objects = LocalObjectStore(tmp_path)
+    producer = QueueProducer(port=queue, objects=objects)
 
     def die() -> None:
         raise Crash
 
     queue.after_send = die
     with pytest.raises(Crash):
-        await OutboxRelay(producer=producer, router=router).publish_due(stopping=never)
+        await OutboxRelay(producer=producer, subscriptions=handlers, router=router).publish_due(
+            stopping=never
+        )
     queue.after_send = lambda: None
-    assert await OutboxRelay(producer=producer, router=router).publish_due(stopping=never) == 1
+    assert (
+        await OutboxRelay(producer=producer, subscriptions=handlers, router=router).publish_due(
+            stopping=never
+        )
+        == 1
+    )
 
-    effect = Effect()
-    consumer = build(effect)
+    consumer = QueueHandlers(QUEUE, handlers, port=queue, sessions=router, objects=objects)
     outcomes = [await consumer.poll_once() for _ in range(3)]
 
     assert outcomes == [["handled"], ["duplicate"], []]  # the duplicate is acknowledged: it is gone
@@ -140,6 +161,28 @@ async def test_ac4_an_event_republished_after_a_relay_crash_is_handled_once(
         ("queue_message_handled", "info", str(event_id)),
         ("queue_message_duplicate", "info", str(event_id)),
     ]
+
+
+async def test_of_two_handlers_of_an_event_only_the_one_that_failed_runs_again(
+    router: DbRouter, queue: Queue, clock: FakeClock, tmp_path: Path
+) -> None:
+    """Each has its own message, unit of work and `consumed_events` row (backend LLD 8.4)."""
+    [event_id] = await commit(router, TENANT_A, uuid7())
+    broken, sound = Effect(), Effect()
+    broken.fails = RuntimeError("provider down")
+    handlers = [relayed_to(broken, "tests.broken"), relayed_to(sound, "tests.sound")]
+    objects = LocalObjectStore(tmp_path)
+    producer = QueueProducer(port=queue, objects=objects)
+    relay = OutboxRelay(producer=producer, subscriptions=handlers, router=router)
+    assert await relay.publish_due(stopping=never) == 1  # one event, two messages
+    reader = QueueHandlers(QUEUE, handlers, port=queue, sessions=router, objects=objects)
+    assert [await reader.poll_once() for _ in range(3)] == [["failed"], ["handled"], []]
+    assert await effects_and_consumed(router, TENANT_A, event_id) == (1, ["tests.sound"])
+    broken.fails = None
+    clock.now += 60
+    assert [await reader.poll_once() for _ in range(2)] == [["handled"], []]
+    assert (broken.calls, sound.calls) == (2, 1)
+    assert await effects_and_consumed(router, TENANT_A, event_id) == (2, ["tests.broken", "tests.sound"])
 
 
 async def test_an_attempt_that_fails_is_not_remembered_so_the_retry_does_the_work(

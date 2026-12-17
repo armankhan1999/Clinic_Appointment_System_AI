@@ -22,9 +22,10 @@ from alembic.script import ScriptDirectory
 from clinic.config import WorkerSettings
 from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
-from clinic.entrypoints.worker import Subscription
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
+from clinic.shared.events import EventSchema
 from clinic.shared.messaging.envelope import Envelope
+from clinic.shared.messaging.subscriptions import Subscription, subscriptions
 
 from .test_config import make_settings
 
@@ -252,21 +253,27 @@ async def never_called(envelope: Envelope, uow: UnitOfWork) -> None:
     raise AssertionError
 
 
-def subscribed(*queues: str) -> list[Subscription]:
-    return [Subscription(name=f"tests.{queue}", queue=queue, handler=never_called) for queue in queues]
+def subscribed(*queues: str) -> tuple[Subscription, ...]:
+    """One handler on each queue, for an event that travels on all of them."""
+    event = EventSchema("thing.happened", 1, "thing", {"thing_id": "id"}, queues, fifo_key="thing_id")
+    return subscriptions(*(Subscription(f"tests.{queue}", queue, (event,), never_called) for queue in queues))
 
 
 class RelayAndConsume:
     """Stands in for `worker.relay_and_consume`, run for real in tests/integration/test_outbox_relay.py."""
 
     def __init__(self) -> None:
-        self.started: list[list[str]] = []
+        self.started: list[tuple[list[str], list[str]]] = []
         self.roles: list[str | None] = []
 
     async def __call__(
-        self, settings: WorkerSettings, subscriptions: Sequence[Subscription], router: DbRouter
+        self,
+        settings: WorkerSettings,
+        queues: Sequence[str],
+        handlers: Sequence[Subscription],
+        router: DbRouter,
     ) -> int:
-        self.started.append([each.queue for each in subscriptions])
+        self.started.append((list(queues), [each.name for each in handlers]))
         self.roles.append(router.engine_for(POOLED_ROUTE).url.username)
         return 0
 
@@ -298,11 +305,11 @@ def test_the_worker_refuses_to_start_for_a_queue_without_a_consumer(
 ) -> None:
     """Started, it would look healthy while nothing consumed the queue. --queues replaces WORKER_QUEUES."""
     monkeypatch.setenv("WORKER_QUEUES", variable)
-    assert worker.main(argv) == EXIT_CONFIG  # this release has no handler yet
-    assert worker.main(argv, subscriptions=subscribed("events-ordered")) == EXIT_CONFIG
+    assert worker.main(argv, handlers=()) == EXIT_CONFIG
+    assert worker.main(argv, handlers=subscribed("events-ordered")) == EXIT_CONFIG
     refused = refusals(capsys)
     assert [e["queues"] for e in refused] == [["inbox-messaging", "events-ordered"], ["inbox-messaging"]]
-    assert all("no consumer" in e["reason"] for e in refused)
+    assert all("no handler" in e["reason"] for e in refused)
     assert relay_and_consume.started == []
 
 
@@ -311,21 +318,9 @@ def test_the_worker_needs_a_poll_loop_for_every_queue(
 ) -> None:
     monkeypatch.setenv("WORKER_CONCURRENCY", "1")
     queues = ("events", "events-ordered")
-    assert worker.main(["--queues", ",".join(queues)], subscriptions=subscribed(*queues)) == EXIT_CONFIG
+    assert worker.main(["--queues", ",".join(queues)], handlers=subscribed(*queues)) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert "WORKER_CONCURRENCY" in refused["reason"]
-    assert relay_and_consume.started == []
-
-
-def test_the_worker_refuses_two_handlers_that_would_compete_for_one_queue(
-    capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
-) -> None:
-    """Each event would reach one of them only, and nothing would say so."""
-    handlers = subscribed("events-ordered", "events-ordered")
-    assert worker.main(["--queues", "events-ordered"], subscriptions=handlers) == EXIT_CONFIG
-    [refused] = refusals(capsys)
-    assert refused["queues"] == ["events-ordered"]
-    assert "two handlers" in refused["reason"]
     assert relay_and_consume.started == []
 
 
@@ -333,10 +328,11 @@ def test_the_worker_refuses_to_publish_events_into_a_memory_nobody_reads(
     capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
 ) -> None:
     """The relay would mark them published, and the local queue would take them with it when it ends."""
-    assert worker.main(["--queues", "events"], subscriptions=subscribed("events")) == EXIT_CONFIG
+    handlers = subscribed("events", "events-ordered")
+    assert worker.main(["--queues", "events"], handlers=handlers) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert refused["queues"] == ["events-ordered"]
-    assert "routed" in refused["reason"]
+    assert "every other queue" in refused["reason"]
     assert relay_and_consume.started == []
 
 
@@ -346,25 +342,36 @@ def test_the_worker_needs_the_folder_that_stands_in_for_s3(
     """Production refuses the setting (test_process_settings.py), and with it the in-memory queue."""
     monkeypatch.setenv("LOCAL_OBJECT_DIR", "")
     monkeypatch.delenv("LOCAL_OBJECT_DIR")
-    assert (
-        worker.main(["--queues", "events-ordered"], subscriptions=subscribed("events-ordered")) == EXIT_CONFIG
-    )
+    assert worker.main(["--queues", "events-ordered"], handlers=subscribed("events-ordered")) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert "LOCAL_OBJECT_DIR" in refused["reason"]
     assert relay_and_consume.started == []
 
 
-def test_the_worker_relays_and_consumes_its_queues_as_the_app_role(
-    capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
+@pytest.mark.parametrize("argv", [["--queues", "events-ordered,events,events-ordered"], []])
+def test_the_worker_relays_to_every_handler_and_consumes_its_queues_as_the_app_role(
+    argv: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relay_and_consume: RelayAndConsume,
 ) -> None:
-    handlers = subscribed("events", "events-ordered", "jobs")
-    assert worker.main(["--queues", "events-ordered,events,events-ordered"], subscriptions=handlers) == 0
-    assert relay_and_consume.started == [["events", "events-ordered"]]
+    """Without a list of queues it reads every queue that has a handler."""
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    handlers = subscribed("events-ordered", "events")
+    assert worker.main(argv, handlers=handlers) == 0
+    queues = ["events-ordered", "events"]
+    assert relay_and_consume.started == [(queues, ["tests.events-ordered", "tests.events"])]
     [role] = relay_and_consume.roles
     assert role is not None
     assert role.split(".")[0] == "clinic_app"
     started = log_events(capsys.readouterr().out)[0]
-    assert (started["event"], started["queues"]) == ("process_started", ["events-ordered", "events"])
+    assert (started["event"], started["queues"]) == ("process_started", queues)
+
+
+def test_the_relay_runs_before_the_first_handler_exists(relay_and_consume: RelayAndConsume) -> None:
+    """Otherwise every event since the first release would come at once with the first handler."""
+    assert worker.main([], handlers=()) == 0
+    assert relay_and_consume.started == [([], [])]
 
 
 def test_the_scheduler_says_it_has_no_schedule_and_serves_only_its_health_port(

@@ -1,8 +1,8 @@
 """P4-S02-AC2: two events of one appointment are never processed out of order, different appointments run in
 parallel (P4-S02-T03; backend LLD 8.3, 8.4).
 
-The queue is `events-ordered`, whose message group is `tenant_id:appointment_id`. Several workers poll it at
-once, as several worker tasks will.
+The queue is `events-ordered`, whose message group is `tenant_id:appointment_id` and the handler. Several
+workers poll it at once, as several worker tasks will.
 """
 
 import asyncio
@@ -58,7 +58,7 @@ async def publish(
     producer = QueueProducer(port=queue, objects=objects)
     rows = [outbox_row(tenant_id, appointment=appointment) for _ in range(count)]
     for row in rows:
-        await producer.publish(QUEUE, row)
+        await producer.publish(QUEUE, row, "tests.ordered")
     return [row.id for row in rows]
 
 

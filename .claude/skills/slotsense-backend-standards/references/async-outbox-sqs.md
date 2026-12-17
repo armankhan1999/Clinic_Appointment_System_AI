@@ -16,8 +16,8 @@ Phase 2 generalises this (LLD 6.6, 8.1, 8.3):
    event (`uow.outbox.add(event, fifo_group=..., not_before=...)`) in one transaction. Nothing reaches SQS
    unless a row recording it committed first.
 2. The relay loop in `worker` (`shared/messaging/relay.py`, `entrypoints/relaying.py`) takes one tenant's
-   advisory lock, reads its due rows in id order, sends each to the `queues` of its `EventSchema`
-   (relay-side fan-out, no SNS: Proposed BE-05), and marks the rows published in that transaction. A crash
+   advisory lock, reads its due rows in id order, sends one message to each handler subscribed to the event
+   type (relay-side fan-out, no SNS: Proposed BE-05), and marks the rows published in that transaction. A crash
    between send and mark re-publishes: delivery is at least once. A row that cannot be sent holds back the
    later rows of its aggregate and group only. Never move `next_attempt_at` on a failure: the lag alert
    reads it.
@@ -78,9 +78,13 @@ same type; in code they are `QUEUES` in `shared/messaging/queue_table.py`: `inbo
 Source queues keep messages 4 days, DLQs 14 days. Each queue
 has its own visibility timeout and `maxReceiveCount` in the LLD table; use those, not a global default.
 Worker groups (`edge`, `agent`, `heavy`, `default`) are separate ECS services with different `--queues`
-lists, so a WhatsApp flood never delays payment confirmations. The poll loops are built
-(`entrypoints/polling.py`, P4-S03-T01): the first handler's task builds its `QueueConsumer` and passes it to
-`worker.main`; until then the worker refuses to start for any queue. Operators use
+lists, so a WhatsApp flood never delays payment confirmations.
+
+**To handle an event**, write `async def handler(envelope, uow)` and add a
+`Subscription(name="<context>.<what it does>", queue=..., events=(SCHEMA, ...), handler=handler)`
+(`shared/messaging/subscriptions.py`) to `SUBSCRIPTIONS` in `entrypoints/worker.py`. Several handlers may share
+a queue: each gets its own message, unit of work, retries and dead letter, and on a FIFO queue its own group
+(`<group>:<handler>`). The queue must be one of the event's `queues`. Never rename a handler. Operators use
 `docs/operations/runbooks/queues-and-dlqs.md`.
 
 ## Consumer rules (LLD 8.1, 8.7)

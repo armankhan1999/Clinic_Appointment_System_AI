@@ -1,16 +1,16 @@
-"""The outbox relay: publishes committed `outbox_events` rows to their queues (P4-S01-T03; ADR-208; backend
-LLD 8.3). The worker runs it in a loop (clinic.entrypoints.relaying).
+"""The outbox relay: publishes committed `outbox_events` rows, one message for each handler that subscribes to
+the event (P4-S01-T03; ADR-208; backend LLD 8.3). The worker runs it in a loop (clinic.entrypoints.relaying).
 
 Order. One relay at a time serves a tenant, under a transaction-level advisory lock, and reads its due rows in
 id order: ids are UUIDv7 and a use case locks its aggregate before it writes, so that is each aggregate's
 commit order (P4-S01-AC2). A row that cannot be sent holds back the later rows of its aggregate and of its
 message group, and no others.
 
-Nothing is lost. A row is marked published in the transaction that read it, after every queue of its type took
-it. A crash in between sends it again under the same event id, and consumers drop the duplicate (P4-S01-AC4).
-A row that was not sent stays due: its `next_attempt_at` is never moved, so it stays ahead of the rows behind
-it, and "due for more than five minutes" means what it says in every process (`OutboxRelay.overdue`). When to
-try again is remembered in this process only.
+Nothing is lost. A row is marked published in the transaction that read it, after a queue took the message of
+every handler. A crash in between sends it again under the same event id, and consumers drop the duplicate
+(P4-S01-AC4). A row that was not sent stays due: its `next_attempt_at` is never moved, so it stays ahead of
+the rows behind it, and "due for more than five minutes" means what it says in every process
+(`OutboxRelay.overdue`). When to try again is remembered in this process only.
 
 Not here: `platform.platform_outbox_events` (LLD 8.3), which clinic_app may not read; the Valkey notice for
 live updates (LLD 8.6).
@@ -33,6 +33,7 @@ from clinic.shared.db.due_tenants import outbox_due_tenants, schema_of
 from clinic.shared.events import UnregisteredEventError, event_schema
 from clinic.shared.messaging.backoff import retry_delay
 from clinic.shared.messaging.producer import QueueProducer
+from clinic.shared.messaging.subscriptions import Subscription
 from clinic.shared.observability import bind_entry_point, new_request_id, safe_exception_fields
 from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
 
@@ -56,27 +57,34 @@ type Clock = Callable[[], float]
 
 
 class EventSender:
-    """Sends rows to the queues of their type and remembers what failed and when to try it again.
+    """Sends rows to the handlers of their type and remembers what failed and when to try it again.
 
     A failure does not say whether the queue or the row is at fault, so both wait: the queue QUEUE_RETRY_S,
     the row longer each time. Another row then finds out, so an outage costs one try a second and a few rows
     that a queue refuses cannot keep it closed for the others.
     """
 
-    def __init__(self, producer: QueueProducer, *, clock: Clock = time.monotonic) -> None:
+    def __init__(
+        self,
+        producer: QueueProducer,
+        subscriptions: Sequence[Subscription],
+        *,
+        clock: Clock = time.monotonic,
+    ) -> None:
         self._producer = producer
+        self._subscriptions = subscriptions
         self._clock = clock
         self._rows: dict[UUID, float] = {}  # event id: not before
         self._queues: dict[str, float] = {}  # a queue whose last send failed: not before
 
     async def send(self, row: OutboxEvent, held: set[str]) -> bool:
-        """Whether `row` is now in every queue of its type.
+        """Whether `row` is now on its way to every handler of its type.
 
         `held` names the aggregates and message groups with an earlier row that is not; the caller keeps one
         set for all the rows it reads in one transaction, in id order.
         """
         keys = {f"aggregate:{row.aggregate_id}", f"group:{row.fifo_group or row.aggregate_id}"}
-        if held.isdisjoint(keys) and await self._to_every_queue(row):
+        if held.isdisjoint(keys) and await self._to_every_handler(row):
             self._rows.pop(row.id, None)
             return True
         held |= keys
@@ -87,19 +95,21 @@ class EventSender:
         now = self._clock()
         self._rows = {event_id: until for event_id, until in self._rows.items() if until > now}
 
-    async def _to_every_queue(self, row: OutboxEvent) -> bool:
+    async def _to_every_handler(self, row: OutboxEvent) -> bool:
         if self._rows.get(row.id, 0.0) > self._clock():
             return False
         try:
-            queues = event_schema(row.event_type, row.event_version).queues
+            event_schema(row.event_type, row.event_version)
         except UnregisteredEventError as exc:
             return self._unsendable(row, exc)
-        if any(self._queues.get(queue, 0.0) > self._clock() for queue in queues):
+        handlers = [each for each in self._subscriptions if each.gets(row.event_type)]
+        if any(self._queues.get(each.queue, 0.0) > self._clock() for each in handlers):
             return False
-        for queue in queues:
+        for each in handlers:
+            queue = each.queue
             try:
                 async with asyncio.timeout(SEND_TIMEOUT_S):
-                    await self._producer.publish(queue, row)
+                    await self._producer.publish(queue, row, each.name)
             except ValueError as exc:  # the row cannot become a message: too large, or not well formed
                 return self._unsendable(row, exc)
             except Exception as exc:  # whatever a queue's client raises
@@ -136,10 +146,19 @@ def _note_failure(row: OutboxEvent, exc: Exception) -> None:
 
 
 class OutboxRelay:
-    """`router`'s engines must carry no tenant-context guard: the lookup of due tenants has no tenant."""
+    """`subscriptions` are those of the whole release, also when this worker reads only some of the queues.
 
-    def __init__(self, *, producer: QueueProducer, router: DbRouter, clock: Clock = time.monotonic) -> None:
-        self._sender = EventSender(producer, clock=clock)
+    `router`'s engines must carry no tenant-context guard: the lookup of due tenants has no tenant."""
+
+    def __init__(
+        self,
+        *,
+        producer: QueueProducer,
+        subscriptions: Sequence[Subscription],
+        router: DbRouter,
+        clock: Clock = time.monotonic,
+    ) -> None:
+        self._sender = EventSender(producer, subscriptions, clock=clock)
         self._router = router
         self._clock = clock
         self._tenants: dict[UUID, float] = {}  # a tenant whose visit failed: not before
