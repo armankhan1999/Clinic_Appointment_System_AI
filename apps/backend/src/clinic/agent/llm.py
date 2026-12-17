@@ -19,6 +19,8 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import SecretStr
 
+from clinic.assistant.prompts.routing import ModelRoute
+
 if TYPE_CHECKING:
     from clinic.agent.tools import ToolResult, ToolSpec
 
@@ -51,6 +53,7 @@ class LlmTurn:
     text: str | None
     tool_calls: list[ToolCall]
     raw: object = field(default=None, compare=False, repr=False)  # provider message, replayed verbatim
+    model: str | None = None  # which model wrote `raw`
 
 
 @dataclass(frozen=True)
@@ -79,12 +82,19 @@ type TranscriptItem = UserText | ModelText | ModelTurn | ToolResults
 
 class LLM(Protocol):
     async def generate(
-        self, *, system: str, transcript: Sequence[TranscriptItem], tools: Sequence[ToolSpec[Any]]
+        self,
+        *,
+        route: ModelRoute,
+        system: str,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn: ...
 
 
-def _model_turn_content(turn: LlmTurn) -> types.Content:
-    if isinstance(turn.raw, types.Content):
+def _model_turn_content(turn: LlmTurn, model: str) -> types.Content:
+    # Another model's turn goes without its thought signatures. The provider requires them only within the
+    # current turn, and a turn never changes model.
+    if isinstance(turn.raw, types.Content) and turn.model == model:
         return turn.raw
     parts = [
         types.Part(function_call=types.FunctionCall(id=c.id, name=c.name, args=c.args))
@@ -95,7 +105,7 @@ def _model_turn_content(turn: LlmTurn) -> types.Content:
     return types.Content(role="model", parts=parts)
 
 
-def to_gemini_contents(transcript: Sequence[TranscriptItem]) -> list[types.Content]:
+def to_gemini_contents(transcript: Sequence[TranscriptItem], model: str) -> list[types.Content]:
     contents: list[types.Content] = []
     for item in transcript:
         match item:
@@ -104,7 +114,7 @@ def to_gemini_contents(transcript: Sequence[TranscriptItem]) -> list[types.Conte
             case ModelText(text, _):
                 contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
             case ModelTurn(turn):
-                contents.append(_model_turn_content(turn))
+                contents.append(_model_turn_content(turn, model))
             case ToolResults(results):
                 parts = [
                     types.Part(
@@ -119,31 +129,23 @@ def to_gemini_contents(transcript: Sequence[TranscriptItem]) -> list[types.Conte
 
 
 class GeminiLLM:
-    def __init__(
-        self,
-        api_key: SecretStr,
-        model: str,
-        timeout_s: float,
-        *,
-        http_client: httpx.AsyncClient | None = None,
-    ) -> None:
+    def __init__(self, api_key: SecretStr, *, http_client: httpx.AsyncClient | None = None) -> None:
         self._client = genai.Client(
             api_key=api_key.get_secret_value(),
             http_options=types.HttpOptions(retry_options=TRANSIENT_RETRY, httpx_async_client=http_client),
         )
-        self._model = model
-        self._timeout_s = timeout_s
-
-    @property
-    def model(self) -> str:
-        return self._model
 
     async def aclose(self) -> None:
         """Release the HTTP client's connections (process shutdown, test sessions)."""
         await self._client.aio.aclose()
 
     async def generate(
-        self, *, system: str, transcript: Sequence[TranscriptItem], tools: Sequence[ToolSpec[Any]]
+        self,
+        *,
+        route: ModelRoute,
+        system: str,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
         from clinic.agent.tools import tool_json_schema
 
@@ -160,9 +162,15 @@ class GeminiLLM:
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=0.2,
-            max_output_tokens=1024,
+            max_output_tokens=route.max_output_tokens,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel(route.thinking_level.upper())
+            )
+            if route.thinking_level
+            else None,
         )
-        response = await self._generate_within_timeout(to_gemini_contents(transcript), config)
+        contents = to_gemini_contents(transcript, route.model)
+        response = await self._generate_within_timeout(route, contents, config)
         candidates = response.candidates or []
         content = candidates[0].content if candidates else None
         if content is None or not content.parts:
@@ -173,20 +181,20 @@ class GeminiLLM:
             for c in response.function_calls or []
         ]
         text = "".join(part.text for part in content.parts if part.text and not part.thought)
-        return LlmTurn(text=text or None, tool_calls=calls, raw=content)
+        return LlmTurn(text=text or None, tool_calls=calls, raw=content, model=route.model)
 
     async def _generate_within_timeout(
-        self, contents: list[types.Content], config: types.GenerateContentConfig
+        self, route: ModelRoute, contents: list[types.Content], config: types.GenerateContentConfig
     ) -> types.GenerateContentResponse:
         for attempt in range(TIMEOUT_RETRIES + 1):
             try:
-                async with asyncio.timeout(self._timeout_s):
+                async with asyncio.timeout(route.timeout_seconds):
                     return await self._client.aio.models.generate_content(
-                        model=self._model, contents=contents, config=config
+                        model=route.model, contents=contents, config=config
                     )
             except TimeoutError as exc:  # before OSError, which TimeoutError subclasses
                 if attempt < TIMEOUT_RETRIES:
-                    log.warning("llm_timeout_retry", provider="gemini", timeout_s=self._timeout_s)
+                    log.warning("llm_timeout_retry", provider="gemini", timeout_s=route.timeout_seconds)
                     continue
                 log.warning("llm_unavailable", provider="gemini", error=type(exc).__name__, status=None)
                 raise LlmUnavailableError(type(exc).__name__) from exc

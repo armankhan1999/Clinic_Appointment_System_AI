@@ -8,6 +8,7 @@ from clinic.agent.llm import GeminiLLM
 from clinic.agent.loop import AgentLoop, db_audit_writer
 from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import AgentServices, build_registry
+from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.config import DbTarget, Settings
 from clinic.conversation.service import ConversationService
 from clinic.db.session import make_engine, make_session_factory
@@ -28,22 +29,24 @@ class BotRuntime:
     conversation: ConversationService
     session_factory: async_sessionmaker[AsyncSession]
     clinic_settings: ClinicSettingsService
+    routing: RoutingTable
 
     async def close(self) -> None:
         await self.engine.dispose()
 
 
 def build_bot_runtime(settings: Settings) -> BotRuntime:
+    routing = load_routing(timeout_override=settings.llm_timeout_seconds)
+    routing.require_turn_budget(settings.agent_turn_budget_seconds)
     engine = make_engine(DbTarget.app(settings), settings)
     install_context_guard(engine)
     session_factory = make_session_factory(engine)
-    llm = GeminiLLM(settings.gemini_api_key, settings.gemini_model, settings.llm_timeout_seconds)
     agent = AgentLoop(
-        llm,
+        GeminiLLM(settings.gemini_api_key),
         build_registry(),
         db_audit_writer(session_factory),
-        actor_id=settings.gemini_model,
-        budget_seconds=settings.agent_turn_budget_seconds,  # each call is still capped by the LLM timeout
+        routing=routing,
+        budget_seconds=settings.agent_turn_budget_seconds,  # each call is still capped by its route's limit
     )
     clinic_settings = ClinicSettingsService(session_factory)
     services = AgentServices(
@@ -63,6 +66,7 @@ def build_bot_runtime(settings: Settings) -> BotRuntime:
     )
     return BotRuntime(
         engine=engine,
+        routing=routing,
         conversation=conversation,
         session_factory=session_factory,
         clinic_settings=clinic_settings,

@@ -6,6 +6,9 @@ from typing import Any
 
 from clinic.agent.llm import LlmTurn, LlmUnavailableError, ToolCall, TranscriptItem
 from clinic.agent.tools import ToolSpec
+from clinic.assistant.prompts.routing import ModelRoute, load_routing
+
+ROUTING = load_routing()  # the table the bot runs with
 
 
 class ScriptedLLM:
@@ -17,7 +20,12 @@ class ScriptedLLM:
         self.systems: list[str] = []
 
     async def generate(
-        self, *, system: str, transcript: Sequence[TranscriptItem], tools: Sequence[ToolSpec[Any]]
+        self,
+        *,
+        route: ModelRoute,
+        system: str,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
         self.systems.append(system)
         self.transcripts.append(list(transcript))
@@ -32,7 +40,12 @@ class SlowLLM:
         self.seconds = seconds
 
     async def generate(
-        self, *, system: str, transcript: Sequence[TranscriptItem], tools: Sequence[ToolSpec[Any]]
+        self,
+        *,
+        route: ModelRoute,
+        system: str,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
         await asyncio.sleep(self.seconds)
         return text_turn("too late")

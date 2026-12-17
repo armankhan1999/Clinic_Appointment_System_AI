@@ -12,7 +12,7 @@ from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from clinic.domain.results import ResultCode
 
-from .agent_doubles import ScriptedLLM, call_turn, text_turn
+from .agent_doubles import ROUTING, ScriptedLLM, call_turn, text_turn
 
 
 @pytest.mark.parametrize(
@@ -71,7 +71,7 @@ def _loop(llm: ScriptedLLM) -> AgentLoop:
         return None
 
     registry = ToolRegistry([ToolSpec("check_availability", "slots", NoArgs, slots_tool)])
-    return AgentLoop(llm, registry, write, actor_id="t")
+    return AgentLoop(llm, registry, write, routing=ROUTING)
 
 
 async def test_loop_blocks_an_invented_time() -> None:

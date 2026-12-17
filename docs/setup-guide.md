@@ -321,7 +321,6 @@ DB_SSL_ROOT_CERT=C:\Projects\certs\prod-ca-2021.crt
 TELEGRAM_BOT_TOKEN=110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw
 
 GEMINI_API_KEY=your-gemini-key
-GEMINI_MODEL=gemini-3.5-flash-lite
 
 AUTH_SECRET=fourth-43-character-random-string
 API_PORT=8000
@@ -354,9 +353,8 @@ Rules for this file:
 | `DB_SSL` | no | Leave it out. `auto` always encrypts. `disable` is only for the throwaway database in the GitHub checks and is refused in production | `auto` |
 | `TELEGRAM_BOT_TOKEN` | yes | Token from step 5 | none |
 | `GEMINI_API_KEY` | yes | Key from step 6 | none |
-| `GEMINI_MODEL` | yes | `gemini-3.5-flash-lite` | none (must be set) |
-| `LLM_TIMEOUT_SECONDS` | no | Seconds one AI call may take before it is retried once | `8` |
-| `AGENT_TURN_BUDGET_SECONDS` | no | Seconds a whole reply may take. Must be at least `LLM_TIMEOUT_SECONDS` | `25` |
+| `LLM_TIMEOUT_SECONDS` | no | Seconds one AI call may take before it is retried once, if the model table's own limit is too short for your connection | not set (the table's `8`) |
+| `AGENT_TURN_BUDGET_SECONDS` | no | Seconds a whole reply may take. Must be at least as long as one AI call | `25` |
 | `AUTH_SECRET` | yes | Random string #4 (at least 32 characters). Protects staff sign-in lockout data | none |
 | `API_PORT` | yes | Port of the staff API. Use `8000`, or another number from 1024 to 65535 if 8000 is taken | `8000` |
 | `LOG_LEVEL` | no | `INFO`, or `DEBUG` for more detail | `INFO` |
@@ -869,7 +867,7 @@ except the live, evaluation and end-to-end tests.
 | `check_env`: `Telegram getMe HTTP 401` | Wrong bot token | Copy it again from BotFather or get a new one with `/token` |
 | Bot log shows `Conflict` | The same bot token runs in two places | Stop the other copy. One token = one running bot |
 | The bot doesn't answer at all | The bot program isn't running, or you messaged it in a group | Start with `start.ps1` (without `-NoBot`) and use a private chat |
-| `check_env`: `model 'gemini-3.5-flash-lite' not available to this key` | Wrong model name, or the model isn't available to your key | Check `GEMINI_MODEL` and the models listed in the message |
+| `check_env`: `models ['gemini-3.5-flash'] not available to this key` | Google doesn't offer that model to your key | Compare the models listed in the message with the newest file in `apps/backend/src/clinic/assistant/prompts/routing.models` |
 | Every bot reply is "Sorry, I can't answer right now..." and `bot.out.log` shows `llm_unavailable` with `status=429` | Gemini free-tier daily quota used up | Wait for the reset (midnight Pacific time) or use a paid tier |
 | Bot replies are sometimes the "try again" message, with `llm_timeout_retry` or `agent_budget_exhausted` warnings | The free model sometimes takes longer than 8 seconds per call | Normal now and then. If it happens often, a faster or paid model is needed |
 | Dashboard: "Username or password is incorrect" | Wrong username or password | Check both. After repeated failures sign-in is blocked for a while, so wait before trying again. An admin can set a new password in **Staff accounts**; for the only admin, create another one with step 10.7 |

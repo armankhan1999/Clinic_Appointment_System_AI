@@ -8,6 +8,7 @@ from clinic.agent.llm import GeminiLLM
 from clinic.agent.loop import AgentLoop, AuditEntry
 from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolRegistry, ToolResult, ToolSpec
+from clinic.assistant.prompts.routing import load_routing
 from clinic.config import get_settings
 from clinic.domain.results import ResultCode
 
@@ -30,7 +31,7 @@ async def fake_directory(ctx: ToolContext, args: ListDoctorsArgs) -> ToolResult:
 
 async def test_gemini_calls_list_doctors_and_answers_from_the_result() -> None:
     settings = get_settings()
-    llm = GeminiLLM(settings.gemini_api_key, settings.gemini_model, settings.llm_timeout_seconds)
+    llm = GeminiLLM(settings.gemini_api_key)
     audit: list[AuditEntry] = []
 
     async def write(entry: AuditEntry) -> None:
@@ -39,7 +40,8 @@ async def test_gemini_calls_list_doctors_and_answers_from_the_result() -> None:
     registry = ToolRegistry(
         [ToolSpec("list_doctors", "List the clinic's doctors.", ListDoctorsArgs, fake_directory)]
     )
-    loop = AgentLoop(llm, registry, write, actor_id=settings.gemini_model, budget_seconds=20)
+    routing = load_routing(timeout_override=settings.llm_timeout_seconds)
+    loop = AgentLoop(llm, registry, write, routing=routing, budget_seconds=20)
     ctx = ToolContext(uuid.uuid4(), "live-1")
     outcome = await loop.run(
         ctx, ConversationMemory(), 1, "Which skin doctors do you have?", "Use the tools."

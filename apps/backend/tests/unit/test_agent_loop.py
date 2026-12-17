@@ -14,7 +14,7 @@ from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from clinic.domain.results import ResultCode
 
-from .agent_doubles import UNAVAILABLE, ScriptedLLM, SlowLLM, call_turn, text_turn
+from .agent_doubles import ROUTING, UNAVAILABLE, ScriptedLLM, SlowLLM, call_turn, text_turn
 
 PATIENT = uuid.uuid4()
 
@@ -42,7 +42,7 @@ def make_loop(llm: Any, recorder: Recorder, audit: list[AuditEntry], **kwargs: A
     async def write_audit(entry: AuditEntry) -> None:
         audit.append(entry)
 
-    return AgentLoop(llm, registry, write_audit, actor_id="test-model", **kwargs)
+    return AgentLoop(llm, registry, write_audit, routing=ROUTING, **kwargs)
 
 
 def ctx() -> ToolContext:
@@ -207,7 +207,7 @@ async def test_budget_also_covers_tool_execution() -> None:
         return None
 
     loop = AgentLoop(
-        ScriptedLLM(call_turn(("echo", {"word": "hi"}))), registry, write, actor_id="t", budget_seconds=0.3
+        ScriptedLLM(call_turn(("echo", {"word": "hi"}))), registry, write, routing=ROUTING, budget_seconds=0.3
     )
     started = time.monotonic()
     outcome = await loop.run(ctx(), ConversationMemory(), 1, "x", "system")
@@ -221,7 +221,7 @@ async def test_audit_failure_does_not_lose_the_reply() -> None:
 
     registry = ToolRegistry([ToolSpec("echo", "Echo a word.", EchoArgs, Recorder())])
     llm = ScriptedLLM(call_turn(("echo", {"word": "hi"})), text_turn("You said hi"))
-    outcome = await AgentLoop(llm, registry, failing_audit, actor_id="t").run(
+    outcome = await AgentLoop(llm, registry, failing_audit, routing=ROUTING).run(
         ctx(), ConversationMemory(), 1, "x", "s"
     )
     assert (outcome.stopped, outcome.text) == ("reply", "You said hi")
