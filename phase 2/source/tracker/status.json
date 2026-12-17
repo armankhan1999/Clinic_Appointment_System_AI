@@ -484,7 +484,7 @@
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P1-S03-T02": {
    "status": "done",
@@ -1276,43 +1276,157 @@
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S04-T03": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S05-T02": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S05-T03": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P4-S01-T01": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S04-T10": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P6-S05-T08": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
+  },
+  "P2-S04-T04": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P2-S04-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S01-T04": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P7-S10-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P6-S02-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P6-S01-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P6-S05-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P3-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "E01-S01-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "E01-S03-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P2-S06-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S08-T06": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P6-S06-T07": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T04": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P2-S03-T02": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
   }
  },
  "log": [
@@ -1940,6 +2054,33 @@
    "status": "done",
    "commit": "17d69ac",
    "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P2-S04-T04",
+    "P2-S04-T05",
+    "P4-S01-T03",
+    "P4-S01-T04",
+    "P7-S10-T05",
+    "P6-S02-T01",
+    "P6-S01-T05",
+    "P6-S05-T01",
+    "P3-S01-T03",
+    "E01-S01-T01",
+    "E01-S03-T01",
+    "P2-S06-T01",
+    "P4-S08-T06",
+    "P6-S06-T07",
+    "P8-S01-T01",
+    "P8-S01-T03",
+    "P8-S01-T04",
+    "P8-S01-T05",
+    "P2-S03-T02"
+   ],
+   "status": "doing",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
   }
  ]
 }
