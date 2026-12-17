@@ -29,6 +29,7 @@ from clinic.config import DbTarget, Settings
 from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, StaffUser, TenantCounter
 from clinic.db.session import connect_args, make_session_factory
 from clinic.domain.results import ResultCode
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.services.admin import AdminService
 from clinic.services.booking import (
     DOUBLE_BOOKING_CONSTRAINTS,
@@ -116,7 +117,8 @@ class Clinic:
     async def leave(self, day: date) -> list[str]:
         """Record the doctor's leave, confirmed; returns the references of the bookings it cancelled."""
         auth = StaffAuthService(self.factory, secret=bytes(32))
-        service = AdminService(self.factory, FixedSettings(self.factory), auth, clock=lambda: NOW)
+        sessions = SqlStaffSessions(self.factory, "platform")  # a leave ends no session
+        service = AdminService(self.factory, FixedSettings(self.factory), auth, sessions, clock=lambda: NOW)
         with tenant_scope(context(self.tenant_id)):
             _, cancelled = await service.create_leave(
                 self.admin, self.doctor.id, day, "Conference", confirm_affected=True

@@ -297,6 +297,28 @@ async def test_a_taken_username_is_a_conflict_not_a_server_error(
     assert "already" in duplicate.json()["error"]["message"].lower()
 
 
+async def test_a_new_role_or_a_switched_off_account_ends_the_users_sessions(
+    settings: Settings, session_factory: Factory
+) -> None:
+    await _clinic(session_factory)
+    async with (
+        api_client(settings, session_factory, lambda: NOW) as admin,
+        api_client(settings, session_factory, lambda: NOW) as front_desk,
+    ):
+        csrf = await login(admin, "admin")
+        users = (await admin.get("/api/v1/staff-users")).json()["items"]
+        riya = f"/api/v1/staff-users/{next(u['id'] for u in users if u['username'] == 'riya')}"
+        seen = []
+        for changes in ({"role": "receptionist"}, {"role": "admin"}, {"active": False}):
+            await login(front_desk, "riya")
+            changed = await admin.patch(riya, json=changes, headers=csrf)
+            assert changed.status_code == 200, changed.text
+            if changes == {"active": False}:
+                await admin.patch(riya, json={"active": True}, headers=csrf)
+            seen.append((await front_desk.get("/api/v1/auth/me")).status_code)
+    assert seen == [200, 401, 401], "the same role changes nothing; the other two end the session for good"
+
+
 async def test_password_reset_ends_the_users_existing_sessions(
     settings: Settings, session_factory: Factory
 ) -> None:

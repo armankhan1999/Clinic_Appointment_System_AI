@@ -10,10 +10,11 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import DateTime, Uuid, column, func, select
+from sqlalchemy import DateTime, Uuid, column, func, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clinic.db.models import StaffSession
 from clinic.identity.app.access import SessionFacts
 from clinic.identity.domain.sign_in import SESSION_IDLE, TOUCH_AFTER
 from clinic.identity.infra.local_identity import refused_by_platform
@@ -115,7 +116,14 @@ class SqlStaffSessions:
     async def revoke(
         self, session: AsyncSession, staff_user_id: UUID, reason: str, session_id: UUID | None = None
     ) -> int:
-        """End one session of a staff user, or all of them and any sign-in that waits for its code."""
+        """End one session of a staff user, or all of them: the Phase 1 ones, the new ones, and any sign-in
+        that waits for its code."""
+        if session_id is None:
+            await session.execute(
+                update(StaffSession)
+                .where(StaffSession.staff_user_id == staff_user_id, StaffSession.revoked_at.is_(None))
+                .values(revoked_at=func.now())
+            )
         ended: int = (
             await session.execute(
                 select(self._functions.revoke_staff_session(staff_user_id, session_id, reason))

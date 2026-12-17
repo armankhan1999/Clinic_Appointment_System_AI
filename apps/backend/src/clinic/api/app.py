@@ -101,6 +101,7 @@ def _services(
     secret = settings.auth_secret.get_secret_value().encode()
     platform_schema = settings.db_platform_schema
     accounts = SqlStaffAccounts(platform_schema)
+    sessions = SqlStaffSessions(session_factory, platform_schema)
     auth = StaffAuthService(session_factory, secret=secret, clock=clock, accounts=accounts)
     return ApiServices(
         settings=settings,
@@ -109,12 +110,12 @@ def _services(
         staff=StaffAuth(
             session_factory,
             LocalIdentityProvider(session_factory, platform_schema, secret=secret, mail=mail),
-            SqlStaffSessions(session_factory, platform_schema),
+            sessions,
             accounts,
         ),
         entitlements=Entitlements(SqlEntitlementStore(session_factory, platform_schema)),
         ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
-        admin=AdminService(session_factory, clinic_settings, auth, clock=clock),
+        admin=AdminService(session_factory, clinic_settings, auth, sessions, clock=clock),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
     )
 

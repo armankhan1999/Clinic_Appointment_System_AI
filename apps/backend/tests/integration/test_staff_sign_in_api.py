@@ -39,6 +39,9 @@ ADD_DOCTOR = text(
 )
 
 
+MEERA = "meera@sunrise.example"
+
+
 @dataclass
 class Outbox:
     """Stands where the mail server is."""
@@ -69,16 +72,29 @@ class World:
     elsewhere: uuid.UUID
     staff: dict[uuid.UUID, uuid.UUID]
 
-    async def sign_in(self) -> dict[str, Any]:
-        started = await self.client.post(LOGIN, json={"email": EMAIL, "password": PASSWORD})
+    async def begin(self, client: httpx.AsyncClient, email: str = EMAIL) -> dict[str, str]:
+        """The password step; answers what the code step sends."""
+        started = await client.post(LOGIN, json={"email": email, "password": PASSWORD})
         assert started.status_code == 200, started.text
-        answer = await self.client.post(
-            VERIFY, json={"attempt_id": started.json()["attempt_id"], "code": self.mail.code()}
-        )
+        return {"attempt_id": started.json()["attempt_id"], "code": self.mail.code()}
+
+    async def sign_in(self, client: httpx.AsyncClient | None = None, email: str = EMAIL) -> dict[str, Any]:
+        client = client or self.client
+        answer = await client.post(VERIFY, json=await self.begin(client, email))
         assert answer.status_code == 200, answer.text
-        self.client.headers["X-CSRF-Token"] = answer.json()["csrf_token"]
+        client.headers["X-CSRF-Token"] = answer.json()["csrf_token"]
         body: dict[str, Any] = answer.json()
         return body
+
+    async def add_person(self, tenant: uuid.UUID, username: str, email: str, role: str) -> uuid.UUID:
+        user = uuid.uuid7()
+        staff = {"id": user, "tenant": tenant, "username": username, "role": role, "active": True}
+        async with schema_tx(self.tenants, self.settings.db_test_schema, tenant) as conn:
+            await conn.execute(ADD_STAFF, staff)
+        async with schema_tx(self.owner, self.settings.db_test_platform_schema, tenant) as conn:
+            await conn.execute(LINK, {"user": user, "email": email})
+            await conn.execute(SET_PASSWORD, {"user": user, "hash": await hash_password(PASSWORD)})
+        return user
 
     async def platform(self, sql: str) -> list[Any]:
         async with on_schema(self.owner, self.settings.db_test_platform_schema, autocommit=True) as conn:
@@ -297,3 +313,29 @@ async def test_an_account_that_is_switched_off_gets_no_session(world: World) -> 
         VERIFY, json={"attempt_id": started.json()["attempt_id"], "code": world.mail.code()}
     )
     assert (answer.status_code, answer.json()["code"]) == (403, "FORBIDDEN")
+
+
+async def test_an_admins_change_ends_open_sessions_and_a_sign_in_that_waits_for_its_code(
+    world: World, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    meera = await world.add_person(world.north, "meera", MEERA, "receptionist")
+    account = f"/api/v1/staff-users/{meera}"
+    await world.sign_in()
+    async with api_client(world.settings, session_factory, mail=world.mail) as theirs:
+        await world.sign_in(theirs, MEERA)
+        refused = await world.client.patch(account, json={"password": "another long password"})
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "CONFLICT")
+        assert "work email" in refused.json()["error"]["message"]
+        assert (await theirs.get(ME)).status_code == 200, "the refused reset changed nothing"
+        for changes in ({"role": "admin"}, {"active": False}):
+            await world.sign_in(theirs, MEERA)
+            waiting = await world.begin(theirs, MEERA)
+            assert (await world.client.patch(account, json=changes)).status_code == 200
+            assert (await theirs.get(ME)).status_code == 401
+            late = await theirs.post(VERIFY, json=waiting)
+            assert (late.status_code, late.json()["code"]) == (400, "LOGIN_STATE_INVALID")
+    ended = await world.platform(
+        "select staff_user_id, revoke_reason from staff_sessions order by created_at"
+    )
+    reasons = [reason for user, reason in ended if user == meera]
+    assert reasons == ["role_changed", "role_changed", "admin"]
