@@ -423,6 +423,8 @@ class Reminder(Base):
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("appointment_id", "type"),
         _tenant_fk("reminders", "appointment_id", "appointments", ondelete="RESTRICT"),
+        _tenant_fk("reminders", "notification_id", "notifications", ondelete="RESTRICT"),
+        Index("ix_reminders_tenant_created", "tenant_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -434,6 +436,10 @@ class Reminder(Base):
     last_error: Mapped[str | None]
     claimed_at: Mapped[datetime] = mapped_column(server_default=func.now())
     sent_at: Mapped[datetime | None]
+    channel: Mapped[str | None]
+    notification_id: Mapped[uuid.UUID | None]
+    patient_action: Mapped[str | None]
+    action_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created_at()
 
 
