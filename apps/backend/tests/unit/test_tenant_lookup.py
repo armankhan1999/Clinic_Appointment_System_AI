@@ -1,7 +1,8 @@
-"""The one database read that runs before a tenant is known (backend LLD 6.3; data LLD 4.5).
+"""The database calls that run before a tenant is known (backend LLD 6.3; data LLD 4.5).
 
-`tenant_lookup` is for the platform schema's lookup functions. The connection guard lets its statement pass
-and still reports every other statement of the same connection.
+`tenant_lookup` reads through the platform schema's functions and `platform_call` also commits what they
+write. The connection guard lets their one statement pass and still reports every other statement of the same
+connection.
 """
 
 import re
@@ -9,10 +10,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import create_engine, literal, select, text
+from sqlalchemy import column, create_engine, func, literal, select, table, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.shared.db import install_context_guard, tenant_lookup
+from clinic.shared.db import install_context_guard, platform_call, tenant_lookup
 from clinic.shared.db.tenant_context import TENANT_LOOKUP_OPTION
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "clinic"
@@ -48,6 +49,24 @@ async def test_a_lookup_passes_the_guard_and_does_not_count_as_a_tenant_context(
 
 
 @pytest.mark.parametrize(
+    "query",
+    [
+        select(literal(1)),
+        select(table("staff_sessions", column("id"), schema="platform")),
+        select(func.unnest([1]).table_valued("n"), table("staff_sessions", column("id"))),
+    ],
+)
+async def test_a_committed_call_runs_functions_only(query: Any) -> None:
+    """Nothing may write or read a table without a tenant, so the query is refused before a connection."""
+
+    def sessions() -> None:
+        raise AssertionError("a connection was asked for")
+
+    with pytest.raises(ValueError, match="functions of the platform schema only"):
+        await platform_call(cast(async_sessionmaker[AsyncSession], sessions), query)
+
+
+@pytest.mark.parametrize(
     ("name", "allowed"),
     [
         (
@@ -59,10 +78,16 @@ async def test_a_lookup_passes_the_guard_and_does_not_count_as_a_tenant_context(
         }),
         ("tenant_lookup", {
             "shared/db/__init__.py", "shared/db/lookup.py", "platform/infra/patient_site.py",
+            "identity/infra/staff_sessions.py",  # the hospitals of a person who just proved who they are
+        }),
+        ("platform_call", {
+            "shared/db/__init__.py", "shared/db/lookup.py",
+            "identity/infra/staff_sessions.py",  # the session behind a cookie: also its idle end and activity
+            "identity/infra/local_identity.py",  # a sign-in before its session: tries, locks, codes
         }),
     ],
 )  # fmt: skip
-def test_only_the_host_lookup_runs_without_a_tenant(name: str, allowed: set[str]) -> None:
+def test_only_listed_callers_run_without_a_tenant(name: str, allowed: set[str]) -> None:
     """A new caller is a new way into the database without a tenant: add it here in the same review."""
     users = {
         path.relative_to(SRC).as_posix()

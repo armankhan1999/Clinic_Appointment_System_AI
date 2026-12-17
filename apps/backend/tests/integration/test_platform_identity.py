@@ -128,6 +128,51 @@ async def link_identity(
     )
 
 
+BEGIN = text("select * from begin_staff_sign_in(:key, :email)")
+OPEN = text("select * from open_staff_sign_in(:attempt, :identity, :key, :code)")
+VERIFY = text("select * from verify_staff_sign_in_code(:attempt, :code)")
+FINISH = text(
+    "select finish_staff_sign_in(:attempt, :id, :user, :hash, null, :absolute, "
+    "cast('203.0.113.7' as inet), 'pytest')"
+)
+LINK = text("select link_staff_identity(:user, :email)")
+SET_PASSWORD = text("select set_staff_identity_password(:user, :hash)")
+# Only its shape matters here: the database never checks a password (p006).
+PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$" + "c2FsdHNhbHQ" + "$" + "aGFzaGhhc2hoYXNoaGFzaA"
+
+
+async def use_tenant(conn: AsyncConnection, tenant_id: uuid.UUID | None) -> None:
+    await conn.execute(
+        text("select set_config('app.tenant_id', :tenant, true)"), {"tenant": str(tenant_id or "")}
+    )
+
+
+async def new_identity(conn: AsyncConnection, tenant_id: uuid.UUID, staff_user_id: uuid.UUID) -> str:
+    """The identity of one staff account, made with a password the first time; returns its email."""
+    email = f"{staff_user_id.hex}@sunrise.example"
+    await use_tenant(conn, tenant_id)
+    await conn.execute(LINK, {"user": staff_user_id, "email": email})
+    if (await conn.execute(BEGIN, {"key": lock_key(email), "email": email})).one().identity_id is None:
+        await conn.execute(SET_PASSWORD, {"user": staff_user_id, "hash": PASSWORD_HASH})
+    await use_tenant(conn, None)
+    return email
+
+
+async def open_attempt(conn: AsyncConnection, email: str, code_hash: bytes) -> uuid.UUID:
+    """A sign-in whose password was right, waiting for its code."""
+    attempt, key = uuid.uuid7(), lock_key(email)
+    begun = (await conn.execute(BEGIN, {"key": key, "email": email})).one()
+    opened = await conn.execute(
+        OPEN, {"attempt": attempt, "identity": begun.identity_id, "key": key, "code": code_hash}
+    )
+    assert opened.one().outcome == "sent"
+    return attempt
+
+
+def lock_key(email: str) -> bytes:
+    return hashlib.sha256(b"lock:" + email.encode()).digest()
+
+
 async def new_session(
     conn: AsyncConnection,
     tenant_id: uuid.UUID,
@@ -138,6 +183,23 @@ async def new_session(
     method: str = "password_otp",
 ) -> uuid.UUID:
     session_id = uuid.uuid7()
+    if method == "password_otp":
+        code = token_hash()
+        attempt = await open_attempt(conn, await new_identity(conn, tenant_id, staff_user_id), code)
+        assert (await conn.execute(VERIFY, {"attempt": attempt, "code": code})).one().outcome == "verified"
+        await use_tenant(conn, tenant_id)
+        await conn.execute(
+            FINISH,
+            {
+                "attempt": attempt,
+                "id": session_id,
+                "user": staff_user_id,
+                "hash": digest,
+                "absolute": ABSOLUTE,
+            },
+        )
+        await use_tenant(conn, None)
+        return session_id
     parameters = {
         "id": session_id,
         "tenant": tenant_id,
@@ -181,7 +243,7 @@ async def test_a_staff_session_keeps_only_the_sha256_of_its_token(
     assert row.expires_at > row.created_at
     async with app.connect() as conn:
         with pytest.raises(DBAPIError) as caught:
-            await new_session(conn, tenant_a, user, token.encode())
+            await new_session(conn, tenant_a, uuid.uuid7(), token.encode())
         assert sqlstate(caught.value) == "22023"
 
 

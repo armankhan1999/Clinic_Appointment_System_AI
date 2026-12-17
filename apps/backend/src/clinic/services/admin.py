@@ -37,11 +37,10 @@ from clinic.services.staff_auth import (
     Role,
     StaffAuthService,
     StaffPrincipal,
-    WeakPasswordError,
-    hash_password,
 )
 from clinic.services.staff_ops import AppointmentOut, OperationRefusedError, appointment_rows
 from clinic.shared.db import tenant_session
+from clinic.shared.passwords import WeakPasswordError, hash_password
 
 SETTINGS_FIELDS = (
     "clinic_name",

@@ -128,7 +128,7 @@ fk tenant_id -> platform.tenants(id) restrict
 T staff_identity_index | platform | X | T6 + ops_all | RC-CFG | personal | New | identity
 d Maps a Cognito subject to the tenants where that person has a staff account, so the staff console can offer a tenant picker after sign-in (ADR-206). The staff record itself lives in the tenant's [[staff_users]].
 c id | uuid | N | gen_random_uuid() | UUIDv7 from the app
-c cognito_sub | text | N | | pseudonymous Cognito subject
+c cognito_sub | text | N | | pseudonymous Cognito subject; {{local:<id>}} of a [[staff_identities]] row until Cognito (D-77)
 c tenant_id | uuid | N | |
 c staff_user_id | uuid | N | | [[staff_users]] row in the tenant's cluster
 c status | text | N | 'active' | {{active}}, {{disabled}}
@@ -136,6 +136,7 @@ c created_at | timestamptz | N | now() |
 c updated_at | timestamptz | N | now() |
 pk pk_staff_identity_index (id)
 uq uq_staff_identity_index_cognito_sub_tenant_id (cognito_sub, tenant_id)
+uq ux_staff_identity_index_active_user (tenant_id, staff_user_id) WHERE status = 'active' -- {{p006}}: a session leads to one person
 fk tenant_id -> platform.tenants(id) restrict
 tr staff_identity_index_guard BEFORE UPDATE EXECUTE FUNCTION guard_identity_link() -- a {{disabled}} link stays disabled; a returning person gets a new link
 n Kept in step by the identity service through the outbox when a staff user is created, disabled or removed. Read only through {{platform.staff_tenants_for_sub(sub)}}. The ops role may update only {{status}} and {{updated_at}}.

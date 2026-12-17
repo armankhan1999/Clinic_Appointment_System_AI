@@ -189,6 +189,30 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "module constant: the literal trigger arguments naming the audited rollout columns"
         ),
     },
+    "migrations/platform/versions/p006_local_identity.py": {
+        "_ARGON2ID": Checked(2, "module constant: the argon2id PHC pattern, in the table and one function"),
+        "{s}": Checked(
+            17,
+            "FUNCTIONS, INTERNAL_FUNCTIONS, CREATE_SESSION, REVOKE_SESSION and CLOSE_ATTEMPTS templates,"
+            " formatted with s=schema, which _target() checks",
+        ),
+        "{argon2id}": Checked(1, "FUNCTIONS template, formatted with the module constant _ARGON2ID"),
+        "{otp_refusal}": Checked(1, "CREATE_SESSION template: the constant OTP_REFUSAL or nothing"),
+        "{reasons}": Checked(1, "REVOKE_SESSION template: the constants REVOKE_REASONS or P002_REASONS"),
+        "{close_attempts}": Checked(1, "REVOKE_SESSION template: the constant CLOSE_ATTEMPTS or nothing"),
+        "OTP_REFUSAL": Checked(1, "module constant: the refusal of password_otp"),
+        "REVOKE_REASONS": Checked(1, "module constant: the revoke reasons"),
+        "P002_REASONS": Checked(1, "module constant: p002's revoke reasons"),
+        "close_attempts": Checked(1, "CLOSE_ATTEMPTS formatted with the checked schema, in the line above"),
+        "''": Checked(2, "empty text: restores p002's functions on the way down"),
+        "table": Checked(2, "loop over the constant tuple TABLES"),
+        "name": Checked(2, "keys of the constant SESSION_CHECKS mapping"),
+        "check": Checked(1, "values of the constant SESSION_CHECKS mapping"),
+        "schema": Checked(10, _FULLMATCH_SCHEMA_SET + "; 7 of the 10 into the function templates (.format)"),
+        "app": Checked(1, _FULLMATCH_ROLE.format("schema_set.app_role")),
+        "signature": Checked(4, "keys of the constant FUNCTIONS and INTERNAL_FUNCTIONS mappings"),
+        "P002_REVOKED_CHECK": Checked(1, "module constant: p002's ck_staff_sessions_revoked"),
+    },
     "migrations/tenant/batching.py": {
         "backfill.key": Checked(3, _CHECKED_BACKFILL),
         "backfill.table": Checked(2, _CHECKED_BACKFILL),

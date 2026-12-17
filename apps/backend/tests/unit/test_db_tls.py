@@ -7,7 +7,7 @@ import pytest
 
 from clinic.db.session import InsecureDatabaseTlsError, database_ssl
 
-from .test_config import make_settings
+from .test_config import PRODUCTION_MAIL, make_settings
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def test_development_without_ca_falls_back_to_encrypted_unverified() -> None:
 
 def test_production_without_ca_refuses_to_connect() -> None:
     with pytest.raises(InsecureDatabaseTlsError, match="DB_SSL_ROOT_CERT"):
-        database_ssl(make_settings(env="production"))
+        database_ssl(make_settings(env="production", **PRODUCTION_MAIL))
 
 
 def test_missing_ca_file_is_rejected_at_startup(tmp_path: Path) -> None:
@@ -47,7 +47,9 @@ def test_tls_can_be_disabled_for_a_local_ci_database() -> None:
 
 def test_disabling_tls_is_refused_in_production(ca_file: Path) -> None:
     with pytest.raises(InsecureDatabaseTlsError, match="DB_SSL=disable"):
-        database_ssl(make_settings(env="production", db_ssl="disable", db_ssl_root_cert=ca_file))
+        database_ssl(
+            make_settings(env="production", db_ssl="disable", db_ssl_root_cert=ca_file, **PRODUCTION_MAIL)
+        )
 
 
 def test_driver_timeouts_bound_every_connection_and_command() -> None:

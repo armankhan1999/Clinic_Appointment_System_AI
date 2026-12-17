@@ -85,7 +85,7 @@ def meta_signature_valid(raw: bytes, header: str | None, secrets: Sequence[Secre
 <div class="table-wrap"><table class="data"><caption>Phase 1 route map (all paths under <code>/api/v1</code>)</caption>
 <thead><tr><th scope="col">Phase 1 route</th><th scope="col">Source</th><th scope="col">Phase 2</th><th scope="col">Compatibility</th></tr></thead>
 <tbody>
-<tr><td class="id">POST /auth/login</td><td><code>routes_auth.py:42</code></td><td><code>GET /auth/login</code> (OIDC)</td><td>Password sign-in stays for tenant 1 behind <code>LEGACY_PASSWORD_LOGIN</code> until its Cognito cutover, then 410 <code>LEGACY_LOGIN_DISABLED</code></td></tr>
+<tr><td class="id">POST /auth/login</td><td><code>routes_auth.py:42</code></td><td><code>GET /auth/login</code> (OIDC)</td><td>The body tells them apart: <code>username</code> is the Phase 1 sign-in, which stays for tenant 1 behind <code>LEGACY_PASSWORD_LOGIN</code> and then answers 410 <code>LEGACY_LOGIN_DISABLED</code>; <code>email</code> starts the email-code sign-in (7.3)</td></tr>
 <tr><td class="id">POST /auth/logout</td><td><code>routes_auth.py:68</code></td><td>same</td><td>204 for legacy sessions as today; 200 with <code>logout_url</code> for Cognito sessions</td></tr>
 <tr><td class="id">GET /auth/me</td><td><code>routes_auth.py:74</code></td><td>same</td><td>Additive fields only</td></tr>
 <tr><td class="id">GET /schedule</td><td><code>routes_staff.py:85</code></td><td>same</td><td>Branch defaults to the session branch</td></tr>

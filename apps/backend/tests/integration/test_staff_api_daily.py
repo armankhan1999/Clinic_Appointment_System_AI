@@ -3,6 +3,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,6 +24,7 @@ from .factories import add_schedule, make_appointment, make_clinic_settings, mak
 Factory = async_sessionmaker[AsyncSession]
 IST = ZoneInfo("Asia/Kolkata")
 NOW = datetime(2030, 1, 7, 11, 0, tzinfo=IST)  # Monday 11:00
+pytestmark = pytest.mark.usefixtures("seeded_platform")
 
 
 def at(day: int, hour: int, minute: int = 0) -> datetime:
