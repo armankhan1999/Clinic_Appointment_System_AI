@@ -1,11 +1,28 @@
 -- Reverses infrastructure/db/bootstrap_phase2.sql. DESTRUCTIVE: deletes every platform table and row,
 -- including the tenant catalog and the platform audit log. Run only with explicit approval, as the
 -- project owner. The Phase 1 schemas and roles are left as they are.
+--
+-- First take both tenant schemas back to revision 0003 (alembic --name tenant ... downgrade 0003): a role that
+-- a policy or a grant still names cannot be dropped. One transaction, so a refused drop deletes nothing.
+begin;
+
 drop schema if exists platform cascade;
 drop schema if exists platform_test cascade;
-drop role if exists clinic_gateway;
-drop role if exists clinic_platform_ops;
-drop role if exists clinic_maintenance;
-drop role if exists clinic_test_gateway;
-drop role if exists clinic_test_platform_ops;
-drop role if exists clinic_test_maintenance;
+
+do $$
+declare
+  r text;
+begin
+  foreach r in array array['clinic_gateway', 'clinic_agent_state', 'clinic_analytics_ro',
+                           'clinic_platform_ops', 'clinic_maintenance',
+                           'clinic_test_gateway', 'clinic_test_agent_state', 'clinic_test_analytics_ro',
+                           'clinic_test_platform_ops', 'clinic_test_maintenance'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke usage on schema clinic, clinic_test from %I', r);
+      execute format('drop role %I', r);
+    end if;
+  end loop;
+end
+$$;
+
+commit;

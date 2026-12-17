@@ -238,6 +238,10 @@ class SchedulerSettings(AppRoleSettings):
 class Settings(AppRoleSettings):
     db_migrator_password: SecretStr
     db_test_app_password: SecretStr
+    # clinic_maintenance and its test twin create a tenant's root rows (scripts/seed.py); the API and the bot
+    # never log in with them, so they start without these.
+    db_maintenance_password: SecretStr | None = None
+    db_test_maintenance_password: SecretStr | None = None
 
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr
@@ -296,6 +300,8 @@ class SchemaSet:
     gateway_role: str
     platform_ops_role: str
     maintenance_role: str
+    agent_state_role: str
+    analytics_ro_role: str
 
     @classmethod
     def named(cls, settings: Settings, name: str) -> SchemaSet:
@@ -303,12 +309,14 @@ class SchemaSet:
             return cls(
                 "dev", settings.db_schema, settings.db_platform_schema,
                 "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
+                "clinic_agent_state", "clinic_analytics_ro",
             )  # fmt: skip
         if name == "test":
             return cls(
                 "test", settings.db_test_schema, settings.db_test_platform_schema,
                 "clinic_test_app", "clinic_test_gateway",
                 "clinic_test_platform_ops", "clinic_test_maintenance",
+                "clinic_test_agent_state", "clinic_test_analytics_ro",
             )  # fmt: skip
         raise ValueError(f"schema set {name!r} is not one of ['dev', 'test']")
 
@@ -346,6 +354,17 @@ class DbTarget:
     def migrator(cls, settings: Settings, schema: str) -> DbTarget:
         cls.app_role_for_schema(settings, schema)
         return cls("clinic_migrator", schema, settings.db_migrator_password)
+
+    @classmethod
+    def maintenance(cls, settings: Settings, schema: str) -> DbTarget:
+        schema_set = SchemaSet.containing(settings, schema)
+        if schema_set.name == "dev":
+            variable, password = "DB_MAINTENANCE_PASSWORD", settings.db_maintenance_password
+        else:
+            variable, password = "DB_TEST_MAINTENANCE_PASSWORD", settings.db_test_maintenance_password
+        if not password:
+            raise ValueError(f"{variable} is not set: {schema_set.maintenance_role} cannot log in without it")
+        return cls(schema_set.maintenance_role, schema, password)
 
     @staticmethod
     def app_role_for_schema(settings: Settings, schema: str) -> str:
