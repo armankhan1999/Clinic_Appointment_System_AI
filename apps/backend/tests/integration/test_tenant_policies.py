@@ -1,11 +1,8 @@
-"""Tenant revision 0007 on Postgres: tenant_isolation on every tenant table and each runtime role's exact
-rights (P2-S04-AC1, AC2; P2-S04-T04; data LLD 2.3-2.5, 4.5).
+"""Tenant revisions 0007 and 0008 on Postgres: tenant_isolation decides on every tenant table for the runtime
+roles, and each of them holds exactly its listed rights (P2-S04-AC1, AC2, AC6; P2-S04-T04, T05; data LLD
+2.3-2.5, 4.5).
 
-Beside app_access USING (true) the new policy decides nothing for the app role, so the same statements run
-twice: at 0007, where Phase 1 code without a tenant must keep working, and with app_access gone, as revision
-0008 will leave it. Only the owner can drop a policy and only the app role shows what is left, so the second
-state is committed and put back by its fixture. The maintenance role never had app_access: for it the tenant
-decides at 0007 already. Needs infrastructure/db/bootstrap_phase2.sql and DB_TEST_MAINTENANCE_PASSWORD.
+Needs infrastructure/db/bootstrap_phase2.sql and DB_TEST_MAINTENANCE_PASSWORD.
 """
 
 import json
@@ -154,7 +151,8 @@ def ids_of(tenant: uuid.UUID) -> dict[str, str]:
     return {"tenant": str(tenant), **{name: str(uuid.uuid7()) for name in names}}
 
 
-def every(tables: Iterable[str], outcome: int | str) -> Outcome:
+def every[T](tables: Iterable[str], outcome: T) -> dict[str, T | str]:
+    """The same outcome for each table; a message is completed with the table's name."""
     return {table: outcome.format(table) if isinstance(outcome, str) else outcome for table in tables}
 
 
@@ -188,29 +186,6 @@ async def policies(engine: AsyncEngine, schema: str) -> dict[tuple[str, str], tu
         }  # fmt: skip
 
 
-@pytest.fixture
-async def without_app_access(
-    settings: Settings, roles: SchemaSet, clean_db: None, migrator_engine: AsyncEngine
-) -> AsyncIterator[None]:
-    """Revision 0008's effect. `finally` puts app_access back, as 0001 wrote it, whatever the test did."""
-    schema = settings.db_test_schema
-    before = await policies(migrator_engine, schema)
-    # Names come from the constant tuple above and the checked role of the schema set.
-    drop = "; ".join(f"drop policy if exists app_access on {table}" for table in PHASE1_TABLES)
-    create = "; ".join(
-        f"create policy app_access on {table} for all to {roles.app_role} using (true) with check (true)"
-        for table in PHASE1_TABLES
-    )
-    try:
-        async with schema_tx(migrator_engine, schema) as conn:
-            await conn.execute(text(f"do $$ begin {drop}; end $$"))
-        yield
-    finally:
-        async with schema_tx(migrator_engine, schema) as conn:
-            await conn.execute(text(f"do $$ begin {drop}; {create}; end $$"))
-    assert await policies(migrator_engine, schema) == before
-
-
 # --- P2-S04-AC1: the policy on every tenant table ---
 
 
@@ -227,11 +202,9 @@ async def test_ac1_every_tenant_table_has_the_template_policy_and_no_policy_is_u
         }),
         tenant, tenant,
     )  # fmt: skip
-    app_access = ("PERMISSIVE", "ALL", frozenset({roles.app_role}), "true", "true")  # until revision 0008
     owner = frozenset({"clinic_migrator"})
     expected = {
         **{(table, "tenant_isolation"): template for table in TENANT_TABLES},
-        **{(table, "app_access"): app_access for table in PHASE1_TABLES},
         ("organisations", "tenant_directory"): ("PERMISSIVE", "SELECT", owner, "true", None),
     }
     found = await policies(migrator_engine, schema)
@@ -357,7 +330,7 @@ async def test_ac2_the_migrator_owns_every_tenant_object(
     assert {name: owner for name, owner in owners.items() if owner != "clinic_migrator"} == {}
 
 
-# --- what the policies do: today, and once revision 0008 drops app_access ---
+# --- what the policies do ---
 
 
 async def add_root_rows(engine: AsyncEngine, schema: str, *tenants: uuid.UUID) -> None:
@@ -368,27 +341,6 @@ async def add_root_rows(engine: AsyncEngine, schema: str, *tenants: uuid.UUID) -
             del inserts["organisations"]
         async with schema_tx(engine, schema, tenant) as conn:
             assert await run_each(conn, inserts, ids_of(tenant)) == every(inserts, 1)
-
-
-async def test_until_0008_the_app_role_works_without_a_tenant_as_phase_1_did(
-    settings: Settings, clean_db: None, test_engine: AsyncEngine
-) -> None:
-    """The helper raises without a context, so this also proves that Postgres never evaluates it beside
-    USING (true): neither for reads, nor for updates and deletes, nor in WITH CHECK."""
-    schema = settings.db_test_schema
-    async with schema_tx(test_engine, schema) as conn:
-        assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_1_ID)) == every(PHASE1_TABLES, 1)
-        assert await run_each(conn, reading(PHASE1_TABLES)) == every(PHASE1_TABLES, 1)
-    writable = tuple(table for table in PHASE1_TABLES if table != APPEND_ONLY)
-    async with schema_tx(test_engine, schema) as conn:
-        changed = await run_each(conn, updating(PHASE1_TABLES))
-        assert changed == every(writable, 1) | every([APPEND_ONLY], NOT_GRANTED)
-        # Phase 1 code runs under tenant 1's context too (release N0); the new policy narrows nothing yet.
-        await conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_B_ID)})
-        assert await run_each(conn, reading(PHASE1_TABLES)) == every(PHASE1_TABLES, 1)
-        await conn.execute(text("select set_config('app.tenant_id', '', true)"))
-        gone = await run_each(conn, deleting(PHASE1_TABLES))
-        assert gone == every(writable, 1) | every([APPEND_ONLY], NOT_GRANTED)
 
 
 async def assert_tenants_are_isolated(
@@ -436,8 +388,8 @@ async def assert_tenants_are_isolated(
         assert await run_each(conn, reading(b_tables)) == every(b_tables, 1)
 
 
-async def test_once_0008_drops_app_access_the_app_role_is_held_to_its_tenant(
-    settings: Settings, without_app_access: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+async def test_the_app_role_is_held_to_its_tenant(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
     schema = settings.db_test_schema
     await add_root_rows(migrator_engine, schema, TENANT_1_ID, TENANT_B_ID)
@@ -446,7 +398,7 @@ async def test_once_0008_drops_app_access_the_app_role_is_held_to_its_tenant(
     )
 
 
-async def test_the_maintenance_role_is_held_to_its_tenant_already(
+async def test_the_maintenance_role_is_held_to_its_tenant(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance_engine: AsyncEngine
 ) -> None:
     """It may create a tenant, so its inserts cover the tenant's root rows too, and still only its own."""
@@ -488,7 +440,7 @@ async def test_an_upgrade_that_cannot_get_its_lock_leaves_0006_and_reruns(
     """Rules M-2 and M-3. The reader holds the last table the revision changes, so every grant and most
     policies have run when the lock times out; none of them may stay."""
     schema = settings.db_test_schema
-    at_0007 = await policies(migrator_engine, schema)
+    at_head = await policies(migrator_engine, schema)
     try:
         run_alembic(settings, "downgrade", "0006")
         await reset_engines(migrator_engine, test_engine)
@@ -507,4 +459,45 @@ async def test_an_upgrade_that_cannot_get_its_lock_leaves_0006_and_reruns(
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
-    assert await policies(migrator_engine, schema) == at_0007
+    assert await policies(migrator_engine, schema) == at_head
+
+
+async def test_ac6_below_0008_the_app_role_works_without_a_tenant_as_phase_1_did(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+) -> None:
+    """The way back from release R0.3, and the state of R0.2. The helper raises without a context, so this
+    also proves that Postgres never evaluates it beside USING (true): neither for reads, nor for updates and
+    deletes, nor in WITH CHECK."""
+    schema = settings.db_test_schema
+    writable = tuple(table for table in PHASE1_TABLES if table != APPEND_ONLY)
+    try:
+        run_alembic(settings, "downgrade", "0007")
+        await reset_engines(migrator_engine, test_engine)
+        async with schema_tx(test_engine, schema) as conn:
+            assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_1_ID)) == every(PHASE1_TABLES, 1)
+            assert await run_each(conn, reading(PHASE1_TABLES)) == every(PHASE1_TABLES, 1)
+            changed = await run_each(conn, updating(PHASE1_TABLES))
+            assert changed == every(writable, 1) | every([APPEND_ONLY], NOT_GRANTED)
+            gone = await run_each(conn, deleting(PHASE1_TABLES))
+            assert gone == every(writable, 1) | every([APPEND_ONLY], NOT_GRANTED)
+    finally:
+        run_alembic(settings, "upgrade", "head")
+        await reset_engines(migrator_engine, test_engine)
+
+
+async def test_0008_is_not_undone_while_a_second_tenant_exists(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine
+) -> None:
+    """Rule M-12: the downgrade would open one tenant's rows to the other, so it changes nothing."""
+    schema = settings.db_test_schema
+    at_head = await policies(migrator_engine, schema)
+    await add_root_rows(migrator_engine, schema, TENANT_B_ID)
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", "0007")
+        assert "0008 downgrade refused: the cluster holds 1 tenant(s)" in caught.value.stderr
+        assert "Sunrise" not in caught.value.stderr + caught.value.stdout
+        assert await version(migrator_engine, schema) == "0008"
+        assert await policies(migrator_engine, schema) == at_head
+    finally:
+        run_alembic(settings, "upgrade", "head")

@@ -349,6 +349,9 @@ async def test_downgrade_refuses_while_two_tenants_share_a_natural_key(
     async with session_factory() as session:
         await make_patient(session, phone=PHONE)
         await session.commit()
+    # Revision 0008 refuses a second tenant too (test_tenant_policies.py), so this starts below it.
+    run_alembic(settings, "downgrade", "0007")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
         await conn.execute(
@@ -468,6 +471,9 @@ async def test_downgrade_refuses_while_a_second_tenant_holds_phase1_rows(
     async with session_factory() as session:
         await make_doctor(session)
         await session.commit()
+    # Revision 0008 refuses a second tenant too (test_tenant_policies.py), so this starts below it.
+    run_alembic(settings, "downgrade", "0007")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
         await conn.execute(

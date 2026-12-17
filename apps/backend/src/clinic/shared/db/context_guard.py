@@ -1,10 +1,11 @@
 """Reports a connection used without a tenant context (release N0, data LLD 4.5; gate G2).
 
-Until revision 0008 drops the permissive policy, a statement without `app.tenant_id` still runs, so nothing
-fails and nobody would notice. The guard watches every transaction on the engines of Phase 1 processes: the
-unit of work's first statement (`SET_CONTEXT`, marked with `TENANT_CONTEXT_OPTION`) marks the transaction, and
-the first other statement of an unmarked transaction logs `tenant_context_missing` with the entry point that
-ran it. Gate G2 needs seven days without one before R0.2.
+Before revision 0008 dropped the permissive policy, a statement without `app.tenant_id` still ran, so nothing
+failed and nobody would notice; since then a tenant table refuses it (SQLSTATE 42501). The guard watches
+every transaction on the engines of Phase 1 processes: the unit of work's first statement (`SET_CONTEXT`,
+marked with `TENANT_CONTEXT_OPTION`) marks the transaction, and the first other statement of an unmarked
+transaction logs `tenant_context_missing` with the entry point that ran it. Gate G2 needs seven days without
+one before R0.2.
 
 The mark lives in the connection's `info`, which a pooled connection keeps between borrowers, so every
 BEGIN, COMMIT and ROLLBACK clears it. The line names the route only: the async caller's frames are not on the

@@ -1,6 +1,6 @@
-"""Tenant revision 0007 stops before any statement when its target is not ready (P2-S04-T04).
+"""Tenant revisions 0007 and 0008 stop before any statement when their target is not ready (P2-S04-T04, T05).
 
-Its effect on the catalog is proven on Postgres by tests/integration/test_tenant_policies.py.
+Their effect on the catalog is proven on Postgres by tests/integration/test_tenant_policies.py.
 """
 
 import importlib.util
@@ -14,9 +14,7 @@ from clinic.config import SchemaSet
 
 from .test_config import make_settings
 
-REVISION = (
-    Path(__file__).resolve().parents[2] / "migrations" / "tenant" / "versions" / "0007_tenant_policies.py"
-)
+VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "tenant" / "versions"
 NEW_ROLES = {"clinic_test_agent_state", "clinic_test_analytics_ro"}
 
 
@@ -41,9 +39,8 @@ class RecordingOp:
         self.statements.append(statement)
 
 
-@pytest.fixture
-def revision() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("revision_0007", REVISION)
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"revision_{name}", VERSIONS / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -52,8 +49,9 @@ def revision() -> ModuleType:
 
 
 def test_a_cluster_without_the_phase_2_roles_is_refused_before_any_statement(
-    revision: ModuleType, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    revision = load("0007_tenant_policies")
     schema_set = SchemaSet.named(make_settings(), "test")
     op = RecordingOp(schema_set, {"clinic_test_app", "clinic_test_gateway", "clinic_test_maintenance"})
     monkeypatch.setattr(revision, "op", op)
@@ -64,10 +62,20 @@ def test_a_cluster_without_the_phase_2_roles_is_refused_before_any_statement(
 
 
 @pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
-@pytest.mark.parametrize("field", ["app_role", "maintenance_role", "agent_state_role", "analytics_ro_role"])
-def test_an_unsafe_role_name_never_reaches_a_statement(
-    revision: ModuleType, monkeypatch: pytest.MonkeyPatch, field: str, direction: str
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("0007_tenant_policies", "app_role"),
+        ("0007_tenant_policies", "maintenance_role"),
+        ("0007_tenant_policies", "agent_state_role"),
+        ("0007_tenant_policies", "analytics_ro_role"),
+        ("0008_drop_app_access", "app_role"),
+    ],
+)
+def test_an_unsafe_name_never_reaches_a_statement(
+    monkeypatch: pytest.MonkeyPatch, name: str, field: str, direction: str
 ) -> None:
+    revision = load(name)
     names = {**vars(SchemaSet.named(make_settings(), "test")), field: "clinic_app; drop role x\n"}
     op = RecordingOp(SchemaSet(**names), set())
     monkeypatch.setattr(revision, "op", op)
