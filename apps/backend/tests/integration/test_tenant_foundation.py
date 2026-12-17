@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
-from clinic.config import SchemaSet, Settings
+from clinic.config import Settings
 from clinic.db.models import Doctor
 from fingerprint import PHASE1_TABLES, TableFingerprint, fingerprint_tables
 
@@ -204,11 +204,6 @@ async def seed_phase1(engine: AsyncEngine, schema: str) -> None:
     async with schema_tx(engine, schema) as conn:
         for statement in PHASE1_SEED:
             await conn.execute(text(statement), {name: params[name] for name in _BIND.findall(statement)})
-
-
-@pytest.fixture
-def roles(settings: Settings) -> SchemaSet:
-    return SchemaSet.named(settings, "test")
 
 
 @pytest.fixture
@@ -483,12 +478,10 @@ async def test_current_tenant_id_fails_closed_without_a_context(
         assert await conn.scalar(text("select current_tenant_id()")) == TENANT_B_ID
 
 
-async def test_new_tables_are_born_final(
-    settings: Settings, roles: SchemaSet, migrator_engine: AsyncEngine
-) -> None:
+async def test_new_tables_are_born_final(settings: Settings, migrator_engine: AsyncEngine) -> None:
     """Rule M-11 and template T1: tenant_id uuid NOT NULL defaulting to the helper (organisations: its key),
-    RLS enabled and forced, one tenant_isolation policy for the runtime roles and the owner; the helper is a
-    stable invoker function with an empty search_path that PUBLIC cannot execute."""
+    RLS enabled and forced, the tenant_isolation policy; the helper is a stable invoker function with an empty
+    search_path that PUBLIC cannot execute. Revision 0007's tests cover the policy's roles and every grant."""
     schema = settings.db_test_schema
     async with migrator_engine.connect() as conn:
         tables = {
@@ -509,7 +502,7 @@ async def test_new_tables_are_born_final(
             (row.tablename, row.policyname): row
             for row in await conn.execute(
                 text(
-                    "select tablename, policyname, permissive, cmd, roles::text[] as roles, qual, with_check "
+                    "select tablename, policyname, permissive, cmd, qual, with_check "
                     "from pg_policies where schemaname = :schema and tablename = any(:tables)"
                 ),
                 {"schema": schema, "tables": list(NEW_TABLES)},
@@ -519,32 +512,14 @@ async def test_new_tables_are_born_final(
             await conn.execute(
                 text(
                     "select p.prosecdef, p.proconfig, p.provolatile::text, p.proparallel::text, "
-                    "has_function_privilege('public', p.oid, 'EXECUTE') as public_exec, "
-                    "has_function_privilege(:app, p.oid, 'EXECUTE') as app_exec, "
-                    "has_function_privilege(:gateway, p.oid, 'EXECUTE') as gateway_exec, "
-                    "has_function_privilege(:maintenance, p.oid, 'EXECUTE') as maintenance_exec, "
-                    "has_function_privilege('clinic_migrator', p.oid, 'EXECUTE') as migrator_exec "
+                    "has_function_privilege('public', p.oid, 'EXECUTE') as public_exec "
                     "from pg_proc p where p.oid = to_regprocedure(:name)"
                 ),
-                {
-                    "app": roles.app_role,
-                    "gateway": roles.gateway_role,
-                    "maintenance": roles.maintenance_role,
-                    "name": f"{schema}.current_tenant_id()",
-                },
+                {"name": f"{schema}.current_tenant_id()"},
             )
         ).one()
-        privileges: dict[tuple[str, str, str], bool] = {}
-        for role in (roles.app_role, roles.gateway_role):
-            for table in NEW_TABLES:
-                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
-                    privileges[role, table, privilege] = await conn.scalar(
-                        text("select has_table_privilege(:role, :table, :privilege)"),
-                        {"role": role, "table": f"{schema}.{table}", "privilege": privilege},
-                    )
     assert set(tables) == set(NEW_TABLES)
     assert {name for name, _ in policies} == set(NEW_TABLES)
-    runtime = sorted([roles.app_role, roles.gateway_role, roles.maintenance_role, "clinic_migrator"])
     predicate = f"(tenant_id = ( SELECT {schema}.current_tenant_id() AS current_tenant_id))"
     for name, row in tables.items():
         assert (row.relrowsecurity, row.relforcerowsecurity, row.attnotnull, row.type) == (
@@ -552,20 +527,12 @@ async def test_new_tables_are_born_final(
         ), name  # fmt: skip
         assert row.dflt == (None if name == "organisations" else f"{schema}.current_tenant_id()"), name
         policy = policies[name, "tenant_isolation"]
-        assert (policy.permissive, policy.cmd, sorted(policy.roles)) == ("PERMISSIVE", "ALL", runtime), name
+        assert (policy.permissive, policy.cmd) == ("PERMISSIVE", "ALL"), name
         assert (policy.qual, policy.with_check) == (predicate, predicate), name
     assert (helper.prosecdef, helper.proconfig, helper.provolatile, helper.proparallel) == (
         False, ['search_path=""'], "s", "s"
     )  # fmt: skip
-    executable = (helper.app_exec, helper.gateway_exec, helper.maintenance_exec, helper.migrator_exec)
-    assert (helper.public_exec, *executable) == (
-        False, True, True, True, True
-    )  # fmt: skip
-    # The app role has DML on every new table (0001's default privileges); the gateway only inserts webhooks.
-    assert {key for key, allowed in privileges.items() if key[0] == roles.app_role and not allowed} == set()
-    assert {key for key, allowed in privileges.items() if key[0] == roles.gateway_role and allowed} == {
-        (roles.gateway_role, "webhook_inbox", "INSERT")
-    }
+    assert helper.public_exec is False
 
 
 # One valid row per shared-kernel table, written under the tenant in context (tenant_id from its default).
@@ -604,6 +571,7 @@ def with_explicit_tenant(insert: str) -> str:
 
 
 async def add_organisation(engine: AsyncEngine, schema: str, tenant: uuid.UUID, name: str) -> None:
+    """As the owner: from revision 0007 the app role cannot create a tenant's root rows."""
     async with schema_tx(engine, schema, tenant) as conn:
         await conn.execute(
             text(
@@ -616,14 +584,14 @@ async def add_organisation(engine: AsyncEngine, schema: str, tenant: uuid.UUID, 
 
 
 async def test_new_tables_isolate_tenants_and_refuse_work_without_a_context(
-    settings: Settings, clean_db: None, test_engine: AsyncEngine
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
     """NFR-SEC-6 for the new tables, as clinic_test_app: tenant B sees and changes none of tenant A's rows,
     cannot write a row for A, and no statement runs without a context (SQLSTATE 42501)."""
     schema = settings.db_test_schema
     tenant_a = uuid.uuid7()
-    await add_organisation(test_engine, schema, tenant_a, "Hospital A")
-    await add_organisation(test_engine, schema, TENANT_B_ID, "Hospital B")
+    await add_organisation(migrator_engine, schema, tenant_a, "Hospital A")
+    await add_organisation(migrator_engine, schema, TENANT_B_ID, "Hospital B")
     for insert in KERNEL_ROWS.values():
         async with schema_tx(test_engine, schema, tenant_a) as conn:
             await conn.execute(text(insert))
