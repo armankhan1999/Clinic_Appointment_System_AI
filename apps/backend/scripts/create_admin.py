@@ -22,6 +22,9 @@ from clinic.services.staff_auth import InvalidUsernameError, StaffAuthService, W
 from clinic.shared.db import install_context_guard
 from clinic.shared.tenancy import Actor, tenant_one_scope
 
+# Revision 0006: a staff user's tenant must have an organisations row.
+TENANT_MISSING_CONSTRAINT = "fk_staff_users_tenant_id"
+
 
 class AdminBootstrapError(Exception):
     """A user-facing reason the account was not created."""
@@ -52,6 +55,11 @@ async def create_admin(
     except (WeakPasswordError, InvalidUsernameError) as exc:
         raise AdminBootstrapError(f"Not created: {exc}.") from exc
     except IntegrityError as exc:
+        if constraint_name(exc) == TENANT_MISSING_CONSTRAINT:
+            raise AdminBootstrapError(
+                "Not created: tenant 1 has no organisations row yet. Run scripts/seed.py first, or migrate a "
+                "database that holds the clinic's settings (revision 0004 creates the row from them)."
+            ) from exc
         if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
             raise
         raise AdminBootstrapError(f"Not created: the username {username!r} already exists.") from exc

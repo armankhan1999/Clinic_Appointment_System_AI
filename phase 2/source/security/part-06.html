@@ -29,7 +29,7 @@
  ═══════════ TB-07 (tenant context set per transaction: SET LOCAL app.tenant_id) ══════════════╪═════════════
                      ▼                                     ▼                               ▼
  ┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
- │ Postgres (FORCE RLS) · S3 tenants/{tenant}/... (SSE-KMS) · Valkey t:{tenant}:... · audit chain          │
+ │ Postgres (FORCE RLS) · S3 {tenant}/... (SSE-KMS) · Valkey t:{tenant}:... · audit chain                  │
  └──────────────────────────────────────────────────────────────────────────────────────────────────────┘
 </pre><figcaption>Patient channels. Every inbound path is verified at its boundary, stored once, and processed under one tenant's context.</figcaption></figure>
 <div class="table-wrap"><table class="data"><caption>Patient-channel flows and their checks</caption>

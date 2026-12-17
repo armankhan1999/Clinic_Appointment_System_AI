@@ -229,7 +229,7 @@ C = [
      ["P2", "P4"]),
     ("CTL-18", "authz", "Tenant-namespaced keys in every store",
      "One key builder per store, and a lint rule that rejects hand-built keys: Valkey <code>t:{tenant}:...</code>; S3 "
-     "<code>tenants/{tenant}/{context}/{uuid}</code> with task-role IAM conditions on the prefix; SQS "
+     "<code>{tenant}/{context}/{uuid}</code> with task-role IAM conditions on the prefix; SQS "
      "<code>tenant_id</code> attribute; vector chunks with <code>tenant_id</code> and RLS; LangGraph threads "
      "<code>tenant_id:conversation_id</code>; tenant ID on every log record and trace; in-process memory keyed by tenant "
      "and person.",

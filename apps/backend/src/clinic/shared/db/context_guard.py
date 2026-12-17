@@ -51,6 +51,10 @@ def install_context_guard(engine: Engine | AsyncEngine, *, on_miss: MissHandler 
     _guarded.add(sync_engine)
 
     def forget(conn: Connection) -> None:
+        # A lost connection took its `info` along. Asking for it would raise PendingRollbackError, and the
+        # caller would see that instead of the outage.
+        if conn.invalidated:
+            return
         conn.info.pop(_CONTEXT_SET, None)
         conn.info.pop(_REPORTED, None)
 

@@ -24,7 +24,7 @@ from clinic.db.models import Base
 from clinic.db.session import make_engine
 from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
-from clinic.shared.tenancy import Actor, tenant_one_context, tenant_one_scope
+from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_context, tenant_one_scope
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TEST_ACTOR = Actor(kind="system", audit_id="integration-test")
@@ -108,6 +108,15 @@ async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
     async with migrator_engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         await conn.execute(text(f'ALTER SEQUENCE "{schema}".appointment_ref_seq RESTART WITH 1'))
+        # Tenant 1 exists, as revision 0004 made it: the root tables reference organisations (revision 0006).
+        await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
+        await conn.execute(
+            text(
+                f'INSERT INTO "{schema}".organisations (tenant_id, legal_name, display_name, kind) '  # noqa: S608
+                "VALUES (:t, 'Demo Family Clinic', 'Demo Family Clinic', 'clinic')"
+            ),
+            {"t": TENANT_1_ID},
+        )
 
 
 @pytest.fixture

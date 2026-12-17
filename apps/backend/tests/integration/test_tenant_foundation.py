@@ -116,6 +116,20 @@ async def tables_in(engine: AsyncEngine, schema: str) -> set[str]:
         return set(rows.scalars())
 
 
+async def tenant_rows(engine: AsyncEngine, schema: str, tenant: uuid.UUID) -> dict[str, int]:
+    """One tenant's rows in organisations and outbox_events (forced: read under its context) and doctors."""
+    async with schema_tx(engine, schema, tenant) as conn:
+        return {
+            table: (
+                await conn.execute(
+                    text(f"select count(*) from {table} where tenant_id = :t"),  # noqa: S608  # constants
+                    {"t": tenant},
+                )
+            ).scalar_one()
+            for table in ("organisations", "outbox_events", "doctors")
+        }
+
+
 async def tables_with_column(engine: AsyncEngine, schema: str, column: str) -> set[str]:
     async with engine.connect() as conn:
         rows = await conn.execute(
@@ -289,14 +303,8 @@ async def test_downgrade_restores_phase1_and_continues_the_reference_numbers(
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()
+    # clean_db onboarded tenant 1 (its organisations row); its counter is set here.
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
-        await conn.execute(
-            text(
-                "insert into organisations (tenant_id, legal_name, display_name, kind) "
-                "values (:t, 'Demo Family Clinic', 'Demo Family Clinic', 'clinic')"
-            ),
-            {"t": TENANT_1_ID},
-        )
         await conn.execute(
             text(
                 "insert into tenant_counters (counter, prefix, next_value) values ('appointment', 'APT', 50)"
@@ -327,8 +335,13 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
     loss is approved."""
     schema = settings.db_test_schema
     async with session_factory() as session:
+        # The settings row lets the re-upgrade's 0004 recreate tenant 1's organisation for the doctor (0006).
+        await make_clinic_settings(session)
         await make_doctor(session)
         await session.commit()
+    # Revision 0005 refuses a second tenant too (test_tenant_keys.py), so this test starts below it.
+    run_alembic(settings, "downgrade", "0004")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await conn.execute(
             text(
@@ -349,6 +362,7 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
             text("insert into doctors (name, specialty, tenant_id) values ('Dr. Sunrise', 'Cardiology', :t)"),
             {"t": TENANT_B_ID},
         )
+    f0 = await fingerprints(migrator_engine, schema)
     try:
         with pytest.raises(subprocess.CalledProcessError) as caught:
             run_alembic(settings, "downgrade", "0003")
@@ -362,6 +376,26 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
         assert await tables_in(migrator_engine, schema) == set(PHASE1_TABLES) | set(NEW_TABLES)
         assert await tables_with_column(migrator_engine, schema, "tenant_id") >= set(PHASE1_TABLES)
 
+        # Security review M1: without tenant_id, tenant B's doctor would merge into tenant 1's data, so an
+        # approved data loss does not cover another tenant's Phase 1 rows.
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "-x", "allow_data_loss=0004", "downgrade", "0003")
+        output = caught.value.stderr + caught.value.stdout
+        assert "0004 downgrade refused" in output
+        assert "no flag overrides this" in output
+        assert "'doctors (other tenants)': 1" in output
+        assert "Sunrise" not in output
+        await reset_engines(migrator_engine, test_engine)
+        assert await tables_in(migrator_engine, schema) == set(PHASE1_TABLES) | set(NEW_TABLES)
+        assert await tables_with_column(migrator_engine, schema, "tenant_id") >= set(PHASE1_TABLES)
+        assert await fingerprints(migrator_engine, schema) == f0
+        assert await tenant_rows(migrator_engine, schema, TENANT_B_ID) == {
+            "organisations": 1, "outbox_events": 1, "doctors": 1,
+        }  # fmt: skip
+
+        # The flag still covers rows in this revision's own tables once no other tenant's Phase 1 row is left.
+        async with schema_tx(migrator_engine, schema) as conn:
+            await conn.execute(text("delete from doctors where tenant_id = :t"), {"t": TENANT_B_ID})
         run_alembic(settings, "-x", "allow_data_loss=0004", "downgrade", "0003")
         await reset_engines(migrator_engine, test_engine)
         assert await tables_in(migrator_engine, schema) == set(PHASE1_TABLES)
@@ -370,13 +404,44 @@ async def test_downgrade_refuses_while_rows_it_did_not_create_exist(
         await reset_engines(migrator_engine, test_engine)
 
 
+async def test_upgrade_counts_a_clinic_name_too_short_for_the_organisation(
+    settings: Settings, at_0003: None, migrator_engine: AsyncEngine
+) -> None:
+    """Security review L1: a check constraint must not be the detector, because the driver's message would
+    carry the failing row (its DETAIL) into the deploy log. The name rules are counted first."""
+    schema = settings.db_test_schema
+    async with schema_tx(migrator_engine, schema) as conn:
+        await conn.execute(
+            text(
+                "insert into clinic_settings (id, clinic_name, phone, address, staff_hours_text, timezone, "
+                "emergency_number) values (1, 'Q', '+12025550100', '12 Example Road', 'Daily', "
+                "'Asia/Kolkata', '112')"
+            )
+        )
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "upgrade", "0004")
+        output = caught.value.stderr + caught.value.stdout
+        assert "0004 upgrade refused: 1 clinic_settings row" in output
+        assert "Failing row" not in output
+        assert "CheckViolation" not in output
+        await reset_engines(migrator_engine)
+        assert await tables_in(migrator_engine, schema) == set(PHASE1_TABLES)
+    finally:
+        async with schema_tx(migrator_engine, schema) as conn:
+            await conn.execute(text("delete from clinic_settings"))
+
+
 async def test_an_upgrade_that_cannot_get_its_lock_rolls_back_whole_and_reruns(
     settings: Settings, at_0003: None, migrator_engine: AsyncEngine
 ) -> None:
-    """Rules M-2 and M-3: lock_timeout stops the revision, nothing of it stays, and a re-run completes."""
+    """Rules M-2 and M-3: lock_timeout stops the revision, nothing of it stays, and a re-run completes.
+    P2-S05-AC3: after the re-run every row is tenant 1's through the constant default, with no table rewritten
+    and no row updated (no batches)."""
     schema = settings.db_test_schema
     await seed_phase1(migrator_engine, schema)
     f0 = await fingerprints(migrator_engine, schema)
+    identity_before = await physical_identity(migrator_engine, schema)
     async with schema_tx(migrator_engine, schema) as holder:
         # A reader that stays in its transaction: SHARE is compatible, ALTER TABLE's ACCESS EXCLUSIVE is not.
         await holder.execute(text("lock table audit_log in access share mode"))
@@ -392,6 +457,12 @@ async def test_an_upgrade_that_cannot_get_its_lock_rolls_back_whole_and_reruns(
     await reset_engines(migrator_engine)
     assert await tables_with_column(migrator_engine, schema, "tenant_id") >= set(PHASE1_TABLES)
     assert await fingerprints(migrator_engine, schema) == f0
+    assert await physical_identity(migrator_engine, schema) == identity_before
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        for table in PHASE1_TABLES:
+            # A name from the frozen Phase 1 list; the tenant is bound.
+            others = f"select count(*) from {table} where tenant_id is distinct from :t"  # noqa: S608
+            assert await conn.scalar(text(others), {"t": TENANT_1_ID}) == 0, table
 
 
 async def test_current_tenant_id_fails_closed_without_a_context(
@@ -591,8 +662,8 @@ async def test_new_tables_isolate_tenants_and_refuse_work_without_a_context(
 async def test_phase1_code_without_a_context_keeps_writing_tenant_1_rows(
     settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
 ) -> None:
-    """Until revision 0009 the Phase 1 tables keep app_access and the tenant-1 constant default, so code
-    that sets no context works and every row it writes is tenant 1's (data LLD 4.3)."""
+    """Until revision 0008 the Phase 1 tables keep app_access, and until 0009 the tenant-1 constant default,
+    so code that sets no context works and every row it writes is tenant 1's (data LLD 4.3, 4.5)."""
     schema = settings.db_test_schema
     async with session_factory() as session:
         doctor, patient = await make_doctor(session), await make_patient(session)

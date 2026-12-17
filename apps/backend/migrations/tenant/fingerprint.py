@@ -1,9 +1,10 @@
 """Row counts and ordered SHA-256 hashes of the Phase 1 tables (data LLD 4.3).
 
-Shared by tenant revisions 0004-0006 (fingerprint before and after, refuse on any difference), the
-Paris-to-Mumbai move script (data LLD 4.8, P1-S08-AC2) and the move of a tenant to a dedicated cluster
-(data LLD 2.7). Importable as `fingerprint`: alembic.ini prepends this folder for the tenant history, and
-pytest and mypy list it in pyproject.toml.
+Shared by tenant revision 0004 (fingerprint before and after, refuse on any difference), the rollback
+proof around revisions 0004-0006 (scripts/rollback_proof.py: F0, F1, F2; 0005 and 0006 change keys only,
+so they take no fingerprint themselves), the Paris-to-Mumbai move script (data LLD 4.8, P1-S08-AC2) and the
+move of a tenant to a dedicated cluster (data LLD 2.7). Importable as `fingerprint`: alembic.ini prepends
+this folder for the tenant history, and pytest and mypy list it in pyproject.toml.
 
 - The column lists are frozen copies of Phase 1 (0001_baseline.py, 0003_login_failures.py), so a column
   added by a later revision never changes a hash. They include each primary key and updated_at.

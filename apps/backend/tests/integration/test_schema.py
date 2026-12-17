@@ -92,7 +92,8 @@ async def test_partial_unique_index_on_booked_slots_exists(
         )
     assert indexdef is not None
     assert "CREATE UNIQUE INDEX" in indexdef
-    assert "(doctor_id, start_time)" in indexdef
+    # Rebuilt by revision 0005 with tenant_id leading, same name and predicate (P2-S04-AC4).
+    assert "(tenant_id, doctor_id, start_time)" in indexdef
     assert "WHERE (status = 'booked'::text)" in indexdef
 
 

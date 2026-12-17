@@ -25,6 +25,7 @@ from clinic.db.models import Appointment, Doctor, Patient
 from clinic.db.session import make_engine, make_session_factory
 from clinic.domain.slots import format_time_12h
 from clinic.shared.db import install_context_guard
+from clinic.shared.db.counters import allocate_appointment_ref
 from clinic.shared.tenancy import Actor, tenant_one_scope
 
 MARKER = "Playwright "
@@ -140,6 +141,7 @@ async def add_appointments(
     """Booked rows written directly: the booking service refuses past and off-grid times on purpose."""
     rows = [
         Appointment(
+            ref=await allocate_appointment_ref(session),
             patient_id=patient.id,
             doctor_id=doctor.id,
             start_time=start,
@@ -153,8 +155,6 @@ async def add_appointments(
     ]
     session.add_all(rows)
     await session.flush()
-    for row in rows:
-        await session.refresh(row, ["ref"])  # assigned by the database sequence
     return rows
 
 

@@ -1,10 +1,19 @@
 """Booking (FR-04, FR-05, BR-03, E2-S3, E2-S4).
 
 `precheck` is read-only (used when the agent stages a booking, E2-S3-AC1). `book` runs in one transaction:
-lock the patient row (serialises one patient's parallel taps for the limits, E7-S4-AC2), re-validate the
-slot, leave, window and limits (MP-04), insert, and let the database's partial unique index and exclusion
-constraint settle any race between patients (E2-S4-AC1). The same transaction writes the
-`appointment.booked` outbox row, so the event exists only if the booking committed (P4-S01-AC1).
+lock the patient row (serialises one patient's parallel taps for the limits, E7-S4-AC2) and the doctor row
+(settles a race with a leave, E6-S3-AC3), re-validate the slot, leave, window and limits (MP-04), take the
+reference, insert, and let the database's partial unique index and exclusion constraint settle any race
+between patients (E2-S4-AC1). The same transaction writes the `appointment.booked` outbox row, so the event
+exists only if the booking committed (P4-S01-AC1).
+
+Lock order: patient, doctor, the appointment being moved, the tenant's reference counter, then the writes.
+- Patient: FOR NO KEY UPDATE, here and in services/patients.py, so that rows that reference the patient
+  (notices, tickets, alerts) do not wait for it at their foreign key.
+- Doctor: FOR KEY SHARE, the lock the new row's foreign key needs anyway, taken before the slot is checked.
+  Bookings share it. A leave takes the doctor FOR UPDATE (services/admin.py), so it waits for the bookings
+  under way and counts them as affected, and a booking that waited for a leave reads that leave.
+- Counter: its holder must never wait for a booking queued behind it, so nothing is written before it.
 """
 
 from collections.abc import Callable
@@ -26,6 +35,7 @@ from clinic.services.audit import ActorType, AuditService
 from clinic.services.availability import DoctorCalendar, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.shared.db import UnitOfWork, tenant_session
+from clinic.shared.db.counters import allocate_appointment_ref
 from clinic.shared.events import APPOINTMENT_BOOKED
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.tenancy import current_tenant
@@ -247,16 +257,22 @@ class BookingService:
                 patient = await session.scalar(
                     select(Patient)
                     .where(Patient.id == patient_id, Patient.deleted_at.is_(None))
-                    .with_for_update()
+                    .with_for_update(key_share=True)
                 )
                 if patient is None:
                     return BookingOutcome(ResultCode.NOT_FOUND)
+                await session.scalar(
+                    select(Doctor.id)
+                    .where(Doctor.id == doctor_id)
+                    .with_for_update(read=True, key_share=True)  # before the check: lock order above
+                )
                 check, _ = await self._check(session, view, now, patient_id, doctor_id, slot_start, None)
                 if check.code is not ResultCode.SLOT_TAKEN:
                     if check.code is not ResultCode.OK or check.slot is None:
                         self._audit(session, actor_type, actor_id, audit_args, check.code, patient_id)
                         return BookingOutcome(check.code, check.doctor_name, check.slot, reason=check.reason)
                     appointment = Appointment(
+                        ref=await allocate_appointment_ref(session),
                         patient_id=patient_id,
                         doctor_id=doctor_id,
                         start_time=check.slot.start,
@@ -424,7 +440,15 @@ class BookingService:
         appointment: AppointmentView | None = None
         try:
             async with tenant_session(self._session_factory) as session:
-                await session.scalar(select(Patient.id).where(Patient.id == patient_id).with_for_update())
+                await session.scalar(
+                    select(Patient.id).where(Patient.id == patient_id).with_for_update(key_share=True)
+                )
+                await session.scalar(
+                    select(Doctor.id)
+                    .join(Appointment, Appointment.doctor_id == Doctor.id)
+                    .where(Appointment.id == appointment_id, Appointment.patient_id == patient_id)
+                    .with_for_update(read=True, key_share=True, of=Doctor)  # before the appointment
+                )
                 appointment = await self._locked(session, patient_id, appointment_id)
                 if appointment is None:
                     return ChangeOutcome(ResultCode.NOT_FOUND)
@@ -441,6 +465,7 @@ class BookingService:
                             session, "appointment.reschedule", appointment, check.code, patient_id
                         )
                         return ChangeOutcome(check.code, appointment, reason=check.reason)
+                    ref = await allocate_appointment_ref(session)  # before the first write: lock order above
                     old = await session.get_one(Appointment, appointment_id)
                     old.status = "cancelled"
                     old.cancelled_at = now
@@ -448,6 +473,7 @@ class BookingService:
                     old.cancel_reason = "Rescheduled by the patient"
                     await session.flush()
                     new = Appointment(
+                        ref=ref,
                         patient_id=patient_id,
                         doctor_id=appointment.doctor_id,
                         start_time=check.slot.start,

@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import event, insert, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, UOWTransaction
 from structlog.testing import capture_logs
 from telegram.ext import ContextTypes
@@ -179,6 +179,21 @@ def _rename(schema: str, kind: str, table: str, old: str, new: str) -> str:
     return f'ALTER TABLE "{schema}"."{table}" RENAME CONSTRAINT "{old}" TO "{new}"'
 
 
+async def _current_name(conn: AsyncConnection, schema: str, kind: str, names: tuple[str, str]) -> str:
+    if kind == "index":
+        query = (
+            "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = :s and c.relname = any(:names)"
+        )
+    else:
+        query = (
+            "select c.conname from pg_constraint c join pg_namespace n on n.oid = c.connamespace "
+            "where n.nspname = :s and c.conname = any(:names)"
+        )
+    [name] = (await conn.execute(text(query), {"s": schema, "names": list(names)})).scalars().all()
+    return str(name)
+
+
 @asynccontextmanager
 async def key_names(
     settings: Settings,
@@ -186,20 +201,23 @@ async def key_names(
     generation: Generation,
     keys: list[tuple[str, str, str, str]],
 ) -> AsyncIterator[None]:
-    """Give the keys their per-tenant names for the block, as 0005 and 0018 will; Phase 1 names stay."""
-    if generation == "phase1":
-        yield
-        return
+    """Give the keys the generation's names for the block, whichever name the schema holds now (0005 gives
+    the user-name key its per-tenant name, 0018 the slot keys), and put them back afterwards."""
     schema = settings.db_test_schema
+    renamed: list[tuple[str, str, str, str]] = []
     async with migrator_engine.begin() as conn:
-        for kind, table, old, new in keys:
-            await conn.execute(text(_rename(schema, kind, table, old, new)))
+        for kind, table, phase1, per_tenant in keys:
+            current = await _current_name(conn, schema, kind, (phase1, per_tenant))
+            wanted = phase1 if generation == "phase1" else per_tenant
+            if current != wanted:
+                await conn.execute(text(_rename(schema, kind, table, current, wanted)))
+                renamed.append((kind, table, current, wanted))
     try:
         yield
     finally:
         async with migrator_engine.begin() as conn:
-            for kind, table, old, new in keys:
-                await conn.execute(text(_rename(schema, kind, table, new, old)))
+            for kind, table, current, wanted in renamed:
+                await conn.execute(text(_rename(schema, kind, table, wanted, current)))
 
 
 @asynccontextmanager

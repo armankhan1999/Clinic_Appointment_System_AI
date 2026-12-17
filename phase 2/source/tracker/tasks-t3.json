@@ -1038,7 +1038,7 @@
       "story": "E04-S08",
       "layer": "INT",
       "title": "Deliver signed webhooks with dual signatures, retries and rebinding-safe connections",
-      "detail": "Implement the `outbound-webhooks` consumer: payload of ids and status only (BE-30 schema, `schema_version`), plus DPO-approved fields when present; headers `SlotSense-Webhook-Id`, `SlotSense-Webhook-Timestamp` and `SlotSense-Signature: v1=<hex HMAC-SHA256 of timestamp.body>`, with a second `v1=` value for the previous secret during the 24-hour window; 10 s timeout; retries with jitter over about 22 hours, then a `dead_letters` row and an alert to the tenant's IT admin; the host is re-resolved and re-checked at every delivery and the connection goes to the checked address with the original host for TLS. Done when: E04-S08-AC1 to AC5 pass delivery tests against a local receiver.",
+      "detail": "Implement the `outbound-webhooks` consumer: payload of ids and status only (BE-30 schema, `schema_version`), plus DPO-approved fields when present; headers `SlotSense-Webhook-Id`, `SlotSense-Webhook-Timestamp` and `SlotSense-Signature: v1=<hex HMAC-SHA256 of timestamp.body>`, with a second `v1=` value for the previous secret during the 24-hour window; 10 s timeout; retries with jitter over about 22 hours on the schedule of backend LLD 10.11 (the queue consumer's own backoff ends much sooner and does not follow it), then a `dead_letters` row and an alert to the tenant's IT admin; the host is re-resolved and re-checked at every delivery and the connection goes to the checked address with the original host for TLS. Done when: E04-S08-AC1 to AC5 pass delivery tests against a local receiver.",
       "agent": "slotsense-integration-engineer",
       "estimate_h": 8,
       "depends_on": [

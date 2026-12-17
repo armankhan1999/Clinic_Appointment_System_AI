@@ -66,7 +66,8 @@ story(
       "Done when: P4-S02-AC1, AC2, AC4 and AC5 pass.",
       8, acs=[1, 2, 4, 5], deps=["T01", "P2-S03-T03"]),
     t("OPS", "Create the large-payload bucket with tenant prefixes and SSE-KMS",
-      "S3 bucket for message payloads with SSE-KMS, public access blocked, lifecycle expiry after the source-queue retention, and a "
+      "S3 bucket for message payloads with SSE-KMS, public access blocked, lifecycle expiry no sooner than 22 days "
+      "(4 days in the source queue, 14 in its dead-letter queue and 4 more after a redrive, so no waiting message loses its payload), and a "
       "policy allowing only the producing and consuming task roles. Done when: P4-S02-AC5 holds.",
       2, acs=[5], deps=["T01"]),
     t("SEC", "Review queue policies and tenant-prefixed payload storage",
@@ -92,7 +93,9 @@ story(
     t("BE", "Run the worker with long polling and graceful shutdown",
       "`apps/backend/src/clinic/entrypoints/worker.py --queues <list>`: SQS long polling per queue with bounded concurrency, the relay "
       "loop, a health port reporting the last successful poll; on SIGTERM it stops polling, extends visibility for messages it can finish "
-      "or returns the rest within 30 s, and exits cleanly. Done when: P4-S03-AC3 passes.",
+      "or returns the rest within 30 s, and exits cleanly. While the database is unreachable it stops receiving and resumes when the database "
+      "answers: five receives last about 75 s, so a longer outage would otherwise dead-letter every message in flight. Done when: "
+      "P4-S03-AC3 passes.",
       6, acs=[3], deps=["P4-S02-T03"]),
     t("BE", "Run the scheduler as a single leader under a Postgres advisory lock",
       "`apps/backend/src/clinic/entrypoints/scheduler.py` (backend LLD 8.5): a dedicated direct connection calls `pg_try_advisory_lock` "
