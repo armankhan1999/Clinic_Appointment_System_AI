@@ -40,7 +40,7 @@ uq uq_channel_accounts_external (tenant_id, channel, external_account_id)
 ck ck_channel_accounts_voice_only CHECK (channel = 'voice' OR (call_hours_doc IS NULL AND failover_number IS NULL AND dlt_evidence_document_id IS NULL AND outbound_enabled_at IS NULL AND outbound_suspended_at IS NULL))
 ck ck_channel_accounts_outbound CHECK (outbound_enabled_at IS NULL OR (outbound_cli_declared_at IS NOT NULL AND dlt_evidence_document_id IS NOT NULL))
 ck ck_channel_accounts_failover CHECK (failover_number IS NULL OR failover_number ~ '^\+91[0-9]{10}$')
-fk tenant_id, dlt_evidence_document_id -> documents(tenant_id, id) restrict -- the column is created in {{0014}}; the key is added NOT VALID there and validated in {{0024}}, which creates [[documents]] (rule M-15)
+fk tenant_id, dlt_evidence_document_id -> documents(tenant_id, id) restrict -- the column is created in {{0014}}; the key is added and validated in {{0024}}, which creates [[documents]], because a key cannot name a table that does not exist
 ck ck_channel_accounts_active_secret CHECK (status <> 'active' OR channel = 'email' OR credentials_ct IS NOT NULL)
 ck ck_channel_accounts_flows CHECK ((flows_private_key_ct IS NULL AND flows_previous_private_key_ct IS NULL) OR channel = 'whatsapp')
 fk tenant_id, branch_id -> branches(tenant_id, id) restrict

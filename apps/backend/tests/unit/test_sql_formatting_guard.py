@@ -345,8 +345,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     },
     "migrations/tenant/steps.py": {
         "value": Checked(1, "one of the constants LOCK_TIMEOUT and INDEX_LOCK_TIMEOUT"),
-        "name": Checked(5, _CHECKED_STEPS),
-        "table": Checked(6, _CHECKED_STEPS),
+        "name": Checked(10, _CHECKED_STEPS),
+        "table": Checked(8, _CHECKED_STEPS),
+        "stand_in": Checked(1, "a checked name with the suffix _next"),
         "check": Checked(1, "a revision's own CHECK text, without values from outside"),
         "column": Checked(1, _CHECKED_STEPS),
         "key.table": Checked(1, _CHECKED_STEPS),
@@ -377,6 +378,25 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "key.name": Checked(1, "the constant IDENTITY_KEYS"),
         "where.schema": Checked(1, _CHECKED_NEWTABLES),
         "guard": Checked(1, "loop over the constant GUARDS"),
+    },
+    "migrations/tenant/versions/0013_patients_context.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "key.table": Checked(1, "a key of the module constant FOREIGN_KEYS"),
+        "key.name": Checked(1, "a key of the module constant FOREIGN_KEYS"),
+        "{4}": Checked(1, "not a field: the digit count in the regex of the last four digits"),
+    },
+    "migrations/tenant/versions/0014_channels.py": {
+        "where.schema": Checked(5, _CHECKED_NEWTABLES),
+        "where.policy_roles": Checked(1, _CHECKED_NEWTABLES + "; joined with the constant OWNER"),
+        "where.writers": Checked(1, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "where.roles.maintenance_role": Checked(1, _CHECKED_NEWTABLES),
+        "tenant": Checked(2, "the policy expression, built in the same function from a checked schema name"),
+        "{10}": Checked(1, "not a field: the digit count in the regex of ck_channel_accounts_failover"),
+    },
+    "migrations/tenant/versions/0016_phase1_channel_tables.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "where.writers": Checked(2, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "ONE_PER_APPOINTMENT": Checked(2, "module constant: the name of the Phase 1 unique key"),
     },
     "migrations/tenant/versions/0017_scheduling.py": {
         "where.schema": Checked(8, _CHECKED_NEWTABLES),

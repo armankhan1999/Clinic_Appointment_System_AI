@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import AuditLog, HandoffTicket, Patient
 from clinic.domain.results import ResultCode
+from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.services.handoff import HandoffService
 from clinic.services.patients import PatientService, PhoneCheck, RegistrationOutcome
 from clinic.services.tickets import TicketReason, TicketService
@@ -130,6 +131,33 @@ async def test_deleted_patient_is_treated_as_unknown(session_factory: Factory) -
     assert result.outcome == RegistrationOutcome.REGISTERED
     assert result.patient is not None
     assert result.patient.id != patient.id, "a deleted record must never be reactivated"
+
+
+async def test_deleting_a_patient_erases_their_account_holder(session_factory: Factory) -> None:
+    """Revision 0013 copied the Telegram ID to the holder, and the backfill job adds the encrypted number to
+    both: the deletion must clear every copy."""
+    number = {
+        "phone_ct": b"sealed", "phone_bidx": bytes(32), "phone_last4": "0150",
+        "enc_key_version": 1, "bidx_key_version": 1,
+    }  # fmt: skip
+    async with session_factory() as session:
+        patient = await make_patient(session, telegram_user_id=111, phone=PHONE)
+        for name, value in number.items():
+            setattr(patient, name, value)
+        session.add(AccountHolder(id=patient.id, telegram_user_id=111, **number))
+        await session.flush()
+        session.add(FamilyLink(account_holder_id=patient.id, patient_id=patient.id, relationship="self"))
+        await session.commit()
+    now = datetime.now(UTC)
+    await PatientService(session_factory).delete_patient(patient.id, now=now)
+    async with session_factory() as session:
+        holder = await session.get_one(AccountHolder, patient.id)
+        link = (await session.scalars(select(FamilyLink))).one()
+        stored = await session.get_one(Patient, patient.id)
+    for row in (holder, stored):
+        assert (row.phone_ct, row.phone_bidx, row.phone_last4) == (None, None, None)
+    assert (holder.telegram_user_id, holder.status, holder.erased_at) == (None, "erased", now)
+    assert (link.status, link.revoked_at) == ("revoked", now)
 
 
 async def test_flagging_a_phone_conflict_opens_one_ticket_for_the_owner(session_factory: Factory) -> None:

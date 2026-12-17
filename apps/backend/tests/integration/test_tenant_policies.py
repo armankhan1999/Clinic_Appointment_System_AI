@@ -15,10 +15,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.config import DbTarget, SchemaSet, Settings
+from clinic.db.models import Base
+from clinic.db.profiles import AppendOnlyRow
 from clinic.db.session import make_engine
 from clinic.shared.tenancy import TENANT_1_ID
 
 from .conftest import run_alembic
+from .test_schema_matches_models import CONTEXT_TABLES, PARTITIONS
 from .test_tenant_foundation import KERNEL_ROWS, TENANT_B_ID, reset_engines, schema_tx
 
 PHASE1_TABLES = (
@@ -30,6 +33,11 @@ ROOT_TABLES = ("organisations", "tenant_counters")
 KERNEL_TABLES = tuple(KERNEL_ROWS)
 APPEND_ONLY = "audit_log"
 TENANT_TABLES = (*ROOT_TABLES, *PHASE1_TABLES, *KERNEL_TABLES)
+# The tables of the contexts, from revision 0010 on.
+NEW_TABLES = tuple(table.name for table in CONTEXT_TABLES)
+NEW_APPEND_ONLY = {
+    mapper.class_.__tablename__ for mapper in Base.registry.mappers if AppendOnlyRow in mapper.class_.__mro__
+}
 DML = ("SELECT", "INSERT", "UPDATE", "DELETE")
 
 NO_CONTEXT = "42501 tenant context is not set"
@@ -197,6 +205,11 @@ async def policies(engine: AsyncEngine, schema: str) -> dict[tuple[str, str], tu
         }  # fmt: skip
 
 
+async def partitions(engine: AsyncEngine, schema: str) -> tuple[str, ...]:
+    async with schema_tx(engine, schema) as conn:
+        return tuple((await conn.execute(PARTITIONS)).scalars())
+
+
 # --- P2-S04-AC1: the policy on every tenant table ---
 
 
@@ -214,8 +227,9 @@ async def test_ac1_every_tenant_table_has_the_template_policy_and_no_policy_is_u
         tenant, tenant,
     )  # fmt: skip
     owner = frozenset({"clinic_migrator"})
+    tables = (*TENANT_TABLES, *NEW_TABLES, *await partitions(migrator_engine, schema))
     expected = {
-        **{(table, "tenant_isolation"): template for table in TENANT_TABLES},
+        **{(table, "tenant_isolation"): template for table in tables},
         ("organisations", "tenant_directory"): ("PERMISSIVE", "SELECT", owner, "true", None),
     }
     found = await policies(migrator_engine, schema)
@@ -244,7 +258,8 @@ async def test_ac1_every_tenant_table_is_forced_and_takes_tenant_id_from_the_con
         found = {row.relname: tuple(row)[1:] for row in rows}
     from_context = (True, True, True, f"{schema}.current_tenant_id()")
     # The organisation's key is the tenant itself, so whoever creates it names it.
-    assert found == {**every(TENANT_TABLES, from_context), "organisations": (True, True, True, None)}
+    tables = (*TENANT_TABLES, *NEW_TABLES, *await partitions(migrator_engine, schema))
+    assert found == {**every(tables, from_context), "organisations": (True, True, True, None)}
 
 
 # --- P2-S04-AC2: who may do what ---
@@ -296,6 +311,13 @@ def expected_grants(roles: SchemaSet) -> Grants:
             for table in (*PHASE1_TABLES, *KERNEL_TABLES) if table != APPEND_ONLY
             for role in (app, maintenance)
         },
+        **{
+            ("table", table, role): ("SELECT", "INSERT") if table in NEW_APPEND_ONLY else DML
+            for table in NEW_TABLES for role in (app, maintenance)
+        },
+        # A partition is reached through its table only, so it has no grant of its own.
+        **{("table", "inbox_items", role): ("SELECT",) for role in (app, maintenance)},
+        ("function", "ensure_partitions", maintenance): ("EXECUTE",),
         **{("table", APPEND_ONLY, role): ("SELECT", "INSERT") for role in (app, maintenance)},
         **{("table", table, app): ("SELECT", "UPDATE") for table in ROOT_TABLES},
         **{("table", table, maintenance): ("SELECT", "INSERT", "UPDATE") for table in ROOT_TABLES},
@@ -570,7 +592,8 @@ async def test_neither_0009_nor_0008_is_undone_while_a_second_tenant_exists(
         await add_root_rows(migrator_engine, schema, TENANT_B_ID)
         assert "0008 downgrade refused: the cluster holds 1 tenant(s)" in await refused("0007")
         assert await version(migrator_engine, schema) == "0008"
-        assert await policies(migrator_engine, schema) == at_head
+        kept = {key: policy for key, policy in at_head.items() if key[0] in TENANT_TABLES}
+        assert await policies(migrator_engine, schema) == kept
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)

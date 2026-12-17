@@ -28,7 +28,7 @@ from .isolation import ISOLATED, isolation_of
 from .test_tenant_foundation import TENANT_B_ID, reset_engines, schema_tx
 
 Factory = async_sessionmaker[AsyncSession]
-IDS = ("staff", "reviewer", "role", "mapping", "review")
+IDS = ("staff", "reviewer", "role", "mapping", "review", "holder")
 
 # One row per table, parents first; every `:name` in IDS is an id of the tenant in context.
 ROWS = {
@@ -43,7 +43,7 @@ ROWS = {
     "memberships": "insert into memberships (staff_user_id, role_id, idp_group_mapping_id) values "
     "(:staff, :role, :mapping)",
     "patient_sessions": "insert into patient_sessions (account_holder_id, token_hash, verified_by, "
-    "expires_at) values (gen_random_uuid(), sha256(uuid_send(:staff)), 'otp_sms', "
+    "expires_at) values (:holder, sha256(uuid_send(:staff)), 'otp_sms', "
     "now() + interval '2 hours')",
     "otp_challenges": "insert into otp_challenges (destination_bidx, destination_last4, channel, purpose, "
     "code_hash, salt, expires_at) values (sha256('a'), '0101', 'sms', 'patient_login', sha256('b'), "
@@ -56,11 +56,13 @@ ROWS = {
     "access_review_items": "insert into access_review_items (access_review_id, staff_user_id, snapshot_doc) "
     "values (:review, :staff, '{\"schema_version\": 1}')",
 }
+# Who signs in. The table and the session's key to it come with revision 0013, after 0010.
+HOLDER = "insert into account_holders (id, telegram_user_id) values (:holder, 7001)"
 
 
-async def write_rows(conn: AsyncConnection) -> dict[str, uuid.UUID]:
+async def write_rows(conn: AsyncConnection, *first: str) -> dict[str, uuid.UUID]:
     ids = {name: uuid.uuid7() for name in IDS}
-    for statement in ROWS.values():
+    for statement in (*first, *ROWS.values()):
         clause = text(statement)
         await conn.execute(clause, {name: ids[name] for name in clause.compile().params})
     return ids
@@ -94,7 +96,7 @@ async def test_the_identity_tables_keep_tenants_apart(
     ids: dict[uuid.UUID, dict[str, uuid.UUID]] = {}
     for tenant_id in (TENANT_1_ID, TENANT_B_ID):
         async with schema_tx(test_engine, schema, tenant_id) as conn:
-            ids[tenant_id] = await write_rows(conn)
+            ids[tenant_id] = await write_rows(conn, HOLDER)
 
     report = await isolation_of(test_engine, schema, ROWS, me=TENANT_B_ID, other=TENANT_1_ID)
     assert report == dict.fromkeys(ROWS, ISOLATED)
@@ -114,7 +116,7 @@ async def test_a_membership_scope_exists_once_even_for_every_branch(
     """NULL means every branch, so two NULL scopes are the same grant (NULLS NOT DISTINCT)."""
     schema = settings.db_test_schema
     async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
-        ids = await write_rows(conn)
+        ids = await write_rows(conn, HOLDER)
     again = insert(Membership).values(staff_user_id=ids["staff"], role_id=ids["role"])
     with pytest.raises(IntegrityError) as caught:
         async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:

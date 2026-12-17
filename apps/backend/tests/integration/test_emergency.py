@@ -115,4 +115,13 @@ def test_alerts_store_no_message_text() -> None:
         "acknowledged_by",
         "acknowledged_at",
         "tenant_id",
+        "branch_id",
+        # Revision 0016. The database accepts only a code as matched_phrase_code, never words.
+        "account_holder_id",
+        "conversation_id",
+        "call_id",
+        "trigger",
+        "matched_phrase_code",
+        "escalation_level",
+        "escalated_at",
     }
