@@ -23,10 +23,10 @@ environment yet. [What was run](#what-was-run) lists the commands that have been
 
 ## Where each revision stands
 
-| Release | Tenant history | Platform history | State on 16 December 2026 |
+| Release | Tenant history | Platform history | State on 17 December 2026 |
 |---|---|---|---|
 | A Move | `0003` | none | Done for the dev database (decision log D-55) |
-| R0.1 | `0004`, `0005`, `0006` | `p001`, `p002` | `0004` is on dev (D-55). `0005` and `0006` are built and go to dev after their merge; check with `current` |
+| R0.1 | `0004`, `0005`, `0006` | `p001`, `p002` | `0004` is on dev (D-55). `0005` and `0006` are merged and being applied to dev; check with `current` |
 | R0.2 | `0007` | none | **Does not exist yet** (being built) |
 | R0.3 | `0008`, `0009` | none | **Does not exist yet** |
 
@@ -274,9 +274,9 @@ A stopped **downgrade** has no undo. Finish it, then upgrade again.
 
 ## How long each step blocks
 
-Measured on 15 December from the developer PC against the Mumbai dev project, on a copy with 1,290 rows. The time of
-`0004` comes from the number of round trips, not from the number of rows, so it should be shorter from inside AWS
-Mumbai. That is **not verified**: record it in the staging rehearsal.
+**To be repeated** on the final code before go-live. Measured on 15 December from the developer PC against the Mumbai dev
+project, on a copy with 1,290 rows. The time of `0004` comes from the number of round trips, not from the number of rows,
+so it should be shorter from inside AWS Mumbai. That is **not verified**: record it in the staging rehearsal.
 
 | Step | What waits | Longest wait seen |
 |---|---|---|
@@ -296,16 +296,17 @@ window for it, or run it when nobody books.
 
 ## What was run
 
-Nobody has used this runbook on a staging environment or on the `dev` schemas yet.
+Nobody has used this runbook on a staging environment yet.
 
-| Commands | State on 16 December 2026 |
+| Commands | State on 17 December 2026 |
 |---|---|
 | Log file, exit code after `Tee-Object`, fingerprint report, per-table report, `tenant_context_missing` count, process list | Run in PowerShell 7 on this PC, on report lines that the revision's own report function printed from invented counts |
 | Upgrade `0004` to `0006`, downgrade to `0003`, `rollback_proof.py` | Run on 15 December on a copy of the dev data in a test schema: proved, all 15 tables equal. That was before the mark for stopped runs existed, so it is **to be repeated** |
-| `current`, `stamp`, every refusal and the steps under [A run that stopped part way](#a-run-that-stopped-part-way) | **Not run yet.** Written as tests in `apps/backend/tests/integration/test_unfinished_migrations.py` |
-| `clinic.entrypoints.migrate`, `lint_platform_schema.py` | **Not run yet** for this runbook |
+| `current`, and finishing a stopped run: `upgrade head` refused, `downgrade 0004`, `upgrade head` | Run on 17 December on a test schema where a killed process had left the mark of a `0005` downgrade |
+| `stamp`, the undo of an upgrade, and the refusals of this runbook's `0005` and `0006` cases | Run by `apps/backend/tests/integration/test_unfinished_migrations.py` on a test schema |
+| `clinic.entrypoints.migrate`, `lint_platform_schema.py` | Run on 17 December with `--schema-set test`: both exit 0 |
 | The Phase 1 suite and the evaluation against a same-day baseline, the 7-day count | **Not run.** They belong to gate G2 |
-| Everything with `-x schema_set=dev`, and the deploy steps | **Not run.** The release does them |
+| Everything with `-x schema_set=dev`, and the deploy steps | **Not run** for this runbook. The release does them |
 | R0.2 and R0.3 | **Cannot be run.** The revisions do not exist |
 
 The commands that were run used the worktree's Python instead of `uv run`.

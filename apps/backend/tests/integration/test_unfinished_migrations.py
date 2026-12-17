@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from clinic.config import Settings
 from clinic.db.unfinished import PREFIX, parse_mark
+from clinic.shared.tenancy import TENANT_1_ID
 
 from .conftest import BACKEND_DIR, run_alembic
 from .test_platform_schema import on_schema
@@ -75,6 +76,24 @@ def refusal(settings: Settings, *args: str) -> str:
         run_alembic(settings, *args)
     stderr: str = refused.value.stderr
     return stderr
+
+
+async def test_a_database_that_never_had_a_mark_runs_as_before(
+    settings: Settings, migrator_engine: AsyncEngine, schema: str
+) -> None:
+    """Databases that reached head before marks existed, such as dev, hold none: nothing is unfinished. A
+    cleared mark leaves the same catalog state, no description at all."""
+    stored = text(
+        "select count(*) from pg_description where objoid = to_regclass(:versions) "
+        "and classoid = 'pg_class'::regclass and objsubid = 0"
+    )
+    async with migrator_engine.connect() as conn:
+        assert await conn.scalar(stored, {"versions": f'"{schema}".alembic_version'}) == 0
+    for command in (("upgrade", "head"), ("downgrade", "0005"), ("upgrade", "head")):
+        assert '"unfinished": null' in run_alembic(settings, *command).stdout
+    assert await version_and_mark(migrator_engine, schema) == ("0006", None)
+    async with migrator_engine.connect() as conn:
+        assert await conn.scalar(stored, {"versions": f'"{schema}".alembic_version'}) == 0
 
 
 async def test_a_stopped_0005_downgrade_blocks_every_upgrade_until_it_is_finished(
@@ -264,7 +283,7 @@ async def test_a_refused_downgrade_leaves_no_mark(
         )
         await conn.execute(
             text("insert into doctors (name, specialty, tenant_id) values ('Dr. Sunrise', 'Cardiology', :t)"),
-            {"t": other},
+            [{"t": TENANT_1_ID}, {"t": other}],
         )
     assert "0005 downgrade refused" in refusal(settings, "downgrade", "0004")
     assert await version_and_mark(migrator_engine, schema) == ("0005", None)
