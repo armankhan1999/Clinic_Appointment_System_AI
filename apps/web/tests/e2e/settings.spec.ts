@@ -73,6 +73,25 @@ test.describe("clinic settings (IMP-05)", () => {
     await expect(phrases).toHaveValue(original.emergency_phrases.join("\n"));
   });
 
+  test("values over the API's limits are refused on their fields before anything is sent (P7-S10-AC1)", async ({ page }) => {
+    const original = await currentSettings(page);
+    const writes = countSettingsWrites(page);
+
+    const hours = page.getByLabel("Front desk hours");
+    await expect(hours).toHaveValue(original.staff_hours_text);
+    await hours.fill("x".repeat(121));
+    await page.getByLabel("Upcoming appointments per patient").fill("21");
+    await page.getByLabel("Emergency phrases").fill("...\n?!");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Keep it to 120 characters or fewer")).toBeVisible();
+    await expect(page.getByText("Must be at most 20")).toBeVisible();
+    await expect(page.getByText("Add at least one phrase. Without phrases the assistant can't recognise emergencies.")).toBeVisible();
+    expect(writes(), "no PATCH /settings was sent").toBe(0);
+
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await expect(hours).toHaveValue(original.staff_hours_text);
+  });
+
   test("a time-zone change asks for confirmation before it is saved", async ({ page }) => {
     const original = await currentSettings(page);
     const alias = SAME_RULES[original.timezone];

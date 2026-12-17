@@ -150,7 +150,7 @@ story(
       "re-auth) set `platform.tenant_controls.ai_enabled` with a reason; runtime configuration is cached at most 30 s so the switch takes "
       "effect within 60 s (NFR-AI-4); audit `ai.kill_switch_changed`; an operator's switch notifies the tenant's admins with the reason; "
       "other tenants are unaffected. Done when: P6-S08-AC3 and AC4 pass.",
-      6, acs=[3, 4], deps=["P2-S01-T01"]),
+      6, acs=[3, 4], deps=["P2-S01-T01", "P3-S01-T04", "P3-S08-T03"]),
     t("AI", "Serve button booking and handoff with AI off, and resume from the checkpoint when it is back on",
       "With `ai_enabled` false the turn runner makes no model call and serves button-based booking, Flows and handoff, with the emergency "
       "filter still running; when switched on, the next message resumes the conversation from its Postgres checkpoint (checkpointer from E10-S01-T02). Done "

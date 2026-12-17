@@ -7,6 +7,7 @@ Each history keeps its version table inside its own schema.
 """
 
 import asyncio
+import json
 from logging.config import fileConfig
 
 from alembic import context
@@ -48,12 +49,26 @@ target = DbTarget.migrator(settings, schema)
 config.attributes["schema"] = schema
 config.attributes["app_role"] = schema_set.app_role
 config.attributes["schema_set"] = schema_set
+STATEMENT_TIMEOUT = "15min"
 
 
 def _run(connection: Connection) -> None:
     # Session-level setting, committed before Alembic opens its own transaction.
     connection.execute(text(f'SET search_path TO "{schema}"'))
+    # Data LLD 2.3: a migration session gives up on any statement after 15 minutes, whatever it waits on;
+    # each revision's lock_timeout bounds a single lock wait. A concurrent build stopped by it is left
+    # INVALID, and the re-run drops and rebuilds it (rule M-4).
+    connection.execute(text(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'"))
     connection.commit()
+    applied = connection.execute(text("SHOW statement_timeout")).scalar_one()
+    connection.commit()
+    session = {
+        "report": "migration_session",
+        "history": history,
+        "schema": schema,
+        "statement_timeout": applied,
+    }
+    print(json.dumps(session), flush=True)
     context.configure(
         connection=connection,
         # The ORM models describe the tenant schema only; the platform history has no models yet.
@@ -67,7 +82,9 @@ def _run(connection: Connection) -> None:
 
 
 async def _run_async() -> None:
-    engine = make_engine(target, settings, null_pool=True)
+    # No client-side limit: the server's statement_timeout (in _run) and lock_timeout (rules M-3, M-4)
+    # bound every wait, and a concurrent index build waits for each open writer of its table.
+    engine = make_engine(target, settings, null_pool=True, command_timeout=None)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(_run)

@@ -23,7 +23,7 @@ import pytest
 from sqlalchemy import ForeignKey, create_engine, delete, event, func, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from telegram.ext import ContextTypes
@@ -327,6 +327,26 @@ def test_each_transaction_needs_its_own_context_statement(guarded: tuple[Engine,
     assert misses == ["unknown", "unknown"]
 
 
+def test_a_connection_lost_in_a_transaction_keeps_its_own_error(guarded: tuple[Engine, list[str]]) -> None:
+    """Callers answer an outage by its type (503, pause the worker), so the rollback must not replace it."""
+    engine, misses = guarded
+    lost = OperationalError("select 1", None, Exception("connection closed"), connection_invalidated=True)
+
+    def lose_the_connection() -> None:
+        with engine.begin() as conn:
+            conn.execute(SET_CONTEXT, set_context_parameters())
+            conn.invalidate()
+            raise lost
+
+    with pytest.raises(OperationalError) as caught:
+        lose_the_connection()
+    assert caught.value is lost
+
+    with engine.begin() as conn:  # the new connection does not inherit the mark
+        conn.execute(text("select 1"))
+    assert misses == ["unknown"]
+
+
 def test_an_engine_is_guarded_once() -> None:
     engine = create_engine("sqlite://")
     assert not is_guarded(engine)
@@ -543,8 +563,9 @@ DIRECT_DATABASE_USE = re.compile(
     r"\w*session_factory\(\)|\bsessions\(\)|AsyncSession\(|\.connect\(\)|\.begin\(\)"
 )
 # Not tenant paths: the platform-schema lint runs as the migrator against the platform schema, and the move
-# fingerprint reads every tenant's rows as the table owner (data LLD 4.8, steps M3 and M6).
-NOT_TENANT_PATHS = {"scripts/lint_platform_schema.py", "scripts/db_move.py"}
+# fingerprint and the rollback proof read every tenant's rows and the catalog as the table owner (data LLD
+# 4.8, steps M3 and M6; 4.3).
+NOT_TENANT_PATHS = {"scripts/lint_platform_schema.py", "scripts/db_move.py", "scripts/rollback_proof.py"}
 
 
 def test_no_phase1_path_opens_a_session_or_connection_outside_the_unit_of_work() -> None:

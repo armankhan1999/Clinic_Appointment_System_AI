@@ -23,10 +23,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.config import DbTarget, get_settings
-from clinic.db.models import Appointment, ClinicInfo, ClinicSettings, Doctor, DoctorSchedule, Patient
+from clinic.db.models import (
+    Appointment,
+    ClinicInfo,
+    ClinicSettings,
+    Doctor,
+    DoctorSchedule,
+    Organisation,
+    Patient,
+)
 from clinic.db.session import make_engine, make_session_factory
 from clinic.shared.db import install_context_guard, tenant_session
-from clinic.shared.tenancy import Actor, tenant_one_scope
+from clinic.shared.db.counters import allocate_appointment_ref
+from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_scope
 
 CLINIC = {
     "clinic_name": "Demo Family Clinic",
@@ -120,6 +129,17 @@ PATIENT_NAMES = (
 )
 
 
+async def _seed_organisation(session: AsyncSession) -> None:
+    """On an empty database revision 0004 had no clinic to make tenant 1 from; the root tables reference
+    organisations from revision 0006, so tenant 1's row comes first, named as 0004 would name it."""
+    if await session.get(Organisation, TENANT_1_ID) is None:
+        name = str(CLINIC["clinic_name"])
+        session.add(
+            Organisation(tenant_id=TENANT_1_ID, legal_name=name[:200], display_name=name[:120], kind="clinic")
+        )
+        await session.flush()
+
+
 async def _seed_settings(session: AsyncSession, clinic_timezone: str) -> None:
     if await session.get(ClinicSettings, 1) is None:
         session.add(ClinicSettings(id=1, timezone=clinic_timezone, **CLINIC))
@@ -180,7 +200,7 @@ def _slot_starts(spec: DoctorSeed) -> list[time]:
     return [morning_start, second][: spec.slots_per_day]
 
 
-def _seed_appointments(
+async def _seed_appointments(
     session: AsyncSession,
     doctors: list[tuple[Doctor, DoctorSeed]],
     patients: list[Patient],
@@ -216,6 +236,7 @@ def _seed_appointments(
                 used.add((patient.id, doctor.id, day))
                 session.add(
                     Appointment(
+                        ref=await allocate_appointment_ref(session),
                         patient_id=patient.id,
                         doctor_id=doctor.id,
                         start_time=start,
@@ -233,12 +254,13 @@ async def run_seed(
     seed = Actor(kind="system", audit_id="seed")
     with tenant_one_scope("script.seed", source="job", actor=seed):
         async with tenant_session(session_factory) as session:
+            await _seed_organisation(session)
             await _seed_settings(session, clinic_timezone)
             doctors = await _seed_doctors(session)
             await _seed_faq(session)
             new_patients = await _seed_patients(session)
             if new_patients:
-                _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
+                await _seed_appointments(session, doctors, new_patients, ZoneInfo(clinic_timezone), today)
 
 
 async def _main(target_name: str) -> int:

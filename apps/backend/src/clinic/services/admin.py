@@ -256,6 +256,7 @@ class AdminService:
         view = await self._settings.get()
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
+            # FOR UPDATE, not a weaker lock: it waits for the bookings under way (lock order in booking.py).
             if await session.get(Doctor, doctor_id, with_for_update=True) is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
             affected = await self._booked_on(session, doctor_id, day)

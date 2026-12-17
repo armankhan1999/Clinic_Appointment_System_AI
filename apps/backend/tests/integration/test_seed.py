@@ -7,11 +7,20 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
-from clinic.db.models import Appointment, ClinicInfo, ClinicSettings, Doctor, DoctorSchedule, Patient
+from clinic.db.models import (
+    Appointment,
+    ClinicInfo,
+    ClinicSettings,
+    Doctor,
+    DoctorSchedule,
+    Organisation,
+    Patient,
+)
+from clinic.shared.tenancy import TENANT_1_ID
 from seed import run_seed
 
 from .conftest import BACKEND_DIR
@@ -45,6 +54,25 @@ async def test_seed_creates_the_demo_clinic(settings: Settings, session_factory:
         assert settings_row.timezone == settings.clinic_timezone
         assert settings_row.emergency_number == "112"
         assert "chest pain" in settings_row.emergency_phrases
+
+
+async def test_seed_onboards_tenant_1_on_an_empty_database(
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
+) -> None:
+    """Revision 0006's root keys: with no organisations row the seed creates tenant 1's first, named like
+    revision 0004 names it, and every seeded row belongs to it."""
+    async with migrator_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
+        await conn.execute(text(f'DELETE FROM "{settings.db_test_schema}".organisations'))  # noqa: S608
+    await run_seed(session_factory, clinic_timezone=settings.clinic_timezone, today=TODAY)
+    async with session_factory() as session:
+        organisation = await session.get_one(Organisation, TENANT_1_ID)
+        assert (organisation.legal_name, organisation.display_name, organisation.kind) == (
+            "Demo Family Clinic",
+            "Demo Family Clinic",
+            "clinic",
+        )
+        assert await _count(session, Doctor) == 3
 
 
 async def test_seed_appointments_cover_two_weeks_and_respect_rules(

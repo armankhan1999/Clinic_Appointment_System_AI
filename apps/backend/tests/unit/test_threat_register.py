@@ -1,10 +1,11 @@
-"""Threat register checks (P7-S04-T02, P7-S04-AC2).
+"""Threat register checks and release gate (P7-S04-T02, P7-S04-T03; P7-S04-AC2, P7-S04-AC3).
 
 Every test builds a small repository in tmp_path, except the last one, which checks the live
 security/threats.toml against this repository.
 """
 
 import json
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,11 @@ from threat_register import CATALOGUE, REGISTER, TASKS, main
 CATALOGUE_PAGE = """
 <tr><td><a href="#TH-01">TH-01</a> summary row, not a catalogue row</td></tr>
 <tr id="TH-01"><td class="id">TH-01</td><td>D</td><td>Flood. See <a href="#CTL-99">CTL-99</a>.</td><td>4</td>
-<td>4</td><td>High</td><td><a href="#CTL-01">CTL-01</a>, <a href="#CTL-02">CTL-02</a></td><td>Low</td>
-<td></td></tr>
+<td>5</td><td>4&times;5 = 20 <span>Critical</span></td>
+<td><a href="#CTL-01">CTL-01</a>, <a href="#CTL-02">CTL-02</a></td><td>Low</td><td></td></tr>
 <tr id="TH-02"><td class="id">TH-02</td><td>S</td><td>Forged webhook.</td><td>4</td>
-<td>4</td><td>High</td><td><a href="#CTL-02">CTL-02</a></td><td>Low</td><td></td></tr>
+<td>4</td><td>4&times;4 = 16 <span>High</span></td>
+<td><a href="#CTL-02">CTL-02</a></td><td>2&times;4 = 8</td><td></td></tr>
 """
 PYTHON_TESTS = """
 def test_forged_webhooks_are_refused() -> None: ...
@@ -46,12 +48,29 @@ def entry(**changes: object) -> Entry:
     return {name: value for name, value in record.items() if value is not None}
 
 
+def acceptance(**changes: object) -> Entry:
+    record: Entry = {
+        "reason": "No hospital uses the feature yet",
+        "approver": "Security lead (@sec-lead)",
+        "accepted_on": date(2026, 12, 1),
+        "expires_on": date(2027, 3, 1),
+    }
+    record.update(changes)
+    return {name: value for name, value in record.items() if value is not None}
+
+
+def toml(value: object) -> str:
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{name} = {toml(item)}" for name, item in value.items()) + " }"
+    return value.isoformat() if isinstance(value, date) else json.dumps(value)
+
+
 def repository(root: Path, threats: dict[str, Entry], *, extra: str = "") -> Path:
     """A repository with two catalogue threats, two tracker tasks, two test files and this register."""
     lines = ['roles = ["Backend lead", "Security lead"]', extra]
     for threat_id, fields in threats.items():
         lines.append(f"[threats.{threat_id}]")
-        lines += [f"{name} = {json.dumps(value)}" for name, value in fields.items()]
+        lines += [f"{name} = {toml(value)}" for name, value in fields.items()]
     files = {
         REGISTER: "\n".join(lines),
         CATALOGUE: CATALOGUE_PAGE,
@@ -78,6 +97,20 @@ def check(capsys: pytest.CaptureFixture[str], root: Path) -> tuple[int, str, str
     code = main(["check", "--root", str(root)])
     captured = capsys.readouterr()
     return code, captured.out, captured.err
+
+
+def gate(
+    capsys: pytest.CaptureFixture[str], root: Path, today: str | None = "2026-12-16"
+) -> tuple[int, str, str]:
+    code = main(["gate", "--root", str(root), *(["--today", today] if today else [])])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def with_proven_first(root: Path, **changes: object) -> Path:
+    """TH-01 has a test for part of its controls; TH-02 (inherent score 16) carries the change under test."""
+    first = entry(controls=["CTL-01", "CTL-02"], evidence=[f"{PYTEST_FILE}::test_floods_are_throttled"])
+    return repository(root, {"TH-01": first, "TH-02": entry(**changes)})
 
 
 def test_a_complete_register_passes_and_counts_each_state(
@@ -222,6 +255,167 @@ def test_an_entry_that_is_not_a_table_fails(tmp_path: Path, capsys: pytest.Captu
     assert "0 threat(s)" in out
 
 
+def test_ac3_a_threat_whose_controls_are_only_named_or_planned_blocks_the_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = gate(capsys, with_proven_first(tmp_path))
+
+    assert code == 1
+    assert out == (
+        "TH-02 control: none of CTL-02 has evidence yet (planned: P4-S04-T08), "
+        "and no risk acceptance is recorded\n"
+        "gate: threats.toml on 2026-12-16: 2 threat(s): 0 verified, 1 partly verified, 0 accepted, "
+        "1 without a control; release blocked\n"
+    )
+
+
+def test_ac3_a_threat_with_evidence_for_part_of_its_controls_does_not_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    proven = [f"{PYTEST_FILE}::test_forged_webhooks_are_refused"]
+
+    code, out, _ = gate(capsys, with_proven_first(tmp_path, evidence=proven, planned=[]))
+
+    assert code == 0
+    assert out == (
+        "gate: threats.toml on 2026-12-16: 2 threat(s): 1 verified, 1 partly verified, 0 accepted, "
+        "0 without a control; release not blocked\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "today",
+    ["2026-11-30", "2026-12-01", "2027-03-01"],
+    ids=["already-the-next-day-in-india", "first-day", "last-day"],
+)
+def test_ac3_a_current_acceptance_by_the_security_lead_unblocks_the_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], today: str
+) -> None:
+    code, out, _ = gate(capsys, with_proven_first(tmp_path, acceptance=acceptance()), today)
+
+    assert code == 0
+    assert "1 accepted, 0 without a control; release not blocked" in out
+
+
+@pytest.mark.parametrize(
+    ("today", "problem"),
+    [
+        ("2027-03-02", "its risk acceptance expired on 2027-03-01"),
+        ("2026-11-29", "its risk acceptance starts in the future"),
+    ],
+)
+def test_ac3_an_acceptance_outside_its_dates_does_not_unblock_the_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], today: str, problem: str
+) -> None:
+    code, out, _ = gate(capsys, with_proven_first(tmp_path, acceptance=acceptance()), today)
+
+    assert code == 1
+    assert f"(planned: P4-S04-T08), and {problem}\n" in out
+    assert "0 accepted, 1 without a control; release blocked" in out
+
+
+def test_a_critical_threat_without_a_control_cannot_be_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Security Architecture 1.3: a score of 20 or more has no acceptance possible."""
+    root = repository(
+        tmp_path,
+        {
+            "TH-01": entry(controls=["CTL-01", "CTL-02"], acceptance=acceptance()),
+            "TH-02": entry(acceptance=acceptance()),
+        },
+    )
+
+    code, out, _ = gate(capsys, root)
+
+    assert code == 1
+    assert "TH-01 control: none of CTL-01, CTL-02 has evidence yet" in out
+    assert "and its inherent score of 20 is Critical, which cannot be accepted" in out
+    assert "1 accepted, 1 without a control; release blocked" in out
+
+
+def test_the_gate_uses_todays_date_in_utc_by_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    today = datetime.now(UTC).date()
+    month = timedelta(days=30)
+    current = acceptance(accepted_on=today - month, expires_on=today + month)
+    expired = acceptance(accepted_on=today - 2 * month, expires_on=today - month)
+
+    assert gate(capsys, with_proven_first(tmp_path / "current", acceptance=current), None)[0] == 0
+    assert gate(capsys, with_proven_first(tmp_path / "expired", acceptance=expired), None)[0] == 1
+
+
+def test_a_register_that_breaks_a_rule_blocks_the_release(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every threat names evidence, but one cites a test that is gone, so the register proves nothing."""
+    root = with_proven_first(tmp_path, evidence=[f"{PYTEST_FILE}::test_deleted"])
+
+    code, out, _ = gate(capsys, root)
+
+    assert code == 1
+    assert f"TH-02 evidence: {PYTEST_FILE}::test_deleted names a test that does not exist" in out
+    assert out.endswith("gate: threats.toml: 1 violation(s); fix the register first; release blocked\n")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("yes", "acceptance: must be a table"),
+        (acceptance(reason=None), "acceptance.reason: required"),
+        (acceptance(reason=" "), "acceptance.reason: required, must not be blank"),
+        (acceptance(reason="<why>"), "acceptance.reason: still holds the template placeholder"),
+        (acceptance(reason="Agreed with a@b.example"), "acceptance.reason: holds an email address"),
+        (acceptance(approver=None), "acceptance.approver: required"),
+        (acceptance(approver="Security lead"), "acceptance.approver: must be the security lead"),
+        (acceptance(approver="Security lead (@)"), "acceptance.approver: must be the security lead"),
+        (acceptance(approver="Backend lead (@dev)"), "acceptance.approver: must be the security lead"),
+        (acceptance(approver="Not the Security lead (@x)"), "acceptance.approver: must be the security lead"),
+        (acceptance(approver="Security lead (@x) is away"), "acceptance.approver: must be the security lead"),
+        (acceptance(expires_on=None), "acceptance.expires_on: required"),
+        (acceptance(expires_on="2027-03-01"), "acceptance.expires_on: must be a date (YYYY-MM-DD)"),
+        (acceptance(expires_on=date(2026, 12, 1)), "acceptance.expires_on: must be after accepted_on"),
+        (acceptance(expires_on=date(2027, 3, 2)), "acceptance.expires_on: must be at most 90 days after"),
+        (acceptance(note="x"), "acceptance.note: unknown field"),
+    ],
+)
+def test_an_incomplete_or_over_long_acceptance_fails_the_check_and_the_gate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: object, message: str
+) -> None:
+    root = with_proven_first(tmp_path, acceptance=value)
+
+    code, out, _ = check(capsys, root)
+    gate_code, gate_out, _ = gate(capsys, root)
+
+    assert (code, gate_code) == (1, 1)
+    assert f"TH-02 {message}" in out
+    assert f"TH-02 {message}" in gate_out
+
+
+def test_a_complete_acceptance_passes_the_check_whatever_its_dates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check runs in every backend build, so only the gate looks at today's date."""
+    old = acceptance(accepted_on=date(2020, 1, 1), expires_on=date(2020, 3, 31))
+
+    code, out, _ = check(capsys, with_proven_first(tmp_path, acceptance=old))
+
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("today", ["20261216", "2026-02-30", "tomorrow"])
+def test_a_date_that_is_not_a_calendar_date_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], today: str
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        gate(capsys, with_proven_first(tmp_path), today)
+
+    assert raised.value.code == 2
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("command", ["check", "gate"])
 @pytest.mark.parametrize(
     ("broken", "content", "message"),
     [
@@ -230,11 +424,21 @@ def test_an_entry_that_is_not_a_table_fails(tmp_path: Path, capsys: pytest.Captu
         (REGISTER, "threats = []", "threats.toml: needs a roles list and a [threats.TH-nn] table"),
         (CATALOGUE, None, "SlotSense-AI-Phase-2-Security-Architecture.html: cannot be read"),
         (CATALOGUE, "<p>moved</p>", "SlotSense-AI-Phase-2-Security-Architecture.html: no threat rows found"),
+        (
+            CATALOGUE,
+            CATALOGUE_PAGE.replace("4&times;4 = 16", "High"),
+            "SlotSense-AI-Phase-2-Security-Architecture.html: TH-02 has no inherent score",
+        ),
         (f"{TASKS}/tasks-t1.json", "{", "tasks-t1.json: not the tracker's task list"),
     ],
 )
 def test_a_source_that_cannot_be_read_exits_2(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], broken: str, content: str | None, message: str
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    broken: str,
+    content: str | None,
+    message: str,
 ) -> None:
     root = with_second(tmp_path)
     if content is None:
@@ -242,7 +446,7 @@ def test_a_source_that_cannot_be_read_exits_2(
     else:
         (root / broken).write_text(content, encoding="utf-8")
 
-    code, out, err = check(capsys, root)
+    code, out, err = (check if command == "check" else gate)(capsys, root)
 
     assert (code, out) == (2, "")
     assert message in err
