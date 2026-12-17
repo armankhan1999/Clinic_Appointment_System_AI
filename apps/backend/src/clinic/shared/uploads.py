@@ -15,14 +15,17 @@ run as HTML, so whoever serves a file later sends this `content_type` with `nosn
 import asyncio
 import hashlib
 import io
+import posixpath
 import re
 import struct
 import uuid
 import zipfile
+import zlib
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Protocol
 from uuid import UUID
+from xml.parsers import expat
 
 from clinic.shared.errors import FieldProblem, ValidationProblem
 from clinic.shared.object_store import QUARANTINE, ObjectKey, ObjectStore
@@ -31,6 +34,8 @@ from clinic.shared.tenancy import current_tenant
 CHUNK_BYTES: Final = 64 * 1024
 # The list of contents of an Office file is far smaller; a longer one would only cost time to read.
 MAX_ARCHIVE_LIST_BYTES: Final = 256 * 1024
+# The XML that says what an Office file is, unpacked and all parts together.
+MAX_PACKAGE_XML_BYTES: Final = 1024 * 1024
 
 
 class FileType(StrEnum):
@@ -137,16 +142,15 @@ def detected_type(data: bytes) -> FileType | None:
     """The type the content is, judged from the bytes and never from what the client said.
 
     None when it is none of `FileType`, when it is damaged, when it is a second type as well (an archive
-    behind an image, a PDF inside one), and for an Office file with macros.
+    behind an image, a PDF inside one or in front of an archive), and for an Office file with macros.
     """
+    pdf_at = data.find(b"%PDF-", 0, _PDF_HEADER_SEARCH_BYTES)
     if data.startswith(_ZIP):
-        return _office_type(data)
+        return _office_type(data) if pdf_at < 0 else None
     if zipfile.is_zipfile(io.BytesIO(data)):
         return None
-    if _PDF.match(data):
-        return FileType.PDF
-    if b"%PDF-" in data[:_PDF_HEADER_SEARCH_BYTES]:
-        return None
+    if pdf_at >= 0:
+        return FileType.PDF if _PDF.match(data) else None
     if data.startswith(_PNG_START):
         return FileType.PNG if data.endswith(_PNG_END) else None
     if _JPEG.match(data):  # cameras append data of their own, so the end says nothing
@@ -166,47 +170,183 @@ def _is_table_text(data: bytes) -> bool:
     return not text.lstrip().startswith("<") and _CONTROL_CHARACTER.search(text) is None
 
 
-_OFFICE_FOLDERS: Final = {b"word/": FileType.DOCX, b"xl/": FileType.XLSX}
-_MACROS: Final = re.compile(rb"/vbaproject\.bin$|^xl/macrosheets/")
+class _DamagedPackageError(ValueError):
+    """The bytes are not one plain Office file that every program would read the same way."""
+
+
+_CONTENT_TYPES: Final = "[content_types].xml"
+_ROOT_RELATIONSHIPS: Final = "_rels/.rels"
+_MAIN_PART_TYPES: Final = {f"{office}.main+xml": office for office in (FileType.DOCX, FileType.XLSX)}
+_MAIN_PART_RELATIONSHIPS: Final = frozenset(
+    {
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",  # the Strict variant
+    }
+)
+# Office finds macros by content type and relationship, whatever the part is called: vbaProject, vbaData,
+# macrosheet, intlMacrosheet and every macroEnabled type. The usual names are a second check.
+_MACRO_TYPE: Final = re.compile(r"vba|macro", re.IGNORECASE)
+_MACRO_NAME: Final = re.compile(r"/vbaproject\.bin$|^xl/macrosheets/")
 
 
 def _office_type(data: bytes) -> FileType | None:
-    names = _archive_names(data)
-    if b"[content_types].xml" not in names or any(_MACROS.search(name) for name in names):
+    try:
+        return _package_type(data)
+    except _DamagedPackageError, struct.error, zlib.error, expat.ExpatError:
         return None
-    found = {folder for folder in _OFFICE_FOLDERS if any(name.startswith(folder) for name in names)}
-    return _OFFICE_FOLDERS[found.pop()] if len(found) == 1 else None
 
 
-# The two records of APPNOTE.TXT 4.3.12 and 4.3.16 that list an archive's contents.
-_LISTED_FILE: Final = struct.Struct("<4s24xHHH12x")  # signature, lengths of name, extra field and comment
-_END_OF_LIST: Final = struct.Struct("<4s8xIIH")  # signature, size and offset of the list, comment length
+def _package_type(data: bytes) -> FileType | None:
+    """The type of the one main part, which the package's own relationship must lead to."""
+    parts = _archive_parts(data)
+    described = [
+        name for name in parts if name == _CONTENT_TYPES or ("_rels/" in name and not name.endswith("/"))
+    ]
+    if sum(parts[name].size for name in described) > MAX_PACKAGE_XML_BYTES:
+        return None
+    xml = {name: _elements(_content(data, parts[name])) for name in described}
+    declared = [
+        attributes.get(key, "")
+        for elements in xml.values()
+        for _, attributes in elements
+        for key in ("ContentType", "Type")
+    ]
+    if any(_MACRO_TYPE.search(value) for value in declared) or any(map(_MACRO_NAME.search, parts)):
+        return None
+
+    types = xml.get(_CONTENT_TYPES, [])
+    of_part = {
+        attributes.get("PartName", "").lower(): attributes.get("ContentType", "")
+        for tag, attributes in types
+        if tag == "Override"
+    }
+    of_extension = {
+        attributes.get("Extension", "").lower(): attributes.get("ContentType", "")
+        for tag, attributes in types
+        if tag == "Default"
+    }
+    main_parts = {
+        f"/{name}": _MAIN_PART_TYPES[content_type]
+        for name in parts.keys() - {_CONTENT_TYPES}
+        if (content_type := of_part.get(f"/{name}", of_extension.get(name.rpartition(".")[2])))
+        in _MAIN_PART_TYPES
+    }
+    targets = [
+        posixpath.normpath(posixpath.join("/", attributes.get("Target", ""))).lower()
+        for _, attributes in xml.get(_ROOT_RELATIONSHIPS, [])
+        if attributes.get("Type") in _MAIN_PART_RELATIONSHIPS
+    ]
+    return main_parts[targets[0]] if len(main_parts) == 1 and targets == list(main_parts) else None
+
+
+def _elements(xml: bytes) -> list[tuple[str, dict[str, str]]]:
+    """Every element as (name without prefix, attributes).
+
+    Package XML has no DTD, so one with a DTD or an entity is refused before it is parsed. A NUL byte means
+    UTF-16, which would hide both from this search. XML that names another encoding than UTF-8 is refused: a
+    program that follows it could read elements where this one sees text.
+    """
+    if any(mark in xml for mark in (b"<!DOCTYPE", b"<!ENTITY", b"\0")):
+        raise _DamagedPackageError
+    found: list[tuple[str, dict[str, str]]] = []
+
+    def check_encoding(_version: str, encoding: str | None, _standalone: int) -> None:
+        if encoding is not None and encoding.lower() != "utf-8":
+            raise _DamagedPackageError
+
+    parser = expat.ParserCreate("utf-8")  # without it, expat looks up the named encoding first
+    parser.XmlDeclHandler = check_encoding
+    parser.StartElementHandler = lambda name, attributes: found.append((name.rpartition(":")[2], attributes))
+    parser.Parse(xml, True)
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Part:
+    """Where a file is in the archive, and how it is packed."""
+
+    at: int
+    packed_size: int
+    size: int
+    method: int
+
+
+def _content(data: bytes, part: _Part) -> bytes:
+    """Unpacks at most one byte more than the size the archive states, so a wrong size costs nothing."""
+    content = data[part.at : part.at + part.packed_size]
+    if part.method == zipfile.ZIP_DEFLATED:
+        content = zlib.decompressobj(-zlib.MAX_WBITS).decompress(content, part.size + 1)
+    elif part.method != zipfile.ZIP_STORED:
+        raise _DamagedPackageError
+    if len(content) != part.size:
+        raise _DamagedPackageError
+    return content
+
+
+# The records of APPNOTE.TXT 4.3.7, 4.3.12 and 4.3.16. Both headers: signature, flags, method, checksum,
+# packed size, size, length of the name and of the extra field; the listed one also: length of the comment,
+# offset of the file. The end: signature, size and offset of the list, length of the comment.
+_FILE_HEADER: Final = struct.Struct("<4s2xHH4xIIIHH")
+_LISTED_FILE: Final = struct.Struct("<4s4xHH4xIIIHHH8xI")
+_END_OF_LIST: Final = struct.Struct("<4s8xIIH")
 _ZIP64_LOCATOR: Final = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES: Final = 20
+_SIZES_FOLLOW: Final = 1 << 3  # the flag for a record with checksum and sizes behind the file (4.3.9)
 
 
-def _archive_names(data: bytes) -> set[bytes]:
-    """The lower-case names in an archive's list of contents.
+def _archive_parts(data: bytes) -> dict[str, _Part]:
+    """The files of an archive by lower-case name; nothing is unpacked.
 
-    Empty unless the file is one plain archive from its first to its last byte, so nothing can be in front of
-    it, behind it or in its comment. Nothing is decompressed.
+    The archive must be its files one behind the other from the first byte, then the list of them, then its
+    end. Bytes anywhere else could be another file, which a program finds that reads the archive another way.
     """
     end = len(data) - _END_OF_LIST.size
-    if end < 0:
-        return set()
-    signature, list_bytes, at, comment_bytes = _END_OF_LIST.unpack_from(data, end)
-    if signature != b"PK\x05\x06" or comment_bytes or at + list_bytes != end:
-        return set()
+    signature, list_bytes, list_at, comment_bytes = _END_OF_LIST.unpack_from(data, end)
+    if signature != b"PK\x05\x06" or comment_bytes or list_at + list_bytes != end:
+        raise _DamagedPackageError
     if list_bytes > MAX_ARCHIVE_LIST_BYTES or data[end - _ZIP64_LOCATOR_BYTES :].startswith(_ZIP64_LOCATOR):
-        return set()
-    names = set()
+        raise _DamagedPackageError
+    listed = []
+    at = list_at
     while at < end:
-        if at + _LISTED_FILE.size > end:
-            return set()
-        signature, name_bytes, extra_bytes, comment_bytes = _LISTED_FILE.unpack_from(data, at)
+        signature, _, *packing, name_bytes, extra_bytes, comment_bytes, offset = _LISTED_FILE.unpack_from(
+            data, at
+        )
         if signature != b"PK\x01\x02":
-            return set()
+            raise _DamagedPackageError
         at += _LISTED_FILE.size
-        names.add(data[at : at + name_bytes].lower())
+        listed.append((offset, data[at : at + name_bytes], packing))
         at += name_bytes + extra_bytes + comment_bytes
-    return names if at == end else set()
+    if at != end:
+        raise _DamagedPackageError
+
+    parts: dict[str, _Part] = {}
+    at = 0
+    for offset, name, packing in sorted(listed):
+        signature, flags, *packing_here, name_bytes, extra_bytes = _FILE_HEADER.unpack_from(data, at)
+        name_at = at + _FILE_HEADER.size
+        if offset != at or signature != _ZIP or data[name_at : name_at + name_bytes] != name:
+            raise _DamagedPackageError
+        key = name.lower().decode("latin-1")  # any byte is a character; the names looked up are ASCII
+        if key in parts or "\0" in key:
+            raise _DamagedPackageError
+        method, checksum, packed_size, size = packing
+        parts[key] = _Part(name_at + name_bytes + extra_bytes, packed_size, size, method)
+        at = parts[key].at + packed_size
+        if flags & _SIZES_FOLLOW:
+            at += _sizes_record_bytes(data, at, checksum, packed_size, size)
+        elif packing_here != packing:
+            raise _DamagedPackageError
+    if at != list_at:
+        raise _DamagedPackageError
+    return parts
+
+
+def _sizes_record_bytes(data: bytes, at: int, *sizes: int) -> int:
+    """The length of the record behind a file: sizes of 8 or 4 bytes, with or without a signature."""
+    for layout in ("<IQQ", "<III"):
+        record = struct.pack(layout, *sizes)
+        for signature in (b"PK\x07\x08", b""):
+            if data.startswith(signature + record, at):
+                return len(signature + record)
+    raise _DamagedPackageError
