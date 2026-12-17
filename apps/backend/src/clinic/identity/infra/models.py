@@ -1,7 +1,7 @@
 """Tables of the identity context (data LLD 3.3), created by tenant revision 0010.
 
-The staff account itself is Phase 1's `clinic.db.models.StaffUser`. The keys of the branch, department and
-account-holder columns come with the revisions that create those tables (0011, 0013; rule M-15).
+The staff account itself is Phase 1's `clinic.db.models.StaffUser`. Revision 0011 added the keys of the branch
+and department columns; those of the account-holder columns come with 0013 (rule M-15).
 """
 
 import uuid
@@ -76,6 +76,8 @@ class IdpGroupMapping(MutableRow, Base):
             name="uq_idp_group_mappings_scope", postgresql_nulls_not_distinct=True,
         ),
         tenant_fk("role_id", "roles"),
+        tenant_fk("branch_id", "branches"),
+        tenant_fk("department_id", "departments"),
         CheckConstraint("status IN ('active', 'disabled')", name="status"),
         CheckConstraint("char_length(group_name) BETWEEN 1 AND 256", name="group_name"),
         Index(
@@ -108,6 +110,8 @@ class Membership(MutableRow, Base):
         tenant_fk("staff_user_id", "staff_users"),
         tenant_fk("role_id", "roles"),
         tenant_fk("idp_group_mapping_id", "idp_group_mappings"),
+        tenant_fk("branch_id", "branches"),
+        tenant_fk("department_id", "departments"),
         CheckConstraint("status IN ('active', 'suspended', 'ended')", name="status"),
         Index(
             "ix_memberships_tenant_id_staff_user_id", "tenant_id", "staff_user_id",
@@ -219,6 +223,7 @@ class AccessReview(MutableRow, Base):
             name="uq_access_reviews_scope", postgresql_nulls_not_distinct=True,
         ),
         tenant_fk("completed_by", "staff_users"),
+        tenant_fk("branch_id", "branches"),
         CheckConstraint("status IN ('open', 'completed', 'overdue')", name="status"),
         CheckConstraint("char_length(period_label) BETWEEN 1 AND 40", name="period_label"),
     )  # fmt: skip

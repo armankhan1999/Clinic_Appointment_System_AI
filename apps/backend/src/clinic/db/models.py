@@ -39,7 +39,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 
 def _reference_column(constraint: Constraint, _table: Table) -> str:
@@ -211,8 +211,15 @@ class ClinicSettings(Base):
         _tenant_fk("clinic_settings", "updated_by", "staff_users"),
     )
 
-    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
-    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    @declared_attr.directive
+    @classmethod
+    def __mapper_args__(cls) -> dict[str, Any]:
+        """The table's key is tenant_id since revision 0011. Phase 1 code asks for row 1, which is the
+        tenant's own: each row has id 1 and row-level security shows no other (data LLD 3.4)."""
+        return {"primary_key": ["id"]}
+
+    id: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=FetchedValue())
     clinic_name: Mapped[str]
     phone: Mapped[str]
     address: Mapped[str]
@@ -226,6 +233,9 @@ class ClinicSettings(Base):
     max_per_doctor_per_day: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     morning_end: Mapped[time] = mapped_column(Time, server_default=text("'12:00'"))
     afternoon_end: Mapped[time] = mapped_column(Time, server_default=text("'17:00'"))
+    default_locale: Mapped[str] = mapped_column(server_default=text("'en'"))
+    enabled_locales: Mapped[list[str]] = mapped_column(server_default=text("'{en}'"))
+    settings_doc: Mapped[dict[str, Any]] = mapped_column(server_default=text("""'{"schema_version": 1}'"""))
     updated_by: Mapped[uuid.UUID | None]
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
@@ -236,7 +246,32 @@ class Doctor(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _organisation_fk(),
-        Index("ix_doctors_active", "active"),
+        _tenant_fk("doctors", "bio_approved_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "profile_submitted_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "profile_published_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "registration_checked_by", "staff_users", ondelete="RESTRICT"),
+        Index("ix_doctors_tenant_id_active", "tenant_id", "active"),
+        Index(
+            "ux_doctors_tenant_hpr",
+            "tenant_id",
+            "hpr_id",
+            unique=True,
+            postgresql_where=text("hpr_id IS NOT NULL"),
+        ),
+        Index(
+            "ux_doctors_tenant_slug",
+            "tenant_id",
+            "slug",
+            unique=True,
+            postgresql_where=text("slug IS NOT NULL"),
+        ),
+        Index(
+            "ux_doctors_tenant_external",
+            "tenant_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("external_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -244,6 +279,33 @@ class Doctor(Base):
     name: Mapped[str]
     specialty: Mapped[str]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    specialty_code: Mapped[str | None]
+    hpr_id: Mapped[str | None]
+    registration_council: Mapped[str | None]
+    registration_number: Mapped[str | None]
+    qualifications: Mapped[str | None]
+    languages: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
+    consult_modes: Mapped[list[str]] = mapped_column(server_default=text("'{in_person}'"))
+    bio: Mapped[str | None]
+    bio_status: Mapped[str] = mapped_column(server_default=text("'draft'"))
+    bio_approved_by: Mapped[uuid.UUID | None]
+    bio_approved_at: Mapped[datetime | None]
+    bio_ai_assisted: Mapped[bool] = mapped_column(server_default=text("false"))
+    photo_object_key: Mapped[str | None]
+    profile_status: Mapped[str] = mapped_column(server_default=text("'draft'"))
+    profile_submitted_by: Mapped[uuid.UUID | None]
+    profile_submitted_at: Mapped[datetime | None]
+    profile_published_by: Mapped[uuid.UUID | None]
+    profile_published_at: Mapped[datetime | None]
+    registration_checked_by: Mapped[uuid.UUID | None]
+    registration_checked_at: Mapped[datetime | None]
+    registration_check_register: Mapped[str | None]
+    slug: Mapped[str | None]
+    roster_role: Mapped[str] = mapped_column(server_default=text("'consultant'"))
+    video_follow_up_window_days: Mapped[int | None] = mapped_column(SmallInteger)
+    external_id: Mapped[str | None]
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
@@ -254,7 +316,23 @@ class DoctorSchedule(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _tenant_fk("doctor_schedules", "doctor_id", "doctors", ondelete="RESTRICT"),
-        Index("ix_doctor_schedules_doctor_id_weekday", "doctor_id", "weekday"),
+        _tenant_fk("doctor_schedules", "branch_id", "branches", ondelete="RESTRICT"),
+        _tenant_fk("doctor_schedules", "department_id", "departments", ondelete="RESTRICT"),
+        # Only at a branch the doctor is linked to.
+        ForeignKeyConstraint(
+            ["tenant_id", "doctor_id", "branch_id"],
+            ["doctor_branches.tenant_id", "doctor_branches.doctor_id", "doctor_branches.branch_id"],
+            name="fk_doctor_schedules_doctor_branch",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_doctor_schedules_tenant_doctor_weekday", "tenant_id", "doctor_id", "weekday"),
+        Index(
+            "ux_doctor_schedules_tenant_external",
+            "tenant_id",
+            "external_id",
+            unique=True,
+            postgresql_where=text("external_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -264,6 +342,15 @@ class DoctorSchedule(Base):
     start_time: Mapped[time] = mapped_column(Time)
     end_time: Mapped[time] = mapped_column(Time)
     slot_minutes: Mapped[int] = mapped_column(SmallInteger, server_default=text("15"))
+    branch_id: Mapped[uuid.UUID | None]
+    department_id: Mapped[uuid.UUID | None]
+    consult_mode: Mapped[str] = mapped_column(server_default=text("'in_person'"))
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(server_default=text("'local'"))
+    synced_at: Mapped[datetime | None]
+    overbook_limit: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    external_id: Mapped[str | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
@@ -273,15 +360,26 @@ class DoctorLeave(Base):
     __tablename__ = "doctor_leaves"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        UniqueConstraint("doctor_id", "leave_date"),
         _tenant_fk("doctor_leaves", "doctor_id", "doctors", ondelete="RESTRICT"),
+        _tenant_fk("doctor_leaves", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("doctor_leaves", "created_by", "staff_users"),
+        Index(
+            "ux_doctor_leaves_full_day",
+            "tenant_id",
+            "doctor_id",
+            "leave_date",
+            unique=True,
+            postgresql_where=text("from_time IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
     doctor_id: Mapped[uuid.UUID]
     leave_date: Mapped[date] = mapped_column(Date)
+    branch_id: Mapped[uuid.UUID | None]
+    from_time: Mapped[time | None] = mapped_column(Time)
+    to_time: Mapped[time | None] = mapped_column(Time)
     reason: Mapped[str] = mapped_column(server_default=text("''"))
     created_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
@@ -328,6 +426,7 @@ class Appointment(Base):
         UniqueConstraint("tenant_id", "id"),
         _tenant_fk("appointments", "patient_id", "patients", ondelete="RESTRICT"),
         _tenant_fk("appointments", "doctor_id", "doctors", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("appointments", "rescheduled_from", "appointments"),
         _tenant_fk("appointments", "created_by_staff_id", "staff_users"),
         _tenant_fk("appointments", "attendance_marked_by", "staff_users"),
@@ -352,6 +451,7 @@ class Appointment(Base):
     )
     patient_id: Mapped[uuid.UUID]
     doctor_id: Mapped[uuid.UUID]
+    branch_id: Mapped[uuid.UUID | None]
     start_time: Mapped[datetime]
     end_time: Mapped[datetime]
     status: Mapped[str] = mapped_column(server_default=text("'booked'"))
@@ -424,6 +524,7 @@ class HandoffTicket(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _tenant_fk("handoff_tickets", "patient_id", "patients", ondelete="RESTRICT"),
+        _tenant_fk("handoff_tickets", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("handoff_tickets", "resolved_by", "staff_users"),
         Index(
             "ux_handoff_tickets_open_per_patient",
@@ -436,6 +537,7 @@ class HandoffTicket(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID]
+    branch_id: Mapped[uuid.UUID | None]
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
     created_at: Mapped[datetime] = _created_at()
@@ -449,6 +551,7 @@ class EmergencyAlert(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _tenant_fk("emergency_alerts", "patient_id", "patients", ondelete="RESTRICT"),
+        _tenant_fk("emergency_alerts", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("emergency_alerts", "acknowledged_by", "staff_users"),
         Index(
             "ix_emergency_alerts_unacknowledged",
@@ -460,6 +563,7 @@ class EmergencyAlert(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID | None]
+    branch_id: Mapped[uuid.UUID | None]
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created_at()
     acknowledged_by: Mapped[uuid.UUID | None]
