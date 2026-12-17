@@ -104,9 +104,9 @@ tenant is wrong. Their `event_id` leads to the outbox row.
 Before a redrive, check three things:
 
 1. **The cause is gone.** Redrive one message first and see it handled (`queue_message_handled`).
-2. **A repeat is harmless.** The failed try may already have sent something. Handlers skip work they have already done only once
-   P4-S01-T04 is built; until then, do not redrive `notifications`, `outbound-webhooks` or `connector-sync` without checking
-   the business row.
+2. **A repeat is harmless.** An event whose work was committed is skipped (`queue_message_duplicate`). But a failed try may
+   already have sent something to a provider. Before you redrive `notifications`, `outbound-webhooks` or `connector-sync`,
+   check the business row.
 3. **Order, on a FIFO queue.** When a message is dead-lettered, the later ones of its group go on without it. After a redrive
    it runs last, so its handler must read the current state. If it does not, replay instead.
 

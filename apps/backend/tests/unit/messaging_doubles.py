@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID, uuid7
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -26,11 +26,18 @@ class FakeClock:
 class OfflineSession(AsyncSession):
     """A real session and transaction whose statements go nowhere, so a unit of work needs no database.
 
-    What consumers do against Postgres is in tests/integration/test_consumer_tenancy.py.
+    What consumers do against Postgres is in tests/integration/test_consumer_tenancy.py and
+    test_consumer_dedupe.py.
     """
+
+    seen_before: ClassVar[bool] = False  # what `consumed_events` says of every event
 
     async def execute(self, *_args: Any, **_kwargs: Any) -> Any:
         return None
+
+    async def scalar(self, *_args: Any, **_kwargs: Any) -> Any:
+        """The consumer's claim: the event's id the first time, nothing when the row is there already."""
+        return None if self.seen_before else TENANT_A
 
 
 def offline_sessions() -> async_sessionmaker[AsyncSession]:

@@ -9,7 +9,7 @@ queues, each queue its own, so a busy queue cannot stop another one.
 Outages. A queue that cannot be polled is retried with backoff and jitter. A database that does not answer
 stops every receive, because a message received then can only fail: five receives last about 75 s, so a longer
 outage would dead-letter whatever was in hand. The database is asked before the first receive and after every
-message that was not handled; the handler's exception cannot tell, as a slow provider raises the same
+message that failed; the handler's exception cannot tell, as a slow provider raises the same
 TimeoutError as a lost database. Each outage is logged once when it starts and once when it ends.
 
 Shutdown, inside the process's GRACEFUL_SHUTDOWN_SECONDS. Loops without a message stop at once. A running
@@ -245,7 +245,7 @@ class QueuePolls:
                 raise
             await self._give_back(queue, message)
             return
-        if outcome != "handled":
+        if outcome in ("failed", "dead_lettered"):
             self._database.doubt()
 
     async def _keep_hidden(self, held: Iterable[tuple[_Queue, ReceivedMessage]]) -> None:

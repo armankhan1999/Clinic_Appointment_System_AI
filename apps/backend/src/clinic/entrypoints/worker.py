@@ -55,7 +55,8 @@ log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class Subscription:
-    """One handler and the queue it reads. `name` is its name in logs and audit rows (QueueConsumer)."""
+    """One handler and the queue it reads. `name` is its name in logs, audit rows and
+    `consumed_events`, so it never changes (QueueConsumer)."""
 
     name: str
     queue: str

@@ -35,7 +35,15 @@ from clinic.shared.messaging.envelope import Envelope, outbox_message
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.queue import DeadLetterReason, OutgoingMessage, ReceivedMessage
 
-from .messaging_doubles import TENANT_A, FakeClock, NothingDue, log_events, offline_sessions, outbox_row
+from .messaging_doubles import (
+    TENANT_A,
+    FakeClock,
+    NothingDue,
+    OfflineSession,
+    log_events,
+    offline_sessions,
+    outbox_row,
+)
 from .test_lifecycle import free_port, http, json_logs, readiness_until, signal_guard, wait_until_serving
 
 __all__ = ["json_logs", "signal_guard"]  # autouse fixtures: JSON logs, and no stray signal ends pytest
@@ -671,6 +679,35 @@ async def test_a_handler_that_fails_on_its_own_does_not_pause_the_worker(
         assert database.asked > before
         assert await process.sigterm() == 0
     assert "worker_receiving_paused" not in capsys.readouterr().out
+
+
+async def test_a_duplicate_is_acknowledged_without_its_handler_and_is_no_sign_of_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+    build: Callable[[str, Handler], QueueConsumer],
+    local: LocalQueue,
+    database: Database,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(OfflineSession, "seen_before", True)
+    run = HandlerRun()
+    polls = QueuePolls([build(FIFO, run)], concurrency=1, wait_seconds=20, database=database)
+    seen: list[str] = []
+
+    def duplicates() -> int:
+        seen.append(capsys.readouterr().out)
+        return "".join(seen).count("queue_message_duplicate")
+
+    async with worker(polls) as process:
+        await until(lambda: database.asked > 0)
+        await publish(local, FIFO, uuid7(), uuid7())
+        await until(lambda: duplicates() == 2)
+        asked = database.asked
+        await publish(local, FIFO, uuid7())
+        await until(lambda: duplicates() == 3)
+        assert database.asked == asked
+        assert await process.sigterm() == 0
+    assert run.started == []
+    assert await visible(local, FIFO) == []
 
 
 async def test_a_database_that_hangs_counts_as_down(
