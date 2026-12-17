@@ -25,15 +25,17 @@ import pytest
 from clinic.entrypoints import polling
 from clinic.entrypoints.lifecycle import GRACEFUL_SHUTDOWN_SECONDS
 from clinic.entrypoints.polling import QueuePolls
+from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.worker import serve
 from clinic.shared.db import UnitOfWork
 from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.messaging import backoff
 from clinic.shared.messaging.consumer import Handler, QueueConsumer
 from clinic.shared.messaging.envelope import Envelope, outbox_message
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.queue import DeadLetterReason, OutgoingMessage, ReceivedMessage
 
-from .messaging_doubles import TENANT_A, FakeClock, log_events, offline_sessions, outbox_row
+from .messaging_doubles import TENANT_A, FakeClock, NothingDue, log_events, offline_sessions, outbox_row
 from .test_lifecycle import free_port, http, json_logs, readiness_until, signal_guard, wait_until_serving
 
 __all__ = ["json_logs", "signal_guard"]  # autouse fixtures: JSON logs, and no stray signal ends pytest
@@ -190,7 +192,7 @@ class Running:
 async def worker(polls: QueuePolls) -> AsyncIterator[Running]:
     """The worker as its process runs it: the health port, the poll loops and SIGTERM."""
     health_port = free_port()
-    task = asyncio.create_task(serve(polls, port=health_port))
+    task = asyncio.create_task(serve(polls, RelayLoop(NothingDue()), port=health_port))
     try:
         await asyncio.sleep(0)  # the port is bound: Windows takes 2 s to refuse a connection to a closed one
         await wait_until_serving(health_port)
@@ -477,7 +479,7 @@ async def test_a_queue_that_cannot_be_polled_is_retried_with_backoff_logged_once
     database: Database,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(polling, "QUEUE_RETRY_BASE_S", 0.02)
+    monkeypatch.setattr(backoff, "RETRY_BASE_S", 0.02)
     run = HandlerRun()
     run.release.set()
     port.fail_receive = lambda: error(f"could not reach the queue for {PHONE}")
@@ -487,13 +489,10 @@ async def test_a_queue_that_cannot_be_polled_is_retried_with_backoff_logged_once
         async with http(process.port) as client:
             live, ready = await client.get("/healthz"), await client.get("/readyz")
         assert live.status_code == 200  # an outage is no reason to restart the container
-        assert (ready.status_code, ready.json()) == (
-            503,
-            {
-                "status": "unavailable",
-                "queues": {STANDARD: {"state": "failing", "last_successful_poll": None}},
-            },
-        )
+        answer = ready.json()
+        assert (ready.status_code, answer["status"]) == (503, "unavailable")
+        assert answer["queues"] == {STANDARD: {"state": "failing", "last_successful_poll": None}}
+        assert answer["outbox_relay"]["state"] == "publishing"  # the relay has its own state and goes on
         await asyncio.sleep(0.4)
         # 2 loops, waits of at least 10, 20, 40, 80, 160 and 320 ms: at most 7 receives each
         assert port.receives <= 14
@@ -515,7 +514,7 @@ async def test_a_queue_that_cannot_be_polled_is_retried_with_backoff_logged_once
 
 def test_the_wait_after_failed_polls_doubles_up_to_30_seconds_and_is_never_short() -> None:
     for failures, ceiling in ((1, 1.0), (2, 2.0), (5, 16.0), (6, 30.0), (500, 30.0)):
-        waits = [polling.queue_retry_delay(failures) for _ in range(200)]
+        waits = [backoff.retry_delay(failures) for _ in range(200)]
         assert ceiling / 2 <= min(waits) < max(waits) <= ceiling
 
 
@@ -557,7 +556,7 @@ async def test_a_message_that_cannot_be_deleted_is_a_failing_poll_not_the_end_of
     database: Database,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(polling, "QUEUE_RETRY_BASE_S", 0.01)
+    monkeypatch.setattr(backoff, "RETRY_BASE_S", 0.01)
     run = HandlerRun()
     run.release.set()
     failures = [TimeoutError("read timed out"), ConnectionError("reset")]

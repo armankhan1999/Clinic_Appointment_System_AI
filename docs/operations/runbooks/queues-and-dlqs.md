@@ -20,11 +20,26 @@ Nothing here needs an operator yet, and there is no shared queue to look at:
 |---|---|---|
 | Queues in AWS, their alarms and permissions | Not built | P4-S02-T01, T02 (decision D-70) |
 | Queue adapter | `LocalQueue` only: messages live in the memory of one process, so no other process sees them and a restart loses them | The SQS adapter (decision D-70) |
-| Outbox relay, which fills most queues | Not built | P4-S01-T03 |
+| Outbox relay, which fills most queues | Built into the worker. It runs only together with consumers, so today it runs nowhere: new `outbox_events` rows wait | The first handler |
 | Consumers | The base and the worker's poll loops are built; no queue has a handler, so the worker refuses to start for any queue | Each feature's handler |
 | Redrive and replay from the operations console | Not built | P4-S06-T01 |
 
 The rest of this page describes the code that exists and the procedure for when those parts arrive.
+
+## The outbox relay's log lines
+
+The relay copies committed `outbox_events` rows to their queues. A row stays unpublished until every queue took it, so an
+outage delays events and loses none. Nothing has to be replayed afterwards.
+
+| Log line | Meaning | What to do |
+|---|---|---|
+| `outbox_lag` warning, then critical | Some tenant's oldest due event has waited over 60 s, then over 5 minutes. `outbox_lag_over` ends it | Look for the next lines. With none of them, the workers are stopped or too few |
+| `outbox_queue_failing` | A queue did not take an event. `outbox_queue_recovered` ends it | Check the queue, its permissions and key |
+| `outbox_relay_failing` | The database does not answer. `outbox_relay_recovered` ends it | Follow the database outage |
+| `outbox_relay_tenant_failed` | One tenant's events could not be read or marked; repeated every 30 s while it lasts. Other tenants go on | Read `error` and `where` |
+| `outbox_event_unsendable` | This release does not know the event, or it is too large; repeated every 5 minutes. The later events of the same appointment wait behind it | Deploy the release that knows it. Never delete the row |
+
+The worker's `/readyz` shows the same: `outbox_relay.state`, `last_successful_pass` and `lag_over_seconds` (0, 60 or 300).
 
 ## What each queue does
 

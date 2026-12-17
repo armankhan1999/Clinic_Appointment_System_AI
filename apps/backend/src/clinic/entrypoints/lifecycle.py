@@ -43,6 +43,7 @@ __all__ = [
     "Drain",
     "DrainingError",
     "database_readiness",
+    "dispose_within",
     "drain_on_signals",
     "health_app",
     "no_work",
@@ -285,11 +286,16 @@ async def database_readiness(process: str, settings: AppRoleSettings) -> AsyncIt
     try:
         yield database_probe(engine)
     finally:
-        try:
-            async with asyncio.timeout(_DISPOSE_SECONDS):
-                await engine.dispose()
-        except TimeoutError:
-            log.warning("database_dispose_timeout", process=process, seconds=_DISPOSE_SECONDS)
+        await dispose_within(process, engine.dispose())
+
+
+async def dispose_within(process: str, disposal: Coroutine[Any, Any, None]) -> None:
+    """Close database connections, but not for longer than a stopping process can wait."""
+    try:
+        async with asyncio.timeout(_DISPOSE_SECONDS):
+            await disposal
+    except TimeoutError:
+        log.warning("database_dispose_timeout", process=process, seconds=_DISPOSE_SECONDS)
 
 
 class _Stopped(BaseException):

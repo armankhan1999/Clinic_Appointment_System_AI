@@ -1,19 +1,17 @@
 """P1-S03-T01 (backend LLD 6.8): one command per process, `python -m clinic.entrypoints.<process>`.
 
 The api keeps the Phase 1 app factory. The gateway serves its health and readiness checks; its webhook routes
-come with P4-S04-T02. The worker refuses to start for a queue it cannot consume (P4-S03-T01; its poll loops
-are tested in test_worker_polling.py). Without queues it says plainly that it has no work, as the scheduler
+come with P4-S04-T02. The worker refuses to start for a queue it cannot consume, or when events would be
+published where nobody reads them (P4-S03-T01, P4-S01-T03; test_worker_polling.py tests its poll loops,
+test_relay_loop.py its relay loop). Without queues it says plainly that it has no work, as the scheduler
 does (P4-S03-T02), and serves only its health port (P1-S03-T02). migrate upgrades the platform history, then
 the tenant one. Nothing here opens a database connection.
 """
 
-import asyncio
 import json
-import signal
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,18 +19,14 @@ import httpx
 import pytest
 from alembic.script import ScriptDirectory
 
+from clinic.config import WorkerSettings
 from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
-from clinic.shared.db import UnitOfWork
-from clinic.shared.health import Readiness
-from clinic.shared.local_object_store import LocalObjectStore
-from clinic.shared.messaging.consumer import QueueConsumer
-from clinic.shared.messaging.envelope import Envelope, outbox_message
-from clinic.shared.messaging.local_queue import LocalQueue
+from clinic.entrypoints.worker import Subscription
+from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
+from clinic.shared.messaging.envelope import Envelope
 
-from .messaging_doubles import offline_sessions, outbox_row
 from .test_config import make_settings
-from .test_lifecycle import free_port
 
 # Made-up values; no test here reaches a database.
 GATEWAY_DB_PASSWORD = "made-up-gateway-password"
@@ -254,78 +248,123 @@ def test_the_worker_refuses_names_that_are_not_queues(queues: str) -> None:
     assert exited.value.code == 2
 
 
+async def never_called(envelope: Envelope, uow: UnitOfWork) -> None:
+    raise AssertionError
+
+
+def subscribed(*queues: str) -> list[Subscription]:
+    return [Subscription(name=f"tests.{queue}", queue=queue, handler=never_called) for queue in queues]
+
+
+class RelayAndConsume:
+    """Stands in for `worker.relay_and_consume`, run for real in tests/integration/test_outbox_relay.py."""
+
+    def __init__(self) -> None:
+        self.started: list[list[str]] = []
+        self.roles: list[str | None] = []
+
+    async def __call__(
+        self, settings: WorkerSettings, subscriptions: Sequence[Subscription], router: DbRouter
+    ) -> int:
+        self.started.append([each.queue for each in subscriptions])
+        self.roles.append(router.engine_for(POOLED_ROUTE).url.username)
+        return 0
+
+
+@pytest.fixture
+def relay_and_consume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RelayAndConsume:
+    monkeypatch.setenv("LOCAL_OBJECT_DIR", str(tmp_path))
+    run = RelayAndConsume()
+    monkeypatch.setattr(worker, "relay_and_consume", run)
+    return run
+
+
+def refusals(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
+    refused = [e for e in log_events(capsys.readouterr().out) if e["event"] == "worker_refused"]
+    assert {(e["level"], e["process"]) for e in refused} == {("error", "worker")}
+    return refused
+
+
 @pytest.mark.parametrize(
     ("argv", "variable"),
-    [(["--queues", "inbox-messaging,events"], "jobs"), ([], " inbox-messaging , events ")],
+    [(["--queues", "inbox-messaging,events-ordered"], "jobs"), ([], " inbox-messaging , events-ordered ")],
 )
 def test_the_worker_refuses_to_start_for_a_queue_without_a_consumer(
     argv: list[str],
     variable: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
+    relay_and_consume: RelayAndConsume,
 ) -> None:
     """Started, it would look healthy while nothing consumed the queue. --queues replaces WORKER_QUEUES."""
     monkeypatch.setenv("WORKER_QUEUES", variable)
-    events_consumer = consumer_of("events", LocalQueue(), tmp_path)
-    assert worker.main(argv) == EXIT_CONFIG
-    assert worker.main(argv, consumers=[events_consumer]) == EXIT_CONFIG
-    refused = [e for e in log_events(capsys.readouterr().out) if e["event"] == "worker_refused"]
-    assert [e["queues"] for e in refused] == [["inbox-messaging", "events"], ["inbox-messaging"]]
-    assert {(e["level"], e["process"]) for e in refused} == {("error", "worker")}
+    assert worker.main(argv) == EXIT_CONFIG  # this release has no handler yet
+    assert worker.main(argv, subscriptions=subscribed("events-ordered")) == EXIT_CONFIG
+    refused = refusals(capsys)
+    assert [e["queues"] for e in refused] == [["inbox-messaging", "events-ordered"], ["inbox-messaging"]]
     assert all("no consumer" in e["reason"] for e in refused)
+    assert relay_and_consume.started == []
 
 
 def test_the_worker_needs_a_poll_loop_for_every_queue(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
 ) -> None:
     monkeypatch.setenv("WORKER_CONCURRENCY", "1")
-    consumers = [consumer_of(queue, LocalQueue(), tmp_path) for queue in ("events", "events-ordered")]
-    assert worker.main(["--queues", "events,events-ordered"], consumers=consumers) == EXIT_CONFIG
-    [refused] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "worker_refused"]
+    queues = ("events", "events-ordered")
+    assert worker.main(["--queues", ",".join(queues)], subscriptions=subscribed(*queues)) == EXIT_CONFIG
+    [refused] = refusals(capsys)
     assert "WORKER_CONCURRENCY" in refused["reason"]
+    assert relay_and_consume.started == []
 
 
-def consumer_of(queue: str, port: LocalQueue, objects: Path) -> QueueConsumer:
-    """Its handler asks the process to stop, as ECS does, and then finishes."""
-
-    async def handler(envelope: Envelope, uow: UnitOfWork) -> None:
-        signal.raise_signal(signal.SIGTERM)
-        await asyncio.sleep(0.05)
-
-    return QueueConsumer(
-        name="tests.entrypoints",
-        queue=queue,
-        port=port,
-        sessions=offline_sessions(),
-        objects=LocalObjectStore(objects),
-        handler=handler,
-    )
-
-
-def test_the_worker_consumes_its_queues_until_sigterm_and_exits_0(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+def test_the_worker_refuses_two_handlers_that_would_compete_for_one_queue(
+    capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
 ) -> None:
-    """The whole command with a consumer; only the database's answer is made up."""
+    """Each event would reach one of them only, and nothing would say so."""
+    handlers = subscribed("events-ordered", "events-ordered")
+    assert worker.main(["--queues", "events-ordered"], subscriptions=handlers) == EXIT_CONFIG
+    [refused] = refusals(capsys)
+    assert refused["queues"] == ["events-ordered"]
+    assert "two handlers" in refused["reason"]
+    assert relay_and_consume.started == []
 
-    @asynccontextmanager
-    async def answering(process: str, settings: object) -> AsyncIterator[Readiness]:
-        yield ready
 
-    monkeypatch.setattr(worker, "database_readiness", answering)
-    monkeypatch.setenv("WORKER_HEALTH_PORT", str(free_port()))
-    monkeypatch.setenv("WORKER_CONCURRENCY", "3")
-    queue = LocalQueue()
-    asyncio.run(queue.send("events", outbox_message(outbox_row())))
-    consumers = [consumer_of("events", queue, tmp_path)]
-    assert worker.main(["--queues", "events,events"], consumers=consumers) == 0
-    assert asyncio.run(queue.receive("events", max_messages=1, wait_seconds=0)) == []
-    events = log_events(capsys.readouterr().out)
-    assert (events[0]["queues"], events[0]["concurrency"]) == (["events"], 3)
-    names = [e["event"] for e in events]
-    assert "process_has_no_work" not in names
-    assert names.index("shutdown_requested") < names.index("queue_message_handled")
-    assert names[-1] == "process_stopped"
+def test_the_worker_refuses_to_publish_events_into_a_memory_nobody_reads(
+    capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
+) -> None:
+    """The relay would mark them published, and the local queue would take them with it when it ends."""
+    assert worker.main(["--queues", "events"], subscriptions=subscribed("events")) == EXIT_CONFIG
+    [refused] = refusals(capsys)
+    assert refused["queues"] == ["events-ordered"]
+    assert "routed" in refused["reason"]
+    assert relay_and_consume.started == []
+
+
+def test_the_worker_needs_the_folder_that_stands_in_for_s3(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
+) -> None:
+    """Production refuses the setting (test_process_settings.py), and with it the in-memory queue."""
+    monkeypatch.setenv("LOCAL_OBJECT_DIR", "")
+    monkeypatch.delenv("LOCAL_OBJECT_DIR")
+    assert (
+        worker.main(["--queues", "events-ordered"], subscriptions=subscribed("events-ordered")) == EXIT_CONFIG
+    )
+    [refused] = refusals(capsys)
+    assert "LOCAL_OBJECT_DIR" in refused["reason"]
+    assert relay_and_consume.started == []
+
+
+def test_the_worker_relays_and_consumes_its_queues_as_the_app_role(
+    capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
+) -> None:
+    handlers = subscribed("events", "events-ordered", "jobs")
+    assert worker.main(["--queues", "events-ordered,events,events-ordered"], subscriptions=handlers) == 0
+    assert relay_and_consume.started == [["events", "events-ordered"]]
+    [role] = relay_and_consume.roles
+    assert role is not None
+    assert role.split(".")[0] == "clinic_app"
+    started = log_events(capsys.readouterr().out)[0]
+    assert (started["event"], started["queues"]) == ("process_started", ["events-ordered", "events"])
 
 
 def test_the_scheduler_says_it_has_no_schedule_and_serves_only_its_health_port(

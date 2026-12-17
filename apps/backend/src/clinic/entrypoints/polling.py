@@ -20,7 +20,6 @@ is cancelled; once its unit of work has rolled back, its message is back on the 
 import asyncio
 import contextlib
 import itertools
-import random
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,6 +30,7 @@ import structlog
 from clinic.entrypoints.lifecycle import GRACEFUL_SHUTDOWN_SECONDS, Drain
 from clinic.shared import health
 from clinic.shared.health import Readiness
+from clinic.shared.messaging.backoff import retry_delay
 from clinic.shared.messaging.consumer import QueueConsumer
 from clinic.shared.messaging.queue import ReceivedMessage
 from clinic.shared.observability import safe_exception_fields
@@ -41,16 +41,6 @@ log = structlog.get_logger(__name__)
 RETURN_SECONDS: Final = 5.0
 FINISH_SECONDS: Final = GRACEFUL_SHUTDOWN_SECONDS - RETURN_SECONDS
 DATABASE_RECHECK_S: Final = 5.0
-QUEUE_RETRY_BASE_S: Final = 1.0
-QUEUE_RETRY_CAP_S: Final = 30.0
-_jitter: Final = random.SystemRandom()
-
-
-def queue_retry_delay(failures: int) -> float:
-    """Between half and all of min(cap, base x 2^(failures - 1)): spread out, and never close to zero."""
-    doublings = min(failures - 1, 32)  # past the cap; keeps the power small in a long outage
-    ceiling = min(QUEUE_RETRY_CAP_S, QUEUE_RETRY_BASE_S * 2.0**doublings)
-    return _jitter.uniform(ceiling / 2, ceiling)
 
 
 class _Interruptible:
@@ -215,7 +205,7 @@ class QueuePolls:
                     log.error("queue_poll_failing", queue=queue.name, **safe_exception_fields(exc))
                 if not drain.requested:
                     async with self._idle.wait():
-                        await asyncio.sleep(queue_retry_delay(failures))
+                        await asyncio.sleep(retry_delay(failures))
                 continue
             if polled:
                 failures = 0

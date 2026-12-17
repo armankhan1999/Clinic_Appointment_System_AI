@@ -25,6 +25,7 @@ from clinic.config import Settings
 from clinic.entrypoints import api, gateway, worker
 from clinic.entrypoints.lifecycle import Drain, run_service, serve_http
 from clinic.entrypoints.polling import QueuePolls
+from clinic.entrypoints.relaying import RelayLoop
 from clinic.observability import configure_logging
 from clinic.shared.db import UnitOfWork
 from clinic.shared.local_object_store import LocalObjectStore
@@ -32,7 +33,7 @@ from clinic.shared.messaging.consumer import QueueConsumer
 from clinic.shared.messaging.envelope import Envelope, outbox_message
 from clinic.shared.messaging.local_queue import LocalQueue
 
-from .messaging_doubles import offline_sessions, outbox_row
+from .messaging_doubles import NothingDue, offline_sessions, outbox_row
 
 log = structlog.get_logger("shutdown_child")
 
@@ -87,7 +88,7 @@ async def consume_one_message(port: int, signal_from: str) -> int:
         handler=handler,
     )
     polls = QueuePolls([consumer], concurrency=2, wait_seconds=20, database=ready)
-    code = await worker.serve(polls, port=port)
+    code = await worker.serve(polls, RelayLoop(NothingDue()), port=port)
     left = await queue.receive("events-ordered", max_messages=1, wait_seconds=0)
     log.info("child_messages_left", count=len(left) + len(queue.dead_letters("events-ordered")))
     return code

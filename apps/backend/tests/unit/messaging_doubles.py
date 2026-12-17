@@ -1,7 +1,7 @@
 """Shared pieces of the messaging unit tests: a clock, a session that reaches no database, and event rows."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid7
@@ -68,3 +68,13 @@ def large_payload(kilobytes: int = 300) -> dict[str, str]:
 
 def log_events(captured: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in captured.splitlines() if line.startswith("{")]
+
+
+class NothingDue:
+    """An outbox relay with nothing to publish, for tests of the worker that are not about the outbox."""
+
+    async def publish_due(self, *, stopping: Callable[[], bool]) -> int:
+        return 0
+
+    async def overdue(self, seconds: float) -> int:
+        return 0
