@@ -166,6 +166,18 @@ LATER_KEYS = {
     "fk_doctor_schedules_department_id", "fk_doctor_schedules_doctor_branch",
     "fk_doctor_leaves_branch_id", "fk_appointments_branch_id", "fk_handoff_tickets_branch_id",
     "fk_emergency_alerts_branch_id",
+    # Revisions 0013 and 0016
+    "fk_patients_merged_into_id",
+    "fk_handoff_tickets_conversation_id",
+    "fk_handoff_tickets_work_queue_id",
+    "fk_handoff_tickets_assigned_staff_user_id",
+    "fk_handoff_tickets_summary_id",
+    "fk_notifications_account_holder_id",
+    "fk_notifications_template_id",
+    "fk_notifications_staff_user_id",
+    "fk_emergency_alerts_account_holder_id",
+    "fk_emergency_alerts_conversation_id",
+    "fk_emergency_alerts_call_id",
 }  # fmt: skip
 
 
@@ -368,7 +380,9 @@ async def test_downgrade_restores_the_phase1_foreign_keys_without_changing_a_row
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
     assert on_phase1_tables(await foreign_keys(migrator_engine, schema)) == tenant_shape()
-    assert await fingerprints(migrator_engine, schema) == before
+    after = await fingerprints(migrator_engine, schema)
+    # Revision 0012 logs the consents it copies.
+    assert {**after, "audit_log": before["audit_log"]} == before
     assert await organisations_forced(migrator_engine, schema)
     assert await directory_policy(migrator_engine, schema) == ("SELECT", ["clinic_migrator"], "true")
 
