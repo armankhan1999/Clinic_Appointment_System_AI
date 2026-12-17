@@ -157,6 +157,9 @@ class DatabaseSettings(ProcessSettings):
     # Tenant catalog and other platform tables (data LLD 2.2); shared cluster only, with a test twin.
     db_platform_schema: str = "platform"
     db_test_platform_schema: str = "platform_test"
+    # LangGraph checkpoint tables (data LLD 2.2, 3.8); migrated by the tenant history.
+    db_agent_state_schema: str = "agent_state"
+    db_test_agent_state_schema: str = "agent_state_test"
     # Supabase CA (prod-ca-2021.crt from Database Settings > SSL Configuration). Enables verify-full.
     db_ssl_root_cert: FilePath | None = None
     # "disable" exists only for the throwaway CI container; production refuses it.
@@ -171,14 +174,21 @@ class DatabaseSettings(ProcessSettings):
         # Test fixtures truncate the test schema; sharing it with the dev schema would wipe real data.
         if self.db_schema == self.db_test_schema:
             raise ValueError("DB_TEST_SCHEMA must differ from DB_SCHEMA")
-        schemas = (self.db_schema, self.db_test_schema, self.db_platform_schema, self.db_test_platform_schema)
+        schemas = (
+            self.db_schema, self.db_test_schema, self.db_platform_schema, self.db_test_platform_schema,
+            self.db_agent_state_schema, self.db_test_agent_state_schema,
+        )  # fmt: skip
         if len(set(schemas)) != len(schemas):
             raise ValueError(
-                "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA and DB_TEST_PLATFORM_SCHEMA must all differ"
+                "DB_SCHEMA, DB_TEST_SCHEMA, DB_PLATFORM_SCHEMA, DB_TEST_PLATFORM_SCHEMA, "
+                "DB_AGENT_STATE_SCHEMA and DB_TEST_AGENT_STATE_SCHEMA must all differ"
             )
         return self
 
-    @field_validator("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
+    @field_validator(
+        "db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema",
+        "db_agent_state_schema", "db_test_agent_state_schema",
+    )  # fmt: skip
     @classmethod
     def _schema_is_an_identifier(cls, value: str) -> str:
         if not _SQL_IDENTIFIER.fullmatch(value):
@@ -289,13 +299,14 @@ def get_settings() -> Settings:
 class SchemaSet:
     """One environment's schemas and the roles that use them (data LLD 2.2, 2.3).
 
-    The dev project holds two sets: `dev` (clinic, platform) for the running app and `test` (the `_test`
-    twins) for the tests. Role names are fixed by infrastructure/db/bootstrap*.sql.
+    The dev project holds two sets: `dev` (clinic, platform, agent_state) for the running app and `test`
+    (the `_test` twins) for the tests. Role names are fixed by infrastructure/db/bootstrap*.sql.
     """
 
     name: Literal["dev", "test"]
     tenant_schema: str
     platform_schema: str
+    agent_state_schema: str
     app_role: str
     gateway_role: str
     platform_ops_role: str
@@ -307,13 +318,14 @@ class SchemaSet:
     def named(cls, settings: Settings, name: str) -> SchemaSet:
         if name == "dev":
             return cls(
-                "dev", settings.db_schema, settings.db_platform_schema,
+                "dev", settings.db_schema, settings.db_platform_schema, settings.db_agent_state_schema,
                 "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
                 "clinic_agent_state", "clinic_analytics_ro",
             )  # fmt: skip
         if name == "test":
             return cls(
                 "test", settings.db_test_schema, settings.db_test_platform_schema,
+                settings.db_test_agent_state_schema,
                 "clinic_test_app", "clinic_test_gateway",
                 "clinic_test_platform_ops", "clinic_test_maintenance",
                 "clinic_test_agent_state", "clinic_test_analytics_ro",

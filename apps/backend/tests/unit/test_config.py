@@ -194,9 +194,14 @@ def test_every_configured_schema_must_be_distinct() -> None:
         make_settings(db_platform_schema="clinic")
     with pytest.raises(ValidationError, match="must all differ"):
         make_settings(db_test_platform_schema="platform")
+    with pytest.raises(ValidationError, match="must all differ"):
+        make_settings(db_test_agent_state_schema="agent_state")
 
 
-SCHEMA_FIELDS = ("db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema")
+SCHEMA_FIELDS = (
+    "db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema",
+    "db_agent_state_schema", "db_test_agent_state_schema",
+)  # fmt: skip
 
 
 @pytest.mark.parametrize("field", SCHEMA_FIELDS)
@@ -218,8 +223,12 @@ def test_schema_names_up_to_63_characters_are_accepted() -> None:
 def test_schema_sets_pair_each_schema_with_its_twin_and_roles() -> None:
     settings = make_settings()
     dev, test = SchemaSet.named(settings, "dev"), SchemaSet.named(settings, "test")
-    assert (dev.tenant_schema, dev.platform_schema) == ("clinic", "platform")
-    assert (test.tenant_schema, test.platform_schema) == ("clinic_test", "platform_test")
+    assert (dev.tenant_schema, dev.platform_schema, dev.agent_state_schema) == (
+        "clinic", "platform", "agent_state",
+    )  # fmt: skip
+    assert (test.tenant_schema, test.platform_schema, test.agent_state_schema) == (
+        "clinic_test", "platform_test", "agent_state_test",
+    )  # fmt: skip
     assert (dev.app_role, dev.gateway_role, dev.platform_ops_role, dev.maintenance_role) == (
         "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
     )  # fmt: skip

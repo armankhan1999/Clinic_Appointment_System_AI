@@ -3,8 +3,14 @@
 -- a password (SCRAM verifier from scripts/db_role_passwords.py), when a process first needs it.
 -- Re-runnable: every statement is idempotent. Rollback: infrastructure/db/bootstrap_phase2_rollback.sql
 --
--- Run it before tenant revision 0007, which names every role below (P2-S04-T04). The agent_state and analytics
--- schemas and the vector extension join this file with the first revision that creates a table in them.
+-- Run it before tenant revision 0007, which names every role below (P2-S04-T04). Tenant revisions 0019 and
+-- 0020 need the agent_state schemas and the vector extension below: run the file again on a cluster set up
+-- before they were added. The analytics schemas join this file with the revision that creates a table in them.
+
+-- Vectors for the knowledge search (data LLD 3.9). clinic_migrator names the type and its operator class in
+-- DDL; the app role names the type and the distance operator in its queries.
+create extension if not exists vector with schema extensions;
+grant usage on schema extensions to clinic_migrator, clinic_app, clinic_test_app;
 
 -- Runtime roles, none able to create roles or databases or bypass RLS; each test twin has the same rights
 -- on the _test schemas only.
@@ -39,6 +45,16 @@ grant usage on schema platform_test
 grant usage on schema clinic to clinic_gateway, clinic_agent_state, clinic_maintenance;
 grant usage on schema clinic_test
   to clinic_test_gateway, clinic_test_agent_state, clinic_test_maintenance;
+
+-- LangGraph checkpoints (data LLD 3.8): conversation state, read and written by the checkpointer's role only;
+-- the maintenance role deletes a thread on erasure and retention.
+create schema if not exists agent_state;
+create schema if not exists agent_state_test;
+
+revoke all on schema agent_state, agent_state_test from public;
+grant usage, create on schema agent_state, agent_state_test to clinic_migrator;
+grant usage on schema agent_state to clinic_agent_state, clinic_maintenance;
+grant usage on schema agent_state_test to clinic_test_agent_state, clinic_test_maintenance;
 
 -- Runtime limits (data LLD 2.3).
 alter role clinic_gateway set statement_timeout = '2s';
