@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { createApiClient } from "@slotsense/api-client/client";
+import { createApiClient, errorFromResponse } from "@slotsense/api-client/client";
 import { ApiError } from "@slotsense/api-client/errors";
 
 const sessionSchema = z.object({ user: z.object({ id: z.string() }), csrf_token: z.string().min(1) });
@@ -67,6 +67,27 @@ describe("createApiClient", () => {
 
     await expect(client.fetchSession()).rejects.toMatchObject({ code: "BAD_RESPONSE" });
     expect(client.getCsrfToken()).toBeNull();
+  });
+});
+
+describe("errorFromResponse", () => {
+  it("reads problem details, the format the patient API answers with", () => {
+    const error = errorFromResponse(
+      503,
+      { type: "about:blank", title: "Service unavailable", status: 503, code: "SERVICE_UNAVAILABLE", detail: "Something went wrong. Please try again.", request_id: "req-9", retryable: true },
+      "hdr-9",
+    );
+    expect(error).toMatchObject({ status: 503, code: "SERVICE_UNAVAILABLE", requestId: "req-9", message: "Something went wrong. Please try again." });
+  });
+
+  it("takes the request id from the header and the message from the code when the problem has neither", () => {
+    const error = errorFromResponse(404, { title: "Not found", status: 404, code: "NOT_FOUND" }, "hdr-1");
+    expect(error).toMatchObject({ code: "NOT_FOUND", requestId: "hdr-1", message: "We couldn't find that. It may have been removed." });
+  });
+
+  it("still reads the Phase 1 envelope", () => {
+    const error = errorFromResponse(409, { error: { code: "SLOT_TAKEN", message: "Taken", request_id: "req-2" } }, null);
+    expect(error).toMatchObject({ code: "SLOT_TAKEN", requestId: "req-2", message: "Taken" });
   });
 });
 

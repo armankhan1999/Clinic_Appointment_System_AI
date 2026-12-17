@@ -111,6 +111,17 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      - name: Patient app (lint, type check, unit tests, build)
+        working-directory: apps/patient
+        run: |
+          npm run lint
+          npx next typegen
+          npx tsc --noEmit
+          npm run test
+          npm run build
+      - name: Patient app end-to-end tests (Chromium)
+        working-directory: apps/patient
+        run: npm run test:e2e
       - name: Dependency audit (runtime dependencies)
         working-directory: .
         run: npm audit --omit=dev --audit-level=high
