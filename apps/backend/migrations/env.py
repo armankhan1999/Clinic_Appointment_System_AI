@@ -16,6 +16,7 @@ from sqlalchemy import Connection, text
 from clinic.config import DbTarget, SchemaSet, Settings, get_settings
 from clinic.db.models import Base
 from clinic.db.session import make_engine
+from clinic.db.unfinished import alembic_command, read_mark, require_continuation
 
 config = context.config
 if config.config_file_name is not None:
@@ -61,12 +62,15 @@ def _run(connection: Connection) -> None:
     connection.execute(text(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'"))
     connection.commit()
     applied = connection.execute(text("SHOW statement_timeout")).scalar_one()
+    # Data LLD 4.1 rule M-2: a step-by-step revision that stopped part way left a mark on the version table.
+    unfinished = read_mark(connection, schema)
     connection.commit()
     session = {
         "report": "migration_session",
         "history": history,
         "schema": schema,
         "statement_timeout": applied,
+        "unfinished": str(unfinished) if unfinished else None,
     }
     print(json.dumps(session), flush=True)
     context.configure(
@@ -77,6 +81,10 @@ def _run(connection: Connection) -> None:
         # Data LLD 4.1 rule M-2: a failure rolls back one revision, and a re-run starts from it.
         transaction_per_migration=True,
     )
+    if unfinished:
+        version = context.get_context().get_current_revision()
+        connection.commit()
+        require_continuation(unfinished, alembic_command(config), version)
     with context.begin_transaction():
         context.run_migrations()
 
