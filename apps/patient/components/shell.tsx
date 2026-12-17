@@ -31,8 +31,8 @@ export function Shell({ locale, messages, title, footer, children }: ShellProps)
         {shell.skip}
       </a>
       <header className="bg-navy-deep text-white [&_:focus-visible]:outline-sidebar-ring">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-2 md:px-8">
-          <div className="min-w-0">{title}</div>
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 px-side py-2 md:px-8">
+          {title && <div className="min-w-0 flex-[1_1_8rem]">{title}</div>}
           <LanguageSwitch locale={locale} label={shell.language} />
         </div>
       </header>
@@ -40,7 +40,7 @@ export function Shell({ locale, messages, title, footer, children }: ShellProps)
         {children}
       </main>
       <footer className="border-t bg-card">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 py-6 md:flex-row md:items-center md:justify-between md:px-8">
+        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-side py-6 md:flex-row md:items-center md:justify-between md:px-8">
           {footer}
           <p className="flex items-center gap-2 text-body-sm text-muted-foreground">
             <BrandMark className="size-6 rounded-sm shadow-none [&_svg]:size-3.5" />
@@ -63,9 +63,10 @@ export function HospitalShell({ tenant, home = false, ...props }: { tenant: Tena
           <Link
             href={`/${locale}`}
             lang={languageOf(tenant.name)}
-            className="flex min-h-11 items-center font-heading text-title font-medium wrap-anywhere"
+            className="flex min-h-11 items-center font-heading text-title font-medium"
           >
-            {tenant.name}
+            {/* A long name is cut after two lines here; the home page shows all of it. */}
+            <span className="line-clamp-2">{tenant.name}</span>
           </Link>
         )
       }

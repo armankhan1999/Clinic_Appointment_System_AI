@@ -11,21 +11,22 @@ import "../globals.css";
  * globals.css. Stack Sans has no metric overrides in next/font.
  */
 const headline = Stack_Sans_Headline({
-  subsets: ["latin", "latin-ext"],
+  subsets: ["latin"],
   weight: "variable",
   variable: "--font-headline",
   adjustFontFallback: false,
 });
 const text = Stack_Sans_Text({
-  subsets: ["latin", "latin-ext"],
+  subsets: ["latin"],
   weight: "variable",
   variable: "--font-text",
   adjustFontFallback: false,
 });
-// Stack Sans has no Devanagari letters. Only the browser of someone who reads a Hindi page loads this one.
+// Stack Sans has no Devanagari letters. Only the browser of someone who reads a Hindi page loads this one, and in one
+// weight: 50 KB instead of 120 KB for all of them, which keeps the page within the budget of LLD 12.16.
 const devanagari = Noto_Sans_Devanagari({
   subsets: ["devanagari"],
-  weight: "variable",
+  weight: "400",
   variable: "--font-devanagari",
   adjustFontFallback: false,
   preload: false,
@@ -43,7 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const fonts = [headline.variable, text.variable, ...(locale === "hi" ? [devanagari.variable] : [])];
   return (
     <html lang={locale} className={fonts.join(" ")}>
-      <body className="flex min-h-dvh flex-col">
+      <body className="flex min-h-dvh flex-col wrap-anywhere">
         <CrashTextProvider value={messages.patient.crash}>{children}</CrashTextProvider>
       </body>
     </html>

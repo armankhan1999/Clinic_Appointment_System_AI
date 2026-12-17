@@ -1,4 +1,5 @@
 import { buttonVariants } from "@slotsense/ui/button";
+import { cn } from "@slotsense/ui/utils";
 import { SearchX } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -18,7 +19,7 @@ export default async function MissingPage() {
   return (
     <Notice icon={<SearchX />} title={title}>
       <p className="text-muted-foreground">{body}</p>
-      <Link href={`/${locale}`} className={buttonVariants({ size: "lg", className: "h-12" })}>
+      <Link href={`/${locale}`} className={cn(buttonVariants({ size: "lg" }), "h-auto min-h-12 shrink whitespace-normal")}>
         {home}
       </Link>
     </Notice>

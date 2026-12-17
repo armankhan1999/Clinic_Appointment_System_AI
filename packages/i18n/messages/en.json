@@ -34,10 +34,10 @@
       "loading": "Loading the page"
     },
     "home": {
-      "desk": "Front desk",
       "intro": "To book, change or cancel an appointment, call the front desk.",
       "ready": "Keep the patient's full name and phone number ready.",
-      "call": "Call the front desk",
+      "call": "Call",
+      "noPhone": "The hospital hasn't put its phone number here yet. Call a number you already have.",
       "hours": "Front desk hours",
       "address": "Address"
     },

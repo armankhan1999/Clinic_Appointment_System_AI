@@ -17,6 +17,18 @@ is kept for 60 seconds per host. Nothing else decides the hospital: no path, que
 | 404 problem | One neutral page with status 404 that names no hospital |
 | anything else, or no answer in 6 s | "Not available right now" with a support reference, status 503, and one `tenant_lookup_failed` log line |
 
+## Adding a page
+
+1. Put it in `app/[lang]/(inner)/<address>/page.tsx`; the header, the language switch and the footer with the hospital's
+   number come from the layout. `hospitalContext()` gives the hospital, the language and the texts.
+2. Add its address to `PAGES` in `lib/pages.ts`. The proxy answers every address that is not in the list with a 404, and a
+   test fails while a page is missing from it.
+3. Write its texts in `packages/i18n/messages/en.json` and `hi.json` in plain words; a native speaker reviews the Hindi.
+   A client component gets its texts as props, so that no catalogue is sent to the phone.
+
+The language comes from the path (`/hi/...`), else the `ss_lang` session cookie, else the hospital's default, else the
+browser. Every page must read well without JavaScript: many phones and connections are slow.
+
 ## Run and check (PowerShell)
 
 ```powershell

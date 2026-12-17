@@ -49,6 +49,7 @@
 <tr><td>JavaScript, first load (compressed)</td><td>250 KB or less per route</td><td>100 KB or less on <code>/book</code> and <code>/d/[token]</code></td></tr>
 <tr><td>Other</td><td>Schedule board for 40 doctors renders in 100 ms or less; lists over 200 rows are virtualised; API reads p95 under 300 ms (brief section 7)</td><td>HTML, CSS and fonts 150 KB or less for the first page; tenant logo at most 200 KB as rendered after optimisation (the backlog ceiling, E03-S10-AC2 and E05-S06-AC4; a logo near the ceiling counts against the LCP target); Indic fonts only on that locale</td></tr>
 </tbody></table></div>
+<p>First measurement of <code>apps/patient</code> (17 December 2026, production build of the home page, gzip): the first load needs 150 KB of JavaScript, of which React and the Next.js client runtime alone are 133 KB (113 KB with Brotli). The 100 KB budget therefore cannot be met by removing our own code; it needs a decision: another budget, or public pages that do not start the client runtime. The page is complete without JavaScript, so this costs data and processor time, not access.</p>
 <p>Field data comes from <code>useReportWebVitals</code> (documented in <code>docs/app/api-reference/functions/use-report-web-vitals.md</code>) posting to our own <code>/api/v1/rum</code> endpoint, sampled, with route templates instead of real paths (so no link tokens are recorded) and no personal data. No third-party analytics.</p>
 
 <h3 id="s12-17">12.17 White-label theming can change the logo, one colour and the name, never accessibility</h3>

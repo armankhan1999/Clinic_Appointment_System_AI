@@ -10,7 +10,7 @@ import { usePathname } from "next/navigation";
 export function LanguageSwitch({ locale, label }: { locale: Locale; label: string }) {
   const { path } = splitLocale(usePathname());
   return (
-    <nav aria-label={label} className="flex gap-1">
+    <nav aria-label={label} className="ml-auto flex shrink-0 gap-1">
       {LOCALES.map((each) => (
         <a
           key={each}

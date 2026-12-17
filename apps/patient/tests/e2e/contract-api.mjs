@@ -17,7 +17,7 @@ const HOSPITALS = {
 
 const problem = (response, status, title, code) => {
   response.writeHead(status, { "Content-Type": "application/problem+json", "X-Request-ID": "contract-api" });
-  response.end(JSON.stringify({ type: "about:blank", title, status, code, request_id: "contract-api", retryable: false }));
+  response.end(JSON.stringify({ type: "urn:slotsense:problem:not-found", title, status, code, request_id: "contract-api", retryable: false }));
 };
 
 http

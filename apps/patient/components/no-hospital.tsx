@@ -2,6 +2,7 @@ import type { Locale } from "@slotsense/i18n/locales";
 import { problemMessage, type Messages } from "@slotsense/i18n/messages";
 import { BrandWordmark } from "@slotsense/ui/brand-mark";
 import { buttonVariants } from "@slotsense/ui/button";
+import { cn } from "@slotsense/ui/utils";
 import { CloudOff, RefreshCw, SearchX } from "lucide-react";
 
 import { Notice } from "@/components/notice";
@@ -33,12 +34,12 @@ export function UnavailablePage({ locale, messages, code, reference }: PageProps
         <p>{problemMessage(messages, code)}</p>
         <p className="text-muted-foreground">{urgent}</p>
         {/* An empty address is this page again: it needs no JavaScript. */}
-        <a href="" className={buttonVariants({ size: "lg", className: "h-12" })}>
+        <a href="" className={cn(buttonVariants({ size: "lg" }), "h-auto min-h-12 shrink whitespace-normal")}>
           <RefreshCw aria-hidden />
           {retry}
         </a>
         <p className="text-body-sm text-muted-foreground">
-          {referenceLabel}: <span className="tabular wrap-anywhere">{reference}</span>
+          {referenceLabel}: <span className="tabular">{reference}</span>
         </p>
       </Notice>
     </Shell>
