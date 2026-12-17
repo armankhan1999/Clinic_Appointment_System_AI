@@ -60,6 +60,9 @@ _FULLMATCH_SCHEMA_SET = (
     "_target() checks every SchemaSet name with _IDENTIFIER.fullmatch before any statement"
 )
 _FULLMATCH_ROLE = "{} from the SchemaSet, checked with _IDENTIFIER.fullmatch in _target()"
+_CHECKED_BACKFILL = "run_backfill() checks it against _IDENTIFIER before any statement"
+_CHECKED_0005 = "_check_names(), which _schema() calls before any statement, checks it against _IDENTIFIER"
+_CHECKED_0006 = "_schema() checks it against _IDENTIFIER before any statement"
 _SET_ROLES = "the app, gateway and maintenance roles, each checked in _target(), joined with ', '"
 # Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
 # times the file formats each and the check that makes it a safe identifier. A new expression, an old one in
@@ -71,6 +74,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             "a configured schema name from SchemaSet; Settings checks it with _SQL_IDENTIFIER.fullmatch;"
             " quoted",
         ),
+        "STATEMENT_TIMEOUT": Checked(1, "module constant '15min'"),
     },
     "migrations/platform/versions/p001_tenant_catalog.py": {
         "table": Checked(
@@ -185,6 +189,11 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "module constant: the literal trigger arguments naming the audited rollout columns"
         ),
     },
+    "migrations/tenant/batching.py": {
+        "backfill.key": Checked(3, _CHECKED_BACKFILL),
+        "backfill.table": Checked(2, _CHECKED_BACKFILL),
+        "order": Checked(2, "ORDER BY the checked backfill.key; the limit is a bind parameter"),
+    },
     "migrations/tenant/fingerprint.py": {
         "row": Checked(
             2, "column names from the constant TABLES specs, each checked and quoted by _quoted()"
@@ -233,6 +242,52 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         ),
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
         "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
+        "merged": Checked(1, "not SQL: counts by table name in the text of a refusal"),
+        "also": Checked(1, "not SQL: counts by table name in the text of a refusal"),
+    },
+    "migrations/tenant/versions/0005_tenant_keys.py": {
+        "{s}": Checked(1, "DUE_TENANTS template, formatted with s=run.schema"),
+        "{limit}": Checked(1, "DUE_TENANTS template, formatted with the integer constant LOOKUP_LIMIT"),
+        "{no_tenant}": Checked(1, "DUE_TENANTS template, formatted with the constant NO_TENANT"),
+        "run.schema": Checked(2, _CHECKED_0005),
+        "NO_TENANT": Checked(1, "module constant: the nil UUID"),
+        "LOOKUP_LIMIT": Checked(1, "module constant: an integer"),
+        "LOOKUP_POLICY": Checked(2, "module constant; " + _CHECKED_0005),
+        "DUE_TENANTS_SIGNATURE": Checked(1, "module constant: the function's name and argument types"),
+        "function": Checked(2, "run.schema, checked, and the constant DUE_TENANTS_SIGNATURE"),
+        "app_role": Checked(1, "_app_role() returns the role only after the _IDENTIFIER check"),
+        "value": Checked(1, "the module constants LOCK_TIMEOUT and INDEX_LOCK_TIMEOUT"),
+        "name": Checked(
+            9,
+            "names from the module's constant tuples, or uq_<checked table>_tenant_id_id",
+        ),
+        "table": Checked(13, "a key of the constant PHASE1_TABLES; " + _CHECKED_0005),
+        "kind": Checked(1, "one of the literals 'UNIQUE INDEX' and 'INDEX'"),
+        "key": Checked(1, "column lists and predicates from the module's constant tuples"),
+        "key.table": Checked(1, "table of the constant SWAPPED_KEYS, a key of PHASE1_TABLES"),
+        "key.name": Checked(4, "name of the constant SWAPPED_KEYS; " + _CHECKED_0005),
+        "stand_in": Checked(2, "a SWAPPED_KEYS name and a constant suffix; " + _CHECKED_0005),
+        "replaced": Checked(1, "a SWAPPED_KEYS name and a constant suffix; " + _CHECKED_0005),
+        "rename_current": Checked(1, "empty, or a statement built just above from the checked names"),
+        "checks[table]": Checked(3, "ck_<checked table>_tenant_id_not_null"),
+        "holders": Checked(1, "UNION of SELECT tenant_id FROM each checked PHASE1_TABLES key"),
+        "query": Checked(1, "values of the constant SHARED_VALUES"),
+    },
+    "migrations/tenant/versions/0006_tenant_fks.py": {
+        "key.table": Checked(6, "table of the constant PHASE1_FOREIGN_KEYS; " + _CHECKED_0006),
+        "key.name": Checked(3, "name of the constant PHASE1_FOREIGN_KEYS; " + _CHECKED_0006),
+        "key.column": Checked(1, "column of the constant PHASE1_FOREIGN_KEYS; " + _CHECKED_0006),
+        "key.parent": Checked(2, "parent of the constant PHASE1_FOREIGN_KEYS; " + _CHECKED_0006),
+        "key.on_delete": Checked(1, "ON DELETE action of the constant PHASE1_FOREIGN_KEYS"),
+        "stand_in": Checked(3, "a PHASE1_FOREIGN_KEYS name and a constant suffix; " + _CHECKED_0006),
+        "leftover": Checked(1, "a PHASE1_FOREIGN_KEYS name and a constant suffix; " + _CHECKED_0006),
+        "', '.join(columns)": Checked(1, "the literal tenant_id and the checked key.column"),
+        "parent_columns": Checked(1, "one of the literals 'tenant_id, id' and 'id'"),
+        "table": Checked(5, "loop over the constant tuple ROOT_TABLES; " + _CHECKED_0006),
+        "name": Checked(3, "fk_<checked root table>_tenant_id"),
+        "counts": Checked(1, "SELECTs built just above from the checked PHASE1_FOREIGN_KEYS names"),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+        "DIRECTORY_POLICY": Checked(2, "module constant; " + _CHECKED_0006),
     },
     "migrations/tenant/versions/0007_tenant_policies.py": {
         "schema": Checked(6, _FULLMATCH_SCHEMA_SET),

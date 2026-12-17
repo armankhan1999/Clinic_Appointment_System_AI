@@ -6,6 +6,9 @@ section 4, controls `CTL-nn` in section 5, standards in sections 6 to 9). The co
 LLD 6.1 (fifteen bounded contexts plus the `shared` kernel; HLD 4.5 lists the same set). Threats that no backend
 context owns (edge, network, data platforms, delivery pipeline, people) are in [cross-cutting](cross-cutting.md).
 
+How to keep the model up to date, the mapping lists, the release gate and risk acceptance are in
+[README.md](README.md).
+
 Phase 1's model ([`../threat-model.md`](../threat-model.md), T-01 to T-23) stays as the as-built record of the
 single-clinic system; each context file names the Phase 1 rows it carries forward.
 
@@ -109,7 +112,7 @@ section "Security and privacy") requires it. Steps:
 6. Add a review-log row: date, epic, reviewer roles, what changed, and the link to the epic's design-review record.
 7. Link every updated context file from the epic's design-review record.
 8. A threat without a control blocks the release unless the security lead accepts the risk with an expiry date
-   (P7-S04-AC3; Security Architecture 11.1). The release-checklist step for it is P7-S04-T03.
+   (P7-S04-AC3; Security Architecture 11.1). The [release gate](README.md#release-gate) checks this.
 
 Reviews also run outside epics on the triggers in Security Architecture 1.5: before each release, after every
 security incident or VAPT finding (the incident review in
@@ -125,4 +128,3 @@ security-relevant fact, and at least once a quarter.
   test or evidence reference, but the rows in its section 4 have neither column. The
   [register](#the-register) holds both. Until the coordinator settles which document is the record of each part, the
   split in that section applies.
-- The upkeep guide (mapping lists, how acceptances expire) is P7-S04-T04, `README.md` in this folder.
