@@ -484,7 +484,7 @@
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P1-S03-T02": {
    "status": "done",
@@ -1276,43 +1276,163 @@
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S04-T03": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S05-T02": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S05-T03": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P4-S01-T01": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P2-S04-T10": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
   },
   "P6-S05-T08": {
    "status": "done",
    "date": "16 Dec 2026",
    "commit": "17d69ac",
-   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+   "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 were applied to the dev database on 17 Dec 2026: every row count unchanged, platform schema lint 0 findings."
+  },
+  "P2-S04-T04": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "bc64682",
+   "note": "Tenant policies and the Phase 2 database roles (revision 0007). 26 database tests pass on a test set; applied to the dev database together with 0008 and 0009."
+  },
+  "P2-S04-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S01-T04": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P7-S10-T05": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "0b62cc0",
+   "note": "Declared type, detected type and size checked; accepted files stay in quarantine until a scanner exists. Three review findings fixed."
+  },
+  "P6-S02-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "e0d66e1",
+   "note": "Model per AI task from a versioned table; hard turns limited to three per conversation. No live model call made yet."
+  },
+  "P6-S01-T05": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "120b666",
+   "note": "One retry, then the fallback with the hospital phone number; failures counted per tenant."
+  },
+  "P6-S05-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "f38141f",
+   "note": "Prompts are versioned files with a content hash, author and evaluation run; a changed tool needs a new version."
+  },
+  "P3-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "E01-S01-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "E01-S03-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P2-S06-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P4-S08-T06": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P6-S06-T07": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T01": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T03": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T04": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P8-S01-T05": {
+   "status": "doing",
+   "date": "17 Dec 2026",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  "P2-S03-T02": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "6f34f4b",
+   "note": "Hospital found from the receiving channel before any tenant table is read; cached for 60 s; unknown channels limited. Unit and 4 database tests pass."
+  },
+  "P8-S01-T02": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "76970ad",
+   "note": "Patient API with the public hospital details and browser security reports. Rate limits come with P2-S08-T02 before it is exposed."
   }
  },
  "log": [
@@ -1940,6 +2060,96 @@
    "status": "done",
    "commit": "17d69ac",
    "note": "Merged to dev. 1,690 unit tests passed and 7 skipped on the merged code; the database suite ran on 377d87c, and each test that failed there (network outage, machine load) passed on a rerun. Revisions p005, 0005 and 0006 are not applied to the dev database yet."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P2-S04-T04",
+    "P2-S04-T05",
+    "P4-S01-T03",
+    "P4-S01-T04",
+    "P7-S10-T05",
+    "P6-S02-T01",
+    "P6-S01-T05",
+    "P6-S05-T01",
+    "P3-S01-T03",
+    "E01-S01-T01",
+    "E01-S03-T01",
+    "P2-S06-T01",
+    "P4-S08-T06",
+    "P6-S06-T07",
+    "P8-S01-T01",
+    "P8-S01-T03",
+    "P8-S01-T04",
+    "P8-S01-T05",
+    "P2-S03-T02"
+   ],
+   "status": "doing",
+   "commit": "",
+   "note": "Being built on a short branch since 17 Dec 2026."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P2-S03-T02"
+   ],
+   "status": "done",
+   "commit": "6f34f4b",
+   "note": "Hospital found from the receiving channel before any tenant table is read; cached for 60 s; unknown channels limited. Unit and 4 database tests pass."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P8-S01-T02"
+   ],
+   "status": "done",
+   "commit": "76970ad",
+   "note": "Patient API with the public hospital details and browser security reports. Rate limits come with P2-S08-T02 before it is exposed."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P2-S04-T04"
+   ],
+   "status": "done",
+   "commit": "bc64682",
+   "note": "Tenant policies and the Phase 2 database roles (revision 0007). 26 database tests pass on a test set; applied to the dev database together with 0008 and 0009."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P7-S10-T05"
+   ],
+   "status": "done",
+   "commit": "0b62cc0",
+   "note": "Declared type, detected type and size checked; accepted files stay in quarantine until a scanner exists. Three review findings fixed."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P6-S02-T01"
+   ],
+   "status": "done",
+   "commit": "e0d66e1",
+   "note": "Model per AI task from a versioned table; hard turns limited to three per conversation. No live model call made yet."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P6-S01-T05"
+   ],
+   "status": "done",
+   "commit": "120b666",
+   "note": "One retry, then the fallback with the hospital phone number; failures counted per tenant."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P6-S05-T01"
+   ],
+   "status": "done",
+   "commit": "f38141f",
+   "note": "Prompts are versioned files with a content hash, author and evaluation run; a changed tool needs a new version."
   }
  ]
 }

@@ -70,8 +70,9 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | Event | Level | Meaning | Action |
 |---|---|---|---|
 | `db_tls_unverified` | warning | Database TLS is encrypted but the server certificate is not verified | Install the Supabase CA and set `DB_SSL_ROOT_CERT` (blocker BLK-05) |
-| `llm_timeout_retry` | warning | A Gemini call passed `LLM_TIMEOUT_SECONDS` and is being sent once more (D-54); the patient still gets an answer if the retry is fast | None for occasional lines; frequent → faster or paid model tier |
-| `llm_unavailable` | warning | One Gemini call failed, or timed out twice; the patient got the fallback reply | Check the provider; frequent → faster or paid model tier |
+| `llm_retry` | warning | A Gemini call failed and is being sent once more (D-54, D-79). `reason` is `timeout`, `server_error`, `connection` or `rate_limited` | None for occasional lines; frequent → faster or paid model tier |
+| `llm_unavailable` | warning | One Gemini call failed for good; the patient got the fallback reply with the clinic's phone number. `reason` adds `quota_exhausted` (daily quota), `rejected` (other 4xx) and `unexpected` (for example a failed credential exchange) | Check the provider, or the key for `rejected` |
+| `agent_turn` with `outcome=llm_error` | info | One patient turn that ended without the model, with its `tenant_id`, `task` and `model`: count these per tenant | Rising for one tenant → its traffic; for all → the provider |
 | `agent_budget_exhausted` | warning | A whole reply exceeded `AGENT_TURN_BUDGET_SECONDS` | As above, or database latency (R-LAT-01) |
 | `grounding_failed` | warning | The model named a time or fee no tool returned; the reply was replaced | Review the prompt version if frequent |
 | `emergency_redirected` | warning | An emergency phrase was answered with the emergency number (no model call) | Staff see the alert on the Today screen |
@@ -92,7 +93,7 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
 | Port 3000 or 8000 already in use | Other programs on this PC | `-WebPort 3100`; `API_PORT=8010` in `.env` (rebuild the dashboard after changing it) |
 | `EADDRINUSE` after stopping a background run, or tests failing with 401s | A stopped shell left its `node`/`python` child running (it may also keep truncating `clinic_test`) | Find it: `Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='python.exe'"`; stop only that PID |
 | Bot replies "Sorry, I can't answer right now…" | Gemini slower than `LLM_TIMEOUT_SECONDS` per call, or the whole reply over `AGENT_TURN_BUDGET_SECONDS` | Provider latency (R-GEM-02); measured 11–37 s per minimal call on 2026-11-04 afternoon |
-| Every bot reply is the fallback; logs show `llm_unavailable … status=429` | Gemini free-tier daily quota used up (500 requests per day per model, QUOTA-01); evaluation runs count against the same quota | Wait for the reset (midnight Pacific time; `retryDelay` in the 429), or use a paid tier; run evaluations in their own Google Cloud project (limits are per project, not per key). Check each model's free limit in AI Studio before switching: `gemini-3.5-flash` allows only 20/day |
+| Every bot reply is the fallback; logs show `llm_unavailable … reason=quota_exhausted` | Gemini free-tier daily quota used up (500 requests per day per model, QUOTA-01); evaluation runs count against the same quota | Wait for the reset (midnight Pacific time; `retryDelay` in the 429), or use a paid tier; run evaluations in their own Google Cloud project (limits are per project, not per key). Check each model's free limit in AI Studio before switching: `gemini-3.5-flash` allows only 20/day |
 | Dashboard shows an error and the dashboard log has `Failed to proxy … ECONNRESET` | Before D-48 the API closed idle connections after 5 s, the same time the dashboard proxy reused them | Fixed (API keep-alive 65 s). If it returns, check `KEEP_ALIVE_SECONDS` in `apps/backend/src/clinic/entrypoints/startup.py` is still longer than the proxy's idle time |
 | Slow dashboard actions (booking ≈ 6 s) | Database in `eu-west-3`, ~128 ms per round trip (R-LAT-01) | Host the API next to the database, or move the project to `ap-south-1` |
 
@@ -107,6 +108,8 @@ Logs never contain chat text, names, phone numbers or secrets (redaction in `obs
   `uv run python -m clinic.entrypoints.migrate --schema-set dev` runs both upgrades in order. The platform downgrade of p001
   stops when it would delete rows it did not create; `-x allow_data_loss=p001` overrides it only with an
   approved change record.
+- Releases R0.1 to R0.3 (tenant 1), their gates and rollback, and a migration that stopped part way or answers
+  `refused: the ... stopped part way`: [`runbooks/tenancy-migration.md`](runbooks/tenancy-migration.md).
 - After any migration: `uv run python scripts/lint_platform_schema.py --schema-set dev` (no patient data in
   the platform schema; P2-S01-AC5).
 - Role settings (`log_statement`, timeouts) apply to new connections only: after changing them, restart the

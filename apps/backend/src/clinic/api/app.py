@@ -26,9 +26,12 @@ from clinic.api.errors import (
     refused_handler,
     validation_error_handler,
 )
+from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.platform.app.patient_site import PatientSites
+from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfiles
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -113,10 +116,16 @@ def create_app(
         dispose = engine.dispose
     probe = readiness or _probe(session_factory)
     development = settings.env == "development"
+    sites = PatientSites(
+        SqlHostedTenants(session_factory, settings.db_platform_schema), SqlPublicProfiles(session_factory)
+    )
+    patient_app = create_patient_app(sites, development=development)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
+        # Starlette does not run the lifespan of a mounted app.
+        async with patient_app.router.lifespan_context(patient_app):
+            yield
         if dispose is not None:
             await dispose()
 
@@ -141,6 +150,7 @@ def create_app(
     app.include_router(routes_auth.router, prefix="/api/v1", dependencies=as_tenant_one)
     app.include_router(routes_staff.router, prefix="/api/v1", dependencies=as_tenant_one)
     app.include_router(routes_admin.router, prefix="/api/v1", dependencies=as_tenant_one)
+    app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")
     async def request_context(

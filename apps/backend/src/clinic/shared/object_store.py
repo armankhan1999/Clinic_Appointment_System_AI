@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import Final, Protocol, Self
 from uuid import UUID
 
+# The context of uploads that no malware scan has passed yet (shared/uploads.py).
+QUARANTINE: Final = "quarantine"
 _CONTEXT: Final = re.compile(r"[a-z]+(?:-[a-z]+)*")
 
 
@@ -19,6 +21,10 @@ class ObjectNotFoundError(LookupError):
 
 class ObjectTooLargeError(ValueError):
     """The stored object is larger than the reader allows."""
+
+
+class QuarantinedObjectError(RuntimeError):
+    """The object is an upload that no malware scan has passed. Not an OSError: a retry does not change it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,5 +66,9 @@ class ObjectStore(Protocol):
         ...
 
     async def get(self, key: ObjectKey, *, max_bytes: int) -> bytes:
-        """The object; ObjectNotFoundError if there is none, ObjectTooLargeError above `max_bytes`."""
+        """The object; ObjectNotFoundError if there is none, ObjectTooLargeError above `max_bytes`.
+
+        Every adapter raises QuarantinedObjectError for a key in `QUARANTINE`, stored or not: only the
+        malware scanner reads there, with access of its own (ADR-211).
+        """
         ...

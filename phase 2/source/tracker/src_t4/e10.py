@@ -154,8 +154,9 @@ def s02() -> None:
            "eval cases return no other patient's data.",
            acs=[4], deps=["T01", "E10-S01-T04"])
     s.task("AI", AIE, 4, "Apply the 8 s model timeout, one retry and the fallback inside the 25 s turn",
-           "In `assistant/infra/vertex.py`: 8 s per call, one retry after a timeout, one quick retry on 5xx, no "
-           "retry on 429; after the second timeout the turn sends the fallback with the hospital phone and `Talk "
+           "In `assistant/infra/vertex.py`: 8 s per call, one retry after a timeout, one quick retry on 5xx or on a "
+           "429 that asks for at most 2 s (P6-S01-AC4; no retry on a used-up daily quota); after the second "
+           "failure the turn sends the fallback with the hospital phone and `Talk "
            "to staff` within the 25 s budget and increments `assistant_llm_timeouts_total` per tenant. Done when: "
            "AC5 passes in `apps/backend/tests/integration/assistant/test_model_timeouts.py` with a slow fake at "
            "the provider boundary.",

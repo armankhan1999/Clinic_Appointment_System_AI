@@ -21,7 +21,7 @@ from clinic.agent.llm import LLM, LlmTurn, LlmUnavailableError, ToolResults, Tra
 from clinic.agent.loop import AgentLoop, AuditEntry, db_audit_writer
 from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import AgentServices, ToolSpec, build_registry
-from clinic.config import Settings
+from clinic.assistant.prompts.routing import ModelRoute, RoutingTable
 from clinic.conversation.service import ConversationService
 from clinic.db.models import Appointment, Doctor, Patient
 from clinic.domain.messages import IncomingUser, Reply
@@ -75,7 +75,13 @@ class CountingLLM:
         self.evidence_times: set[int] = set()  # clock times in every tool result the model was shown
 
     async def generate(
-        self, *, system: str, transcript: Sequence[TranscriptItem], tools: Sequence[ToolSpec[Any]]
+        self,
+        *,
+        route: ModelRoute,
+        system: str,
+        temperature: float,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
         self.calls += 1
         for item in transcript:
@@ -84,7 +90,9 @@ class CountingLLM:
                     self.evidence_times |= extract_times(json.dumps(result.payload(), default=str))
         started = perf.perf_counter()
         try:
-            return await self._inner.generate(system=system, transcript=transcript, tools=tools)
+            return await self._inner.generate(
+                route=route, system=system, temperature=temperature, transcript=transcript, tools=tools
+            )
         except LlmUnavailableError as exc:
             status = getattr(exc.__cause__, "code", None)
             self.errors.append(f"{exc}" + (f" (HTTP {status})" if status else ""))
@@ -94,7 +102,7 @@ class CountingLLM:
 
 
 def build_conversation(
-    settings: Settings,
+    routing: RoutingTable,
     session_factory: Factory,
     clock: Callable[[], datetime],
     llm: LLM,
@@ -111,7 +119,7 @@ def build_conversation(
         llm,
         build_registry(),
         record,
-        actor_id=settings.gemini_model,
+        routing=routing,
         budget_seconds=budget_seconds,
     )
     clinic_settings = ClinicSettingsService(session_factory)

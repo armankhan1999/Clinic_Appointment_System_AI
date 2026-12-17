@@ -73,26 +73,35 @@ def check_telegram(env: dict[str, str]) -> bool:
     return bool(data.get("ok"))
 
 
+def routed_models() -> list[str]:
+    """The models the bot uses, the everyday one first, from its versioned routing table."""
+    sys.path.insert(0, str(ENV_PATH.parent / "apps" / "backend" / "src"))
+    from clinic.assistant.prompts.routing import load_routing
+
+    routing = load_routing()
+    return [routing.route("patient_turn", tier).model for tier in ("default", "hard")]
+
+
 def check_gemini(env: dict[str, str]) -> bool:
-    missing = require(env, "GEMINI_API_KEY", "GEMINI_MODEL")
+    missing = require(env, "GEMINI_API_KEY")
     if missing:
         print(f"  [SKIP] not filled in: {missing}")
         return False
     from google import genai
 
-    model = env["GEMINI_MODEL"]
+    models = routed_models()
     try:
         client = genai.Client(api_key=env["GEMINI_API_KEY"])
         names = {m.name.removeprefix("models/") for m in client.models.list()}
-        if model not in names:
+        if unavailable := [model for model in models if model not in names]:
             flash = sorted(n for n in names if "flash" in n)
-            print(f"  [FAIL] model '{model}' not available to this key. Flash models visible: {flash}")
+            print(f"  [FAIL] models {unavailable} not available to this key. Flash models visible: {flash}")
             return False
-        reply = client.models.generate_content(model=model, contents="Reply with the single word OK.")
+        reply = client.models.generate_content(model=models[0], contents="Reply with the single word OK.")
     except Exception as exc:
         print(f"  [FAIL] {type(exc).__name__}: {scrub(str(exc), env)[:300]}")
         return False
-    print(f"  [PASS] key valid; model '{model}' available; test reply: {(reply.text or '').strip()[:20]!r}")
+    print(f"  [PASS] key valid; models {models} available; test reply: {(reply.text or '').strip()[:20]!r}")
     return True
 
 

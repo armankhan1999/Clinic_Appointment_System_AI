@@ -225,7 +225,7 @@ def new_request_id() -> str:
 def bind_request_id(request_id: str) -> Iterator[str]:
     token = request_id_var.set(request_id)
     scope_token = _request_scope.set(_RequestScope())
-    _tag_current_span(request_id=request_id)
+    tag_current_span(request_id=request_id)
     try:
         yield request_id
     finally:
@@ -254,14 +254,15 @@ def bind_tenant(tenant_id: UUID, request_id: str) -> Iterator[None]:
     request_scope = _request_scope.get()
     if request_scope is not None and request_scope.tenant_id is None:
         request_scope.tenant_id = tenant
-    _tag_current_span(tenant_id=tenant, request_id=request_id)
+    tag_current_span(tenant_id=tenant, request_id=request_id)
     try:
         yield
     finally:
         structlog.contextvars.reset_contextvars(**tokens)
 
 
-def _tag_current_span(**attributes: str) -> None:
+def tag_current_span(**attributes: str) -> None:
+    """Identifiers and codes only: a span leaves the process once an exporter is configured (P5-S01-T02)."""
     trace.get_current_span().set_attributes(attributes)
 
 

@@ -49,6 +49,50 @@ class ValidationProblem(ProblemError):  # noqa: N818  # name fixed by backend LL
         super().__init__(detail, errors=[asdict(error) for error in errors])
 
 
+class NotFound(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """Does not exist, or is not the caller's to see; the answer never says which."""
+
+    code = "NOT_FOUND"
+    status = 404
+    title = "Not found"
+
+
+class MethodNotAllowedError(ProblemError):
+    code = "METHOD_NOT_ALLOWED"
+    status = 405
+    title = "Method not allowed"
+
+
+class PayloadTooLargeError(ProblemError):
+    code = "PAYLOAD_TOO_LARGE"
+    status = 413
+    title = "Request too large"
+
+
+class UnsupportedMediaTypeError(ProblemError):
+    code = "UNSUPPORTED_MEDIA_TYPE"
+    status = 415
+    title = "Unsupported media type"
+
+
+class InternalServerError(ProblemError):
+    """An unexpected failure: the cause is in the log under the same request id, never in the answer."""
+
+    code = "INTERNAL"
+    status = 500
+    title = "Request could not be completed"
+    retryable = True
+
+
+class ServiceUnavailableError(ProblemError):
+    """Our own database or a required internal service does not answer."""
+
+    code = "SERVICE_UNAVAILABLE"
+    status = 503
+    title = "Service unavailable"
+    retryable = True
+
+
 class MissingTenantContext(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.3 and P2-S02-T01
     """Tenant data was reached without a tenant context (P2-S02-AC3).
 

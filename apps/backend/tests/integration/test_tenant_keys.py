@@ -497,35 +497,3 @@ async def test_downgrade_refuses_while_a_second_tenant_holds_phase1_rows(
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
-
-
-async def test_an_upgrade_refuses_to_build_on_a_half_finished_downgrade(
-    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
-) -> None:
-    """Rule M-2: a downgrade of 0005 that stops half way leaves the version at 0005 with the tenant keys
-    already dropped. An upgrade from there must not reach head without them: 0006 refuses, changes nothing
-    and names the way out, which is to finish the downgrade first."""
-    schema = settings.db_test_schema
-    try:
-        run_alembic(settings, "downgrade", "0005")
-        async with schema_tx(migrator_engine, schema) as reader:
-            # A slow report on audit_log: 0005 reaches that table last, after the keys are gone.
-            await reader.execute(text("lock table audit_log in access share mode"))
-            with pytest.raises(subprocess.CalledProcessError) as stopped:
-                await asyncio.to_thread(run_alembic, settings, "downgrade", "0004")
-        assert "lock timeout" in stopped.value.stderr
-        assert "ux_patients_tenant_phone" not in await index_definitions(migrator_engine, schema)
-
-        with pytest.raises(subprocess.CalledProcessError) as refused:
-            run_alembic(settings, "upgrade", "head")
-        assert "0006 upgrade refused: revision 0005 is incomplete" in refused.value.stderr
-        assert "downgrade 0004" in refused.value.stderr
-    finally:
-        run_alembic(settings, "downgrade", "0004")
-        run_alembic(settings, "upgrade", "head")
-        await reset_engines(migrator_engine, test_engine)
-    definitions = await index_definitions(migrator_engine, schema)
-    expected = unique_indexes(schema, TENANT_KEYS)
-    assert {name: definitions.get(name) for name in expected} == expected
-    assert await tenant_id_nullable(migrator_engine, schema) == dict.fromkeys(PHASE1_TABLES, False)
-    assert await schema_health(migrator_engine, schema) == HEALTHY

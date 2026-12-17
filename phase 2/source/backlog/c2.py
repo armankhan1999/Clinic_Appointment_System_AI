@@ -313,7 +313,7 @@ E15 = {
             [
                 ("the documents settings page",
                  "the admin uploads a letterhead PNG under 1 MB and adds 3 test codes to the hold list",
-                 "both take effect for documents rendered after saving; a file over 1 MB or not PNG/SVG returns 422"),
+                 "both take effect for documents rendered after saving; a file over 1 MB returns 413 `payload_too_large` and one that is not PNG or SVG 415 `unsupported_media_type`"),
                 ("a Clinic-plan tenant",
                  "it opens e-prescription settings",
                  "the section is hidden and the API returns 403 `feature_not_in_plan`"),
