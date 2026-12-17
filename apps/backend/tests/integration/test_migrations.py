@@ -53,8 +53,8 @@ async def _definer_search_paths(engine: AsyncEngine, schema: str) -> dict[str, l
 async def test_upgrade_downgrade_upgrade(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
-    """Also P2-S04-AC6 for 0007: its downgrade restores 0006's catalog object for object (definitions, grants,
-    default privileges and policies), compared on a schema where 0007 has never run."""
+    """Also P2-S04-AC6 for 0007 to 0009: their downgrades restore 0006's catalog object for object
+    (definitions, grants, default privileges and policies), compared on a schema where they have never run."""
     # Empty first: revision 0004's downgrade refuses while rows it did not create exist (rule M-12).
     schema = settings.db_test_schema
     try:
@@ -66,7 +66,7 @@ async def test_upgrade_downgrade_upgrade(
         assert await _tables(migrator_engine, schema) == EXPECTED_TABLES
 
         run_alembic(settings, "downgrade", "base")
-        # 0006 is built from nothing here, so no earlier run of 0007 can hide what its downgrade leaves.
+        # 0006 is built from nothing here, so no earlier run of the later ones can hide what they leave.
         run_alembic(settings, "upgrade", "0006")
         at_0006 = await schema_objects(settings, schema)
         run_alembic(settings, "upgrade", "head")

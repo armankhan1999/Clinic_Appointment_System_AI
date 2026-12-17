@@ -314,6 +314,23 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         ),
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
     },
+    "migrations/tenant/versions/0008_drop_app_access.py": {
+        "app": Checked(1, _FULLMATCH_ROLE.format("roles.app_role")),
+        "table": Checked(2, "loop over the constant PHASE1_TABLES, each checked in _target()"),
+        "'; '.join(statements)": Checked(
+            2, "policy statements built in the same function from checked names"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
+    "migrations/tenant/versions/0009_force_tenant_rls.py": {
+        "schema": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "table": Checked(2, "loop over the constant PHASE1_TABLES, each checked in _target()"),
+        "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
+        "'; '.join(statements)": Checked(
+            2, "ALTER TABLE statements built in the same function from checked names"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
     "migrations/tenant/newtables.py": {
         "body": Checked(1, "statements a revision or this module built, frozen text and checked names"),
         "where.schema": Checked(6, _CHECKED_NEWTABLES),
@@ -349,7 +366,7 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     },
     "scripts/db_move.py": {
         "schema": Checked(
-            1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
+            2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
         ),
     },
     "src/clinic/db/unfinished.py": {

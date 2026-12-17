@@ -25,6 +25,7 @@ from sqlalchemy.schema import CreateTable
 
 from clinic.config import Settings
 from clinic.db.models import AuditLog, Base, HandoffTicket, Patient, Reminder
+from clinic.shared.tenancy import TENANT_1_ID
 
 from .factories import future_slot, make_appointment, make_doctor, make_patient
 
@@ -195,6 +196,8 @@ async def test_audit_log_trigger_blocks_changes_even_for_the_owner(
         session.add(AuditLog(actor_type="system", action="test.write", args_json={}, result="OK"))
         await session.commit()
     async with migrator_engine.connect() as conn:
+        # The owner sees tenant 1's row only in its context (revision 0009), and the trigger needs a row.
+        await conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
         with pytest.raises(DBAPIError, match="append-only"):
             await conn.execute(update(AuditLog).values(result="X"))
 
