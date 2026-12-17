@@ -564,8 +564,14 @@ DIRECT_DATABASE_USE = re.compile(
 )
 # Not tenant paths: the platform-schema lint runs as the migrator against the platform schema, and the move
 # fingerprint and the rollback proof read every tenant's rows and the catalog as the table owner (data LLD
-# 4.8, steps M3 and M6; 4.3).
-NOT_TENANT_PATHS = {"scripts/lint_platform_schema.py", "scripts/db_move.py", "scripts/rollback_proof.py"}
+# 4.8, steps M3 and M6; 4.3). The channel lookup runs before the tenant is known: it calls the definer
+# function platform.resolve_channel_route and inserts into unrouted_webhooks, nothing else (P2-S03-T02).
+NOT_TENANT_PATHS = {
+    "scripts/lint_platform_schema.py",
+    "scripts/db_move.py",
+    "scripts/rollback_proof.py",
+    "src/clinic/channels/infra/routing.py",
+}
 
 
 def test_no_phase1_path_opens_a_session_or_connection_outside_the_unit_of_work() -> None:

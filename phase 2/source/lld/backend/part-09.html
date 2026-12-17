@@ -32,18 +32,18 @@ async def whatsapp_events(request: Request) -&gt; Response:
         return Response(status_code=401)
     stored: list[InboxPointer] = []
     for event in parse_meta_events(raw):                          # one delivery can carry many events
-        route = await routes.resolve_channel("whatsapp", event.phone_number_id)  # T6 lookup, ids only
-        if route is None:
-            await unrouted.record("whatsapp", event.phone_number_id, event.event_type)  # nothing else (P2-S03 AC2)
-            continue
-        async with gateway_uow(tenant_id=route.tenant_id) as uow:  # role clinic_gateway, 2 s timeout
+        async with inbound.unit_of_work(                          # channels.app.routing.InboundChannels
+            "whatsapp", event.phone_number_id, event_type=event.event_type
+        ) as uow:                                                 # role clinic_gateway, 2 s statement timeout
+            if uow is None:                                       # no route: recorded and counted, nothing else (P2-S03 AC2)
+                continue
+            tenant_id = uow.context.tenant_id
             row_id = await uow.inbox.insert_once(                  # ON CONFLICT DO NOTHING
-                provider="meta", provider_event_id=event.dedupe_key,
-                channel_route_id=route.id,
-                sealed_body=seal(route.tenant_id, event.raw),      # tenant data key (6.7)
+                provider="whatsapp", provider_event_id=event.dedupe_key,
+                sealed_body=seal(tenant_id, event.raw),            # tenant data key (6.7)
             )
         if row_id is not None:
-            stored.append(InboxPointer(route.tenant_id, row_id))
+            stored.append(InboxPointer(tenant_id, row_id))
     await queues.try_send("inbox-messaging", stored, timeout_s=0.5)  # pointers only; sweeper retries
     return Response(status_code=200)
 
@@ -57,7 +57,8 @@ def meta_signature_valid(raw: bytes, header: str | None, secrets: Sequence[Secre
     )</code></pre>
 <ul>
 <li>The inbox row is committed before the queue send. If the send fails or times out, the <code>inbox.sweep</code> job (8.5) re-enqueues rows still in <code>received</code> after 60 s, so the acknowledgement never waits on SQS for long.</li>
-<li>The gateway connects as <code>clinic_gateway</code>, which may only insert into <a href="#tbl-webhook_inbox">webhook_inbox</a>, insert the <code>provider</code>, <code>external_key</code> and <code>event_type</code> columns of <a href="#tbl-unrouted_webhooks">platform.unrouted_webhooks</a> and call the route-lookup functions (LLD section 2.3). Each insert runs in its own short transaction with the resolved tenant's context, so RLS applies to the gateway as to every other process. Events with no route are answered 200 and recorded in <code>unrouted_webhooks</code> through <code>unrouted.record(provider, external_key, event_type)</code>: the provider, our own account's key (the routing key) and the provider's event type only. There is no event id and no dedupe key, so no body, message id or anything else about the sender is kept, and the database's character-set CHECKs refuse text in those columns (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S03">P2-S03</a> AC2); more than 10 in 5 minutes raises an operations alert; they are never guessed into a tenant.</li>
+<li>The gateway connects as <code>clinic_gateway</code>, which may only insert into <a href="#tbl-webhook_inbox">webhook_inbox</a>, insert the <code>provider</code>, <code>external_key</code> and <code>event_type</code> columns of <a href="#tbl-unrouted_webhooks">platform.unrouted_webhooks</a> and call the route-lookup functions (LLD section 2.3). Each insert runs in its own short transaction with the resolved tenant's context, so RLS applies to the gateway as to every other process. Events with no route are answered 200 and recorded in <code>unrouted_webhooks</code> through <code>unrouted.record(provider, external_key, event_type)</code>: the provider, our own account's key (the routing key) and the provider's event type only. There is no event id and no dedupe key, so no body, message id or anything else about the sender is kept, and the database's character-set CHECKs refuse text in those columns (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P2-S03">P2-S03</a> AC2). One row is kept per channel identity and 60 s, while the <code>unrouted_messages</code> metric counts every event. More than 10 in 5 minutes in one gateway process writes the critical log line <code>unrouted_messages_high</code>, which operators alert on; the total over all processes comes from the metric. Such events are never guessed into a tenant.</li>
+<li>When the route lookup or the unrouted record fails, the gateway answers 503 with an empty body (<code>ChannelRoutingUnavailableError</code>), so the provider sends the whole delivery again; events already stored are then duplicates (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P4-S04">P4-S04</a> AC5).</li>
 <li>Bodies are stored encrypted and only as long as processing and dispute handling need (retention class in LLD section 5); signature failures store nothing and raise a security event with the provider and source address only.</li>
 <li>A validly signed payload that does not match the provider's schema is stored with status <code>rejected_schema</code>, acknowledged so the provider stops retrying, alerted, and changes no business table (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P7-S10">P7-S10</a> AC2); such rows and rows that exhausted their retries are counted for the tenant by <code>GET /integration/inbox-failures</code> (7.3) and replayed by operators (7.5). Every signature failure is recorded in the security log as <code>security.webhook_signature_invalid</code> (11.1) with the provider, the source address and a reason; no database row is written, because the sender is unauthenticated and a row per forged request would let anyone grow the database (owner's decision, 15 December 2026, D-60). The security log is kept 365 days once it is shipped to CloudWatch, and the per-source alarm (more than 20 failures in 5 minutes from one source, CTL-29) is a CloudWatch metric filter built with the cloud work.</li>
 <li>Webhook answers are plain status codes. Providers retry on non-2xx; a duplicate delivery hits the unique key and is acknowledged again without reprocessing.</li>
