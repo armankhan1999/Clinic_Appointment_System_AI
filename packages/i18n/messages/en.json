@@ -1,0 +1,65 @@
+{
+  "problems": {
+    "VALIDATION_ERROR": "Some details weren't accepted. Check the marked fields.",
+    "UNAUTHENTICATED": "Your session has ended. Please sign in again.",
+    "STEP_UP_REQUIRED": "Confirm it's you to continue.",
+    "FORBIDDEN": "You can't do this here. Call the hospital if you need it.",
+    "FEATURE_NOT_IN_PLAN": "Your hospital doesn't offer this online.",
+    "NOT_FOUND": "We couldn't find that. It may have been removed.",
+    "SLOT_TAKEN": "That time was just booked. Pick another time.",
+    "SLOT_UNAVAILABLE": "That time is no longer free. Pick another time.",
+    "HOLD_EXPIRED": "The time we held has run out. Pick a time again.",
+    "PRECONDITION_FAILED": "Someone else changed this. Reload the page to see the latest.",
+    "IDEMPOTENCY_CONFLICT": "This request is already being processed.",
+    "OTP_INVALID": "That code isn't right.",
+    "OTP_EXPIRED": "That code has expired. Ask for a new one.",
+    "OTP_LOCKED": "Too many tries. Wait a while, then ask for a new code.",
+    "HIS_UNAVAILABLE": "The hospital system isn't answering. Try again in a few minutes.",
+    "QUOTA_EXCEEDED": "Too many requests. Wait a minute, then try again.",
+    "RATE_LIMITED": "Too many requests. Wait a minute, then try again.",
+    "PAYLOAD_TOO_LARGE": "That is too large to send.",
+    "UNSUPPORTED_MEDIA_TYPE": "This type of file isn't accepted.",
+    "SERVICE_UNAVAILABLE": "The service isn't answering. Try again in a few minutes.",
+    "INTERNAL": "Something went wrong on our side. Try again in a few minutes.",
+    "TIMEOUT": "We couldn't confirm whether this was saved.",
+    "NETWORK_ERROR": "We couldn't confirm whether this was saved.",
+    "UNKNOWN": "Something went wrong. Try again in a few minutes."
+  },
+  "patient": {
+    "shell": {
+      "skip": "Skip to the main content",
+      "language": "Language",
+      "help": "Need help? Call the front desk",
+      "poweredBy": "Powered by SlotSense AI",
+      "loading": "Loading the page"
+    },
+    "home": {
+      "desk": "Front desk",
+      "intro": "To book, change or cancel an appointment, call the front desk.",
+      "ready": "Keep the patient's full name and phone number ready.",
+      "call": "Call the front desk",
+      "hours": "Front desk hours",
+      "address": "Address"
+    },
+    "notFound": {
+      "title": "This page doesn't exist",
+      "body": "The link may be old or mistyped.",
+      "home": "Go to the home page"
+    },
+    "unknownSite": {
+      "title": "We couldn't find a hospital at this address",
+      "body": "Check the link in the message you received, or call your hospital."
+    },
+    "unavailable": {
+      "title": "This page isn't available right now",
+      "urgent": "Can't wait? Call the hospital on a number you already have, for example from a message or a prescription.",
+      "retry": "Try again",
+      "reference": "Support reference"
+    },
+    "crash": {
+      "title": "Something went wrong on this page",
+      "body": "Try again. If it keeps happening, call the hospital.",
+      "retry": "Try again"
+    }
+  }
+}

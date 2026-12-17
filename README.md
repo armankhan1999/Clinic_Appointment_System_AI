@@ -12,6 +12,7 @@ Requirements: [`docs/requirements/source/brd-prd-backlog.md`](docs/requirements/
 | Staff API | `uv run clinic-api` | FastAPI on `127.0.0.1:%API_PORT%` (default 8000): `/healthz`, `/readyz`, `/api/v1/*` |
 | Dashboard | `npm run start` (from `apps/web`, after `npm run build`) | Next.js staff UI; `/api/v1/*` is rewritten to the API |
 | Operations console | `npm run start` (from `apps/ops`, after `npm run build`) | Next.js console for SlotSense AI operators on port 3000 (`PORT` changes it); closed until operator sign-in exists |
+| Patient app | `npm run start` (from `apps/patient`, after `npm run build`) | A hospital's public pages in English and Hindi; the host name decides which hospital. Needs `API_PORT` or `API_ORIGIN` |
 | Product site | `npm run start` (from `apps/site`, after `npm run build`) | Public SlotSense AI homepage on port 3200; static, no API calls |
 
 Design: [`docs/architecture/`](docs/architecture/README.md) · API contract: [`docs/api/staff-api.md`](docs/api/staff-api.md) · threat model: [`docs/security/threat-model.md`](docs/security/threat-model.md) · security review: [`docs/security/security-review.md`](docs/security/security-review.md) · decisions: [`docs/tracking/decision-log.md`](docs/tracking/decision-log.md) · operations: [`docs/operations/runbook.md`](docs/operations/runbook.md) · acceptance: [`docs/testing/acceptance-report.md`](docs/testing/acceptance-report.md).
@@ -126,6 +127,7 @@ The frontends are npm workspaces with one `package-lock.json` in the repository 
 |---|---|
 | [`packages/ui`](packages/ui) | Design tokens (`styles.css`), UI primitives, brand mark, `cn` |
 | [`packages/api-client`](packages/api-client) | Same-origin API client (`createApiClient`), `ApiError`, form field errors, safe `next` paths |
+| [`packages/i18n`](packages/i18n) | Patient-facing text in English and Hindi (`messages/*.json`), problem-code messages, language choice |
 | [`packages/config`](packages/config) | ESLint, TypeScript, Vitest and Playwright presets, the security-header builder, the local API rewrite |
 
 Packages never import an app. `apps/site` uses only `packages/config`. Check the packages from the repository root with `npm run lint --workspace packages/ui` (also `typecheck` and `test`).
@@ -133,6 +135,10 @@ Packages never import an app. `apps/site` uses only `packages/config`. Check the
 ## Operations console
 
 [`apps/ops`](apps/ops/README.md) is the console SlotSense AI's own operators will use. It has the shell, the session check and the security headers; nobody can sign in yet, so every address leads to a page that says so.
+
+## Patient app
+
+[`apps/patient`](apps/patient/README.md) is the web address a hospital gives its patients. Today it has the home page with the hospital's own details, in English and Hindi; booking, sign-in and documents are separate stories.
 
 ## Product site
 
@@ -160,7 +166,7 @@ Integration tests need the `.env` database settings; they never touch the `clini
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` by default (D-13, D-38). Free-tier daily limits are per project and per model (500 requests/day for this model, 20 for `gemini-3.5-flash`) and reset at midnight Pacific time. The free tier may use prompts for training, so only synthetic data is used and the model never receives patient identity (D-16). |
 | `LLM_TIMEOUT_SECONDS`, `AGENT_TURN_BUDGET_SECONDS` | Default 8 and 25 (D-34). One model call past 8 s counts as the model being unreachable and the patient gets the fallback reply with the clinic phone number; a whole turn may take up to 25 s while the model keeps answering. The turn budget may not be smaller than the call timeout. |
 | `AUTH_SECRET` | At least 32 random characters. Keys the hashes of attempted unknown staff usernames (lockout without storing the names). |
-| Adding a variable | List it in the `.env.example` next to the code that reads it (repository root for the backend, the app's own folder for `apps/web`, `apps/ops` and `apps/site`) with a comment line above it, and give secrets a placeholder only. `scripts/check_env_example.py` fails the backend test run otherwise (P1-S07-AC4). |
+| Adding a variable | List it in the `.env.example` next to the code that reads it (repository root for the backend, the app's own folder for `apps/web`, `apps/ops`, `apps/patient` and `apps/site`) with a comment line above it, and give secrets a placeholder only. `scripts/check_env_example.py` fails the backend test run otherwise (P1-S07-AC4). |
 | `CLINIC_TIMEZONE` | IANA time zone written into the clinic settings by the seed script (`Asia/Kolkata` in `.env.example`); afterwards an admin changes it in the dashboard. The other clinic details (name, phone, address, emergency number and phrases, limits) come from the seed script and the dashboard, not from `.env`. |
 
 ## Troubleshooting

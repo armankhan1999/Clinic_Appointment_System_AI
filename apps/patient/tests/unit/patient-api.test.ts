@@ -22,6 +22,17 @@ describe("where the API is", () => {
     await expect(register()).resolves.toBeUndefined();
   });
 
+  it.each(["127.0.0.1", "::1", "[::1]"])("does not let the server start on %s, where every rewrite would fail", async (address) => {
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    vi.stubEnv("HOSTNAME", address);
+    setEnv({ NODE_ENV: "production", API_PORT: "8010", API_ORIGIN: undefined });
+    await expect(register()).rejects.toThrow(/HOSTNAME/);
+    for (const name of ["localhost", "0.0.0.0"]) {
+      vi.stubEnv("HOSTNAME", name);
+      await expect(register()).resolves.toBeUndefined();
+    }
+  });
+
   it("uses the API of this machine in development", () => {
     setEnv({ NODE_ENV: "development", API_PORT: undefined, API_ORIGIN: undefined });
     expect(apiTarget()).toEqual({ origin: new URL("http://127.0.0.1:8000"), local: true });

@@ -13,8 +13,8 @@ const realApi = process.env.PATIENT_E2E_API_PORT !== undefined;
 
 const app = (port: number, apiPort: number) => ({
   command: "npm run start",
-  env: { PORT: String(port), HOSTNAME: "127.0.0.1", API_PORT: String(apiPort) },
-  url: `http://127.0.0.1:${port}/favicon.ico`,
+  env: { PORT: String(port), HOSTNAME: "localhost", API_PORT: String(apiPort) },
+  url: `http://localhost:${port}/favicon.ico`,
   reuseExistingServer: false,
   timeout: 60_000,
 });

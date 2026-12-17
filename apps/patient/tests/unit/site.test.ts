@@ -72,7 +72,8 @@ describe("no page to show", () => {
 
   it("does not take another server's 404 for that answer", async () => {
     await apiServer(() => ({ status: 404, body: { error: { code: "NOT_FOUND", message: "no such route" } } }));
-    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "BAD_RESPONSE" });
+    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "SERVICE_UNAVAILABLE" });
+    expect(JSON.parse(logged[0])).toMatchObject({ code: "BAD_RESPONSE", status: 404 });
   });
 
   it("keeps the API's code and request id, so support can find the failure", async () => {
@@ -86,8 +87,10 @@ describe("no page to show", () => {
   it("sends its own request id, and shows that one when the API does not answer", async () => {
     vi.stubEnv("API_PORT", "1");
     const site = await siteAt("a.example");
-    expect(site).toMatchObject({ state: "unavailable", code: "NETWORK_ERROR" });
+    // Not NETWORK_ERROR: its text is about something the patient tried to save (LLD 12.13).
+    expect(site).toMatchObject({ state: "unavailable", code: "SERVICE_UNAVAILABLE" });
     const line = JSON.parse(logged[0]);
+    expect(line).toMatchObject({ code: "NETWORK_ERROR", status: null });
     expect(line.request_id).toBe(site.state === "unavailable" && site.reference);
     expect(line.request_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(logged[0]).not.toContain("127.0.0.1");
@@ -99,7 +102,8 @@ describe("no page to show", () => {
       return AbortSignal.abort(new DOMException("slow", "TimeoutError"));
     });
     await apiServer(() => ({ hang: true }));
-    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "TIMEOUT" });
+    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "SERVICE_UNAVAILABLE" });
+    expect(JSON.parse(logged[0])).toMatchObject({ code: "TIMEOUT", status: null });
     expect(timeout).toHaveBeenCalledOnce();
   });
 
@@ -109,7 +113,8 @@ describe("no page to show", () => {
     ["not JSON of the contract", []],
   ])("refuses an answer with %s instead of showing half a page", async (_what, body) => {
     await apiServer(() => ({ body }));
-    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "BAD_RESPONSE" });
+    expect(await siteAt("a.example")).toMatchObject({ state: "unavailable", code: "SERVICE_UNAVAILABLE" });
+    expect(JSON.parse(logged[0])).toMatchObject({ code: "BAD_RESPONSE", status: 200 });
     expect(logged[0]).not.toContain("Sunrise");
   });
 

@@ -44,5 +44,4 @@ Read when the server starts, not when it is built. `.env.example` lists every va
 |---|---|
 | `API_PORT` | The API on this machine (development, local demo). This server then also forwards `/api/patient/v1/*` to it |
 | `API_ORIGIN` | The API inside the network (cloud). The edge routes the browser's `/api/*` calls, so this server forwards nothing |
-
-`PORT` (default 3000) and `HOSTNAME` (default 0.0.0.0) set the address of `npm run start`.
+| `HOSTNAME`, `PORT` | Where `npm run start` listens (defaults 0.0.0.0 and 3000). For this machine only use `localhost`: the server refuses to start with `127.0.0.1`, because Next.js then loses the visitor's host |

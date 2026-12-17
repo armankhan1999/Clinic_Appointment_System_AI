@@ -75,7 +75,8 @@ Changes touching identity, money, personal data, files, webhooks or AI also get 
 - `apps/ops`: operations console for our operators (Next.js 16, standalone build, nonce CSP). Same checks, plus `npm run test:e2e`.
 - `apps/patient`: patient web app, one hospital per host (Next.js 16, standalone build, nonce CSP). Same checks as `apps/ops`.
 - `apps/site`: public product site (Next.js 16, GSAP + Lenis). Checks: `npm run lint`, `npx tsc --noEmit`, `npm run test`, `npm run build`.
-- `packages/ui` (tokens, primitives), `packages/api-client`, `packages/config` (ESLint, TypeScript, test presets, security headers):
+- `packages/ui` (tokens, primitives), `packages/api-client`, `packages/i18n` (patient-facing text in `en` and `hi`, language
+  choice), `packages/config` (ESLint, TypeScript, test presets, security headers):
   shared by the apps, never import one. Checks: `npm run lint`, `npm run typecheck`, `npm run test`.
 - The frontends are npm workspaces with one lockfile: run `npm ci` in the repository root, never in an app folder.
 - Planned in Phase 2 (not created yet): `infrastructure/terraform` (AWS).

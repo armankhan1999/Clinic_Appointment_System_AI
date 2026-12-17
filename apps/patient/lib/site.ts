@@ -51,10 +51,12 @@ export async function siteAt(host: string): Promise<Site> {
 
 async function askApi(host: string): Promise<Site> {
   const requestId = randomUUID();
-  const failed = (code: string, status: number | null, reference: string = requestId): Site => {
+  const failed = (reason: string, status: number | null, answered?: { code: string; requestId: string | null }): Site => {
+    const reference = answered?.requestId ?? requestId;
     // One JSON line, as the backend logs. No exception text: it can hold addresses inside the network.
-    console.error(JSON.stringify({ level: "error", event: "tenant_lookup_failed", code, status, host, request_id: reference }));
-    return { state: "unavailable", code, reference };
+    console.error(JSON.stringify({ level: "error", event: "tenant_lookup_failed", code: reason, status, host, request_id: reference }));
+    // To the visitor, an API that gives no usable answer is a service that is down, whatever the reason.
+    return { state: "unavailable", code: answered?.code ?? "SERVICE_UNAVAILABLE", reference };
   };
 
   const target = apiTarget();
@@ -80,7 +82,7 @@ async function askApi(host: string): Promise<Site> {
   // Only the patient API's own answer means "no such hospital". Another 404 is a wrong address for the API.
   const isProblem = header("content-type")?.startsWith("application/problem+json") ?? false;
   if (status === 404) return isProblem ? { state: "unknown" } : failed("BAD_RESPONSE", status);
-  return failed(error.code, status, error.requestId ?? undefined);
+  return failed(error.code, status, error);
 }
 
 function parseJson(text: string): unknown {

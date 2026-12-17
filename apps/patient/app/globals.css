@@ -1,1 +1,16 @@
 @import "@slotsense/ui/styles.css";
+
+/* The shared families, with the script of the page's language before the fonts of the device. */
+@theme inline {
+  --font-sans: var(--font-text), var(--font-devanagari, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-headline), var(--font-devanagari, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Devanagari hangs from one continuous line, which tight letter spacing breaks, and has marks above and below it. */
+:lang(hi) {
+  line-height: 1.6;
+}
+:is(h1, h2, h3):lang(hi) {
+  letter-spacing: normal;
+  line-height: 1.4;
+}
