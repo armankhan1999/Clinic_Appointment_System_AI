@@ -65,14 +65,20 @@ Source: `phase 2/source/research/cloud-aws-vertex.md` Q3 and the SQS pages cited
 
 ## Queues (LLD 8.4; values Proposed, tuned from load tests)
 
-Fifteen queues in `ap-south-1`, named `<env>-<name>`, each with a DLQ of the same type: `inbox-messaging`,
+Sixteen queues in `ap-south-1`, named `<env>-<name>` (`.fifo` at the end for FIFO), each with a DLQ of the
+same type; in code they are `QUEUES` in `shared/messaging/queue_table.py`: `inbox-messaging`,
 `inbox-payments`, `inbox-integration`, `agent-turns` (FIFO, group `tenant_id:conversation_id`), `events`,
-`notifications`, `render`, `embeddings`, `ai-batch`, `connector-sync` (FIFO, group
-`connector_id:resource_type:resource_id`), `outbound-webhooks`, `metering`, `exports`, `erasure` (FIFO,
-group `tenant_id:rights_request_id`), `jobs`. Source queues keep messages 4 days, DLQs 14 days. Each queue
+`events-ordered` (FIFO, group `tenant_id:appointment_id` or `tenant_id:payment_intent_id`: the
+`appointment.*`, `payment.*` and `refund.processed` events whose order matters), `notifications`, `render`,
+`embeddings`, `ai-batch`, `connector-sync` (FIFO, group `connector_id:resource_type:resource_id`),
+`outbound-webhooks`, `metering`, `exports`, `erasure` (FIFO, group `tenant_id:rights_request_id`), `jobs`.
+Source queues keep messages 4 days, DLQs 14 days. Each queue
 has its own visibility timeout and `maxReceiveCount` in the LLD table; use those, not a global default.
 Worker groups (`edge`, `agent`, `heavy`, `default`) are separate ECS services with different `--queues`
-lists, so a WhatsApp flood never delays payment confirmations.
+lists, so a WhatsApp flood never delays payment confirmations. The poll loops are built
+(`entrypoints/polling.py`, P4-S03-T01): the first handler's task builds its `QueueConsumer` and passes it to
+`worker.main`; until then the worker refuses to start for any queue. Operators use
+`docs/operations/runbooks/queues-and-dlqs.md`.
 
 ## Consumer rules (LLD 8.1, 8.7)
 

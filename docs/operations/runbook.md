@@ -73,6 +73,11 @@ On the dev PC an `owner` admin already exists; its password is in the git-ignore
 To replace a password, key or token, on a schedule or after a leak, follow
 [`runbooks/secrets-rotation.md`](runbooks/secrets-rotation.md). Stop the stack before changing a database password.
 
+## Queues
+
+What each queue carries, how to read a dead letter and when to put it back:
+[`runbooks/queues-and-dlqs.md`](runbooks/queues-and-dlqs.md).
+
 ## Health checks
 
 ```powershell
