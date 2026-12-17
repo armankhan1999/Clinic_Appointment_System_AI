@@ -516,15 +516,18 @@ async def test_scheduled_jobs_run_as_tenant_one() -> None:
 async def test_the_seed_script_writes_as_tenant_one(
     engine: AsyncEngine, sessions: async_sessionmaker[AsyncSession]
 ) -> None:
-    from seed import run_seed
+    from seed import run_seed, seed_organisation
 
     seen = record_connects(engine)
     with pytest.raises(ConnectAttemptedError):
+        await seed_organisation(sessions)
+    with pytest.raises(ConnectAttemptedError):
         await run_seed(sessions, clinic_timezone="Asia/Kolkata", today=date(2026, 12, 15))
-    [one] = seen
-    assert one.ctx is not None
-    assert one.entry == "script.seed"
-    assert (one.ctx.tenant_id, one.ctx.actor.label) == (TENANT_1_ID, "system:seed")
+    assert len(seen) == 2
+    for one in seen:
+        assert one.ctx is not None
+        assert one.entry == "script.seed"
+        assert (one.ctx.tenant_id, one.ctx.actor.label) == (TENANT_1_ID, "system:seed")
 
 
 async def test_the_create_admin_script_writes_as_tenant_one(

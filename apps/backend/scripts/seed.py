@@ -4,7 +4,9 @@ Usage (from apps/backend):
     uv run python scripts/seed.py --target dev
     uv run python scripts/seed.py --target test
 
-Idempotent: existing rows (matched by natural key) are left untouched. Refuses to run when
+Idempotent: existing rows (matched by natural key) are left untouched. Tenant 1's organisation is created as
+clinic_maintenance, the only runtime role that may create a tenant (DB_MAINTENANCE_PASSWORD, or
+DB_TEST_MAINTENANCE_PASSWORD for the test schema); everything else as the app role. Refuses to run when
 ENV=production. All data is synthetic: patient phones use the NANPA fictional range
 +1 202-555-01xx, and no patient has a Telegram ID, so the bot can never message a real person.
 """
@@ -129,17 +131,6 @@ PATIENT_NAMES = (
 )
 
 
-async def _seed_organisation(session: AsyncSession) -> None:
-    """On an empty database revision 0004 had no clinic to make tenant 1 from; the root tables reference
-    organisations from revision 0006, so tenant 1's row comes first, named as 0004 would name it."""
-    if await session.get(Organisation, TENANT_1_ID) is None:
-        name = str(CLINIC["clinic_name"])
-        session.add(
-            Organisation(tenant_id=TENANT_1_ID, legal_name=name[:200], display_name=name[:120], kind="clinic")
-        )
-        await session.flush()
-
-
 async def _seed_settings(session: AsyncSession, clinic_timezone: str) -> None:
     if await session.get(ClinicSettings, 1) is None:
         session.add(ClinicSettings(id=1, timezone=clinic_timezone, **CLINIC))
@@ -247,14 +238,31 @@ async def _seed_appointments(
                 )
 
 
+# Release N0 (data LLD 4.5): the seed writes tenant 1's rows, the only tenant until onboarding exists.
+SEED_ACTOR = Actor(kind="system", audit_id="seed")
+
+
+async def seed_organisation(maintenance_sessions: async_sessionmaker[AsyncSession]) -> None:
+    """On an empty database revision 0004 had no clinic to make tenant 1 from; the root tables reference
+    organisations from revision 0006, so tenant 1's row comes first, named as 0004 would name it. The app role
+    cannot insert it from revision 0007 on."""
+    with tenant_one_scope("script.seed", source="job", actor=SEED_ACTOR):
+        async with tenant_session(maintenance_sessions) as session:
+            if await session.get(Organisation, TENANT_1_ID) is None:
+                name = str(CLINIC["clinic_name"])
+                session.add(
+                    Organisation(
+                        tenant_id=TENANT_1_ID, legal_name=name[:200], display_name=name[:120], kind="clinic"
+                    )
+                )
+
+
 async def run_seed(
     session_factory: async_sessionmaker[AsyncSession], *, clinic_timezone: str, today: date
 ) -> None:
-    # Release N0 (data LLD 4.5): the seed writes tenant 1's rows, the only tenant until onboarding exists.
-    seed = Actor(kind="system", audit_id="seed")
-    with tenant_one_scope("script.seed", source="job", actor=seed):
+    """Everything but tenant 1's organisation, which must exist (`seed_organisation`)."""
+    with tenant_one_scope("script.seed", source="job", actor=SEED_ACTOR):
         async with tenant_session(session_factory) as session:
-            await _seed_organisation(session)
             await _seed_settings(session, clinic_timezone)
             doctors = await _seed_doctors(session)
             await _seed_faq(session)
@@ -269,13 +277,22 @@ async def _main(target_name: str) -> int:
         print("Refusing to seed: ENV=production. The seed is for dev and test schemas only.", file=sys.stderr)
         return 2
     target = DbTarget.app(settings) if target_name == "dev" else DbTarget.test(settings)
+    try:
+        maintenance = DbTarget.maintenance(settings, target.schema)
+    except ValueError as exc:
+        print(f"Not seeded: {exc}. See .env.example.", file=sys.stderr)
+        return 2
+    maintenance_engine = make_engine(maintenance, settings, null_pool=True)
     engine = make_engine(target, settings, null_pool=True)
+    install_context_guard(maintenance_engine)
     install_context_guard(engine)
     try:
+        await seed_organisation(make_session_factory(maintenance_engine))
         today = datetime.now(ZoneInfo(settings.clinic_timezone)).date()
         await run_seed(make_session_factory(engine), clinic_timezone=settings.clinic_timezone, today=today)
     finally:
         await engine.dispose()
+        await maintenance_engine.dispose()
     print(f"Seeded schema '{target.schema}' as {target.role}.")
     return 0
 

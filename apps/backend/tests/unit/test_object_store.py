@@ -19,6 +19,7 @@ from clinic.shared.object_store import (
     ObjectNotFoundError,
     ObjectStore,
     ObjectTooLargeError,
+    QuarantinedObjectError,
 )
 
 from .messaging_doubles import TENANT_A, TENANT_B
@@ -133,6 +134,20 @@ async def test_a_read_is_bounded(store: LocalObjectStore) -> None:
     assert len(await store.get(KEY_A, max_bytes=LIMIT)) == LIMIT
     with pytest.raises(ObjectTooLargeError):
         await store.get(KEY_A, max_bytes=LIMIT - 1)
+
+
+async def test_nothing_is_read_out_of_quarantine_and_the_answer_does_not_say_what_is_there(
+    store: LocalObjectStore,
+) -> None:
+    """ADR-211: every adapter of the port refuses this, so each needs this test."""
+    waiting, absent = ObjectKey(TENANT_A, "quarantine", EVENT), ObjectKey(TENANT_B, "quarantine", EVENT)
+    await store.put(waiting, b"not scanned yet")
+    said = set()
+    for key in (waiting, absent):
+        with pytest.raises(QuarantinedObjectError) as caught:
+            await store.get(key, max_bytes=LIMIT)
+        said.add(str(caught.value))
+    assert len(said) == 1
 
 
 async def test_a_write_that_fails_half_way_leaves_the_old_object_and_no_litter(

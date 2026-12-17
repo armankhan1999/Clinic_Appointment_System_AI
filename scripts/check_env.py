@@ -14,11 +14,19 @@ import urllib.request
 from pathlib import Path
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
-SECRET_KEYS = ("DB_OWNER_PASSWORD", "DB_MIGRATOR_PASSWORD", "DB_APP_PASSWORD", "DB_TEST_APP_PASSWORD", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY")
+SECRET_KEYS = (
+    "DB_OWNER_PASSWORD", "DB_MIGRATOR_PASSWORD", "DB_APP_PASSWORD", "DB_TEST_APP_PASSWORD", "DB_GATEWAY_PASSWORD",
+    "DB_MAINTENANCE_PASSWORD", "DB_TEST_MAINTENANCE_PASSWORD", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY",
+)
 DB_ROLES = (  # (role, password key, schema key)
     ("clinic_migrator", "DB_MIGRATOR_PASSWORD", "DB_SCHEMA"),
     ("clinic_app", "DB_APP_PASSWORD", "DB_SCHEMA"),
     ("clinic_test_app", "DB_TEST_APP_PASSWORD", "DB_TEST_SCHEMA"),
+)
+OPTIONAL_DB_ROLES = (  # checked only when the password is filled in: not every PC runs the gateway or the seed
+    ("clinic_gateway", "DB_GATEWAY_PASSWORD", "DB_SCHEMA"),
+    ("clinic_maintenance", "DB_MAINTENANCE_PASSWORD", "DB_SCHEMA"),
+    ("clinic_test_maintenance", "DB_TEST_MAINTENANCE_PASSWORD", "DB_TEST_SCHEMA"),
 )
 PLACEHOLDERS = ("change-me", "replace-with", "abcdefghijklmnopqrst", "aws-0-region", "123456789:")
 # DB_HOST must be the session pooler: the direct host is IPv6-only and unreachable from IPv4-only networks.
@@ -103,7 +111,8 @@ def check_db(env: dict[str, str]) -> bool:
     print(f"  TLS mode: {tls['sslmode']}" + ("" if root_cert else " (set DB_SSL_ROOT_CERT for verify-full)"))
     schemas = {env.get("DB_SCHEMA", ""), env.get("DB_TEST_SCHEMA", "")}
     ok = True
-    for role, password_key, schema_key in DB_ROLES:
+    optional = [entry for entry in OPTIONAL_DB_ROLES if not require(env, entry[1])]
+    for role, password_key, schema_key in (*DB_ROLES, *optional):
         schema = env.get(schema_key, "")
         other_schemas = sorted(schemas - {schema}) if role != "clinic_migrator" else []
         try:
