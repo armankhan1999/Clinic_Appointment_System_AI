@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, SessionTransaction
 
 from clinic.config import DbTarget, Settings, get_settings
-from clinic.db.models import Base
+from clinic.db.registry import metadata
 from clinic.db.session import make_engine
 from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
@@ -110,7 +110,7 @@ async def migrator_engine(settings: Settings, migrated: None) -> AsyncIterator[A
 @pytest.fixture
 async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
     schema = settings.db_test_schema
-    tables = ", ".join(f'"{schema}"."{table.name}"' for table in Base.metadata.sorted_tables)
+    tables = ", ".join(f'"{schema}"."{table.name}"' for table in metadata.sorted_tables)
     async with migrator_engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         await conn.execute(text(f'ALTER SEQUENCE "{schema}".appointment_ref_seq RESTART WITH 1'))

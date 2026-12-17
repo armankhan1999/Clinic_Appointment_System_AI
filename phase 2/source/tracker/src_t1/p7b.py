@@ -94,8 +94,8 @@ story(
       "(P7-S10-AC4).",
       2, acs=[4], deps=["P1-S08-T05"]),
     t("BE", "Validate uploads by declared type, detected type and size, and quarantine until scanned",
-      "`apps/backend/src/clinic/shared/uploads.py`: per-feature allow-lists of types and sizes, content sniffing of the first bytes, 422 "
-      "before storage when any check fails; accepted files land under the tenant's quarantine prefix until the malware scan passes (scan "
+      "`apps/backend/src/clinic/shared/uploads.py`: per-feature allow-lists of types and sizes, content checks, refusal "
+      "before storage when any check fails (413 for the size, 415 for the type, 422 when empty or incomplete); accepted files land under the tenant's quarantine prefix until the malware scan passes (scan "
       "service per ADR-211; the managed option is Not verified). Done when: P7-S10-AC5 passes.",
       6, acs=[5], deps=["T01"]),
     t("SEC", "Review validation and encoding at every boundary",
@@ -110,8 +110,8 @@ story(
        "`apps/backend/tests/integration/test_input_validation.py` (generated from OpenAPI: unknown field, wrong type and out-of-range value "
        "per endpoint give 422 naming the field and write nothing, AC1); a signed Meta payload with a wrong shape is stored as "
        "`rejected_schema`, acknowledged and alerted with no business change (AC2); Playwright renders the markup sample as text in each "
-       "app and the lint fails a fixture using raw HTML (AC3); the SQL rule fails a fixture (AC4); oversize, wrong-declared and "
-       "wrong-detected uploads give 422 and an accepted file sits in quarantine until scanned (AC5). Done when: all pass.",
+       "app and the lint fails a fixture using raw HTML (AC3); the SQL rule fails a fixture (AC4); oversize uploads give 413, "
+       "wrong-declared and wrong-detected ones 415, and an accepted file sits in quarantine until scanned (AC5). Done when: all pass.",
        8, deps=["T04", "T06"]),
 )
 

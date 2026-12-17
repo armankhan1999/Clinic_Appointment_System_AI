@@ -140,7 +140,7 @@ def s11() -> Story:
         "(`alerts.on_call_doctor_staff_user_id`, a staff user with a doctor link; E15-S07, E17-S07) through "
         "`PATCH /api/v1/branches/{branch_id}/settings` (LLD); the letterhead through "
         "`POST /api/v1/branches/{branch_id}/letterhead-uploads` (LLD; presigned upload, PNG or SVG under 1 MB, "
-        "otherwise 422, malware scan, SVG sanitised and only ever rasterised into PDFs); the hold list through "
+        "otherwise 413 for the size and 415 for the type, malware scan, SVG sanitised and only ever rasterised into PDFs); the hold list through "
         "`GET` and `POST /api/v1/result-hold-rules` and `DELETE /api/v1/result-hold-rules/{rule_id}`; partner "
         "pharmacies, with their WhatsApp opt-in date, through `/api/v1/partner-pharmacies` (LLD api-care). Changes "
         "apply to documents rendered after saving; without F15 the API returns 403 `FEATURE_NOT_IN_PLAN`; audit "
@@ -174,7 +174,7 @@ def s11() -> Story:
         [1], ["be"])
     s.qa(6, "Automate every E15-S11 criterion",
          "`" + BE_TESTS + "/integration/care/test_document_settings.py` (AC1 letterhead and hold list effective for "
-         "the next render, 422 for size and type; AC2 403 `FEATURE_NOT_IN_PLAN` on the Clinic plan; AC3 audit and "
+         "the next render, 413 for size and 415 for type; AC2 403 `FEATURE_NOT_IN_PLAN` on the Clinic plan; AC3 audit and "
          + ISO + ") and `" + WEB_E2E + "/document-settings.spec.ts` with a " + A11Y + " (AC3). "
          "Done when: all three criteria pass in CI and the manual screen-reader pass is recorded.",
          ["ui", "sec"])

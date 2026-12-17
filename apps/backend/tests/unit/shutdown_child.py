@@ -44,7 +44,6 @@ def made_up_settings() -> Settings:
         db_test_app_password=SecretStr("made-up-test-app-password"),
         telegram_bot_token=SecretStr("0:made-up-bot-token"),
         gemini_api_key=SecretStr("made-up-gemini-key"),
-        gemini_model="gemini-3.5-flash-lite",
         clinic_timezone="Asia/Kolkata",
         auth_secret=SecretStr("made-up-auth-secret-of-at-least-32-characters"),
     )

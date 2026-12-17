@@ -5,11 +5,12 @@ the exclusion constraint, row-level security, grants and the audit trigger. Thes
 no schema name; the runtime schema is chosen with `schema_translate_map` (D-17).
 `tests/integration/test_schema.py::test_models_match_the_migrated_schema` keeps both in step.
 
-Every tenant table has tenant_id (data LLD 1.2). The database fills it: tenant 1's constant on the Phase 1
-tables until revision 0009, the transaction's tenant context (clinic.current_tenant_id()) everywhere else.
+Every tenant table has tenant_id (data LLD 1.2). The database fills it from the transaction's tenant context
+(clinic.current_tenant_id()).
 """
 
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time
 from typing import Any, ClassVar
 
@@ -17,6 +18,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    Constraint,
     Date,
     DateTime,
     FetchedValue,
@@ -28,6 +30,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     SmallInteger,
+    Table,
     Text,
     Time,
     UniqueConstraint,
@@ -38,10 +41,19 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-NAMING_CONVENTION = {
+
+def _reference_column(constraint: Constraint, _table: Table) -> str:
+    """A composite key is named after its last column, the one that is not tenant_id (data LLD 1.1)."""
+    if not isinstance(constraint, ForeignKeyConstraint):
+        raise TypeError("reference_column names foreign keys only")
+    return str(constraint.column_keys[-1])
+
+
+NAMING_CONVENTION: dict[str, str | Callable[[Constraint, Table], str]] = {
+    "reference_column": _reference_column,
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
     "uq": "uq_%(table_name)s_%(column_0_N_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s",
+    "fk": "fk_%(table_name)s_%(reference_column)s",
     "pk": "pk_%(table_name)s",
     "ck": "ck_%(table_name)s_%(constraint_name)s",
 }
@@ -77,12 +89,6 @@ def _tenant_id() -> Mapped[uuid.UUID]:
     return mapped_column(server_default=FetchedValue())
 
 
-def _phase1_tenant_id() -> Mapped[uuid.UUID]:
-    # NOT NULL from revision 0005; the default stays tenant 1's constant until revision 0009. FetchedValue
-    # keeps the ORM from sending a value, so the database default applies.
-    return mapped_column(server_default=FetchedValue())
-
-
 def _version() -> Mapped[int]:
     return mapped_column(Integer, server_default=text("1"))
 
@@ -108,20 +114,72 @@ class StaffUser(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _organisation_fk(),
+        # use_alter: doctors will name staff users too, and the two tables must still sort (revision 0011).
+        ForeignKeyConstraint(
+            ["tenant_id", "doctor_id"],
+            ["doctors.tenant_id", "doctors.id"],
+            name="fk_staff_users_doctor_id",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
         Index("ux_staff_users_tenant_username", "tenant_id", func.lower(text("username")), unique=True),
+        Index(
+            "ux_staff_users_tenant_cognito_sub",
+            "tenant_id",
+            "cognito_sub",
+            unique=True,
+            postgresql_where=text("cognito_sub IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_email",
+            "tenant_id",
+            func.lower(text("email")),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_doctor",
+            "tenant_id",
+            "doctor_id",
+            unique=True,
+            postgresql_where=text("doctor_id IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_federated",
+            "tenant_id",
+            "federated_provider",
+            "federated_subject",
+            unique=True,
+            postgresql_where=text("federated_subject IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
-    username: Mapped[str]
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
+    # username, password_hash and role are Phase 1's sign-in; an account of revision 0010 can have none.
+    username: Mapped[str | None]
     display_name: Mapped[str]
-    password_hash: Mapped[str]
-    role: Mapped[str]
+    password_hash: Mapped[str | None]
+    role: Mapped[str | None]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]
     last_login_at: Mapped[datetime | None]
+    cognito_sub: Mapped[str | None]
+    email: Mapped[str | None]
+    doctor_id: Mapped[uuid.UUID | None]
+    preferred_locale: Mapped[str] = mapped_column(server_default=text("'en'"))
+    invited_at: Mapped[datetime | None]
+    mfa_factor: Mapped[str | None]
+    mfa_enrolled_at: Mapped[datetime | None]
+    work_phone: Mapped[str | None]
+    work_phone_verified_at: Mapped[datetime | None]
+    federated_provider: Mapped[str | None]
+    federated_subject: Mapped[str | None]
+    deprovisioned_at: Mapped[datetime | None]
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
@@ -136,7 +194,7 @@ class StaffSession(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     staff_user_id: Mapped[uuid.UUID]
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     created_at: Mapped[datetime] = _created_at()
@@ -154,7 +212,7 @@ class ClinicSettings(Base):
     )
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     clinic_name: Mapped[str]
     phone: Mapped[str]
     address: Mapped[str]
@@ -182,7 +240,7 @@ class Doctor(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     name: Mapped[str]
     specialty: Mapped[str]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
@@ -200,7 +258,7 @@ class DoctorSchedule(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     doctor_id: Mapped[uuid.UUID]
     weekday: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
@@ -221,7 +279,7 @@ class DoctorLeave(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     doctor_id: Mapped[uuid.UUID]
     leave_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(server_default=text("''"))
@@ -251,7 +309,7 @@ class Patient(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     phone: Mapped[str | None]
     full_name: Mapped[str | None]
@@ -288,7 +346,7 @@ class Appointment(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     ref: Mapped[str] = mapped_column(
         server_default=text("format_appointment_ref(nextval('appointment_ref_seq'))")
     )
@@ -322,7 +380,7 @@ class Reminder(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     appointment_id: Mapped[uuid.UUID]
     type: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'pending'"))
@@ -348,7 +406,7 @@ class Notification(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     appointment_id: Mapped[uuid.UUID]
     patient_id: Mapped[uuid.UUID]
     kind: Mapped[str]
@@ -376,7 +434,7 @@ class HandoffTicket(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID]
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
@@ -400,7 +458,7 @@ class EmergencyAlert(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID | None]
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created_at()
@@ -419,7 +477,7 @@ class ClinicInfo(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
@@ -438,7 +496,7 @@ class AuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     ts: Mapped[datetime] = mapped_column(server_default=func.now())
     actor_type: Mapped[str]
     actor_id: Mapped[str | None]
@@ -457,7 +515,7 @@ class LoginFailure(Base):
     __table_args__ = (_organisation_fk(), Index("ix_login_failures_updated_at", "updated_at"))
 
     username_hash: Mapped[bytes] = mapped_column(primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]

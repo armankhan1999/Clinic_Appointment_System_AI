@@ -19,7 +19,7 @@ from clinic.domain.results import ResultCode
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.patients import PatientService
 
-from ..unit.agent_doubles import ScriptedLLM, call_turn, text_turn
+from ..unit.agent_doubles import ROUTING, ScriptedLLM, call_turn, text_turn
 from .factories import (
     add_schedule,
     agent_services,
@@ -57,7 +57,7 @@ def build(session_factory: Factory, llm: Any, limiter: RateLimiter | None = None
     return ConversationService(
         patients=PatientService(session_factory),
         settings=ClinicSettingsService(session_factory),
-        agent=AgentLoop(llm, build_registry(), _no_audit, actor_id="test"),
+        agent=AgentLoop(llm, build_registry(), _no_audit, routing=ROUTING),
         memory=ConversationMemory(),
         services=agent_services(session_factory, clock=lambda: NOW),
         clock=lambda: NOW,

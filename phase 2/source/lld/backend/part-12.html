@@ -57,7 +57,7 @@
 │   └── subgraphs/    booking, knowledge, family_identity, payments_estimates, care_followup, handoff
 ├── tools/        registry.py, ToolContext, one module per owning context; call other contexts' contracts only
 ├── guards/       emergency.py (Phase 1 guardrails), grounding.py (Phase 1 grounding), redaction.py, injection.py
-├── prompts/      &lt;prompt_key&gt;/&lt;version&gt;.md plus manifest.toml (9.9)
+├── prompts/      &lt;prompt_key&gt;/v&lt;NNN&gt;.md, routing.models/, registry.py, routing.py, changes.toml (9.9)
 ├── infra/        vertex.py (the only module that imports google-genai), checkpointer.py, langfuse.py
 └── contracts.py  Assistant, Interrupts, AiTasks, ModelGateway</pre>
 <figcaption>Assistant package. Other contexts that need a model (knowledge, care, estimates, engagement) call <code>assistant.contracts.AiTasks</code>; an Import Linter contract fails CI if anything outside <code>assistant.infra</code> imports the Google SDK (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S02">P6-S02</a>).</figcaption></figure>

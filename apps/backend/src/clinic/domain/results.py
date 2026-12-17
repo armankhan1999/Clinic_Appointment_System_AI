@@ -27,3 +27,16 @@ class ResultCode(StrEnum):
     UNAUTHENTICATED = "UNAUTHENTICATED"
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
     RATE_LIMITED = "RATE_LIMITED"
+
+
+# A tool call that failed, as opposed to one that answered "no": counted by the staff-handoff offer (GAP-32)
+# and by the choice of model for the next turn (P6-S02-AC1).
+FAILURE_CODES = frozenset(
+    {
+        ResultCode.INVALID_ARGS,
+        ResultCode.ERROR,
+        ResultCode.NOT_FOUND,
+        ResultCode.SLOT_UNAVAILABLE,
+        ResultCode.INVALID_DATE,
+    }
+)
