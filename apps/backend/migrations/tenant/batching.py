@@ -38,7 +38,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 
 BATCH_SIZE: Final = 5_000
-_IDENTIFIER: Final = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 log = structlog.get_logger("migrations.batching")
 
@@ -127,7 +127,7 @@ def run_backfill(
 ) -> BackfillResult:
     """Run every batch from the lowest key, then require that the guard matches no row any more."""
     for name in (backfill.table, backfill.key):
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
     if batch_size < 1:
         raise ValueError("batch_size must be positive")

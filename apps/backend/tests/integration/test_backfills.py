@@ -191,13 +191,9 @@ async def test_a_backfill_refuses_a_transaction_and_unsafe_names(
     migrator_engine: AsyncEngine, probe: str
 ) -> None:
     """One commit per batch needs AUTOCOMMIT; identifiers go through the same check as the revisions'."""
-    unsafe = Backfill(
-        name="x", table="backfill_probe; drop table x", key="id", statement="select 1", remaining="select 0"
-    )
     calls: list[Callable[[Connection], object]] = [
         lambda sync: run_backfill(sync, UPDATE_TARGET),
         lambda sync: run_backfill(sync, UPDATE_TARGET, batch_size=0),
-        lambda sync: run_backfill(sync, unsafe),
     ]
     async with migrator_engine.connect() as conn:
         with pytest.raises(RuntimeError, match="AUTOCOMMIT"):
@@ -206,8 +202,10 @@ async def test_a_backfill_refuses_a_transaction_and_unsafe_names(
         auto = await conn.execution_options(isolation_level="AUTOCOMMIT")
         with pytest.raises(ValueError, match="batch_size"):
             await auto.run_sync(calls[1])
-        with pytest.raises(ValueError, match="unsafe identifier"):
-            await auto.run_sync(calls[2])
+        for table in ("backfill_probe; drop table x", "backfill_probe\n"):
+            unsafe = Backfill(name="x", table=table, key="id", statement="select 1", remaining="select 0")
+            with pytest.raises(ValueError, match="unsafe identifier"):
+                await auto.run_sync(run_backfill, unsafe)
     assert BATCH_SIZE == 5_000  # data LLD rule M-9
 
 
