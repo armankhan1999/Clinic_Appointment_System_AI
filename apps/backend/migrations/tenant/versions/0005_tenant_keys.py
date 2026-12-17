@@ -4,7 +4,10 @@ data LLD 1.2, 2.8, 4.1 rules M-2, M-3, M-4, M-6, M-10, M-12, 4.3, 4.4).
 Expand revision for release R0.1, run as clinic_migrator with search_path set to the tenant schema (env.py).
 All of it runs outside a transaction (rule M-4), one statement at a time, so no lock lives longer than the
 statement that took it. Each step reads the catalog first, so a run interrupted anywhere is simply run again;
-the version is stamped only after the last step (rule M-2).
+the version is stamped only after the last step (rule M-2). Until then both directions leave a mark
+(clinic.db.unfinished), and env.py refuses every other run: an upgrade over a half-removed 0005 would reach
+head without the tenant keys, and a 0004 downgrade over a half-built one would reach Phase 1 without its
+global keys.
 
 1. Refuse, printing counts, if a Phase 1 row has no tenant_id (none can: 0004's constant default).
 2. Under lock_timeout = '10min', build CONCURRENTLY (rule M-4; a valid index of the name is kept, an invalid
@@ -38,7 +41,8 @@ learn another's values from a conflict, could not be built over a value both hol
 count of shared values would make the build the detector. Otherwise it drops the relay's function, policy
 and index, then takes the same steps in reverse: global keys rebuilt concurrently and attached, both names
 swapped back to the Phase 1 shape, per-tenant keys dropped, NOT NULL dropped, the (tenant_id, id)
-constraints dropped. No row is written, so the Phase 1 fingerprints cannot change
+constraints dropped. It also drops what only a half-built upgrade leaves (the NOT NULL checks and indexes not
+yet attached), so it undoes one too. No row is written, so the Phase 1 fingerprints cannot change
 (scripts/rollback_proof.py checks it per table).
 
 Revision ID: 0005
@@ -57,6 +61,7 @@ from alembic import op
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
+from clinic.db.unfinished import step_by_step
 from fingerprint import PHASE1_TABLES
 
 revision: str = "0005"
@@ -67,7 +72,7 @@ PHASE = "expand"
 
 LOCK_TIMEOUT = "3s"
 INDEX_LOCK_TIMEOUT = "10min"
-_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 # Data LLD 4.3: (tenant_id, id) on each Phase 1 table with an id: the target of 0006's composite foreign keys.
 KEYED_TABLES = tuple(table for table in PHASE1_TABLES if table != "login_failures")
@@ -178,7 +183,7 @@ def _check_names(schema: str) -> None:
     names += [key.name + suffix for key in SWAPPED_KEYS for suffix in (TENANT_SUFFIX, PHASE1_SUFFIX)]
     names += [OUTBOX_INDEX, LOOKUP_POLICY]
     for name in names:
-        if not _IDENTIFIER.match(name):
+        if not _IDENTIFIER.fullmatch(name):
             raise ValueError(f"unsafe identifier {name!r}")
 
 
@@ -197,7 +202,7 @@ def _app_role() -> str:
     if config is None:
         raise RuntimeError("run migrations through the Alembic command line (env.py sets the target)")
     role: str = config.attributes["app_role"]  # env.py, as in 0001 and 0003
-    if not _IDENTIFIER.match(role):
+    if not _IDENTIFIER.fullmatch(role):
         raise ValueError(f"unsafe identifier {role!r}")
     return role
 
@@ -372,9 +377,8 @@ def _set_tenant_id_not_null(run: _Run) -> None:
 
 def upgrade() -> None:
     run = _Run("upgrade", _schema())
-    with op.get_context().autocommit_block():
-        _refuse_missing_tenant(run)
-
+    _refuse_missing_tenant(run)  # before the steps: a refused run leaves no mark
+    with step_by_step(op.get_context(), run.schema, "upgrade", "0004", revision):
         run.lock_timeout(INDEX_LOCK_TIMEOUT)
         for table in KEYED_TABLES:
             run.build_index(f"uq_{table}_tenant_id_id", table, "(tenant_id, id)")
@@ -454,8 +458,8 @@ def _refuse_second_tenant(run: _Run) -> None:
 
 def downgrade() -> None:
     run = _Run("downgrade", _schema())
-    with op.get_context().autocommit_block():
-        _refuse_second_tenant(run)
+    _refuse_second_tenant(run)  # before the steps: a refused run leaves no mark
+    with step_by_step(op.get_context(), run.schema, "downgrade", revision, "0004"):
         run.lock_timeout(LOCK_TIMEOUT)
         _drop_due_tenant_lookup(run)  # first, for the same reason
 
@@ -482,8 +486,14 @@ def downgrade() -> None:
                     f"ALTER TABLE {table} ALTER COLUMN tenant_id DROP NOT NULL", f"dropped {table} not null"
                 )
         existing = run.constraints()
-        for table in KEYED_TABLES:
-            name = f"uq_{table}_tenant_id_id"
+        names = [(table, f"uq_{table}_tenant_id_id") for table in KEYED_TABLES]
+        names += [(table, f"ck_{table}_tenant_id_not_null") for table in PHASE1_TABLES]  # half-built only
+        for table, name in names:
             if name in existing:
                 run.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}", f"dropped {name}")
+        unattached = run.indexes()  # half-built only
+        run.lock_timeout(INDEX_LOCK_TIMEOUT)
+        for _, name in names:
+            if name in unattached:
+                run.drop_index(name)
     run.report()
