@@ -12,6 +12,7 @@ Every tenant table has tenant_id (data LLD 1.2). The database fills it from the 
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime, time
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -38,7 +39,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -547,8 +548,9 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        Index("ix_audit_log_ts", text("ts DESC")),
-        Index("ix_audit_log_patient_id_ts", "patient_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_ts", "tenant_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_patient_ts", "tenant_id", "patient_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_entity", "tenant_id", "entity_type", "entity_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -562,6 +564,13 @@ class AuditLog(Base):
     result: Mapped[str]
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     request_id: Mapped[str | None]
+    entity_type: Mapped[str | None]
+    entity_id: Mapped[str | None]
+    branch_id: Mapped[uuid.UUID | None]
+    before_hash: Mapped[bytes | None]
+    after_hash: Mapped[bytes | None]
+    ip: Mapped[IPv4Address | IPv6Address | None] = mapped_column(INET)
+    user_agent: Mapped[str | None]
 
 
 class LoginFailure(Base):
