@@ -372,8 +372,6 @@ async def assert_tenants_are_isolated(
     other's, and nothing at all without a tenant. `refused`: the commands the role has no grant for, by
     table. Both tenants' rows are committed, so each side is read against the other's real rows."""
     tables = tuple(rows)
-    # One row per cluster until revision 0011, so tenant B cannot have its own yet.
-    b_tables = tuple(table for table in tables if table != "clinic_settings")
     inserts = for_tenant(rows)
 
     def outcome(names: Iterable[str], command: str, allowed: int | str) -> Outcome:
@@ -389,13 +387,10 @@ async def assert_tenants_are_isolated(
         assert await run_each(conn, deleting(tables)) == outcome(tables, "DELETE", 0)
         foreign = await run_each(conn, inserts, ids_of(TENANT_1_ID))  # tenant B writing rows for tenant 1
         assert foreign == every(tables, OTHER_TENANT)
-        own = {table: inserts[table] for table in b_tables}
-        assert await run_each(conn, own, ids[TENANT_B_ID]) == every(b_tables, 1)
-        assert await run_each(conn, reading(tables)) == every(tables, 1) | (
-            {"clinic_settings": 0} if "clinic_settings" in tables else {}
-        )
-        moved = await run_each(conn, updating(b_tables, f"'{TENANT_1_ID}'"))
-        assert moved == outcome(b_tables, "UPDATE", OTHER_TENANT)
+        assert await run_each(conn, inserts, ids[TENANT_B_ID]) == every(tables, 1)
+        assert await run_each(conn, reading(tables)) == every(tables, 1)
+        moved = await run_each(conn, updating(tables, f"'{TENANT_1_ID}'"))
+        assert moved == outcome(tables, "UPDATE", OTHER_TENANT)
     async with schema_tx(engine, schema) as conn:
         assert await run_each(conn, reading(tables)) == every(tables, NO_CONTEXT)
         assert await run_each(conn, updating(tables)) == outcome(tables, "UPDATE", NO_CONTEXT)
@@ -407,7 +402,7 @@ async def assert_tenants_are_isolated(
         assert await run_each(conn, updating(tables)) == outcome(tables, "UPDATE", 1)
         assert await run_each(conn, deleting(tables)) == outcome(tables, "DELETE", 1)
     async with schema_tx(engine, schema, TENANT_B_ID) as conn:
-        assert await run_each(conn, reading(b_tables)) == every(b_tables, 1)
+        assert await run_each(conn, reading(tables)) == every(tables, 1)
 
 
 async def test_the_app_role_is_held_to_its_tenant(

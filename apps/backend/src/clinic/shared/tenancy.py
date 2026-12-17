@@ -25,6 +25,8 @@ MAX_ID_LENGTH: Final = 128
 # The first tenant: the Phase 1 clinic, whose rows revision 0004 stamps with this id (data LLD 4.3). Version 7
 # and RFC 9562 variant bits with a zero timestamp, so it sorts first and is recognisable in any log.
 TENANT_1_ID: Final = UUID("00000000-0000-7000-8000-000000000001")
+# Its first branch, code `main`: every Phase 1 roster, appointment, ticket and alert (revision 0011).
+TENANT_1_MAIN_BRANCH_ID: Final = UUID("00000000-0000-7000-8000-000000000002")
 
 
 @dataclass(frozen=True, slots=True)
