@@ -52,6 +52,7 @@ DOUBLE_BOOKING_CONSTRAINTS = frozenset(
         "ex_appt_no_overlap",
         "ux_appointments_slot_active",
         "ex_appointments_no_overlap",
+        "appointments_slot_guard",  # 0017's trigger: the slot is held for a waitlisted patient
     }
 )
 ALTERNATIVES = 3  # GAP-34

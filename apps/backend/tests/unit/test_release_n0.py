@@ -615,6 +615,7 @@ def integrity_error(name: str) -> IntegrityError:
         "ex_appt_no_overlap",  # Phase 1
         "ux_appointments_slot_active",  # per-tenant replacement, revision 0018
         "ex_appointments_no_overlap",  # per-tenant replacement, revision 0018
+        "appointments_slot_guard",  # the slot is held for a waitlisted patient, revision 0017
     ],
 )
 def test_both_generations_of_the_double_booking_keys_mean_slot_taken(name: str) -> None:

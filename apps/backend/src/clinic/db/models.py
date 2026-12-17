@@ -331,18 +331,47 @@ class Appointment(Base):
         _tenant_fk("appointments", "rescheduled_from", "appointments"),
         _tenant_fk("appointments", "created_by_staff_id", "staff_users"),
         _tenant_fk("appointments", "attendance_marked_by", "staff_users"),
+        _tenant_fk("appointments", "branch_id", "branches", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "department_id", "departments", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "booked_by_account_holder_id", "account_holders", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "fee_schedule_id", "fee_schedules", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "overbook_approved_by", "staff_users", ondelete="RESTRICT"),
         Index("ux_appointments_tenant_ref", "tenant_id", "ref", unique=True),
+        # The double-booking guard, with the exclusion constraint ex_appointments_no_overlap (data LLD 4.7).
         Index(
-            "ux_appt_doctor_start_booked",
+            "ux_appointments_slot_active",
             "tenant_id",
             "doctor_id",
             "start_time",
             unique=True,
-            postgresql_where=text("status = 'booked'"),
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter') "
+                "AND NOT is_overbook"
+            ),
         ),
         Index("ix_appointments_patient_id_status_start_time", "patient_id", "status", "start_time"),
-        Index("ix_appointments_booked_start_time", "start_time", postgresql_where=text("status = 'booked'")),
         Index("ix_appointments_doctor_id_start_time", "doctor_id", "start_time"),
+        Index(
+            "ix_appointments_active_start",
+            "tenant_id",
+            "start_time",
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter')"
+            ),
+        ),
+        Index("ix_appointments_branch_start", "tenant_id", "branch_id", "start_time"),
+        Index(
+            "ix_appointments_hold_expiry",
+            "hold_expires_at",
+            postgresql_where=text("status = 'pending_payment'"),
+        ),
+        Index(
+            "ix_appointments_tenant_outcome",
+            "tenant_id",
+            "status",
+            "start_time",
+            postgresql_where=text("status IN ('completed', 'no_show')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -366,6 +395,22 @@ class Appointment(Base):
     created_by_staff_id: Mapped[uuid.UUID | None]
     attendance_marked_by: Mapped[uuid.UUID | None]
     attendance_marked_at: Mapped[datetime | None]
+    branch_id: Mapped[uuid.UUID]
+    department_id: Mapped[uuid.UUID | None]
+    booked_by_account_holder_id: Mapped[uuid.UUID | None]
+    visit_type: Mapped[str] = mapped_column(server_default=text("'new'"))
+    consult_mode: Mapped[str] = mapped_column(server_default=text("'in_person'"))
+    hold_expires_at: Mapped[datetime | None]
+    fee_paise: Mapped[int | None] = mapped_column(BigInteger)
+    fee_schedule_id: Mapped[uuid.UUID | None]
+    is_overbook: Mapped[bool] = mapped_column(server_default=text("false"))
+    overbook_approved_by: Mapped[uuid.UUID | None]
+    overbook_reason: Mapped[str | None]
+    his_appointment_id: Mapped[str | None]
+    his_sync_status: Mapped[str] = mapped_column(server_default=text("'not_applicable'"))
+    his_error_code: Mapped[str | None]
+    booking_channel: Mapped[str | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
