@@ -627,8 +627,9 @@ def test_both_generations_of_the_username_key_mean_already_used(name: str) -> No
     assert constraint_name(integrity_error(name)) in USERNAME_TAKEN_CONSTRAINTS
 
 
-def test_the_faq_topic_key_keeps_its_name_through_0005() -> None:
-    assert constraint_name(integrity_error("uq_clinic_info_topic")) in TOPIC_TAKEN_CONSTRAINTS
+@pytest.mark.parametrize("name", ["uq_clinic_info_topic", "uq_clinic_info_topic_t"])
+def test_the_faq_topic_key_means_taken_through_0005_and_while_0021_swaps_it(name: str) -> None:
+    assert constraint_name(integrity_error(name)) in TOPIC_TAKEN_CONSTRAINTS
 
 
 @pytest.mark.parametrize(

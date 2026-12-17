@@ -513,12 +513,21 @@ class EmergencyAlert(Base):
 
 class ClinicInfo(Base):
     __tablename__ = "clinic_info"
-    # The Phase 1 name, now per tenant: services/admin.py maps it to "topic taken" (rule M-10).
+    # The Phase 1 name, now per tenant, branch and language: services/admin.py maps it to "topic taken"
+    # (rule M-10). Two answers without a branch are equal here.
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        UniqueConstraint("tenant_id", "topic", name="uq_clinic_info_topic"),
+        UniqueConstraint(
+            "tenant_id",
+            "branch_id",
+            "topic",
+            "locale",
+            name="uq_clinic_info_topic",
+            postgresql_nulls_not_distinct=True,
+        ),
         _organisation_fk(),
         _tenant_fk("clinic_info", "updated_by", "staff_users"),
+        _tenant_fk("clinic_info", "branch_id", "branches", ondelete="RESTRICT"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -526,6 +535,8 @@ class ClinicInfo(Base):
     topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
+    branch_id: Mapped[uuid.UUID | None]
+    locale: Mapped[str] = mapped_column(server_default=text("'en'"))
     updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
