@@ -388,6 +388,20 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "{4}": Checked(1, "not a field: the digit count in the regex of ck_otp_challenges_destination_last4"),
     },
+    "migrations/tenant/versions/0011_org.py": {
+        "MAIN_BRANCH_ID": Checked(1, "module constant: a UUID"),
+        "NO_UUID": Checked(3, "module constant: the zero UUID"),
+        "{6}": Checked(1, "not a field: the digit count in the colour regex of tenant_branding"),
+        "{s}": Checked(5, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
+        "table": Checked(7, "loops over the constants BRANCH_TABLES, ADD_COLUMNS and DROP_COLUMNS"),
+        "column": Checked(1, "'*' or 'branch_id', from _create_org()"),
+        "columns": Checked(2, "ADD_COLUMNS and DROP_COLUMNS, built from the constant COLUMNS"),
+        "default": Checked(1, "DEFAULT with the constant MAIN_BRANCH_ID, or nothing"),
+        "key.table": Checked(1, "the constant IDENTITY_KEYS"),
+        "key.name": Checked(1, "the constant IDENTITY_KEYS"),
+        "where.schema": Checked(1, _CHECKED_NEWTABLES),
+        "guard": Checked(1, "loop over the constant GUARDS"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
             2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"

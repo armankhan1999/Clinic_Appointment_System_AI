@@ -425,7 +425,7 @@ end
 T branch_settings | clinic | M | T1 | RC-CFG | none | New | platform
 d Per-branch overrides of [[clinic_settings]]; same document schema, only the keys that differ.
 c branch_id | uuid | N | |
-c overrides_doc | jsonb | N | '{"schema_version": 1}' |
+c overrides_doc | jsonb | N | '{"schema_version": 1}' | the {{settings_doc}} keys marked "branch", and {{cutoff_minutes}} 0-1440 and {{booking_window_days}} 1-365 over the tenant's columns, both range-checked (P2-S06)
 uq uq_branch_settings_tenant_id_branch_id (tenant_id, branch_id)
 fk tenant_id, branch_id -> branches(tenant_id, id) cascade
 
@@ -436,9 +436,9 @@ c name | text | N | |
 c kind | text | N | | {{hospital}}, {{clinic}}, {{satellite}}, {{diagnostic_centre}}
 c hfr_id | text | Y | | ABDM facility ID
 c address | text | N | |
-c city | text | N | |
-c state_code | char(2) | N | |
-c pincode | text | N | | {{^[1-9][0-9]{5}$}}
+c city | text | Y | | required for every branch but tenant 1's {{main}}: Phase 1 has one free-text address ({{ck_branches_location}})
+c state_code | char(2) | Y | | as {{city}}
+c pincode | text | Y | | {{^[1-9][0-9]{5}$}}; as {{city}}
 c phone | text | N | | E.164
 c timezone | text | Y | | NULL means the tenant's; validated as an IANA name by the service (E01-S01-AC2)
 c status | text | N | 'setup' | {{setup}}, {{active}}, {{inactive}}; {{active}} only after the go-live checklist passes (E01-S02, E05-S03)

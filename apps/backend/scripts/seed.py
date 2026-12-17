@@ -35,9 +35,10 @@ from clinic.db.models import (
     Patient,
 )
 from clinic.db.session import make_engine, make_session_factory
+from clinic.org.infra.models import Branch, DoctorBranch
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.db.counters import allocate_appointment_ref
-from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_scope
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID, Actor, tenant_one_scope
 
 CLINIC = {
     "clinic_name": "Demo Family Clinic",
@@ -136,6 +137,26 @@ async def _seed_settings(session: AsyncSession, clinic_timezone: str) -> None:
         session.add(ClinicSettings(id=1, timezone=clinic_timezone, **CLINIC))
 
 
+async def _seed_main_branch(session: AsyncSession) -> None:
+    """On a database with a clinic, revision 0011 made this branch from the clinic's settings."""
+    if await session.get(Branch, TENANT_1_MAIN_BRANCH_ID) is None:
+        session.add(
+            Branch(
+                id=TENANT_1_MAIN_BRANCH_ID,
+                code="main",
+                name=CLINIC["clinic_name"],
+                kind="clinic",
+                address=CLINIC["address"],
+                city="Bengaluru",
+                state_code="KA",
+                pincode="560038",
+                phone=CLINIC["phone"],
+                status="active",
+            )
+        )
+        await session.flush()
+
+
 async def _seed_doctors(session: AsyncSession) -> list[tuple[Doctor, DoctorSeed]]:
     seeded = []
     for spec in DOCTORS:
@@ -144,11 +165,14 @@ async def _seed_doctors(session: AsyncSession) -> list[tuple[Doctor, DoctorSeed]
             doctor = Doctor(name=spec.name, specialty=spec.specialty)
             session.add(doctor)
             await session.flush()
+            session.add(DoctorBranch(doctor_id=doctor.id, branch_id=TENANT_1_MAIN_BRANCH_ID))
+            await session.flush()
             for weekday in spec.weekdays:
                 for start, end in spec.blocks:
                     session.add(
                         DoctorSchedule(
                             doctor_id=doctor.id,
+                            branch_id=TENANT_1_MAIN_BRANCH_ID,
                             weekday=weekday,
                             start_time=start,
                             end_time=end,
@@ -230,6 +254,7 @@ async def _seed_appointments(
                         ref=await allocate_appointment_ref(session),
                         patient_id=patient.id,
                         doctor_id=doctor.id,
+                        branch_id=TENANT_1_MAIN_BRANCH_ID,
                         start_time=start,
                         end_time=start + timedelta(minutes=spec.slot_minutes),
                         status=status,
@@ -264,6 +289,7 @@ async def run_seed(
     with tenant_one_scope("script.seed", source="job", actor=SEED_ACTOR):
         async with tenant_session(session_factory) as session:
             await _seed_settings(session, clinic_timezone)
+            await _seed_main_branch(session)
             doctors = await _seed_doctors(session)
             await _seed_faq(session)
             new_patients = await _seed_patients(session)
