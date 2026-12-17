@@ -46,8 +46,10 @@ async def version_and_mark(engine: AsyncEngine, schema: str) -> tuple[str | None
 async def schema(
     settings: Settings, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> AsyncIterator[str]:
-    """The test schema at head. Afterwards a run the test left unfinished is finished, then head again."""
+    """The test schema at 0006, whatever revision is the newest. Afterwards a run the test left unfinished is
+    finished, then head again."""
     name = settings.db_test_schema
+    run_alembic(settings, "downgrade", "0006")
     yield name
     _, note = await version_and_mark(migrator_engine, name)
     if mark := parse_mark(note):
@@ -89,7 +91,7 @@ async def test_a_database_that_never_had_a_mark_runs_as_before(
     )
     async with migrator_engine.connect() as conn:
         assert await conn.scalar(stored, {"versions": f'"{schema}".alembic_version'}) == 0
-    for command in (("upgrade", "head"), ("downgrade", "0005"), ("upgrade", "head")):
+    for command in (("upgrade", "head"), ("downgrade", "0005"), ("upgrade", "0006")):
         assert '"unfinished": null' in run_alembic(settings, *command).stdout
     assert await version_and_mark(migrator_engine, schema) == ("0006", None)
     async with migrator_engine.connect() as conn:
@@ -124,14 +126,14 @@ async def test_a_stopped_0005_downgrade_blocks_every_upgrade_until_it_is_finishe
 
     run_alembic(settings, "downgrade", "0004")
     assert await version_and_mark(migrator_engine, schema) == ("0004", None)
-    run_alembic(settings, "upgrade", "head")
+    run_alembic(settings, "upgrade", "0006")
     assert await schema_objects(settings, schema) == whole
 
 
-async def test_a_0006_downgrade_stopped_before_its_first_step_blocks_an_upgrade_at_head(
+async def test_a_0006_downgrade_stopped_before_its_first_step_blocks_an_upgrade_at_its_target(
     settings: Settings, migrator_engine: AsyncEngine, schema: str
 ) -> None:
-    """The version already is head, so Alembic itself has nothing to run and would exit 0."""
+    """The version already is the target, so Alembic itself has nothing to run and would exit 0."""
     whole = await schema_objects(settings, schema)
     # An open write on staff_sessions, the first table 0006 changes.
     async with holding(migrator_engine, schema, "lock table staff_sessions in row exclusive mode"):
@@ -139,25 +141,26 @@ async def test_a_0006_downgrade_stopped_before_its_first_step_blocks_an_upgrade_
     assert await schema_objects(settings, schema) == whole
     assert await version_and_mark(migrator_engine, schema) == ("0006", f"{PREFIX}downgrade 0006 to 0005")
 
-    assert "Finish it with `downgrade 0005`" in refusal(settings, "upgrade", "head")
+    for target in ("0006", "head"):
+        assert "Finish it with `downgrade 0005`" in refusal(settings, "upgrade", target)
     job = deploy_job()
     assert job.returncode == 1
     assert "Finish it with `downgrade 0005`" in job.stdout
 
     run_alembic(settings, "downgrade", "0005")
     assert await version_and_mark(migrator_engine, schema) == ("0005", None)
-    run_alembic(settings, "upgrade", "head")
+    run_alembic(settings, "upgrade", "0006")
     assert await version_and_mark(migrator_engine, schema) == ("0006", None)
     assert await schema_objects(settings, schema) == whole
 
 
-async def test_a_0006_downgrade_stopped_at_its_last_table_blocks_an_upgrade_at_head(
+async def test_a_0006_downgrade_stopped_at_its_last_table_blocks_an_upgrade_at_its_target(
     settings: Settings, migrator_engine: AsyncEngine, schema: str
 ) -> None:
     async with holding(migrator_engine, schema, "lock table login_failures in access share mode"):
         await stopped(settings, "downgrade", "0005")
     half_removed = await schema_objects(settings, schema)
-    assert "Finish it with `downgrade 0005`" in refusal(settings, "upgrade", "head")
+    assert "Finish it with `downgrade 0005`" in refusal(settings, "upgrade", "0006")
     assert await schema_objects(settings, schema) == half_removed
 
 
@@ -248,7 +251,7 @@ async def test_a_stopped_0005_upgrade_blocks_a_downgrade_and_is_finished_or_undo
 
     async with holding(migrator_engine, schema, reader):
         await stopped(settings, "upgrade", "head")
-    run_alembic(settings, "upgrade", "head")  # the same run simply goes on
+    run_alembic(settings, "upgrade", "0006")  # the same run simply goes on
     assert await version_and_mark(migrator_engine, schema) == ("0006", None)
     assert await schema_objects(settings, schema) == whole
 

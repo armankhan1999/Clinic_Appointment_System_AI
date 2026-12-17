@@ -5,8 +5,8 @@ failed and nobody would notice; since then a tenant table refuses it (SQLSTATE 4
 every transaction on the engines of Phase 1 processes: the unit of work's first statement (`SET_CONTEXT`,
 marked with `TENANT_CONTEXT_OPTION`) marks the transaction, and the first other statement of an unmarked
 transaction logs `tenant_context_missing` with the entry point that ran it. Gate G2 needs seven days without
-one before R0.2. The lookup that finds a
-request's tenant (lookup.py) runs before there is one and is the only other statement the guard lets pass.
+one before R0.2. The lookup that finds a request's tenant (lookup.py) runs before there is one and is the
+only other statement the guard lets pass.
 
 The mark lives in the connection's `info`, which a pooled connection keeps between borrowers, so every
 BEGIN, COMMIT and ROLLBACK clears it. The line names the route only: the async caller's frames are not on the

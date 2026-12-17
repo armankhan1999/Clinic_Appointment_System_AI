@@ -27,7 +27,7 @@ environment yet. [What was run](#what-was-run) lists the commands that have been
 |---|---|---|---|
 | A Move | `0003` | none | Done for the dev database (decision log D-55) |
 | R0.1 | `0004`, `0005`, `0006` | `p001`, `p002` | `0004` is on dev (D-55). `0005` and `0006` are merged and being applied to dev; check with `current` |
-| R0.2 | `0007` | none | **Does not exist yet** (being built) |
+| R0.2 | `0007` | none | Built and merged. Gate G2 comes first |
 | R0.3 | `0008`, `0009` | none | **Does not exist yet** |
 
 The platform history already has later revisions (`p003` to `p005`). They belong to later releases, change no tenant
@@ -151,12 +151,17 @@ before, and empty the copy afterwards.
 
 ## R0.2: tenant policies beside the permissive ones
 
-**`0007` does not exist yet. Do not run this section.** The design (data LLD 4.5):
+Enter when G2 is green and `infrastructure/db/bootstrap_phase2.sql` has run on the database: it creates the roles that
+`0007` names.
 
-- **Enter when:** G2 is green, and `infrastructure/db/bootstrap_phase2.sql` has run on the database.
-- **Step:** upgrade the tenant history to `0007`. The policies it adds change nothing while `app_access` still exists.
+```powershell
+uv run python -m alembic --name tenant -x schema_set=dev upgrade 0007 2>&1 | Tee-Object $log -Append; $LASTEXITCODE
+```
+
+- **What changes:** the tenant policies stand beside `app_access`, which still decides for the application.
+- **If it fails:** `0007` is one transaction, so nothing has changed and there is no mark. Run it again.
 - **Gate before R0.3:** the full CI suite passes on a branch that also contains `0008` and `0009`.
-- **Rollback:** downgrade to `0006`, which drops the new policies.
+- **Rollback:** the same command with `downgrade 0006`. It touches no row and is never refused.
 
 ## R0.3: tenant isolation enforced
 
@@ -307,6 +312,7 @@ Nobody has used this runbook on a staging environment yet.
 | `clinic.entrypoints.migrate`, `lint_platform_schema.py` | Run on 17 December with `--schema-set test`: both exit 0 |
 | The Phase 1 suite and the evaluation against a same-day baseline, the 7-day count | **Not run.** They belong to gate G2 |
 | Everything with `-x schema_set=dev`, and the deploy steps | **Not run** for this runbook. The release does them |
-| R0.2 and R0.3 | **Cannot be run.** The revisions do not exist |
+| R0.2 | **Not run** for this runbook |
+| R0.3 | **Cannot be run.** The revisions do not exist |
 
 The commands that were run used the worktree's Python instead of `uv run`.
