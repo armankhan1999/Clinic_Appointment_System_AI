@@ -206,6 +206,9 @@ are more than two. The message names the variable, never the value.
 
 ## After a leak
 
+The [leaked secret runbook](../../security/runbooks/secret-leak.md) says what to do around the rotation: who could have seen
+the secret, how to look for its use, and what to do with the commit.
+
 A secret counts as leaked when it was in a chat, a commit, a ticket, a screenshot, a shared log or a lost PC. Rotate it at
 once (Security Architecture 12.8). Removing the message or the commit is not enough, because copies remain.
 

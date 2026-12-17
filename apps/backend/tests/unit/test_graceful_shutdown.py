@@ -83,10 +83,12 @@ async def refused(port: int, within: float) -> None:
     while time.monotonic() < deadline:
         try:
             _, writer = await asyncio.open_connection("127.0.0.1", port)
-        except OSError:
+            writer.close()
+            await writer.wait_closed()
+        except ConnectionRefusedError:
             return
-        writer.close()
-        await writer.wait_closed()
+        except ConnectionResetError:
+            pass  # accepted while the listener was closing: only a refusal proves that the port is closed
         await asyncio.sleep(0.05)
     pytest.fail(f"new connections were still accepted {within} s after SIGTERM")
 
