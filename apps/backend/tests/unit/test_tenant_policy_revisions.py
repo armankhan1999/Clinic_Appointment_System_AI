@@ -1,4 +1,4 @@
-"""Tenant revisions 0007 and 0008 stop before any statement when their target is not ready (P2-S04-T04, T05).
+"""Tenant revisions 0007 to 0009 stop before any statement when their target is not ready (P2-S04-T04, T05).
 
 Their effect on the catalog is proven on Postgres by tests/integration/test_tenant_policies.py.
 """
@@ -70,6 +70,7 @@ def test_a_cluster_without_the_phase_2_roles_is_refused_before_any_statement(
         ("0007_tenant_policies", "agent_state_role"),
         ("0007_tenant_policies", "analytics_ro_role"),
         ("0008_drop_app_access", "app_role"),
+        ("0009_force_tenant_rls", "tenant_schema"),
     ],
 )
 def test_an_unsafe_name_never_reaches_a_statement(

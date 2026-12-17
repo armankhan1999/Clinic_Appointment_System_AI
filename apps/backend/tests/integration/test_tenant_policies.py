@@ -1,6 +1,6 @@
-"""Tenant revisions 0007 and 0008 on Postgres: tenant_isolation decides on every tenant table for the runtime
-roles, and each of them holds exactly its listed rights (P2-S04-AC1, AC2, AC6; P2-S04-T04, T05; data LLD
-2.3-2.5, 4.5).
+"""Tenant revisions 0007 to 0009 on Postgres: tenant_isolation decides on every tenant table, for the app role
+(0008) and the owner (0009) too, and each runtime role holds exactly its listed rights (P2-S04-AC1, AC2, AC6;
+P2-S04-T04, T05; data LLD 2.3-2.5, 4.5).
 
 Needs infrastructure/db/bootstrap_phase2.sql and DB_TEST_MAINTENANCE_PASSWORD.
 """
@@ -214,6 +214,28 @@ async def test_ac1_every_tenant_table_has_the_template_policy_and_no_policy_is_u
     assert found == expected
 
 
+async def test_ac1_every_tenant_table_is_forced_and_takes_tenant_id_from_the_context(
+    settings: Settings, migrator_engine: AsyncEngine
+) -> None:
+    schema = settings.db_test_schema
+    async with migrator_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select c.relname, c.relrowsecurity, c.relforcerowsecurity, a.attnotnull, "
+                "pg_get_expr(d.adbin, d.adrelid) as dflt from pg_class c "
+                "join pg_namespace n on n.oid = c.relnamespace "
+                "left join pg_attribute a on a.attrelid = c.oid and a.attname = 'tenant_id' "
+                "left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum "
+                "where n.nspname = :schema and c.relkind in ('r', 'p') and c.relname <> 'alembic_version'"
+            ),
+            {"schema": schema},
+        )
+        found = {row.relname: tuple(row)[1:] for row in rows}
+    from_context = (True, True, True, f"{schema}.current_tenant_id()")
+    # The organisation's key is the tenant itself, so whoever creates it names it.
+    assert found == {**every(TENANT_TABLES, from_context), "organisations": (True, True, True, None)}
+
+
 # --- P2-S04-AC2: who may do what ---
 
 # Every grant in the schema but the owner's own. `*` marks a grant option, which no role may hold.
@@ -398,6 +420,29 @@ async def test_the_app_role_is_held_to_its_tenant(
     )
 
 
+async def test_the_owner_is_held_to_its_tenant(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine
+) -> None:
+    """Revision 0009 on the tables it forces, without audit_log: its trigger refuses the owner's changes."""
+    schema = settings.db_test_schema
+    await add_root_rows(migrator_engine, schema, TENANT_1_ID, TENANT_B_ID)
+    rows = {table: insert for table, insert in PHASE1_ROWS.items() if table != APPEND_ONLY}
+    await assert_tenants_are_isolated(migrator_engine, schema, rows, refused={})
+
+
+async def test_a_row_belongs_to_the_tenant_in_context_and_is_refused_without_one(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+) -> None:
+    """The application never names tenant_id, so its default decides whose row it writes."""
+    schema = settings.db_test_schema
+    await add_root_rows(migrator_engine, schema, TENANT_B_ID)
+    async with schema_tx(test_engine, schema) as conn:
+        assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, NO_CONTEXT)
+    async with schema_tx(test_engine, schema, TENANT_B_ID) as conn:
+        assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, 1)
+        assert await run_each(conn, reading(PHASE1_TABLES)) == every(PHASE1_TABLES, 1)
+
+
 async def test_the_maintenance_role_is_held_to_its_tenant(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance_engine: AsyncEngine
 ) -> None:
@@ -485,19 +530,31 @@ async def test_ac6_below_0008_the_app_role_works_without_a_tenant_as_phase_1_did
         await reset_engines(migrator_engine, test_engine)
 
 
-async def test_0008_is_not_undone_while_a_second_tenant_exists(
-    settings: Settings, clean_db: None, migrator_engine: AsyncEngine
+async def test_neither_0009_nor_0008_is_undone_while_a_second_tenant_exists(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
 ) -> None:
-    """Rule M-12: the downgrade would open one tenant's rows to the other, so it changes nothing."""
+    """Rule M-12: each downgrade would open one tenant's rows to the other, so it changes nothing."""
     schema = settings.db_test_schema
+
+    async def refused(target: str) -> str:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            run_alembic(settings, "downgrade", target)
+        assert "Sunrise" not in caught.value.stderr + caught.value.stdout
+        return str(caught.value.stderr)
+
     at_head = await policies(migrator_engine, schema)
     await add_root_rows(migrator_engine, schema, TENANT_B_ID)
     try:
-        with pytest.raises(subprocess.CalledProcessError) as caught:
-            run_alembic(settings, "downgrade", "0007")
-        assert "0008 downgrade refused: the cluster holds 1 tenant(s)" in caught.value.stderr
-        assert "Sunrise" not in caught.value.stderr + caught.value.stdout
+        assert "0009 downgrade refused: the cluster holds 1 tenant(s)" in await refused("0008")
+        assert await version(migrator_engine, schema) == "0009"
+        async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
+            await run_each(conn, deleting(ROOT_TABLES))
+        run_alembic(settings, "downgrade", "0008")
+        await reset_engines(migrator_engine, test_engine)
+        await add_root_rows(migrator_engine, schema, TENANT_B_ID)
+        assert "0008 downgrade refused: the cluster holds 1 tenant(s)" in await refused("0007")
         assert await version(migrator_engine, schema) == "0008"
         assert await policies(migrator_engine, schema) == at_head
     finally:
         run_alembic(settings, "upgrade", "head")
+        await reset_engines(migrator_engine, test_engine)

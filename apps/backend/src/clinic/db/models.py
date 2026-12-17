@@ -5,8 +5,8 @@ the exclusion constraint, row-level security, grants and the audit trigger. Thes
 no schema name; the runtime schema is chosen with `schema_translate_map` (D-17).
 `tests/integration/test_schema.py::test_models_match_the_migrated_schema` keeps both in step.
 
-Every tenant table has tenant_id (data LLD 1.2). The database fills it: tenant 1's constant on the Phase 1
-tables until revision 0009, the transaction's tenant context (clinic.current_tenant_id()) everywhere else.
+Every tenant table has tenant_id (data LLD 1.2). The database fills it from the transaction's tenant context
+(clinic.current_tenant_id()).
 """
 
 import uuid
@@ -77,12 +77,6 @@ def _tenant_id() -> Mapped[uuid.UUID]:
     return mapped_column(server_default=FetchedValue())
 
 
-def _phase1_tenant_id() -> Mapped[uuid.UUID]:
-    # NOT NULL from revision 0005; the default stays tenant 1's constant until revision 0009. FetchedValue
-    # keeps the ORM from sending a value, so the database default applies.
-    return mapped_column(server_default=FetchedValue())
-
-
 def _version() -> Mapped[int]:
     return mapped_column(Integer, server_default=text("1"))
 
@@ -112,7 +106,7 @@ class StaffUser(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     username: Mapped[str]
     display_name: Mapped[str]
     password_hash: Mapped[str]
@@ -136,7 +130,7 @@ class StaffSession(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     staff_user_id: Mapped[uuid.UUID]
     token_hash: Mapped[bytes] = mapped_column(unique=True)
     created_at: Mapped[datetime] = _created_at()
@@ -154,7 +148,7 @@ class ClinicSettings(Base):
     )
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default=text("1"))
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     clinic_name: Mapped[str]
     phone: Mapped[str]
     address: Mapped[str]
@@ -182,7 +176,7 @@ class Doctor(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     name: Mapped[str]
     specialty: Mapped[str]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
@@ -200,7 +194,7 @@ class DoctorSchedule(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     doctor_id: Mapped[uuid.UUID]
     weekday: Mapped[int] = mapped_column(SmallInteger)
     start_time: Mapped[time] = mapped_column(Time)
@@ -221,7 +215,7 @@ class DoctorLeave(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     doctor_id: Mapped[uuid.UUID]
     leave_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(server_default=text("''"))
@@ -251,7 +245,7 @@ class Patient(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     phone: Mapped[str | None]
     full_name: Mapped[str | None]
@@ -288,7 +282,7 @@ class Appointment(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     ref: Mapped[str] = mapped_column(
         server_default=text("format_appointment_ref(nextval('appointment_ref_seq'))")
     )
@@ -322,7 +316,7 @@ class Reminder(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     appointment_id: Mapped[uuid.UUID]
     type: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'pending'"))
@@ -348,7 +342,7 @@ class Notification(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     appointment_id: Mapped[uuid.UUID]
     patient_id: Mapped[uuid.UUID]
     kind: Mapped[str]
@@ -376,7 +370,7 @@ class HandoffTicket(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID]
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
@@ -400,7 +394,7 @@ class EmergencyAlert(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     patient_id: Mapped[uuid.UUID | None]
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _created_at()
@@ -419,7 +413,7 @@ class ClinicInfo(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
@@ -438,7 +432,7 @@ class AuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     ts: Mapped[datetime] = mapped_column(server_default=func.now())
     actor_type: Mapped[str]
     actor_id: Mapped[str | None]
@@ -457,7 +451,7 @@ class LoginFailure(Base):
     __table_args__ = (_organisation_fk(), Index("ix_login_failures_updated_at", "updated_at"))
 
     username_hash: Mapped[bytes] = mapped_column(primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
+    tenant_id: Mapped[uuid.UUID] = _tenant_id()
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]

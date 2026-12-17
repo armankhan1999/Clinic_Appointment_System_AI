@@ -320,9 +320,18 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         ),
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
     },
+    "migrations/tenant/versions/0009_force_tenant_rls.py": {
+        "schema": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "table": Checked(2, "loop over the constant PHASE1_TABLES, each checked in _target()"),
+        "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
+        "'; '.join(statements)": Checked(
+            2, "ALTER TABLE statements built in the same function from checked names"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
-            1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
+            2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
         ),
     },
 }

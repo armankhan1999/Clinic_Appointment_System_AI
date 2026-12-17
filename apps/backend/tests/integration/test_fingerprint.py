@@ -4,11 +4,14 @@ import hashlib
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
+import pytest
+from db_move import ReportError, take_fingerprint
 from sqlalchemy import Connection, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 from clinic.db.models import Appointment, Patient
+from clinic.shared.tenancy import TENANT_1_ID
 from fingerprint import (
     PHASE1_TABLES,
     RANGE_SIZE,
@@ -19,6 +22,8 @@ from fingerprint import (
 )
 
 from .factories import future_slot, make_appointment, make_doctor, make_patient
+from .test_tenant_foundation import schema_tx
+from .test_tenant_keys import TENANT_B_ID, add_tenant_b_organisation
 
 Factory = async_sessionmaker[AsyncSession]
 EMPTY_HASH = hashlib.sha256(b"").hexdigest()
@@ -42,7 +47,7 @@ async def _fingerprints(
     range_threshold: int = RANGE_THRESHOLD_ROWS,
     range_size: int = RANGE_SIZE,
 ) -> dict[str, TableFingerprint]:
-    async with engine.connect() as conn:
+    async with schema_tx(engine, schema, TENANT_1_ID) as conn:
         result: dict[str, TableFingerprint] = await conn.run_sync(
             lambda sync: fingerprint_tables(
                 sync, schema, range_threshold=range_threshold, range_size=range_size
@@ -125,10 +130,26 @@ async def test_session_settings_do_not_change_the_hash_and_are_restored(
         after = [conn.execute(text("select current_setting(:n)"), {"n": n}).scalar_one() for n in names]
         return result, after
 
-    async with migrator_engine.connect() as conn:
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
         result, restored = await conn.run_sync(under_other_settings)
     assert differences(reference, result) == []
     assert restored == ["Asia/Kolkata", "SQL, DMY", "escape"]
+
+
+async def test_the_move_script_reads_tenant_1_and_refuses_a_second_tenant(
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
+) -> None:
+    """From revision 0009 on the owner reads one tenant at a time, so a fingerprint of a cluster with more
+    tenants would pass over the others' rows without a word."""
+    schema = settings.db_test_schema
+    await _seed(session_factory)
+    taken = await take_fingerprint(settings, schema)
+    assert taken.tables == await _fingerprints(migrator_engine, schema)
+    assert taken.tables["appointments"].row_count == 3
+    async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
+        await add_tenant_b_organisation(conn)
+    with pytest.raises(ReportError, match="1 tenant"):
+        await take_fingerprint(settings, schema)
 
 
 async def test_large_tables_are_hashed_in_ranges(
