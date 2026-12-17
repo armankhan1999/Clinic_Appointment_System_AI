@@ -30,7 +30,7 @@ from clinic.domain.messages import (
     plain_text,
 )
 from clinic.domain.patients import InvalidNameError, InvalidPhoneError, normalise_name, normalise_phone
-from clinic.domain.results import ResultCode
+from clinic.domain.results import FAILURE_CODES, ResultCode
 from clinic.domain.slots import format_date_long, format_time_12h
 from clinic.observability import bind_request_id, new_request_id, request_id_var, safe_exception_fields
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -47,16 +47,7 @@ TELEGRAM_BOT = Actor(kind="system", audit_id="telegram-bot")
 EXPIRED = "This request has expired, please ask again."
 DELETE, KEEP = "delete", "keep"
 HANDOFF = "handoff"
-# GAP-32: three consecutive results like these from one tool count as the agent failing the same task.
-FAILURE_CODES = frozenset(
-    {
-        ResultCode.INVALID_ARGS,
-        ResultCode.ERROR,
-        ResultCode.NOT_FOUND,
-        ResultCode.SLOT_UNAVAILABLE,
-        ResultCode.INVALID_DATE,
-    }
-)
+# GAP-32: this many consecutive failures of one tool count as the agent failing the same task.
 FAILURES_BEFORE_HANDOFF = 3
 
 

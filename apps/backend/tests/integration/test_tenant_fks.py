@@ -157,8 +157,14 @@ def phase1_shape() -> dict[str, dict[str, Any]]:
     }  # fmt: skip
 
 
+# Keys later revisions added to Phase 1 tables; test_schema_matches_models.py compares them with the models.
+LATER_KEYS = {"fk_staff_users_doctor_id"}
+
+
 def on_phase1_tables(keys: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    return {name: key for name, key in keys.items() if key["table"] in PHASE1_TABLES}
+    return {
+        name: key for name, key in keys.items() if key["table"] in PHASE1_TABLES and name not in LATER_KEYS
+    }
 
 
 async def test_ac1_every_foreign_key_to_a_tenant_table_includes_tenant_id(
@@ -240,7 +246,7 @@ async def test_a_tenant_without_an_organisation_cannot_hold_rows(
 ) -> None:
     schema = settings.db_test_schema
     with pytest.raises(IntegrityError) as caught:
-        async with schema_tx(migrator_engine, schema) as conn:
+        async with schema_tx(migrator_engine, schema, TENANT_C_ID) as conn:
             await conn.execute(
                 text("insert into doctors (tenant_id, name, specialty) values (:t, 'Dr. Nobody', 'General')"),
                 {"t": TENANT_C_ID},
@@ -257,7 +263,7 @@ async def test_on_delete_behaviour_is_unchanged(
         doctor = await make_doctor(session)
         await add_schedule(session, doctor, 1, time(9), time(11))
         await session.commit()
-    async with schema_tx(migrator_engine, schema) as conn:
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
         user_id = await conn.scalar(
             text(
                 "insert into staff_users (username, display_name, password_hash, role) "
@@ -271,11 +277,11 @@ async def test_on_delete_behaviour_is_unchanged(
             ),
             {"u": user_id},
         )
-    async with schema_tx(migrator_engine, schema) as conn:
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
         await conn.execute(text("delete from staff_users where id = :u"), {"u": user_id})
         assert await conn.scalar(text("select count(*) from staff_sessions")) == 0
     with pytest.raises(IntegrityError) as caught:
-        async with schema_tx(migrator_engine, schema) as conn:
+        async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
             await conn.execute(text("delete from doctors where id = :d"), {"d": doctor.id})
     assert constraint_name(caught.value) == "fk_doctor_schedules_doctor_id"
 

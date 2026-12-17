@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, SessionTransaction
 
 from clinic.config import DbTarget, Settings, get_settings
-from clinic.db.models import Base
+from clinic.db.registry import metadata
 from clinic.db.session import make_engine
 from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
@@ -54,13 +54,19 @@ def run_alembic(
 ) -> subprocess.CompletedProcess[str]:
     """Run one migration history (data LLD 4.9) against its test schema."""
     schema = settings.db_test_schema if history == "tenant" else settings.db_test_platform_schema
-    return subprocess.run(  # noqa: S603  # fixed argv, no shell
+    completed = subprocess.run(  # noqa: S603  # fixed argv, no shell
         [sys.executable, "-m", "alembic", "--name", history, "-x", f"schema={schema}", *args],
         cwd=BACKEND_DIR,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    try:
+        completed.check_returncode()
+    except subprocess.CalledProcessError as exc:
+        exc.add_note(completed.stderr[-1500:])  # pytest prints it: a refusal names the command that ends it
+        raise
+    return completed
 
 
 @pytest.fixture(scope="session")
@@ -107,7 +113,7 @@ async def migrator_engine(settings: Settings, migrated: None) -> AsyncIterator[A
 @pytest.fixture
 async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
     schema = settings.db_test_schema
-    tables = ", ".join(f'"{schema}"."{table.name}"' for table in Base.metadata.sorted_tables)
+    tables = ", ".join(f'"{schema}"."{table.name}"' for table in metadata.sorted_tables)
     async with migrator_engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         await conn.execute(text(f'ALTER SEQUENCE "{schema}".appointment_ref_seq RESTART WITH 1'))

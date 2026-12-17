@@ -23,7 +23,6 @@ def make_settings(**overrides: Any) -> Settings:
         "db_test_app_password": "test-app-password-value",
         "telegram_bot_token": SECRET_TOKEN,
         "gemini_api_key": SECRET_KEY,
-        "gemini_model": "gemini-3.5-flash-lite",
         "clinic_timezone": "Asia/Kolkata",
         "auth_secret": "test-auth-secret-of-at-least-32-characters",
         # Pinned so OS variables (CI sets DB_SSL=disable for its Postgres container) cannot leak in.
@@ -52,7 +51,6 @@ def test_missing_required_secret_is_rejected(monkeypatch: pytest.MonkeyPatch) ->
         "db_app_password": "x",
         "db_test_app_password": "x",
         "gemini_api_key": "x",
-        "gemini_model": "m",
         "clinic_timezone": "Asia/Kolkata",
     }
     with pytest.raises(ValidationError, match="telegram_bot_token"):
@@ -74,14 +72,14 @@ def test_defaults() -> None:
     assert settings.db_name == "postgres"
     assert settings.db_schema == "clinic"
     assert settings.db_test_schema == "clinic_test"
-    assert settings.llm_timeout_seconds == 8.0
+    assert settings.llm_timeout_seconds is None
     assert settings.agent_turn_budget_seconds == 25.0
 
 
-def test_a_turn_budget_shorter_than_one_model_call_is_rejected() -> None:
-    """Each model call is capped at LLM_TIMEOUT_SECONDS; the whole turn must allow at least one call."""
-    with pytest.raises(ValidationError, match="AGENT_TURN_BUDGET_SECONDS"):
-        make_settings(llm_timeout_seconds=8.0, agent_turn_budget_seconds=5.0)
+@pytest.mark.parametrize("seconds", [0, -1, float("inf"), float("nan")])
+def test_a_model_call_limit_that_is_no_limit_is_rejected(seconds: float) -> None:
+    with pytest.raises(ValidationError, match="llm_timeout_seconds"):
+        make_settings(llm_timeout_seconds=seconds)
 
 
 def test_owner_password_key_is_never_loaded(monkeypatch: pytest.MonkeyPatch) -> None:

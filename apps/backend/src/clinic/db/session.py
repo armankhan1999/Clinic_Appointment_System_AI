@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from clinic.config import DatabaseSettings, DbTarget
+from clinic.db.registry import load_models
 
 log = structlog.get_logger(__name__)
 
@@ -72,6 +73,7 @@ def make_engine(
     command_timeout: float | None = COMMAND_TIMEOUT_S,
 ) -> AsyncEngine:
     """`statement_cache_size=None` keeps the drivers' defaults, as every Phase 1 engine does."""
+    load_models()
     options: dict[str, Any] = {
         "pool_pre_ping": True,
         # SQL errors must never carry bound values such as phone numbers into logs.

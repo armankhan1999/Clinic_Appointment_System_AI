@@ -1,9 +1,8 @@
 """Tenant revision 0005: (tenant_id, id) keys, tenant_id NOT NULL and per-tenant natural keys
 (P2-S04-AC3, AC4; data LLD 1.2, 2.8, 4.1 rules M-4, M-6, M-10, M-12, 4.3, 4.4).
 
-Tenant B's rows are written by the owner with an explicit tenant_id: the Phase 1 tables are not forced before
-revision 0009, so this is how a second tenant's rows look to the database in release R0. All data is
-synthetic (phones in the fictional range +1 202-555-01xx).
+Tenant B's rows are written by the owner under tenant B's context. All data is synthetic (phones in the
+fictional range +1 202-555-01xx).
 """
 
 import asyncio
@@ -21,6 +20,7 @@ from clinic.db.models import ClinicInfo, StaffUser
 from clinic.db.session import COMMAND_TIMEOUT_S
 from clinic.services.admin import TOPIC_TAKEN_CONSTRAINTS, USERNAME_TAKEN_CONSTRAINTS
 from clinic.services.booking import DOUBLE_BOOKING_CONSTRAINTS, constraint_name
+from clinic.shared.tenancy import TENANT_1_ID
 from fingerprint import PHASE1_TABLES
 
 from .conftest import run_alembic
@@ -191,18 +191,19 @@ async def test_ac3_two_tenants_can_hold_the_same_natural_keys(
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
         await add_tenant_b_rows(conn, ref=booked.ref)
-    async with schema_tx(migrator_engine, schema) as conn:
-        shared = await conn.execute(
-            text(
-                "select (select count(distinct tenant_id) from patients where phone = :phone), "
-                "(select count(distinct tenant_id) from patients where telegram_user_id = :tg), "
-                "(select count(distinct tenant_id) from staff_users where lower(username) = 'riya'), "
-                "(select count(distinct tenant_id) from clinic_info where topic = 'parking'), "
-                "(select count(distinct tenant_id) from appointments where ref = :ref)"
-            ),
-            {"phone": PHONE, "tg": TELEGRAM_ID, "ref": booked.ref},
-        )
-        assert tuple(shared.one()) == (2, 2, 2, 2, 2)
+    for tenant in (TENANT_1_ID, TENANT_B_ID):
+        async with schema_tx(migrator_engine, schema, tenant) as conn:
+            held = await conn.execute(
+                text(
+                    "select (select count(*) from patients where phone = :phone), "
+                    "(select count(*) from patients where telegram_user_id = :tg), "
+                    "(select count(*) from staff_users where lower(username) = 'riya'), "
+                    "(select count(*) from clinic_info where topic = 'parking'), "
+                    "(select count(*) from appointments where ref = :ref)"
+                ),
+                {"phone": PHONE, "tg": TELEGRAM_ID, "ref": booked.ref},
+            )
+            assert tuple(held.one()) == (1, 1, 1, 1, 1), tenant
 
 
 DUPLICATES_IN_TENANT_B = {
@@ -349,6 +350,9 @@ async def test_downgrade_refuses_while_two_tenants_share_a_natural_key(
     async with session_factory() as session:
         await make_patient(session, phone=PHONE)
         await session.commit()
+    # Revisions 0008 and 0009 refuse a second tenant too (test_tenant_policies.py), so this starts below them.
+    run_alembic(settings, "downgrade", "0007")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
         await conn.execute(
@@ -468,6 +472,9 @@ async def test_downgrade_refuses_while_a_second_tenant_holds_phase1_rows(
     async with session_factory() as session:
         await make_doctor(session)
         await session.commit()
+    # Revisions 0008 and 0009 refuse a second tenant too (test_tenant_policies.py), so this starts below them.
+    run_alembic(settings, "downgrade", "0007")
+    await reset_engines(migrator_engine, test_engine)
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
         await conn.execute(
@@ -490,35 +497,3 @@ async def test_downgrade_refuses_while_a_second_tenant_holds_phase1_rows(
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
-
-
-async def test_an_upgrade_refuses_to_build_on_a_half_finished_downgrade(
-    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
-) -> None:
-    """Rule M-2: a downgrade of 0005 that stops half way leaves the version at 0005 with the tenant keys
-    already dropped. An upgrade from there must not reach head without them: 0006 refuses, changes nothing
-    and names the way out, which is to finish the downgrade first."""
-    schema = settings.db_test_schema
-    try:
-        run_alembic(settings, "downgrade", "0005")
-        async with schema_tx(migrator_engine, schema) as reader:
-            # A slow report on audit_log: 0005 reaches that table last, after the keys are gone.
-            await reader.execute(text("lock table audit_log in access share mode"))
-            with pytest.raises(subprocess.CalledProcessError) as stopped:
-                await asyncio.to_thread(run_alembic, settings, "downgrade", "0004")
-        assert "lock timeout" in stopped.value.stderr
-        assert "ux_patients_tenant_phone" not in await index_definitions(migrator_engine, schema)
-
-        with pytest.raises(subprocess.CalledProcessError) as refused:
-            run_alembic(settings, "upgrade", "head")
-        assert "0006 upgrade refused: revision 0005 is incomplete" in refused.value.stderr
-        assert "downgrade 0004" in refused.value.stderr
-    finally:
-        run_alembic(settings, "downgrade", "0004")
-        run_alembic(settings, "upgrade", "head")
-        await reset_engines(migrator_engine, test_engine)
-    definitions = await index_definitions(migrator_engine, schema)
-    expected = unique_indexes(schema, TENANT_KEYS)
-    assert {name: definitions.get(name) for name in expected} == expected
-    assert await tenant_id_nullable(migrator_engine, schema) == dict.fromkeys(PHASE1_TABLES, False)
-    assert await schema_health(migrator_engine, schema) == HEALTHY

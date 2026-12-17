@@ -6,8 +6,9 @@
 
 The fingerprint holds the section 4.3 row count and ordered SHA-256 of the frozen Phase 1 columns of the 15
 Phase 1 tables, the values of appointment_ref_seq and of audit_log's identity sequence, and the schema's
-Alembic version. It runs as clinic_migrator, the table owner, so it reads every tenant's rows, in one
-read-only repeatable-read transaction, so every table is read at the same instant. Reports and output hold
+Alembic version. It runs as clinic_migrator, the table owner, under tenant 1's context, which binds the owner
+from revision 0009 on, and refuses a cluster that holds another tenant. It is one read-only repeatable-read
+transaction, so every table is read at the same instant. Reports and output hold
 names, counts, hashes and sequence values only, never row data. compare exits 1 and names each difference
 when anything differs; --skip leaves out tables that were deliberately not moved.
 """
@@ -26,9 +27,11 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from clinic.config import DbTarget, SchemaSet, Settings
 from clinic.db.session import make_engine
+from clinic.shared.tenancy import TENANT_1_ID
 from fingerprint import PHASE1_TABLES, TableFingerprint, fingerprint_tables
 
 REPORT_FORMAT: Final = 1
@@ -49,7 +52,7 @@ _SEQUENCE_VALUES = text(
 
 
 class ReportError(ValueError):
-    """A fingerprint report or a --skip name that cannot be used."""
+    """A fingerprint report, a --skip name or a schema that cannot be used."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,19 @@ def compare(
     return lines
 
 
+async def _read_as_tenant_1(snapshot: AsyncConnection, schema: str) -> None:
+    """Set tenant 1's context for the transaction; refuse if another tenant's rows would go unread."""
+    await snapshot.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
+    if await snapshot.scalar(text("SELECT to_regclass(:name) IS NULL"), {"name": f"{schema}.organisations"}):
+        return  # before revision 0004 every row is tenant 1's
+    others = await snapshot.scalar(
+        text(f'SELECT count(*) FROM "{schema}".organisations WHERE tenant_id <> :t'),  # noqa: S608  # checked identifier
+        {"t": TENANT_1_ID},
+    )
+    if others:
+        raise ReportError(f"{schema} holds {others} tenant(s) besides tenant 1; their rows would go unread")
+
+
 async def take_fingerprint(settings: Settings, schema: str) -> MoveFingerprint:
     """Read the fingerprint of `schema` as its owner, in one read-only repeatable-read transaction."""
     if not _IDENTIFIER.fullmatch(schema):
@@ -145,6 +161,7 @@ async def take_fingerprint(settings: Settings, schema: str) -> MoveFingerprint:
             ref_value, audit_value = (
                 await snapshot.execute(_SEQUENCE_VALUES, {"schema": schema, "ref_sequence": REF_SEQUENCE})
             ).one()
+            await _read_as_tenant_1(snapshot, schema)
             tables = await snapshot.run_sync(lambda sync: fingerprint_tables(sync, schema))
             await snapshot.rollback()
     finally:

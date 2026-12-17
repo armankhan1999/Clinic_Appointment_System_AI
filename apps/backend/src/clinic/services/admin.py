@@ -106,6 +106,13 @@ class StaffUserOut:
     locked_until: datetime | None
 
 
+def _staff_user_out(user: StaffUser) -> StaffUserOut:
+    """Phase 1's screens manage password accounts; an account without a username is the identity context's."""
+    if user.username is None or user.role is None:
+        raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
+    return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, user.locked_until)
+
+
 def _refuse(message: str, *pointers: str, **details: Any) -> OperationRefusedError:
     return OperationRefusedError(ResultCode.VALIDATION_ERROR, message, details, pointers=pointers)
 
@@ -480,11 +487,9 @@ class AdminService:
 
     async def staff_users(self, page: int, page_size: int) -> tuple[list[StaffUserOut], int]:
         async with tenant_session(self._session_factory) as session:
-            rows, total = await _page(session, select(StaffUser), (StaffUser.username,), page, page_size)
-        users = [
-            StaffUserOut(u.id, u.username, u.display_name, u.role, u.active, u.locked_until) for u in rows
-        ]
-        return users, total
+            accounts = select(StaffUser).where(StaffUser.username.is_not(None), StaffUser.role.is_not(None))
+            rows, total = await _page(session, accounts, (StaffUser.username,), page, page_size)
+        return [_staff_user_out(user) for user in rows], total
 
     async def create_staff_user(
         self, principal: StaffPrincipal, username: str, display_name: str, role: Role, password: str
@@ -504,7 +509,7 @@ class AdminService:
             if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
                 raise
             raise OperationRefusedError("CONFLICT", "That username is already taken.") from exc
-        return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, None)
+        return _staff_user_out(user)
 
     async def update_staff_user(
         self, principal: StaffPrincipal, user_id: UUID, changes: dict[str, Any]
@@ -536,9 +541,7 @@ class AdminService:
             fields = sorted(k for k in changes if changes[k] is not None and k != "password")
             args = {"user_id": str(user.id), "fields": fields, "password_changed": new_hash is not None}
             self._audit(session, principal, "staff_user.update", args)
-            return StaffUserOut(
-                user.id, user.username, user.display_name, user.role, user.active, user.locked_until
-            )
+            return _staff_user_out(user)
 
     async def unlock_staff_user(self, principal: StaffPrincipal, user_id: UUID) -> StaffUserOut:
         async with tenant_session(self._session_factory) as session:
@@ -547,7 +550,7 @@ class AdminService:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
             user.locked_until, user.failed_attempts, user.first_failed_at = None, 0, None
             self._audit(session, principal, "staff_user.unlock", {"user_id": str(user.id)})
-            return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, None)
+            return _staff_user_out(user)
 
     @staticmethod
     def _audit(session: AsyncSession, principal: StaffPrincipal, action: str, args: dict[str, Any]) -> None:

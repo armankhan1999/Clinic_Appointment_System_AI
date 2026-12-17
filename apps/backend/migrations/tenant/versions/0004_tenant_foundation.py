@@ -4,9 +4,9 @@
 Expand revision for release R0.1, run as clinic_migrator with search_path set to the tenant schema (env.py),
 in one transaction (rule M-2) under lock_timeout = '3s' (rule M-3):
 
-1. Lock the 15 Phase 1 tables in SHARE mode (reads go on, writes wait) and fingerprint them: row counts and
-   ordered hashes of the frozen Phase 1 columns (fingerprint.py). The lock makes the comparison in step 5
-   exact, so a write from the running application cannot look like lost data.
+1. Lock the 15 Phase 1 tables in SHARE mode (writes wait; reads go on only until step 4) and fingerprint
+   them: row counts and ordered hashes of the frozen Phase 1 columns (fingerprint.py). The lock makes the
+   comparison in step 5 exact, so a write from the running application cannot look like lost data.
 2. Create <schema>.current_tenant_id(), which raises SQLSTATE 42501 when app.tenant_id is unset or empty
    (section 2.4), then organisations, tenant_counters and the shared-kernel tables, born final (rule M-11):
    tenant_id defaulting to the helper (organisations: its key, no default), row-level security enabled and
@@ -17,7 +17,9 @@ in one transaction (rule M-2) under lock_timeout = '3s' (rule M-3):
    clinic_name the organisations name checks would reject is counted and refused first, because a failing
    check's error carries the row in its DETAIL (rule M-14).
 4. Add tenant_id with the tenant-1 constant default to the 15 Phase 1 tables, and version to the 8 mutable
-   ones that section 3 lists. Constant defaults are stored once in the catalog: no rewrite and no UPDATE,
+   ones that section 3 lists. Each ALTER TABLE holds ACCESS EXCLUSIVE until the revision commits, so reads
+   of these tables wait too: about 30 s from a developer PC to Mumbai, and about 48 s for the downgrade
+   (15 December 2026). Constant defaults are stored once in the catalog: no rewrite and no UPDATE,
    so audit_log's append-only trigger never fires (rule M-7). NOT NULL follows in 0005. The Phase 1 tables
    keep app_access until 0008 drops it, and 0009 forces them and takes the default from the context (data
    LLD 4.5); until 0008, Phase 1 code, which sets no tenant, keeps working and writes tenant 1's rows.

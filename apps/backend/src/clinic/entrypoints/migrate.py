@@ -4,7 +4,7 @@ Runs Alembic as the migrator role (ADR-224): the platform history first, then th
 head, as docs/operations/runbook.md does by hand. Gating which revisions may run before a deploy is
 P1-S06-T03; the checkpointer schema setup (LLD 9.7) comes with the assistant. Exits 0 when both histories
 are at head, 1 when a migration fails (logged by exception type and location only: database errors can
-quote SQL and values).
+quote SQL and values) or is refused because an earlier run is unfinished (logged with the way out).
 """
 
 import argparse
@@ -18,6 +18,7 @@ from alembic import command
 from alembic.config import Config
 
 from clinic.config import get_settings
+from clinic.db.unfinished import UnfinishedMigrationError
 from clinic.entrypoints.startup import load_settings
 from clinic.observability import safe_exception_fields
 
@@ -36,6 +37,7 @@ def alembic_config(history: str, schema_set: str) -> Config:
     """The alembic.ini section of one history, with `-x schema_set=...` as migrations/env.py reads it."""
     config = Config(str(ALEMBIC_INI), ini_section=history)
     config.cmd_opts = argparse.Namespace(x=[f"schema_set={schema_set}"])
+    config.attributes["command"] = "upgrade"  # env.py cannot tell it from a call in code (rule M-2)
     return config
 
 
@@ -64,6 +66,15 @@ def main(argv: Sequence[str] | None = None, *, upgrade: Upgrade = alembic_upgrad
     for history in HISTORIES:
         try:
             upgrade(history, args.schema_set, TARGET)
+        except UnfinishedMigrationError as exc:  # its message holds revision names only
+            log.error(
+                "migration_failed",
+                history=history,
+                schema_set=args.schema_set,
+                unfinished=str(exc.mark) if exc.mark else None,
+                reason=str(exc),
+            )
+            return 1
         except Exception as exc:  # any failure stops the job; logged without its message
             log.error(
                 "migration_failed", history=history, schema_set=args.schema_set, **safe_exception_fields(exc)

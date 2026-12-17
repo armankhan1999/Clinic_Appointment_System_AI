@@ -252,11 +252,11 @@ class Settings(AppRoleSettings):
     gemini_api_key: SecretStr
     # Keys the hashes of attempted staff usernames (never stored in the database). 32+ random characters.
     auth_secret: SecretStr = Field(min_length=MIN_SECRET_CHARS)
-    gemini_model: str
-    # One model call attempt. A call past it is sent once more (D-54); a provider that never answers gives
-    # the patient the fallback reply after two timeouts, about 16 s (E1-S1-AC3 was 10 s before D-54).
-    llm_timeout_seconds: float = 8.0
-    # A whole turn (several model calls, tools and audit writes) while the provider keeps answering.
+    # Overrides the per-call limits of the model routing table (assistant/prompts/routing.models) while the
+    # provider is slower than they expect; unset, the table's apply.
+    llm_timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # A whole turn (several model calls, tools and audit writes) while the provider keeps answering. The bot
+    # refuses to start with less than one model call's limit.
     agent_turn_budget_seconds: float = 25.0
 
     clinic_timezone: str
@@ -306,12 +306,6 @@ class Settings(AppRoleSettings):
             raise ValueError("SMTP_HOST is required when ENV=production: staff sign in with an emailed code")
         if self.env == "production" and self.smtp_security == "none":
             raise ValueError("SMTP_SECURITY=none is refused when ENV=production: codes would travel in clear")
-        return self
-
-    @model_validator(mode="after")
-    def _turn_fits_a_model_call(self) -> Settings:
-        if self.agent_turn_budget_seconds < self.llm_timeout_seconds:
-            raise ValueError("AGENT_TURN_BUDGET_SECONDS must be at least LLM_TIMEOUT_SECONDS")
         return self
 
     @field_validator("auth_secret")

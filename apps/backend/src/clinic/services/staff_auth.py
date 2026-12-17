@@ -105,7 +105,9 @@ def normalise_username(username: str) -> str:
 
 def _principal(user: StaffUser, session_id: UUID, access: Access) -> StaffPrincipal:
     role: Role = "admin" if user.role == "admin" else "receptionist"
-    return StaffPrincipal(user.id, user.username, user.display_name, role, session_id, access=access)
+    # A password session belongs to an account with a username; the column is nullable for Cognito accounts.
+    username = user.username or user.display_name
+    return StaffPrincipal(user.id, username, user.display_name, role, session_id, access=access)
 
 
 class StaffAuthService:
@@ -149,22 +151,22 @@ class StaffAuthService:
                 .where(func.lower(StaffUser.username) == username.strip().lower())
                 .with_for_update()
             )
-            if user is None or not user.active:
+            if user is None or not user.active or user.password_hash is None:
                 result = await self._unknown_login(session, username, password, now)
             else:
-                result = await self._known_login(session, user, password, now)
+                result = await self._known_login(session, user, user.password_hash, password, now)
         if result.code is not ResultCode.OK:
             await self._purge_old_failures(now)
         return result
 
     async def _known_login(
-        self, session: AsyncSession, user: StaffUser, password: str, now: datetime
+        self, session: AsyncSession, user: StaffUser, password_hash: str, password: str, now: datetime
     ) -> LoginResult:
         if user.locked_until is not None and user.locked_until > now:
-            await verify_password(user.password_hash, password)  # same work as an unlocked attempt
+            await verify_password(password_hash, password)  # same work as an unlocked attempt
             self._audit(session, user.id, "staff.login", {}, ResultCode.ACCOUNT_LOCKED)
             return LoginResult(ResultCode.ACCOUNT_LOCKED, locked_until=user.locked_until)
-        if not await verify_password(user.password_hash, password):
+        if not await verify_password(password_hash, password):
             state = _Failures(user.failed_attempts, user.first_failed_at, None)
             _register_failure(state, now)
             user.failed_attempts, user.first_failed_at = state.count, state.first_at
@@ -173,7 +175,7 @@ class StaffAuthService:
                 self._audit(session, user.id, "staff.lockout", {}, ResultCode.ACCOUNT_LOCKED)
             self._audit(session, user.id, "staff.login", {}, ResultCode.UNAUTHENTICATED)
             return LoginResult(ResultCode.UNAUTHENTICATED)
-        if needs_rehash(user.password_hash):
+        if needs_rehash(password_hash):
             user.password_hash = await hash_password(password)
         user.failed_attempts, user.first_failed_at, user.locked_until = 0, None, None
         user.last_login_at = now
