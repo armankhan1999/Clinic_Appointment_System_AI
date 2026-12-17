@@ -373,3 +373,270 @@ class ChannelOptOut(MutableRow, Base):
     evidence_ref: Mapped[str | None]
     opted_out_at: Mapped[datetime] = mapped_column(server_default=func.now())
     opted_in_at: Mapped[datetime | None]
+
+
+class Call(MutableRow, Base):
+    """A phone call handled by the voice assistant or by staff (E11, E12). The transcript is encrypted."""
+
+    __tablename__ = "calls"
+    __table_args__ = (
+        *mutable_keys(),
+        UniqueConstraint("tenant_id", "provider", "provider_call_id", name="uq_calls_provider"),
+        CheckConstraint("direction IN ('inbound', 'outbound')", name="direction"),
+        CheckConstraint(
+            "outcome IN ('resolved_by_ai', 'transferred', 'callback_requested', 'abandoned', 'failed')",
+            name="outcome",
+        ),
+        CheckConstraint(
+            "recording_object_key IS NULL OR recording_notice_played_at IS NOT NULL", name="recording"
+        ),
+        CheckConstraint(
+            "(remote_number_ct IS NULL) = (remote_number_bidx IS NULL) AND (remote_number_ct "
+            "IS NULL) = (remote_number_last4 IS NULL)",
+            name="remote",
+        ),
+        CheckConstraint(
+            "(outcome IS NOT DISTINCT FROM 'failed') = (failure_class IS NOT NULL)", name="failure"
+        ),
+        CheckConstraint(
+            "failure_class IS NULL OR failure_class IN ('telephony', 'stt', 'tts', 'llm', "
+            "'tool_error', 'silence_timeout', 'room_closed', 'breaker_open', 'other')",
+            name="failure_class",
+        ),
+        CheckConstraint(
+            "octet_length(remote_number_bidx) = 32 AND remote_number_last4 ~ '^[0-9]{1,4}$'", name="bidx"
+        ),
+        CheckConstraint(
+            "enc_key_version >= 1 AND bidx_key_version >= 1 AND (enc_key_version IS NOT NULL "
+            "OR (remote_number_ct IS NULL AND transcript_ct IS NULL)) AND (bidx_key_version "
+            "IS NOT NULL OR remote_number_bidx IS NULL)",
+            name="key_versions",
+        ),
+        CheckConstraint("duration_seconds >= 0", name="duration_seconds"),
+        CheckConstraint(
+            "provider ~ '^[a-z][a-z0-9_]{0,39}$' AND char_length(did_number) BETWEEN 3 AND 20 "
+            "AND char_length(provider_call_id) BETWEEN 1 AND 120 AND "
+            "char_length(livekit_room) BETWEEN 1 AND 120 AND char_length(disposition) BETWEEN "
+            "1 AND 60 AND char_length(recording_object_key) BETWEEN 1 AND 1024",
+            name="text",
+        ),
+        tenant_fk("conversation_id", "conversations"),
+        tenant_fk("account_holder_id", "account_holders"),
+        tenant_fk("branch_id", "branches"),
+        tenant_fk("handled_by_staff_user_id", "staff_users"),
+        # use_alter: a callback names its missed call, so the two tables still have to sort.
+        ForeignKeyConstraint(
+            ["tenant_id", "callback_id"],
+            ["callbacks.tenant_id", "callbacks.id"],
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
+        Index(
+            "ix_calls_callback", "tenant_id", "callback_id", postgresql_where=text("callback_id IS NOT NULL")
+        ),
+        Index("ix_calls_started", "tenant_id", text("started_at DESC")),
+    )
+
+    conversation_id: Mapped[uuid.UUID | None]
+    account_holder_id: Mapped[uuid.UUID | None]
+    branch_id: Mapped[uuid.UUID | None]
+    direction: Mapped[str]
+    did_number: Mapped[str]
+    remote_number_ct: Mapped[bytes | None]
+    remote_number_bidx: Mapped[bytes | None]
+    remote_number_last4: Mapped[str | None]
+    bidx_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    provider: Mapped[str]
+    provider_call_id: Mapped[str]
+    livekit_room: Mapped[str | None]
+    started_at: Mapped[datetime]
+    answered_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+    duration_seconds: Mapped[int | None] = mapped_column(Integer)
+    outcome: Mapped[str | None]
+    failure_class: Mapped[str | None]
+    disposition: Mapped[str | None]
+    handled_by_staff_user_id: Mapped[uuid.UUID | None]
+    callback_id: Mapped[uuid.UUID | None]
+    recording_notice_played_at: Mapped[datetime | None]
+    recording_object_key: Mapped[str | None]
+    recording_purge_after: Mapped[datetime | None]
+    transcript_ct: Mapped[bytes | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class OutboundCliFlag(AppendOnlyRow, Base):
+    """A complaint flag against one outbound caller ID, the evidence behind a suspension (E11-S07)."""
+
+    __tablename__ = "outbound_cli_flags"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        CheckConstraint(
+            "source IN ('operator_notice', 'dlt_complaint', 'recipient_opt_out', "
+            "'recipient_rejected') AND (source NOT IN ('operator_notice', 'dlt_complaint') OR "
+            "entered_by IS NOT NULL)",
+            name="source",
+        ),
+        CheckConstraint(
+            "char_length(external_ref) BETWEEN 1 AND 120 AND char_length(notes) BETWEEN 1 AND 500",
+            name="text",
+        ),
+        tenant_fk("channel_account_id", "channel_accounts"),
+        tenant_fk("entered_by", "staff_users"),
+        tenant_fk("call_id", "calls"),
+        Index("ix_outbound_cli_flags_window", "tenant_id", "channel_account_id", text("noted_at DESC")),
+    )
+
+    channel_account_id: Mapped[uuid.UUID]
+    source: Mapped[str]
+    noted_at: Mapped[datetime]
+    entered_by: Mapped[uuid.UUID | None]
+    call_id: Mapped[uuid.UUID | None]
+    external_ref: Mapped[str | None]
+    notes: Mapped[str | None]
+
+
+class CallTransfer(MutableRow, Base):
+    """A warm transfer from the voice assistant to a person: offered, taken, outcome (E12-S03)."""
+
+    __tablename__ = "call_transfers"
+    __table_args__ = (
+        *mutable_keys(),
+        CheckConstraint("leg IN ('webrtc', 'desk_phone')", name="leg"),
+        CheckConstraint("outcome IN ('accepted', 'missed', 'declined', 'failed')", name="outcome"),
+        tenant_fk("call_id", "calls"),
+        tenant_fk("work_queue_id", "work_queues"),
+        tenant_fk("accepted_by", "staff_users"),
+    )
+
+    call_id: Mapped[uuid.UUID]
+    work_queue_id: Mapped[uuid.UUID]
+    offered_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    accepted_by: Mapped[uuid.UUID | None]
+    accepted_at: Mapped[datetime | None]
+    leg: Mapped[str | None]
+    ended_at: Mapped[datetime | None]
+    outcome: Mapped[str | None]
+
+
+class Callback(MutableRow, Base):
+    """A promise to call a patient back, with attempts and outcome (E12-S04)."""
+
+    __tablename__ = "callbacks"
+    __table_args__ = (
+        *mutable_keys(),
+        CheckConstraint("requested_via IN ('voice', 'whatsapp', 'web', 'staff')", name="requested_via"),
+        CheckConstraint(
+            "status IN ('open', 'attempted', 'completed', 'cancelled', 'failed', 'unreachable')",
+            name="status",
+        ),
+        CheckConstraint(
+            "account_holder_id IS NOT NULL OR remote_number_bidx IS NOT NULL OR status IN "
+            "('completed', 'cancelled', 'failed', 'unreachable')",
+            name="contact",
+        ),
+        CheckConstraint(
+            "(remote_number_ct IS NULL) = (remote_number_bidx IS NULL) AND (remote_number_ct "
+            "IS NULL) = (remote_number_last4 IS NULL)",
+            name="number",
+        ),
+        CheckConstraint("call_count >= 1 AND attempts >= 0", name="count"),
+        CheckConstraint(
+            "octet_length(remote_number_bidx) = 32 AND remote_number_last4 ~ '^[0-9]{1,4}$'", name="bidx"
+        ),
+        CheckConstraint(
+            "enc_key_version >= 1 AND bidx_key_version >= 1 AND (remote_number_ct IS NULL OR "
+            "(enc_key_version IS NOT NULL AND bidx_key_version IS NOT NULL))",
+            name="key_versions",
+        ),
+        CheckConstraint("reason_code ~ '^[a-z][a-z0-9_]{0,59}$'", name="text"),
+        CheckConstraint(
+            "(window_start IS NULL) = (window_end IS NULL) AND window_end > window_start", name="window"
+        ),
+        tenant_fk("account_holder_id", "account_holders"),
+        tenant_fk("patient_id", "patients"),
+        tenant_fk("work_queue_id", "work_queues"),
+        tenant_fk("call_id", "calls"),
+        tenant_fk("branch_id", "branches"),
+        Index(
+            "ix_callbacks_open",
+            "tenant_id",
+            "work_queue_id",
+            "due_at",
+            postgresql_where=text("status IN ('open', 'attempted')"),
+        ),
+        Index(
+            "ux_callbacks_open_caller",
+            "tenant_id",
+            "work_queue_id",
+            "remote_number_bidx",
+            unique=True,
+            postgresql_where=text("status IN ('open', 'attempted') AND remote_number_bidx IS NOT NULL"),
+        ),
+    )
+
+    account_holder_id: Mapped[uuid.UUID | None]
+    remote_number_ct: Mapped[bytes | None]
+    remote_number_bidx: Mapped[bytes | None]
+    remote_number_last4: Mapped[str | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    bidx_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    patient_id: Mapped[uuid.UUID | None]
+    branch_id: Mapped[uuid.UUID | None]
+    work_queue_id: Mapped[uuid.UUID]
+    reason_code: Mapped[str]
+    requested_via: Mapped[str]
+    window_start: Mapped[datetime | None]
+    window_end: Mapped[datetime | None]
+    first_call_at: Mapped[datetime | None]
+    call_count: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    due_at: Mapped[datetime]
+    status: Mapped[str] = mapped_column(server_default=text("'open'"))
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    last_attempt_at: Mapped[datetime | None]
+    completed_by: Mapped[uuid.UUID | None]
+    call_id: Mapped[uuid.UUID | None]
+
+
+class InteractionSummary(MutableRow, Base):
+    """The AI summary of a conversation or call for the staff member who takes over (E12-S09). Encrypted."""
+
+    __tablename__ = "interaction_summaries"
+    __table_args__ = (
+        *mutable_keys(),
+        CheckConstraint("kind IN ('handoff', 'call', 'conversation_close')", name="kind"),
+        CheckConstraint("conversation_id IS NOT NULL OR call_id IS NOT NULL", name="subject"),
+        CheckConstraint(
+            "status NOT IN ('confirmed', 'corrected') OR (reviewed_by IS NOT NULL AND "
+            "reviewed_at IS NOT NULL)",
+            name="review",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'needs_manual_summary', 'confirmed', 'corrected', 'discarded')",
+            name="status",
+        ),
+        CheckConstraint("quality_score BETWEEN 0 AND 100", name="quality_score"),
+        CheckConstraint("enc_key_version >= 1", name="key_version"),
+        CheckConstraint("char_length(model) BETWEEN 1 AND 100", name="text"),
+        tenant_fk("conversation_id", "conversations"),
+        tenant_fk("call_id", "calls"),
+        Index(
+            "ix_interaction_summaries_call",
+            "tenant_id",
+            "call_id",
+            postgresql_where=text("call_id IS NOT NULL"),
+        ),
+    )
+
+    conversation_id: Mapped[uuid.UUID | None]
+    call_id: Mapped[uuid.UUID | None]
+    kind: Mapped[str]
+    summary_ct: Mapped[bytes]
+    enc_key_version: Mapped[int] = mapped_column(SmallInteger)
+    model: Mapped[str]
+    prompt_version_id: Mapped[uuid.UUID | None]
+    intent_tags: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
+    quality_score: Mapped[int | None] = mapped_column(SmallInteger)
+    reviewed_by: Mapped[uuid.UUID | None]
+    reviewed_at: Mapped[datetime | None]
+    status: Mapped[str] = mapped_column(server_default=text("'draft'"))
