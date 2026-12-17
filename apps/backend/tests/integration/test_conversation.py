@@ -16,7 +16,7 @@ from clinic.domain.messages import IncomingUser, Reply
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.patients import PatientService
 
-from ..unit.agent_doubles import UNAVAILABLE, ScriptedLLM, SlowLLM, call_turn, text_turn
+from ..unit.agent_doubles import ROUTING, UNAVAILABLE, ScriptedLLM, SlowLLM, call_turn, text_turn
 from .factories import agent_services, make_clinic_settings, make_doctor, make_patient
 
 Factory = async_sessionmaker[AsyncSession]
@@ -35,7 +35,7 @@ async def build(
     async with session_factory() as session:
         await make_clinic_settings(session)
         await session.commit()
-    agent = AgentLoop(llm, build_registry(), audit, actor_id="test", budget_seconds=budget)
+    agent = AgentLoop(llm, build_registry(), audit, routing=ROUTING, budget_seconds=budget)
     return ConversationService(
         patients=PatientService(session_factory),
         settings=ClinicSettingsService(session_factory),
