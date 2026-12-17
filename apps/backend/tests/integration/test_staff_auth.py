@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import AuditLog, LoginFailure, StaffSession, StaffUser
 from clinic.domain.results import ResultCode
-from clinic.services.staff_auth import Role, StaffAuthService, WeakPasswordError, csrf_token_for
+from clinic.services.staff_auth import Role, StaffAuthService, csrf_token_for
+from clinic.shared.passwords import WeakPasswordError
 
 Factory = async_sessionmaker[AsyncSession]
 PASSWORD = "correct horse battery"

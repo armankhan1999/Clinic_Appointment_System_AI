@@ -63,6 +63,8 @@ _FULLMATCH_ROLE = "{} from the SchemaSet, checked with _IDENTIFIER.fullmatch in 
 _CHECKED_BACKFILL = "run_backfill() checks it against _IDENTIFIER before any statement"
 _CHECKED_0005 = "_check_names(), which _schema() calls before any statement, checks it against _IDENTIFIER"
 _CHECKED_0006 = "_schema() checks it against _IDENTIFIER before any statement"
+_CHECKED_NEWTABLES = "target() checks every name of the SchemaSet with _IDENTIFIER.fullmatch"
+_CHECKED_STEPS = "checked with newtables.checked() (_IDENTIFIER.fullmatch) in the same method"
 _SET_ROLES = "the app, gateway and maintenance roles, each checked in _target(), joined with ', '"
 # Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
 # times the file formats each and the check that makes it a safe identifier. A new expression, an old one in
@@ -189,6 +191,30 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "module constant: the literal trigger arguments naming the audited rollout columns"
         ),
     },
+    "migrations/platform/versions/p006_local_identity.py": {
+        "_ARGON2ID": Checked(2, "module constant: the argon2id PHC pattern, in the table and one function"),
+        "{s}": Checked(
+            17,
+            "FUNCTIONS, INTERNAL_FUNCTIONS, CREATE_SESSION, REVOKE_SESSION and CLOSE_ATTEMPTS templates,"
+            " formatted with s=schema, which _target() checks",
+        ),
+        "{argon2id}": Checked(1, "FUNCTIONS template, formatted with the module constant _ARGON2ID"),
+        "{otp_refusal}": Checked(1, "CREATE_SESSION template: the constant OTP_REFUSAL or nothing"),
+        "{reasons}": Checked(1, "REVOKE_SESSION template: the constants REVOKE_REASONS or P002_REASONS"),
+        "{close_attempts}": Checked(1, "REVOKE_SESSION template: the constant CLOSE_ATTEMPTS or nothing"),
+        "OTP_REFUSAL": Checked(1, "module constant: the refusal of password_otp"),
+        "REVOKE_REASONS": Checked(1, "module constant: the revoke reasons"),
+        "P002_REASONS": Checked(1, "module constant: p002's revoke reasons"),
+        "close_attempts": Checked(1, "CLOSE_ATTEMPTS formatted with the checked schema, in the line above"),
+        "''": Checked(2, "empty text: restores p002's functions on the way down"),
+        "table": Checked(2, "loop over the constant tuple TABLES"),
+        "name": Checked(2, "keys of the constant SESSION_CHECKS mapping"),
+        "check": Checked(1, "values of the constant SESSION_CHECKS mapping"),
+        "schema": Checked(10, _FULLMATCH_SCHEMA_SET + "; 7 of the 10 into the function templates (.format)"),
+        "app": Checked(1, _FULLMATCH_ROLE.format("schema_set.app_role")),
+        "signature": Checked(4, "keys of the constant FUNCTIONS and INTERNAL_FUNCTIONS mappings"),
+        "P002_REVOKED_CHECK": Checked(1, "module constant: p002's ck_staff_sessions_revoked"),
+    },
     "migrations/tenant/batching.py": {
         "backfill.key": Checked(3, _CHECKED_BACKFILL),
         "backfill.table": Checked(2, _CHECKED_BACKFILL),
@@ -312,9 +338,59 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         ),
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
     },
+    "migrations/tenant/versions/0008_drop_app_access.py": {
+        "app": Checked(1, _FULLMATCH_ROLE.format("roles.app_role")),
+        "table": Checked(2, "loop over the constant PHASE1_TABLES, each checked in _target()"),
+        "'; '.join(statements)": Checked(
+            2, "policy statements built in the same function from checked names"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
+    "migrations/tenant/versions/0009_force_tenant_rls.py": {
+        "schema": Checked(1, _FULLMATCH_SCHEMA_SET),
+        "table": Checked(2, "loop over the constant PHASE1_TABLES, each checked in _target()"),
+        "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
+        "'; '.join(statements)": Checked(
+            2, "ALTER TABLE statements built in the same function from checked names"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
+    "migrations/tenant/newtables.py": {
+        "body": Checked(1, "statements a revision or this module built, frozen text and checked names"),
+        "where.schema": Checked(6, _CHECKED_NEWTABLES),
+        "where.policy_roles": Checked(1, _CHECKED_NEWTABLES + "; joined with the constant OWNER"),
+        "where.writers": Checked(3, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "APPEND_ONLY_FUNCTION": Checked(4, "module constant"),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+        "table": Checked(10, "a name create_tables() or count_rows() passed to checked() first"),
+        "conditions[table]": Checked(1, "a revision's own condition text, without values from outside"),
+        "', '.join(tables)": Checked(1, "lock_tables() passes the names to checked() first"),
+        "', '.join(dropped)": Checked(1, "names lock_tables() passed to checked() just above"),
+    },
+    "migrations/tenant/steps.py": {
+        "value": Checked(1, "one of the constants LOCK_TIMEOUT and INDEX_LOCK_TIMEOUT"),
+        "name": Checked(5, _CHECKED_STEPS),
+        "table": Checked(6, _CHECKED_STEPS),
+        "check": Checked(1, "a revision's own CHECK text, without values from outside"),
+        "column": Checked(1, _CHECKED_STEPS),
+        "key.table": Checked(1, _CHECKED_STEPS),
+        "key.name": Checked(1, _CHECKED_STEPS),
+        "key.parent": Checked(1, _CHECKED_STEPS),
+        "', '.join(key.columns)": Checked(1, _CHECKED_STEPS),
+        "', '.join(key.parent_columns)": Checked(1, _CHECKED_STEPS),
+        "key.on_delete": Checked(1, "RESTRICT or CASCADE, checked in the same method"),
+        "VALIDATION_POLICY": Checked(2, "module constant"),
+        "OWNER": Checked(1, "constant of newtables: clinic_migrator"),
+    },
+    "migrations/tenant/versions/0010_identity.py": {
+        "', '.join(STAFF_CHANGES)": Checked(1, "module constant: the column clauses of staff_users"),
+        "', '.join(STAFF_REVERSAL)": Checked(1, "module constant: the DROP COLUMN clauses of staff_users"),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "{4}": Checked(1, "not a field: the digit count in the regex of ck_otp_challenges_destination_last4"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
-            1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
+            2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"
         ),
     },
     "src/clinic/db/unfinished.py": {

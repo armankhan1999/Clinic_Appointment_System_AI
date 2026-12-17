@@ -109,6 +109,95 @@ class MissingTenantContext(ProblemError):  # noqa: N818  # name fixed by backend
         self.source: MissingContextSource = source
 
 
+class Unauthenticated(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """No live session, or a sign-in that failed; never says whether an account exists."""
+
+    code = "UNAUTHENTICATED"
+    status = 401
+    title = "Sign in"
+
+
+class StepUpRequired(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """The action needs a second factor proven within the last five minutes (P3-S09-AC1)."""
+
+    code = "STEP_UP_REQUIRED"
+    status = 401
+    title = "Confirm it is you"
+
+
+class LoginStateInvalid(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """An unknown, used, replaced or expired sign-in attempt; one answer for all of them (P3-S01-AC4)."""
+
+    code = "LOGIN_STATE_INVALID"
+    status = 400
+    title = "Start again"
+
+
+class OtpInvalid(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    code = "OTP_INVALID"
+    status = 400
+    title = "Wrong code"
+
+
+class LegacyLoginDisabled(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """The Phase 1 sign-in is switched off (P3-S03-AC3)."""
+
+    code = "LEGACY_LOGIN_DISABLED"
+    status = 410
+    title = "This sign-in has moved"
+
+
+class AccountLocked(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    code = "ACCOUNT_LOCKED"
+    status = 423
+    title = "Sign-in is locked"
+
+
+class RateLimited(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    code = "RATE_LIMITED"
+    status = 429
+    title = "Too many requests"
+    retryable = True
+
+
+class ProviderUnavailable(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """A service outside ours does not answer, for example the mail server."""
+
+    code = "PROVIDER_UNAVAILABLE"
+    status = 503
+    title = "Temporarily unavailable"
+    retryable = True
+
+
+class Forbidden(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """The caller may see the object but lacks the permission. Another tenant's or branch's object is
+    `NotFound`."""
+
+    code = "FORBIDDEN"
+    status = 403
+    title = "Not allowed"
+
+
+class Conflict(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    code = "CONFLICT"
+    status = 409
+    title = "Conflict"
+
+
+class PreconditionFailed(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """Somebody changed the object after the caller read it."""
+
+    code = "PRECONDITION_FAILED"
+    status = 412
+    title = "Changed by someone else"
+
+
+class PreconditionRequired(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    code = "PRECONDITION_REQUIRED"
+    status = 428
+    title = "If-Match is required"
+
+
 class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     """The tenant does not have a plan feature (P2-S07-AC1); says nothing about other plans or tenants.
 

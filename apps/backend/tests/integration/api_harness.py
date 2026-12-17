@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.api.app import create_app
 from clinic.config import Settings
+from clinic.services.availability import utc_now
 from clinic.services.staff_auth import Role, StaffAuthService
+from clinic.shared.mail import MailSender
 
 PASSWORD = "front desk password"
 
@@ -26,13 +28,18 @@ async def ready() -> bool:
 
 @asynccontextmanager
 async def api_client(
-    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: Callable[[], datetime] = utc_now,
+    *,
+    mail: MailSender | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(
-        settings.model_copy(update={"env": "test"}),
+        settings.model_copy(update={"env": "test", "db_platform_schema": settings.db_test_platform_schema}),
         readiness=ready,
         session_factory=session_factory,
         clock=clock,
+        mail=mail,
     )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

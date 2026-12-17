@@ -9,6 +9,10 @@ SECRET_TOKEN = "123456:secret-telegram-token-value"
 SECRET_KEY = "gemini-secret-key-value"
 
 
+# ENV=production refuses to start without a mail server for the sign-in codes.
+PRODUCTION_MAIL = {"smtp_host": "smtp.example.com", "platform_email_from": "no-reply@example.com"}
+
+
 def make_settings(**overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "env": "test",

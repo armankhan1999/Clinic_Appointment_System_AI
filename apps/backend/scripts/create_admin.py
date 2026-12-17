@@ -18,8 +18,9 @@ from clinic.config import DbTarget, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.services.admin import USERNAME_TAKEN_CONSTRAINTS
 from clinic.services.booking import constraint_name
-from clinic.services.staff_auth import InvalidUsernameError, StaffAuthService, WeakPasswordError
+from clinic.services.staff_auth import InvalidUsernameError, StaffAuthService
 from clinic.shared.db import install_context_guard
+from clinic.shared.passwords import WeakPasswordError
 from clinic.shared.tenancy import Actor, tenant_one_scope
 
 # Revision 0006: a staff user's tenant must have an organisations row.

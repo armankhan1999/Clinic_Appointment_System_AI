@@ -38,6 +38,7 @@ the chat history, so treat this as a leak and follow [After a leak](#after-a-lea
 | `DB_MIGRATOR_PASSWORD` | Change or drop every table (role `clinic_migrator`) | Generated here | As above |
 | `DB_TEST_APP_PASSWORD` | The test data (role `clinic_test_app`) | Generated here | As above |
 | `DB_GATEWAY_PASSWORD` | Webhook inbox (role `clinic_gateway`). The role has no password until you first start the gateway | Generated here | As above |
+| `DB_MAINTENANCE_PASSWORD`, `DB_TEST_MAINTENANCE_PASSWORD` | Read and write the dev or test data and create a tenant (roles `clinic_maintenance`, `clinic_test_maintenance`). Only the seed script reads them | Generated here | As above |
 | `DB_OWNER_PASSWORD` | Everything in the database (role `postgres`). Nothing reads this line (D-21) | Supabase dashboard | You reset it |
 | `GEMINI_API_KEY` | Model calls on our quota and bill | Google AI Studio | You delete the old key |
 | `TELEGRAM_BOT_TOKEN` | Full control of the bot, including reading patients' messages | @BotFather | You get a new one; prove it in step 6 |
@@ -100,16 +101,11 @@ Put the new values in `.env` with `notepad .env`, then clear the screen with `Cl
 uv run --no-project python scripts/db_role_passwords.py
 ```
 
-It prints one `alter role` statement each for `clinic_migrator`, `clinic_app` and `clinic_test_app`. They hold salted
-hashes, not the passwords. Run all three in a new Supabase **SQL Editor** query, then delete the query. For a role whose
-password you did not change, this sets the same password again, which does no harm.
-
-The script does not cover `clinic_gateway` yet (P2-S04-T04). If you use the gateway, this asks for the new
-`DB_GATEWAY_PASSWORD` without showing it and prints the same kind of statement:
-
-```powershell
-uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import getpass; from db_role_passwords import scram_verifier; print('alter role clinic_gateway with password ' + repr(scram_verifier(getpass.getpass('New password: '))) + ';')"
-```
+It prints one `alter role` statement for `clinic_migrator`, `clinic_app`, `clinic_test_app` and every Phase 2 role whose
+password is set in `.env`, such as `clinic_gateway` (`DB_GATEWAY_PASSWORD`) and `clinic_maintenance`
+(`DB_MAINTENANCE_PASSWORD`). It names each Phase 2 role it skips. The statements hold salted hashes, not the passwords. Run
+all of them in a new Supabase **SQL Editor** query, then delete the query. For a role whose password you did not change,
+this sets the same password again, which does no harm.
 
 ### 4. Check the new values
 
@@ -156,8 +152,8 @@ Not verified, because nothing was rotated while writing this: the exact Gemini m
 key stops, and whether `/token` alone ends the old bot token. Telegram documents `/token` for a compromised token and says
 that a token can be revoked in @BotFather ([Telegram][tutorial]). This step is the proof.
 
-The check does not cover `postgres` and `clinic_gateway`. This asks for the old password and must end with `password
-authentication failed`. Replace `postgres` at the end with `clinic_gateway` for the other role.
+The check covers `clinic_gateway`, `clinic_maintenance` and `clinic_test_maintenance` when their passwords are set, but not
+`postgres`. This asks for the old password and must end with `password authentication failed`:
 
 ```powershell
 uv run --no-project --with "psycopg[binary]==3.3.6" python -c "import sys; sys.path.insert(0, 'scripts'); import getpass, psycopg; from check_env import load_env; e = load_env(); psycopg.connect(host=e['DB_HOST'], port=e['DB_PORT'], dbname=e['DB_NAME'], user=sys.argv[1] + '.' + e['SUPABASE_PROJECT_REF'], password=getpass.getpass('Old password: '), sslmode='require', connect_timeout=10); print('STILL WORKS')" postgres

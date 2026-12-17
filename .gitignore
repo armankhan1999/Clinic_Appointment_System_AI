@@ -38,3 +38,6 @@ Thumbs.db
 
 # Process logs and pid file from scripts/start.ps1
 logs/
+
+# Mails written instead of sent in development (LOCAL_MAIL_DIR): they hold sign-in codes
+.local-mail/

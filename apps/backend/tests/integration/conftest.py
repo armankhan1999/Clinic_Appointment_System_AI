@@ -9,6 +9,7 @@ sessions a test opens itself set tenant 1's context like a unit of work; and a t
 
 import subprocess
 import sys
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Literal
@@ -20,11 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session, SessionTransaction
 
 from clinic.config import DbTarget, Settings, get_settings
-from clinic.db.models import Base
+from clinic.db.registry import metadata
 from clinic.db.session import make_engine
 from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
 from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_context, tenant_one_scope
+
+from ..revisions import platform_revision
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TEST_ACTOR = Actor(kind="system", audit_id="integration-test")
@@ -110,7 +113,7 @@ async def migrator_engine(settings: Settings, migrated: None) -> AsyncIterator[A
 @pytest.fixture
 async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
     schema = settings.db_test_schema
-    tables = ", ".join(f'"{schema}"."{table.name}"' for table in Base.metadata.sorted_tables)
+    tables = ", ".join(f'"{schema}"."{table.name}"' for table in metadata.sorted_tables)
     async with migrator_engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         await conn.execute(text(f'ALTER SEQUENCE "{schema}".appointment_ref_seq RESTART WITH 1'))
@@ -145,6 +148,38 @@ async def platform_engine(settings: Settings, platform_migrated: None) -> AsyncI
     engine = make_engine(DbTarget.migrator(settings, settings.db_test_platform_schema), settings)
     yield engine
     await engine.dispose()
+
+
+async def seed_platform(engine: AsyncEngine, settings: Settings) -> None:
+    """The rows that p003 and p006 seed. Other tests empty every platform table, and the API needs these."""
+    p003, p006 = platform_revision("p003_entitlements"), platform_revision("p006_local_identity")
+    features = [
+        {"id": uuid.uuid7(), "code": code, "kind": kind, "unit": unit, "name": name, "description": about}
+        for code, kind, unit, name, about in p003.SEED_FEATURES
+    ]
+    async with engine.begin() as conn:
+        schema = settings.db_test_platform_schema
+        await conn.execute(text("SELECT set_config('search_path', :schema, true)"), {"schema": schema})
+        await conn.execute(
+            text(
+                "INSERT INTO features (id, code, kind, unit, name, description) "
+                "VALUES (:id, :code, :kind, :unit, :name, :description) ON CONFLICT (code) DO NOTHING"
+            ),
+            features,
+        )
+        await conn.execute(
+            text(
+                f"{p006.SEED_TEMPLATE.text} "
+                "ON CONFLICT (code) DO UPDATE SET permissions = excluded.permissions"
+            ),
+            p006.role_templates(),
+        )
+
+
+@pytest.fixture(scope="module")
+async def seeded_platform(settings: Settings, platform_engine: AsyncEngine) -> None:
+    """For the files that call the API: their own tests do not empty the platform schema."""
+    await seed_platform(platform_engine, settings)
 
 
 @pytest.fixture

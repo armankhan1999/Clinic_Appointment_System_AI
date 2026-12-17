@@ -1,9 +1,7 @@
 """P2-S04-AC3 for appointment references, on Postgres as the app role (P2-S04-T10; data LLD 1.2, 3.4, 4.3).
 
-Tenant 1 keeps Phase 1's sequence; every other tenant has its own gap-free series in `tenant_counters`. A
-second tenant can exist only from revision 0009 on (gate G3, data LLD 4.2), when the Phase 1 tables take
-tenant_id from the transaction's context instead of tenant 1's constant (4.5). Until 0009 ships, this module
-gives the tables it writes that default itself and puts the old one back. All data is synthetic.
+Tenant 1 keeps Phase 1's sequence; every other tenant has its own gap-free series in `tenant_counters`. All
+data is synthetic.
 """
 
 import asyncio
@@ -31,6 +29,7 @@ from clinic.config import DbTarget, Settings
 from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, StaffUser, TenantCounter
 from clinic.db.session import connect_args, make_session_factory
 from clinic.domain.results import ResultCode
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.services.admin import AdminService
 from clinic.services.booking import (
     DOUBLE_BOOKING_CONSTRAINTS,
@@ -57,11 +56,6 @@ TENANT_C_ID = uuid.UUID("0190a5f2-0000-7000-8000-00000000000c")
 IST = ZoneInfo("Asia/Kolkata")
 NOW = datetime(2030, 1, 7, 8, 0, tzinfo=IST)  # Monday 08:00
 SLOT = timedelta(minutes=15)
-# Revision 0009's default for the Phase 1 tables this module writes as another tenant.
-CONTEXT_TABLES = (
-    "doctors", "doctor_schedules", "doctor_leaves", "patients", "appointments", "notifications",
-    "staff_users", "audit_log", "emergency_alerts",
-)  # fmt: skip
 CONCURRENT_BOOKINGS = 20
 POOL_SIZE = 10  # what one API process opens: pool_size 5 plus max_overflow 5 (clinic/db/session.py)
 QUEUE_WAIT_S = 120.0  # bookings wait longer for a connection here than in the app: the database is remote
@@ -123,7 +117,8 @@ class Clinic:
     async def leave(self, day: date) -> list[str]:
         """Record the doctor's leave, confirmed; returns the references of the bookings it cancelled."""
         auth = StaffAuthService(self.factory, secret=bytes(32))
-        service = AdminService(self.factory, FixedSettings(self.factory), auth, clock=lambda: NOW)
+        sessions = SqlStaffSessions(self.factory, "platform")  # a leave ends no session
+        service = AdminService(self.factory, FixedSettings(self.factory), auth, sessions, clock=lambda: NOW)
         with tenant_scope(context(self.tenant_id)):
             _, cancelled = await service.create_leave(
                 self.admin, self.doctor.id, day, "Conference", confirm_affected=True
@@ -185,7 +180,7 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             )
             session.add_all([*rows, staff])
             await session.flush()
-            admin = StaffPrincipal(staff.id, staff.username, staff.display_name, "admin", uuid.uuid4())
+            admin = StaffPrincipal(staff.id, "leave.admin", staff.display_name, "admin", uuid.uuid4())
             return Clinic(tenant_id, factory, doctor, [row.id for row in rows], admin)
 
 
@@ -250,20 +245,8 @@ async def column_defaults(
                 await conn.execute(text(f"alter table {name} alter column {column} set default {old}"))
 
 
-@pytest.fixture(scope="module")
-async def tenant_id_from_context(settings: Settings, migrator_engine: AsyncEngine) -> AsyncIterator[None]:
-    """Revision 0009's default, so a row belongs to the tenant of the transaction that writes it."""
-    schema = settings.db_test_schema
-    async with column_defaults(
-        migrator_engine, schema, CONTEXT_TABLES, "tenant_id", f'"{schema}".current_tenant_id()'
-    ):
-        yield
-
-
 @pytest.fixture
-async def tenant_b(
-    settings: Settings, session_factory: Factory, tenant_id_from_context: None, migrator_engine: AsyncEngine
-) -> None:
+async def tenant_b(settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine) -> None:
     """Tenant B as onboarding will create it: its organisation and an appointment counter at 1."""
     async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
@@ -485,10 +468,7 @@ async def test_a_leave_and_the_deletion_of_an_affected_patient_do_not_deadlock(
 
 
 async def test_a_tenant_without_a_counter_row_cannot_book_and_gets_none(
-    settings: Settings,
-    session_factory: Factory,
-    tenant_id_from_context: None,
-    migrator_engine: AsyncEngine,
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
 ) -> None:
     """Onboarding creates the row (E05-S01-T02); booking never does, and never takes another tenant's."""
     schema = settings.db_test_schema

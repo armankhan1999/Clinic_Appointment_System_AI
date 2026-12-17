@@ -1,19 +1,26 @@
-"""Clinic-wide settings (IMP-05), read through a short TTL cache."""
+"""A hospital's settings (IMP-05), read through a short TTL cache with one entry per tenant."""
 
 import time as clock_module
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import time
+from typing import Final
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import ClinicSettings
 from clinic.shared.db import tenant_session
+from clinic.shared.tenancy import current_tenant
+
+MAX_TENANTS: Final = 1000  # one small record each; the one used longest ago makes room
 
 
 class ClinicSettingsMissingError(RuntimeError):
-    """The clinic_settings row does not exist; run the seed or create it in the dashboard."""
+    """The hospital has no clinic_settings row; run the seed or create it in the dashboard."""
 
 
 @dataclass(frozen=True)
@@ -34,7 +41,8 @@ class ClinicSettingsView:
 
 
 class ClinicSettingsService:
-    """Admin edits take effect within `ttl_seconds` (cache invalidation rule: time-based only)."""
+    """The current tenant's settings. Admin edits take effect within `ttl_seconds` (cache invalidation rule:
+    time-based only)."""
 
     def __init__(
         self,
@@ -42,21 +50,39 @@ class ClinicSettingsService:
         *,
         ttl_seconds: float = 30.0,
         clock: Callable[[], float] = clock_module.monotonic,
+        max_tenants: int = MAX_TENANTS,
     ) -> None:
         self._session_factory = session_factory
         self._ttl = ttl_seconds
         self._clock = clock
-        self._cached: tuple[float, ClinicSettingsView] | None = None
+        self._max_tenants = max_tenants
+        self._known: OrderedDict[UUID, tuple[float, ClinicSettingsView]] = OrderedDict()  # last used last
 
     async def get(self) -> ClinicSettingsView:
+        tenant_id = current_tenant().tenant_id
         now = self._clock()
-        if self._cached is not None and now - self._cached[0] < self._ttl:
-            return self._cached[1]
+        known = self._known.get(tenant_id)
+        if known is None or now - known[0] >= self._ttl:
+            known = (now, await self._load())
+            self._known[tenant_id] = known
+        self._known.move_to_end(tenant_id)
+        while len(self._known) > self._max_tenants:
+            self._known.popitem(last=False)
+        return known[1]
+
+    def last_known(self) -> ClinicSettingsView | None:
+        """What this tenant's last read gave, however old: for an error reply while the database is away."""
+        known = self._known.get(current_tenant().tenant_id)
+        return known[1] if known else None
+
+    async def _load(self) -> ClinicSettingsView:
         async with tenant_session(self._session_factory) as session:
-            row = await session.get(ClinicSettings, 1)
+            row = await session.scalar(
+                select(ClinicSettings).where(ClinicSettings.tenant_id == current_tenant().tenant_id)
+            )
         if row is None:
-            raise ClinicSettingsMissingError("clinic_settings row 1 is missing")
-        view = ClinicSettingsView(
+            raise ClinicSettingsMissingError("this tenant has no clinic_settings row")
+        return ClinicSettingsView(
             clinic_name=row.clinic_name,
             phone=row.phone,
             address=row.address,
@@ -71,5 +97,3 @@ class ClinicSettingsService:
             morning_end=row.morning_end,
             afternoon_end=row.afternoon_end,
         )
-        self._cached = (now, view)
-        return view

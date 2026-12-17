@@ -82,7 +82,8 @@ async def schema_tx(
 
 
 async def fingerprints(engine: AsyncEngine, schema: str) -> dict[str, TableFingerprint]:
-    async with engine.connect() as conn:
+    """As the owner: every row before revision 0009, and tenant 1's rows once the policies bind it too."""
+    async with schema_tx(engine, schema, TENANT_1_ID) as conn:
         result: dict[str, TableFingerprint] = await conn.run_sync(
             lambda sync: fingerprint_tables(sync, schema)
         )
@@ -627,12 +628,9 @@ async def test_new_tables_isolate_tenants_and_refuse_work_without_a_context(
         assert sqlstate(caught.value) == "42501", table
 
 
-async def test_phase1_code_without_a_context_keeps_writing_tenant_1_rows(
-    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
+async def test_phase1_models_read_back_the_tenant_version_and_reference_the_database_fills(
+    session_factory: Factory,
 ) -> None:
-    """Until revision 0008 the Phase 1 tables keep app_access, and until 0009 the tenant-1 constant default,
-    so code that sets no context works and every row it writes is tenant 1's (data LLD 4.3, 4.5)."""
-    schema = settings.db_test_schema
     async with session_factory() as session:
         doctor, patient = await make_doctor(session), await make_patient(session)
         appointment = await make_appointment(session, doctor=doctor, patient=patient, start=future_slot())
@@ -642,10 +640,3 @@ async def test_phase1_code_without_a_context_keeps_writing_tenant_1_rows(
     async with session_factory() as session:
         stored = await session.get_one(Doctor, doctor.id)
         assert (stored.tenant_id, stored.version) == (TENANT_1_ID, 1)
-    async with schema_tx(migrator_engine, schema) as conn:
-        for table in PHASE1_TABLES:
-            others = await conn.scalar(
-                text(f"select count(*) from {table} where tenant_id is distinct from :t"),  # noqa: S608
-                {"t": TENANT_1_ID},
-            )
-            assert others == 0, table

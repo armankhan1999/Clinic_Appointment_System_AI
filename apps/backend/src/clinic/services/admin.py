@@ -9,7 +9,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, Select, func, select, update
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
@@ -24,10 +24,10 @@ from clinic.db.models import (
     DoctorSchedule,
     Notification,
     Patient,
-    StaffSession,
     StaffUser,
 )
 from clinic.domain.results import ResultCode
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
@@ -37,11 +37,11 @@ from clinic.services.staff_auth import (
     Role,
     StaffAuthService,
     StaffPrincipal,
-    WeakPasswordError,
-    hash_password,
 )
 from clinic.services.staff_ops import AppointmentOut, OperationRefusedError, appointment_rows
 from clinic.shared.db import tenant_session
+from clinic.shared.passwords import WeakPasswordError, hash_password
+from clinic.shared.tenancy import current_tenant
 
 SETTINGS_FIELDS = (
     "clinic_name",
@@ -107,8 +107,19 @@ class StaffUserOut:
     locked_until: datetime | None
 
 
+def _staff_user_out(user: StaffUser) -> StaffUserOut:
+    """Phase 1's screens manage password accounts; an account without a username is the identity context's."""
+    if user.username is None or user.role is None:
+        raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
+    return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, user.locked_until)
+
+
 def _refuse(message: str, *pointers: str, **details: Any) -> OperationRefusedError:
     return OperationRefusedError(ResultCode.VALIDATION_ERROR, message, details, pointers=pointers)
+
+
+def _own_settings() -> Select[ClinicSettings]:
+    return select(ClinicSettings).where(ClinicSettings.tenant_id == current_tenant().tenant_id)
 
 
 def validate_blocks(blocks: Sequence[Block]) -> None:
@@ -136,12 +147,14 @@ class AdminService:
         session_factory: async_sessionmaker[AsyncSession],
         settings: ClinicSettingsService,
         auth: StaffAuthService,
+        sessions: SqlStaffSessions,
         *,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
         self._auth = auth
+        self._sessions = sessions
         self._clock = clock
 
     # ---- doctors and schedules (IMP-01, E6-S3) -----------------------------------------------------
@@ -367,14 +380,14 @@ class AdminService:
 
     async def get_settings(self) -> dict[str, Any]:
         async with tenant_session(self._session_factory) as session:
-            row = await session.get(ClinicSettings, 1)
+            row = await session.scalar(_own_settings())
         if row is None:
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Clinic settings are missing; run the seed.")
         return {name: getattr(row, name) for name in SETTINGS_FIELDS}
 
     async def update_settings(self, principal: StaffPrincipal, changes: dict[str, Any]) -> dict[str, Any]:
         async with tenant_session(self._session_factory) as session:
-            row = await session.get(ClinicSettings, 1, with_for_update=True)
+            row = await session.scalar(_own_settings().with_for_update())
             if row is None:
                 raise OperationRefusedError(
                     ResultCode.NOT_FOUND, "Clinic settings are missing; run the seed."
@@ -481,11 +494,9 @@ class AdminService:
 
     async def staff_users(self, page: int, page_size: int) -> tuple[list[StaffUserOut], int]:
         async with tenant_session(self._session_factory) as session:
-            rows, total = await _page(session, select(StaffUser), (StaffUser.username,), page, page_size)
-        users = [
-            StaffUserOut(u.id, u.username, u.display_name, u.role, u.active, u.locked_until) for u in rows
-        ]
-        return users, total
+            accounts = select(StaffUser).where(StaffUser.username.is_not(None), StaffUser.role.is_not(None))
+            rows, total = await _page(session, accounts, (StaffUser.username,), page, page_size)
+        return [_staff_user_out(user) for user in rows], total
 
     async def create_staff_user(
         self, principal: StaffPrincipal, username: str, display_name: str, role: Role, password: str
@@ -505,11 +516,12 @@ class AdminService:
             if constraint_name(exc) not in USERNAME_TAKEN_CONSTRAINTS:
                 raise
             raise OperationRefusedError("CONFLICT", "That username is already taken.") from exc
-        return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, None)
+        return _staff_user_out(user)
 
     async def update_staff_user(
         self, principal: StaffPrincipal, user_id: UUID, changes: dict[str, Any]
     ) -> StaffUserOut:
+        """A new password, a new role and a switched-off account each end everything the person has open."""
         new_hash = None
         if changes.get("password"):
             try:
@@ -524,22 +536,28 @@ class AdminService:
                 changes.get("active") is False or changes.get("role") == "receptionist"
             ):
                 raise OperationRefusedError("CONFLICT", "You cannot deactivate or demote your own account.")
+            if new_hash is not None and await self._sessions.tenants_of(session, user.id):
+                # One password opens every hospital this person works at, so no single hospital may set it.
+                raise OperationRefusedError(
+                    "CONFLICT",
+                    "This person signs in with their work email. Only they can change that password.",
+                )
+            ending = None
+            if new_hash is not None or changes.get("active") is False:
+                ending = "admin"
+            elif changes.get("role") not in (None, user.role):
+                ending = "role_changed"
             for key in ("display_name", "role", "active"):
                 if changes.get(key) is not None:
                     setattr(user, key, changes[key])
             if new_hash is not None:
                 user.password_hash = new_hash
-                await session.execute(
-                    update(StaffSession)
-                    .where(StaffSession.staff_user_id == user.id, StaffSession.revoked_at.is_(None))
-                    .values(revoked_at=self._clock())
-                )
+            if ending is not None:
+                await self._sessions.revoke(session, user.id, ending)
             fields = sorted(k for k in changes if changes[k] is not None and k != "password")
             args = {"user_id": str(user.id), "fields": fields, "password_changed": new_hash is not None}
             self._audit(session, principal, "staff_user.update", args)
-            return StaffUserOut(
-                user.id, user.username, user.display_name, user.role, user.active, user.locked_until
-            )
+            return _staff_user_out(user)
 
     async def unlock_staff_user(self, principal: StaffPrincipal, user_id: UUID) -> StaffUserOut:
         async with tenant_session(self._session_factory) as session:
@@ -548,7 +566,7 @@ class AdminService:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
             user.locked_until, user.failed_attempts, user.first_failed_at = None, 0, None
             self._audit(session, principal, "staff_user.unlock", {"user_id": str(user.id)})
-            return StaffUserOut(user.id, user.username, user.display_name, user.role, user.active, None)
+            return _staff_user_out(user)
 
     @staticmethod
     def _audit(session: AsyncSession, principal: StaffPrincipal, action: str, args: dict[str, Any]) -> None:

@@ -75,7 +75,7 @@ staff_identity_index = ["id", "cognito_sub", "tenant_id", "staff_user_id", "stat
 staff_sessions = [
     "id", "tenant_id", "staff_user_id", "cognito_sub", "token_hash", "auth_method", "mfa_at", "reauth_at",
     "active_branch_id", "created_at", "expires_at", "last_seen_at", "created_ip", "user_agent", "revoked_at",
-    "revoke_reason",
+    "revoke_reason", "sign_in_attempt_id", "switched_from_id",
 ]
 oidc_login_states = [
     "id", "tenant_id", "client", "state_hash", "nonce_hash", "bind_hash", "pkce_verifier_ct", "redirect_path",
@@ -112,6 +112,17 @@ prompt_rollouts = [
     "updated_at", "version",
 ]
 
+# p006 (P3-S01-T04, D-77). The local user pool until Cognito: hospital staff's work emails and password hashes,
+# owner-only tables that no runtime role can read. The locks are keyed by an HMAC of the typed email.
+staff_identities = [
+    "id", "email", "password_hash", "password_set_at", "status", "created_at", "updated_at",
+]
+staff_sign_in_locks = ["lock_key", "failures", "window_started_at", "locked_until", "updated_at"]
+staff_sign_in_attempts = [
+    "id", "identity_id", "lock_key", "code_hash", "tries", "codes_sent", "code_sent_at", "expires_at",
+    "created_at", "verified_at", "consumed_at", "closed_at",
+]
+
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
 "tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"
@@ -121,6 +132,7 @@ prompt_rollouts = [
 "idp_connections.cognito_provider_name" = "identifier of a hospital's identity provider in the Cognito pool; not a person"
 "idp_connections.display_name" = "label of a hospital's identity provider, for example Sunrise single sign-on; not a person"
 "idp_connection_domains.domain" = "an email domain of the hospital for home-realm discovery, no mailbox name; not a person"
+"staff_identities.email" = "work email of a hospital staff member for sign-in, owner-only; not a patient"
 "role_templates.name" = "name of a default staff role, for example Front-desk executive; not a person"
 "features.name" = "name of a product feature, for example AI voice receptionist; not a person"
 "plans.name" = "name of a sellable plan, for example Hospital chain; not a person"

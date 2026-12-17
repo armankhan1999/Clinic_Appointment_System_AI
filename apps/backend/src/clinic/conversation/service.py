@@ -85,7 +85,6 @@ class ConversationService:
         self._sessions = sessions or SessionTracker()
         self._pending = pending or PendingStore(clock)
         self._registrations = reg.RegistrationStore(clock)
-        self._last_view: ClinicSettingsView | None = None
         self._limiter = rate_limiter or RateLimiter()
         self._tool_failures: dict[int, dict[str, int]] = {}
         self._actions = AppointmentActions(
@@ -117,13 +116,12 @@ class ConversationService:
                 return [self._fallback()]
 
     def _fallback(self) -> Reply:
-        phone = f", or call the clinic on {self._last_view.phone}" if self._last_view else ""
+        view = self._settings.last_known()
+        phone = f", or call the clinic on {view.phone}" if view else ""
         return Reply(f"Sorry, something went wrong on our side. Please try again in a moment{phone}.")
 
     async def _view(self) -> ClinicSettingsView:
-        view = await self._settings.get()
-        self._last_view = view
-        return view
+        return await self._settings.get()
 
     # ---- text --------------------------------------------------------------------------------
 
