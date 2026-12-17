@@ -70,7 +70,7 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | Event | Level | Meaning | Action |
 |---|---|---|---|
 | `db_tls_unverified` | warning | Database TLS is encrypted but the server certificate is not verified | Install the Supabase CA and set `DB_SSL_ROOT_CERT` (blocker BLK-05) |
-| `llm_retry` | warning | A Gemini call failed and is being sent once more (D-54, D-74). `reason` is `timeout`, `server_error`, `connection` or `rate_limited` | None for occasional lines; frequent → faster or paid model tier |
+| `llm_retry` | warning | A Gemini call failed and is being sent once more (D-54, D-79). `reason` is `timeout`, `server_error`, `connection` or `rate_limited` | None for occasional lines; frequent → faster or paid model tier |
 | `llm_unavailable` | warning | One Gemini call failed for good; the patient got the fallback reply with the clinic's phone number. `reason` adds `quota_exhausted` (daily quota), `rejected` (other 4xx) and `unexpected` (for example a failed credential exchange) | Check the provider, or the key for `rejected` |
 | `agent_turn` with `outcome=llm_error` | info | One patient turn that ended without the model, with its `tenant_id`, `task` and `model`: count these per tenant | Rising for one tenant → its traffic; for all → the provider |
 | `agent_budget_exhausted` | warning | A whole reply exceeded `AGENT_TURN_BUDGET_SECONDS` | As above, or database latency (R-LAT-01) |

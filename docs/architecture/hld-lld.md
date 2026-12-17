@@ -247,7 +247,7 @@ buttons) and 2 hours before (no buttons), each at most once; failed deliveries f
 - **Concurrency:** the bot processes updates concurrently across users and serially per user; each Python
   process has a database pool of 5 + 5 connections.
 - **Model limits:** at most 5 tool calls and 25 s per reply, 8 s per model call attempt with one retry after a
-  failure that may pass (D-54, D-74); the free Gemini tier has daily request quotas (operational constraint, not code).
+  failure that may pass (D-54, D-79); the free Gemini tier has daily request quotas (operational constraint, not code).
 - **Settings propagation:** up to 30 s per process (cache TTL).
 - **Measured reply time:** the final evaluation (`docs/testing/eval-2026-11-05-production-final.md`) recorded a
   p95 of 20.34 s on the free model tier with the database in another region; the 5-second target (NFR-01) is
@@ -777,7 +777,7 @@ Covered in B7.
     A call that passes it is cancelled. Reason for the limit and the retry: on the free tier identical calls
     usually take about 1.2 s but some take 15-51 s, and the next call is fast again (D-54).
   - A failed call is sent **once more**, whatever the mix of failures, when that can help (`_failure`,
-    `_call`, D-74): a time-out at once; a 5xx, a connection error or a 429 after 0.5-0.75 s, or after the
+    `_call`, D-79): a time-out at once; a 5xx, a connection error or a 429 after 0.5-0.75 s, or after the
     wait Google asks for in `RetryInfo` up to 2 s. A used-up daily quota, a longer wait, any other 4xx and an
     unexpected exception are not retried. The SDK's own retries are off.
   - Every failure becomes `LlmUnavailableError` and logs `llm_unavailable` with reason, status, attempts and
@@ -853,7 +853,7 @@ clinic phone and a next step.
 ### B4.4 System prompt (`prompt.py`, `assistant/prompts/booking/v001.md`)
 
 The text is a versioned file (`ACTIVE_PROMPT`, version id `booking.v001`; registry and change log in
-`assistant/prompts/registry.py`, D-75). `build_system_prompt(view, today)` fills its four slots with clinic
+`assistant/prompts/registry.py`, D-80). `build_system_prompt(view, today)` fills its four slots with clinic
 configuration (name, today's date, time-zone name, phone), never patient data (D-16), and returns the text with
 its temperature and version id. Sections and rules, in the prompt's
 own order: **Scope** (appointments and clinic questions only; no medical advice, diagnoses, medicines or
