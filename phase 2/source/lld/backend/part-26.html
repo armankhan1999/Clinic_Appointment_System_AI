@@ -22,7 +22,7 @@
     "abdm.otp_verify": CallPolicy(connect_s=2, read_s=10, retries=0,
                                   breaker=Breaker(key=("abdm", "environment"))),             # E08-S02
 }</code></pre>
-<p><code>attempt_s</code> limits one attempt; each retry gets its own <code>attempt_s</code>, and no policy shares one time budget across attempts. The HIS hold and confirm therefore wait at most 8 s per attempt, 2 attempts (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S04">E04-S04</a> AC3), before the booking goes to <code>pending_his</code>.</p>
+<p><code>attempt_s</code> limits one attempt; each retry gets its own <code>attempt_s</code>, and no policy shares one time budget across attempts. The deadline of a whole call follows from the policy: every attempt's <code>attempt_s</code> plus the longest waits, 48 s with the defaults; only a long <code>Retry-After</code> can meet it, and the call then ends with the provider's last answer. A queue handler's calls must end within its queue's visibility timeout (8.4). The HIS hold and confirm therefore wait at most 8 s per attempt, 2 attempts (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E04-S04">E04-S04</a> AC3), before the booking goes to <code>pending_his</code>.</p>
 <div class="table-wrap"><table class="data"><caption>Adapter resilience matrix</caption>
 <thead><tr><th scope="col">Adapter and operation</th><th scope="col">Auth</th><th scope="col">Timeout</th><th scope="col">Retries</th><th scope="col">Circuit breaker</th><th scope="col">Idempotency</th><th scope="col">Errors become</th></tr></thead>
 <tbody>

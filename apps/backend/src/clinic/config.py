@@ -24,6 +24,9 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
+from clinic.shared.messaging.queue import MAX_WAIT_SECONDS
+from clinic.shared.messaging.queue_table import queue_spec
+
 REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
 
 
@@ -207,9 +210,21 @@ class GatewaySettings(DatabaseSettings):
     webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
 
 
+def _known_queue(value: str) -> str:
+    return queue_spec(value).name
+
+
 class WorkerSettings(AppRoleSettings):
     """The worker: outbox relay and queue consumers (backend LLD 6.8, 8.4, 11.2 "worker")."""
 
+    # The queues this worker consumes; `--queues` replaces the list. Empty: none.
+    worker_queues: Annotated[
+        tuple[Annotated[str, AfterValidator(_known_queue)], ...], NoDecode, BeforeValidator(_comma_separated)
+    ] = ()
+    # Messages handled at the same time, shared out among the queues. Each one holds a database connection.
+    worker_concurrency: int = Field(default=16, ge=1, le=100)
+    # How long one poll waits for a message. 0 would ask the queue again and again without a pause.
+    sqs_wait_time_seconds: int = Field(default=20, ge=1, le=int(MAX_WAIT_SECONDS))
     # /healthz and /readyz on 127.0.0.1 for the container health check; the worker serves no other HTTP.
     worker_health_port: ListenPort = 8082
     # Where the local object store keeps what S3 will hold (decision D-69): the envelopes of events too large

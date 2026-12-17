@@ -28,17 +28,32 @@ pwsh scripts/stop.ps1                  # stops every process start.ps1 started (
 One codebase, one command per process, run from `apps\backend`. Each validates its own settings first and
 exits 78 with `process_config_invalid` (variable names only, never values) when one is missing or malformed.
 Every process answers `/healthz` (alive) and `/readyz` (200 `ready`; 503 `unavailable` when the database does not
-answer within 5 s; 503 `draining` while the worker or scheduler shuts down). On SIGTERM a process accepts no new
-work, lets the requests or work in flight finish for up to 30 s, logs `process_stopped` and exits 0
-(P1-S03-T02). A worker or scheduler whose work is still running after 30 s logs `shutdown_incomplete` and exits 1.
+answer within 5 s; 503 `draining` while the worker or scheduler shuts down). A container health check must ask
+`/healthz`: `/readyz` also turns 503 during a database or queue outage, which a restart does not repair. On SIGTERM
+a process accepts no new work, lets the requests or work in flight finish for up to 30 s, logs `process_stopped` and
+exits 0 (P1-S03-T02). A worker or scheduler whose work is still running after 30 s logs `shutdown_incomplete` and
+exits 1.
 
 | Command | Today |
 |---|---|
 | `uv run python -m clinic.entrypoints.api` | The staff API; the same server as `python -m clinic.api` and `clinic-api` |
 | `uv run python -m clinic.entrypoints.gateway` | Webhook gateway on `GATEWAY_PORT` (default 8000, so set another port next to the API); needs `META_APP_SECRETS` and `DB_GATEWAY_PASSWORD` (role `clinic_gateway`, which `/readyz` uses). Serves `/healthz` and `/readyz` only until the provider routes arrive (P4-S04-T02) |
-| `uv run python -m clinic.entrypoints.worker --queues <list>` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082), until SIGTERM: no outbox relay or queue consumer is built yet |
+| `uv run python -m clinic.entrypoints.worker [--queues <list>]` | Without queues (the default): logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082), until SIGTERM. With `--queues` or `WORKER_QUEUES`: logs `worker_refused` and exits 78, because no queue has a consumer yet. The poll loops (P4-S03-T01) and the outbox relay (P4-S01-T03) are built; the first handlers and the SQS adapter (decision D-70) are not. A worker with handlers also needs `LOCAL_OBJECT_DIR`, and must consume every queue that events are routed to |
 | `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:SCHEDULER_HEALTH_PORT` (default 8083), until SIGTERM: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
 | `uv run python -m clinic.entrypoints.migrate [--schema-set dev\|test]` | Upgrades the platform history, then the tenant history, to head (human-run; see [Database](#database)) |
+
+Once a worker has a consumer (backend LLD 8.4):
+
+- Its `/readyz` also reports each queue, whatever the status: `{"status": "ready", "queues": {"<name>":
+  {"state": "polling", "last_successful_poll": "<UTC time>"}}}`. A poll that finds nothing also counts. States:
+  `starting` (no poll yet), `polling`, `failing` (the queue cannot be polled; retried with backoff), `paused`
+  (the database does not answer). It is `ready` only while the database answers and no queue is failing. An old
+  time with the state `polling` means that every poll loop of that queue is busy with a message.
+- When a message fails because the database does not answer, it stops receiving, so that a long outage does not
+  use up the messages' receives and dead-letter them. It asks the database again every 5 s and goes on by itself.
+- On SIGTERM it stops polling at once, idle polls included. A running handler gets 25 s and its message stays
+  hidden from other workers; one that is still running then is rolled back and its message is available again
+  at once. It exits 0 in both cases.
 
 ## First sign-in to the dashboard
 
@@ -57,6 +72,11 @@ On the dev PC an `owner` admin already exists; its password is in the git-ignore
 
 To replace a password, key or token, on a schedule or after a leak, follow
 [`runbooks/secrets-rotation.md`](runbooks/secrets-rotation.md). Stop the stack before changing a database password.
+
+## Queues
+
+What each queue carries, how to read a dead letter and when to put it back:
+[`runbooks/queues-and-dlqs.md`](runbooks/queues-and-dlqs.md).
 
 ## Health checks
 
@@ -81,6 +101,11 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | `conversation_failed`, `telegram_handler_error` | error | Unexpected error while handling a message; the patient got a short apology | Investigate with the `request_id` |
 | `readiness_failed` | warning | `/readyz` could not reach the database | Network or Supabase status |
 | `shutdown_incomplete` | error | A worker or scheduler still had work running 30 s after SIGTERM; that work was cancelled and the process exited 1 (an unacknowledged message is delivered again) | Find the slow unit by `process`; check the database |
+| `worker_refused` | error | The worker exited 78: a queue it was told to consume has no consumer in this release, or `WORKER_CONCURRENCY` is lower than the number of queues | Correct `--queues`, `WORKER_QUEUES` or `WORKER_CONCURRENCY` (`reason` says which) |
+| `worker_receiving_paused`, `worker_receiving_resumed` | error, info | The database stopped answering and the worker receives nothing until it does; logged once per outage | Network or Supabase status; no action on the queues |
+| `queue_poll_failing`, `queue_poll_recovered` | error, info | A queue could not be polled, or a handled message not deleted; retried with up to 30 s between tries, logged once per outage | Check the queue service; `error` names the kind of failure |
+| `queue_message_returned` | info | At shutdown a message went back to its queue unhandled; another worker takes it | None for occasional lines; many at each deploy → a handler is slower than 25 s |
+| `queue_message_not_returned`, `queue_message_not_hidden` | error, warning | The queue did not answer at shutdown: the message comes back when its visibility timeout ends, or may be delivered twice | Check the queue service |
 | `health_port_unavailable` | error | The worker or scheduler could not bind its health port and exited 1 | Another process holds the port: set `WORKER_HEALTH_PORT` or `SCHEDULER_HEALTH_PORT` |
 
 Logs never contain chat text, names, phone numbers or secrets (redaction in `observability.py`).

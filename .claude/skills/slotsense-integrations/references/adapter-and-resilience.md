@@ -50,10 +50,10 @@ Rules:
 
 | Setting | Default |
 |---|---|
-| Connect timeout | 3 s |
-| Read timeout | 10 s (LLM and HIS calls per their own budgets) |
-| Retries | 3 attempts, exponential backoff with full jitter, honour `Retry-After` |
-| Circuit breaker | open after 5 consecutive failures or 50% failures over 20 calls; half-open probe after 30 s |
+| Connect timeout | 2 s |
+| Read timeout, and one whole attempt | 10 s (LLM and HIS calls per their own budgets, LLD 10.12) |
+| Retries | up to 3 after the first attempt, full jitter over 1, 2 and 4 s, honour `Retry-After` up to 30 s; only idempotent calls |
+| Circuit breaker | open when 50% of calls fail within 60 s; one probe every 30 s (P4-S05-T02, not built yet) |
 | Per-tenant concurrency | cap per provider connection in the worker |
 
 Breakers are keyed per provider and per tenant connection. An open breaker produces a catalogued error and

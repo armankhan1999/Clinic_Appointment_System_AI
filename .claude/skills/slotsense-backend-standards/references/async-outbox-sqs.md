@@ -15,9 +15,12 @@ Phase 2 generalises this (LLD 6.6, 8.1, 8.3):
 1. The use case writes the change, the audit row (`uow.audit`) and one `outbox_events` row per domain
    event (`uow.outbox.add(event, fifo_group=..., not_before=...)`) in one transaction. Nothing reaches SQS
    unless a row recording it committed first.
-2. The relay loop in `worker` claims a batch with `SKIP LOCKED`, routes each event type to its queues
-   (relay-side fan-out, no SNS: Proposed BE-05), and marks the rows published. A crash between send and
-   mark re-publishes: delivery is at least once.
+2. The relay loop in `worker` (`shared/messaging/relay.py`, `entrypoints/relaying.py`) takes one tenant's
+   advisory lock, reads its due rows in id order, sends each to the `queues` of its `EventSchema`
+   (relay-side fan-out, no SNS: Proposed BE-05), and marks the rows published in that transaction. A crash
+   between send and mark re-publishes: delivery is at least once. A row that cannot be sent holds back the
+   later rows of its aggregate and group only. Never move `next_attempt_at` on a failure: the lag alert
+   reads it.
 3. After commit, the relay also publishes ids-only notices to Valkey `t:<tenant>:<topic>` for the SSE
    streams that staff screens listen to (LLD 8.6, frontend 12.12).
 
@@ -65,14 +68,20 @@ Source: `phase 2/source/research/cloud-aws-vertex.md` Q3 and the SQS pages cited
 
 ## Queues (LLD 8.4; values Proposed, tuned from load tests)
 
-Fifteen queues in `ap-south-1`, named `<env>-<name>`, each with a DLQ of the same type: `inbox-messaging`,
+Sixteen queues in `ap-south-1`, named `<env>-<name>` (`.fifo` at the end for FIFO), each with a DLQ of the
+same type; in code they are `QUEUES` in `shared/messaging/queue_table.py`: `inbox-messaging`,
 `inbox-payments`, `inbox-integration`, `agent-turns` (FIFO, group `tenant_id:conversation_id`), `events`,
-`notifications`, `render`, `embeddings`, `ai-batch`, `connector-sync` (FIFO, group
-`connector_id:resource_type:resource_id`), `outbound-webhooks`, `metering`, `exports`, `erasure` (FIFO,
-group `tenant_id:rights_request_id`), `jobs`. Source queues keep messages 4 days, DLQs 14 days. Each queue
+`events-ordered` (FIFO, group `tenant_id:appointment_id` or `tenant_id:payment_intent_id`: the
+`appointment.*`, `payment.*` and `refund.processed` events whose order matters), `notifications`, `render`,
+`embeddings`, `ai-batch`, `connector-sync` (FIFO, group `connector_id:resource_type:resource_id`),
+`outbound-webhooks`, `metering`, `exports`, `erasure` (FIFO, group `tenant_id:rights_request_id`), `jobs`.
+Source queues keep messages 4 days, DLQs 14 days. Each queue
 has its own visibility timeout and `maxReceiveCount` in the LLD table; use those, not a global default.
 Worker groups (`edge`, `agent`, `heavy`, `default`) are separate ECS services with different `--queues`
-lists, so a WhatsApp flood never delays payment confirmations.
+lists, so a WhatsApp flood never delays payment confirmations. The poll loops are built
+(`entrypoints/polling.py`, P4-S03-T01): the first handler's task builds its `QueueConsumer` and passes it to
+`worker.main`; until then the worker refuses to start for any queue. Operators use
+`docs/operations/runbooks/queues-and-dlqs.md`.
 
 ## Consumer rules (LLD 8.1, 8.7)
 
