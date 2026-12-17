@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Final, Self
 
 from clinic.config import WorkerSettings
-from clinic.shared.object_store import ObjectKey, ObjectNotFoundError, ObjectTooLargeError
+from clinic.shared.object_store import (
+    QUARANTINE,
+    ObjectKey,
+    ObjectNotFoundError,
+    ObjectTooLargeError,
+    QuarantinedObjectError,
+)
 
 _PRIVATE_DIRECTORY: Final = 0o700
 
@@ -69,6 +75,8 @@ class LocalObjectStore:
             raise
 
     def read(self, key: ObjectKey, max_bytes: int) -> bytes:
+        if key.context == QUARANTINE:
+            raise QuarantinedObjectError("the file has not passed a malware scan")
         try:
             with self._lock, self.path(key).open("rb") as file:
                 data = file.read(max_bytes + 1)
