@@ -226,6 +226,10 @@ def test_schema_sets_pair_each_schema_with_its_twin_and_roles() -> None:
     assert (test.app_role, test.gateway_role, test.platform_ops_role, test.maintenance_role) == (
         "clinic_test_app", "clinic_test_gateway", "clinic_test_platform_ops", "clinic_test_maintenance",
     )  # fmt: skip
+    assert (dev.agent_state_role, dev.analytics_ro_role) == ("clinic_agent_state", "clinic_analytics_ro")
+    assert (test.agent_state_role, test.analytics_ro_role) == (
+        "clinic_test_agent_state", "clinic_test_analytics_ro",
+    )  # fmt: skip
     with pytest.raises(ValueError, match="staging"):
         SchemaSet.named(settings, "staging")
 
@@ -243,3 +247,36 @@ def test_migrator_target_accepts_the_platform_schemas() -> None:
     assert DbTarget.migrator(settings, "platform").schema == "platform"
     assert DbTarget.migrator(settings, "platform_test").role == "clinic_migrator"
     assert DbTarget.app_role_for_schema(settings, "platform_test") == "clinic_test_app"
+
+
+def test_maintenance_target_uses_the_role_and_password_of_its_schema_set() -> None:
+    settings = make_settings(
+        db_maintenance_password="maintenance-password-value",
+        db_test_maintenance_password="test-maintenance-password-value",
+    )
+    dev = DbTarget.maintenance(settings, "clinic")
+    test = DbTarget.maintenance(settings, "clinic_test")
+    assert (dev.role, dev.schema) == ("clinic_maintenance", "clinic")
+    assert (test.role, test.schema) == ("clinic_test_maintenance", "clinic_test")
+    assert dev.password.get_secret_value() == "maintenance-password-value"
+    assert test.password.get_secret_value() == "test-maintenance-password-value"
+    with pytest.raises(ValueError, match="public"):
+        DbTarget.maintenance(settings, "public")
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+@pytest.mark.parametrize(
+    ("schema", "variable"),
+    [("clinic", "DB_MAINTENANCE_PASSWORD"), ("clinic_test", "DB_TEST_MAINTENANCE_PASSWORD")],
+)
+def test_maintenance_target_names_the_variable_that_is_missing(
+    schema: str, variable: str, missing: str | None
+) -> None:
+    """The API and the bot never log in as this role, so its password is optional until a script needs it."""
+    settings = make_settings(
+        db_maintenance_password=missing if schema == "clinic" else "other-password-value",
+        db_test_maintenance_password=missing if schema == "clinic_test" else "other-password-value",
+    )
+    with pytest.raises(ValueError, match=f"^{variable} is not set") as caught:
+        DbTarget.maintenance(settings, schema)
+    assert "other-password-value" not in str(caught.value)

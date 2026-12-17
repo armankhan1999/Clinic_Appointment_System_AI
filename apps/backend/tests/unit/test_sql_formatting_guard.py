@@ -234,6 +234,29 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
         "TENANT_1_ID": Checked(1, "str() of a constant uuid.UUID: hex digits and hyphens only"),
     },
+    "migrations/tenant/versions/0007_tenant_policies.py": {
+        "schema": Checked(6, _FULLMATCH_SCHEMA_SET),
+        "app": Checked(2, _FULLMATCH_ROLE.format("roles.app_role")),
+        "maintenance": Checked(6, _FULLMATCH_ROLE.format("roles.maintenance_role")),
+        "roles.agent_state_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "roles.analytics_ro_role": Checked(2, _FULLMATCH_SCHEMA_SET),
+        "policy_roles": Checked(
+            3, "role names, each checked in _target(), joined with the constant clinic_migrator"
+        ),
+        "table": Checked(
+            4,
+            "loop over the constant PHASE1_TABLES, TENANT_ROOT_TABLES and KERNEL_TABLES, each checked in"
+            " _target()",
+        ),
+        "', '.join(DML_TABLES)": Checked(1, "constant tuple of names checked in _target()"),
+        "', '.join(APPEND_ONLY_TABLES)": Checked(1, "constant tuple of names checked in _target()"),
+        "', '.join(TENANT_ROOT_TABLES)": Checked(3, "constant tuple of names checked in _target()"),
+        "', '.join(maintained)": Checked(1, "the three constant tuples above, joined"),
+        "'; '.join(statements)": Checked(
+            1, "policy statements built in the same function from the checked names above"
+        ),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
             1, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"

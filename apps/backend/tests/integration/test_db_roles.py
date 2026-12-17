@@ -1,4 +1,5 @@
-"""Role attributes and settings from infrastructure/db/bootstrap.sql (P1-S08-AC1, P1-S08-AC4).
+"""Role attributes and settings from infrastructure/db/bootstrap.sql and bootstrap_phase2.sql (P1-S08-AC1,
+P1-S08-AC4, P2-S04-AC2).
 
 Supabase stores its platform logs, including Postgres statement logs, in the EU (data LLD 5.8), so no
 role of ours may log SQL text, and pgaudit must not be enabled.
@@ -13,9 +14,12 @@ PHASE1_ROLES = ("clinic_migrator", "clinic_app", "clinic_test_app")
 APP_ROLES = ("clinic_app", "clinic_test_app")
 # infrastructure/db/bootstrap_phase2.sql (data LLD 2.3): role -> statement_timeout
 PHASE2_ROLES = {
-    "clinic_gateway": "2s", "clinic_platform_ops": "10s", "clinic_maintenance": "60s",
-    "clinic_test_gateway": "2s", "clinic_test_platform_ops": "10s", "clinic_test_maintenance": "60s",
+    "clinic_gateway": "2s", "clinic_agent_state": "5s", "clinic_analytics_ro": "30s",
+    "clinic_platform_ops": "10s", "clinic_maintenance": "60s",
+    "clinic_test_gateway": "2s", "clinic_test_agent_state": "5s", "clinic_test_analytics_ro": "30s",
+    "clinic_test_platform_ops": "10s", "clinic_test_maintenance": "60s",
 }  # fmt: skip
+RUNTIME_ROLES = (*APP_ROLES, *PHASE2_ROLES)
 
 
 async def _role_settings(engine: AsyncEngine, roles: tuple[str, ...]) -> dict[str, dict[str, object]]:
@@ -66,6 +70,37 @@ async def test_phase2_roles_have_their_runtime_limits(migrator_engine: AsyncEngi
         assert config.get("statement_timeout") == timeout, name
         if name.endswith("gateway"):
             assert config.get("idle_in_transaction_session_timeout") == "5s", name
+        read_only = "on" if name.endswith("analytics_ro") else None
+        assert config.get("default_transaction_read_only") == read_only, name
+
+
+async def test_no_runtime_role_owns_anything_or_acts_as_another_role(migrator_engine: AsyncEngine) -> None:
+    """P2-S04-AC2. Policies bind an owner only under FORCE, and an owner can drop them; a membership would add
+    another role's rights to a runtime role. pg_shdepend lists what a role owns in every database."""
+    async with migrator_engine.connect() as conn:
+        owned = {
+            row.rolname: row.objects
+            for row in await conn.execute(
+                text(
+                    "select r.rolname, count(*) as objects from pg_shdepend d "
+                    "join pg_roles r on r.oid = d.refobjid where d.refclassid = 'pg_authid'::regclass "
+                    "and d.deptype = 'o' and r.rolname = any(:roles) group by r.rolname"
+                ),
+                {"roles": ["clinic_migrator", *RUNTIME_ROLES]},
+            )
+        }
+        memberships = (
+            await conn.execute(
+                text(
+                    "select m.rolname as member, g.rolname as role from pg_auth_members a "
+                    "join pg_roles m on m.oid = a.member join pg_roles g on g.oid = a.roleid "
+                    "where m.rolname = any(:roles)"
+                ),
+                {"roles": ["clinic_migrator", *RUNTIME_ROLES]},
+            )
+        ).all()
+    assert set(owned) == {"clinic_migrator"}  # it owns every table, so the query does find owners
+    assert memberships == []
 
 
 async def test_no_role_of_ours_logs_statements(migrator_engine: AsyncEngine) -> None:
@@ -102,10 +137,17 @@ async def test_pgaudit_is_not_enabled(migrator_engine: AsyncEngine) -> None:
     assert role_settings == 0
 
 
-async def test_platform_schemas_are_reachable_only_by_their_own_roles(
+async def test_each_schema_is_reachable_only_by_its_own_roles(
     settings: Settings, migrator_engine: AsyncEngine
 ) -> None:
     expected = {
+        settings.db_schema: {
+            "clinic_migrator", "clinic_app", "clinic_gateway", "clinic_agent_state", "clinic_maintenance",
+        },
+        settings.db_test_schema: {
+            "clinic_migrator", "clinic_test_app", "clinic_test_gateway", "clinic_test_agent_state",
+            "clinic_test_maintenance",
+        },
         settings.db_platform_schema: {
             "clinic_migrator", "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
         },
