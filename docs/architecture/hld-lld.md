@@ -246,8 +246,8 @@ buttons) and 2 hours before (no buttons), each at most once; failed deliveries f
   limiter is in memory.
 - **Concurrency:** the bot processes updates concurrently across users and serially per user; each Python
   process has a database pool of 5 + 5 connections.
-- **Model limits:** at most 5 tool calls and 25 s per reply, 8 s per model call attempt with one retry after
-  a time-out (D-54); the free Gemini tier has daily request quotas (operational constraint, not code).
+- **Model limits:** at most 5 tool calls and 25 s per reply, 8 s per model call attempt with one retry after a
+  failure that may pass (D-54, D-74); the free Gemini tier has daily request quotas (operational constraint, not code).
 - **Settings propagation:** up to 30 s per process (cache TTL).
 - **Measured reply time:** the final evaluation (`docs/testing/eval-2026-11-05-production-final.md`) recorded a
   p95 of 20.34 s on the free model tier with the database in another region; the 5-second target (NFR-01) is
@@ -774,15 +774,15 @@ Covered in B7.
   - `GenerateContentConfig(system_instruction, tools=[function declarations], automatic_function_calling
     disabled, temperature=0.2, max_output_tokens and thinking level from the route)`.
   - Each call is wrapped in `asyncio.timeout` with the route's limit (`LLM_TIMEOUT_SECONDS` overrides it).
-    A call that passes it is cancelled and sent **once more** (`TIMEOUT_RETRIES = 1`, `_generate_within_timeout`, `llm.py:35, 178-197`, D-54), logging
-    `llm_timeout_retry`; a second time-out gives up. Reason: on the free tier identical calls usually take
-    about 1.2 s but some take 15-51 s, and the next call is fast again. The turn budget still caps the reply,
-    and a provider that never answers now produces the fallback after about 16 s (E1-S1-AC3 relaxed by D-54).
-  - HTTP retry: `HttpRetryOptions(attempts=2, initial_delay=0.5, max_delay=1.0, jitter=0.25,
-    http_status_codes=[500, 502, 503, 504])`, so one quick retry on server errors; 429 is deliberately not
-    retried (on the free tier it means the daily quota is used up) (`llm.py:29-31`, D-50).
-  - API errors, `httpx` errors, a second time-out and `OSError` become `LlmUnavailableError` and log
-    `llm_unavailable`; an empty response logs `llm_empty_response`.
+    A call that passes it is cancelled. Reason for the limit and the retry: on the free tier identical calls
+    usually take about 1.2 s but some take 15-51 s, and the next call is fast again (D-54).
+  - A failed call is sent **once more**, whatever the mix of failures, when that can help (`_failure`,
+    `_call`, D-74): a time-out at once; a 5xx, a connection error or a 429 after 0.5-0.75 s, or after the
+    wait Google asks for in `RetryInfo` up to 2 s. A used-up daily quota, a longer wait, any other 4xx and an
+    unexpected exception are not retried. The SDK's own retries are off.
+  - Every failure becomes `LlmUnavailableError` and logs `llm_unavailable` with reason, status, attempts and
+    duration, never the provider's text; an empty response logs `llm_empty_response`. The turn budget caps
+    the whole reply, so a provider that never answers produces the fallback after about 16 s.
   - Gemini 3 attaches "thought signatures" to function-call turns and rejects a follow-up that drops them, so
     model turns are replayed from the provider's raw `Content` (`llm.py:3-5`, `82-91`). Thought parts are
     excluded from the reply text.
@@ -1573,11 +1573,11 @@ Integration, live and eval runs share `clinic_test`, so they must not run at the
 
 ### B15.2 Log events
 
-Info: `http_request`, `agent_tool_call`, `agent_turn`, `bot_starting`, `bot_stopped`,
+Info: `http_request`, `agent_tool_call`, `agent_turn`, `llm_call`, `bot_starting`, `bot_stopped`,
 `callback_expired_or_unknown`, `callback_markup_not_removed`, `patient_data_deleted`, `rate_limited`, `registration_completed`,
 `registration_contact_rejected`, `reminder_run`, `scheduler_heartbeat`, `typing_status_failed`.
 Warning: `agent_budget_exhausted`, `agent_empty_reply`, `agent_tool_limit`, `db_tls_unverified`,
-`emergency_redirected`, `grounding_failed`, `llm_empty_response`, `llm_timeout_retry`, `llm_unavailable`,
+`emergency_redirected`, `grounding_failed`, `llm_empty_response`, `llm_retry`, `llm_unavailable`,
 `login_failure_purge_failed`, `notification_retry`, `readiness_failed`, `reminder_delivery_failed`,
 `reply_send_retry`.
 Error: `audit_write_failed`, `conversation_failed`, `http_unhandled_error`, `notification_failed`,
@@ -1593,8 +1593,8 @@ Error: `audit_write_failed`, `conversation_failed`, `http_unhandled_error`, `not
 | Max tool calls per turn | 5 | `agent/loop.py:59` |
 | LLM temperature | 0.2 | `agent/llm.py` |
 | Model, timeout and max output tokens per task | flash-lite, 8 s, 1024; flash for a hard turn | `assistant/prompts/routing.models/v001.toml` |
-| LLM retry on 500/502/503/504 | 1 retry, 0.5-1.0 s | `agent/llm.py:29-31` |
-| LLM retry after a per-call time-out | 1 retry (D-54) | `agent/llm.py:35` |
+| LLM retry on 5xx, connection errors and short rate limits | 1 retry, 0.5-0.75 s (up to 2 s when a 429 asks for it) | `agent/llm.py` |
+| LLM retry after a per-call time-out | 1 retry, at once (D-54); never more than two attempts per call | `agent/llm.py` |
 | Pending action TTL / token | 10 min / 12 chars | `agent/pending.py:15, 45` |
 | Conversation memory | 10 exchanges, 2 h idle | `agent/memory.py` |
 | Registration state idle TTL | 1 h | `conversation/registration.py:14` |

@@ -40,7 +40,7 @@ client = genai.Client(vertexai=True, project=settings.gcp_project, location="asi
 <thead><tr><th scope="col">Task</th><th scope="col">Default</th><th scope="col">Upgrade</th><th scope="col">Timeout per call</th><th scope="col">Retries</th><th scope="col">Max output tokens</th></tr></thead>
 <tbody>
 <tr><td class="id">Router</td><td>flash-lite</td><td>None</td><td>1.5 s</td><td>None; on failure route to <code>booking</code></td><td>16</td></tr>
-<tr><td class="id">Patient subgraph turn</td><td>flash-lite</td><td>flash for a hard turn</td><td>8 s (Phase 1)</td><td>One after a timeout, one quick retry on 5xx (<code>agent/llm.py:27-35</code>, D-54); 429 is not retried</td><td>1,024 (Phase 1, <code>agent/llm.py:163</code>)</td></tr>
+<tr><td class="id">Patient subgraph turn</td><td>flash-lite</td><td>flash for a hard turn</td><td>8 s (Phase 1)</td><td>One per call, for a timeout, a 5xx, a connection error or a 429 whose wait is at most 2 s; none for a used-up daily quota, then the fallback reply (P6-S01 AC4, D-74)</td><td>1,024 (Phase 1, <code>agent/llm.py:163</code>)</td></tr>
 <tr><td class="id">Staff knowledge answer</td><td>flash-lite</td><td>None</td><td>8 s for the whole answer</td><td>None; on timeout the top 5 current documents are returned as links (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E21-S07">E21-S07</a>)</td><td>768</td></tr>
 <tr><td class="id">Drafts, tags, summaries, translations</td><td>flash-lite</td><td>None</td><td>8 s, or 15 s for summaries and translations (9.3)</td><td>None</td><td>512</td></tr>
 <tr><td class="id">Dictation, policy-card extraction</td><td>flash</td><td>None</td><td>8 s and 15 s</td><td>None</td><td>1,024</td></tr>

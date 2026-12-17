@@ -1,10 +1,14 @@
 """Test doubles for the LLM adapter: the external dependency, never the loop under test."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from functools import cache
 from typing import Any
 
-from clinic.agent.llm import LlmTurn, LlmUnavailableError, ToolCall, TranscriptItem
+import httpx
+from pydantic import SecretStr
+
+from clinic.agent.llm import GeminiLLM, LlmTurn, LlmUnavailableError, ToolCall, TranscriptItem
 from clinic.agent.tools import ToolSpec
 from clinic.assistant.prompts.routing import ModelRoute, load_routing
 
@@ -64,3 +68,32 @@ def call_turn(*calls: tuple[str, dict[str, Any]]) -> LlmTurn:
 
 
 UNAVAILABLE = LlmUnavailableError("simulated outage")
+
+
+NOT_A_KEY = "not-a-real-key"
+type HttpHandler = Callable[[httpx.Request], Awaitable[httpx.Response]]
+
+
+class _Wire:
+    """The provider's end of the HTTP connection; the test that runs sets what it answers."""
+
+    handler: HttpHandler
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        return await self.handler(request)
+
+
+_wire = _Wire()
+
+
+@cache
+def _gemini() -> GeminiLLM:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_wire))
+    return GeminiLLM(SecretStr(NOT_A_KEY), http_client=client)
+
+
+def gemini_answering(handler: HttpHandler) -> GeminiLLM:
+    """The real GeminiLLM over a fake transport (no network). One client for every test: the SDK reads the CA
+    bundle twice for each client it makes, about two seconds of CPU time."""
+    _wire.handler = handler
+    return _gemini()

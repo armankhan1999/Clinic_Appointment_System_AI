@@ -151,9 +151,16 @@ def _gemini_with_responses(statuses: list[int]) -> tuple[GeminiLLM, list[int], h
                 ]
             }
             return httpx.Response(200, json=body)
-        return httpx.Response(
-            status, json={"error": {"code": status, "message": "provider error", "status": "X"}}
-        )
+        error = {"code": status, "message": "provider error", "status": "X"}
+        if status == 429:  # what a used-up daily quota looks like (QUOTA-01)
+            quota_id = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+            error["details"] = [
+                {
+                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                    "violations": [{"quotaId": quota_id}],
+                }
+            ]
+        return httpx.Response(status, json={"error": error})
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     llm = GeminiLLM(SecretStr("not-a-real-key"), http_client=client)

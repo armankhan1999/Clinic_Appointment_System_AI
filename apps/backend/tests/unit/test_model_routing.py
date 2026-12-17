@@ -13,9 +13,9 @@ from typing import Any
 import httpx
 import pytest
 from opentelemetry import trace
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict
 
-from clinic.agent.llm import GeminiLLM, ModelText, UserText
+from clinic.agent.llm import ModelText, UserText
 from clinic.agent.loop import AgentLoop, AgentOutcome, AuditEntry
 from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult, ToolSpec
@@ -24,6 +24,7 @@ from clinic.domain.results import FAILURE_CODES, ResultCode
 from clinic.observability import configure_logging
 from clinic.runtime import build_bot_runtime
 
+from .agent_doubles import gemini_answering
 from .test_config import make_settings
 from .test_observability_tenant import RecordingSpan
 
@@ -128,12 +129,12 @@ class Provider:
         self._answers = list(answers)
         self.models: list[str] = []
         self.bodies: list[dict[str, Any]] = []
-        self.client = httpx.AsyncClient(transport=httpx.MockTransport(self._answer))
+        self.llm = gemini_answering(self._answer)
 
     def add(self, *answers: dict[str, Any]) -> None:
         self._answers.extend(answers)
 
-    def _answer(self, request: httpx.Request) -> httpx.Response:
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
         self.models.append(request.url.path.rsplit("/", 1)[1].removesuffix(":generateContent"))
         self.bodies.append(json.loads(request.content))
         content = {"role": "model", "parts": [self._answers.pop(0)]}
@@ -149,8 +150,7 @@ class Conversation:
         self.audit: list[AuditEntry] = []
         self.memory = ConversationMemory(clock=clock) if clock else ConversationMemory()
         registry = ToolRegistry([ToolSpec("look_up", "Look something up.", NoArgs, self._look_up)])
-        llm = GeminiLLM(SecretStr("not-a-real-key"), http_client=self.provider.client)
-        self.loop = AgentLoop(llm, registry, self._write, routing=load_routing())
+        self.loop = AgentLoop(self.provider.llm, registry, self._write, routing=load_routing())
 
     async def _look_up(self, ctx: ToolContext, args: NoArgs) -> ToolResult:
         return ToolResult(self.code, {})
