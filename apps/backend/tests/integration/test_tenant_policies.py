@@ -70,6 +70,17 @@ PHASE1_ROWS = {
     "login_failures": "insert into login_failures (username_hash, failed_attempts) values "
     "(sha256(($1->>'staff')::bytea), 2)",
 }
+# From revision 0017 on an appointment names its branch; `clean_db` and `add_branch` make one per tenant.
+HEAD_ROWS = PHASE1_ROWS | {
+    "appointments": "insert into appointments (id, ref, patient_id, doctor_id, start_time, end_time, source, "
+    "branch_id) values (($1->>'appointment')::uuid, 'APT-000001', ($1->>'patient')::uuid, "
+    "($1->>'doctor')::uuid, '2031-03-03 04:00+00', '2031-03-03 04:15+00', 'bot', "
+    "(select id from branches))",
+}
+BRANCH_ROW = {
+    "branches": "insert into branches (code, name, kind, address, phone) values "
+    "('main', 'Main', 'clinic', '12 Example Road', '+12025550100')",
+}
 ROOT_ROWS = {
     "organisations": "insert into organisations (legal_name, display_name, kind) values "
     "('Sunrise Hospitals', 'Sunrise Hospitals', 'chain')",
@@ -365,6 +376,12 @@ async def add_root_rows(engine: AsyncEngine, schema: str, *tenants: uuid.UUID) -
             assert await run_each(conn, inserts, ids_of(tenant)) == every(inserts, 1)
 
 
+async def add_branch(engine: AsyncEngine, schema: str, tenant: uuid.UUID) -> None:
+    """`clean_db` made tenant 1's."""
+    async with schema_tx(engine, schema, tenant) as conn:
+        assert await run_each(conn, BRANCH_ROW) == every(BRANCH_ROW, 1)
+
+
 async def assert_tenants_are_isolated(
     engine: AsyncEngine, schema: str, rows: Mapping[str, str], *, refused: Mapping[str, tuple[str, ...]]
 ) -> None:
@@ -410,8 +427,9 @@ async def test_the_app_role_is_held_to_its_tenant(
 ) -> None:
     schema = settings.db_test_schema
     await add_root_rows(migrator_engine, schema, TENANT_1_ID, TENANT_B_ID)
+    await add_branch(migrator_engine, schema, TENANT_B_ID)
     await assert_tenants_are_isolated(
-        test_engine, schema, PHASE1_ROWS, refused={APPEND_ONLY: ("UPDATE", "DELETE")}
+        test_engine, schema, HEAD_ROWS, refused={APPEND_ONLY: ("UPDATE", "DELETE")}
     )
 
 
@@ -421,7 +439,8 @@ async def test_the_owner_is_held_to_its_tenant(
     """Revision 0009 on the tables it forces, without audit_log: its trigger refuses the owner's changes."""
     schema = settings.db_test_schema
     await add_root_rows(migrator_engine, schema, TENANT_1_ID, TENANT_B_ID)
-    rows = {table: insert for table, insert in PHASE1_ROWS.items() if table != APPEND_ONLY}
+    await add_branch(migrator_engine, schema, TENANT_B_ID)
+    rows = {table: insert for table, insert in HEAD_ROWS.items() if table != APPEND_ONLY}
     await assert_tenants_are_isolated(migrator_engine, schema, rows, refused={})
 
 
@@ -431,10 +450,11 @@ async def test_a_row_belongs_to_the_tenant_in_context_and_is_refused_without_one
     """The application never names tenant_id, so its default decides whose row it writes."""
     schema = settings.db_test_schema
     await add_root_rows(migrator_engine, schema, TENANT_B_ID)
+    await add_branch(migrator_engine, schema, TENANT_B_ID)
     async with schema_tx(test_engine, schema) as conn:
-        assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, NO_CONTEXT)
+        assert await run_each(conn, HEAD_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, NO_CONTEXT)
     async with schema_tx(test_engine, schema, TENANT_B_ID) as conn:
-        assert await run_each(conn, PHASE1_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, 1)
+        assert await run_each(conn, HEAD_ROWS, ids_of(TENANT_B_ID)) == every(PHASE1_TABLES, 1)
         assert await run_each(conn, reading(PHASE1_TABLES)) == every(PHASE1_TABLES, 1)
 
 
@@ -444,11 +464,12 @@ async def test_the_maintenance_role_is_held_to_its_tenant(
     """It may create a tenant, so its inserts cover the tenant's root rows too, and still only its own."""
     schema = settings.db_test_schema
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        await conn.execute(text("delete from branches"))
         await conn.execute(text("delete from organisations"))
     await assert_tenants_are_isolated(
         maintenance_engine,
         schema,
-        {**ROOT_ROWS, **PHASE1_ROWS, **KERNEL_ROWS},
+        {**ROOT_ROWS, **BRANCH_ROW, **HEAD_ROWS, **KERNEL_ROWS},
         refused={APPEND_ONLY: ("UPDATE", "DELETE"), **dict.fromkeys(ROOT_TABLES, ("DELETE",))},
     )
 

@@ -20,7 +20,15 @@ from clinic.services.booking import constraint_name
 from fingerprint import PHASE1_TABLES
 
 from .conftest import run_alembic
-from .factories import add_schedule, future_slot, make_appointment, make_doctor, make_patient
+from .factories import (
+    add_main_branch,
+    add_schedule,
+    future_slot,
+    make_appointment,
+    make_clinic_settings,
+    make_doctor,
+    make_patient,
+)
 from .test_tenant_foundation import fingerprints, reset_engines, schema_tx
 from .test_tenant_keys import HEALTHY, TENANT_B_ID, add_tenant_b_organisation, schema_health
 
@@ -225,8 +233,10 @@ async def test_a_row_cannot_reference_another_tenants_row(
     async with session_factory() as session:
         patient = await make_patient(session)
         await session.commit()
+    branch = uuid.uuid7()
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
+        await add_main_branch(conn, schema, branch)
         doctor = await add_tenant_b_doctor(conn)
     start = future_slot(10, 0)
     with pytest.raises(IntegrityError) as caught:
@@ -234,12 +244,12 @@ async def test_a_row_cannot_reference_another_tenants_row(
             # Tenant B's appointment for tenant 1's patient.
             await conn.execute(
                 text(
-                    "insert into appointments (tenant_id, patient_id, doctor_id, start_time, end_time, "
-                    "source) "
-                    "values (:t, :p, :d, :s, :e, 'bot')"
+                    "insert into appointments (tenant_id, patient_id, doctor_id, branch_id, start_time, "
+                    "end_time, source) values (:t, :p, :d, :b, :s, :e, 'bot')"
                 ),
                 {
                     "t": TENANT_B_ID,
+                    "b": branch,
                     "p": patient.id,
                     "d": doctor,
                     "s": start,
@@ -353,6 +363,7 @@ async def test_downgrade_restores_the_phase1_foreign_keys_without_changing_a_row
 ) -> None:
     schema = settings.db_test_schema
     async with session_factory() as session:
+        await make_clinic_settings(session)  # 0011 makes the branch from them on the way back up
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()
@@ -380,6 +391,7 @@ async def test_an_interrupted_upgrade_resumes(
     validates it, swaps it in and leaves no stand-in."""
     schema = settings.db_test_schema
     async with session_factory() as session:
+        await make_clinic_settings(session)  # 0011 makes the branch from them on the way back up
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()
@@ -414,6 +426,7 @@ async def test_root_keys_validate_while_a_session_reads_organisations(
     its own instant of ACCESS EXCLUSIVE), as a re-run after an interruption would."""
     schema = settings.db_test_schema
     async with session_factory() as session:
+        await make_clinic_settings(session)  # 0011 makes the branch from them on the way back up
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()

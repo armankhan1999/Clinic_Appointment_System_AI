@@ -235,6 +235,7 @@ async def slot_taken_at_flush(other_patient_id: uuid.UUID) -> AsyncIterator[None
             insert(Appointment).values(
                 patient_id=other_patient_id,
                 doctor_id=new[0].doctor_id,
+                branch_id=new[0].branch_id,
                 start_time=new[0].start_time,
                 end_time=new[0].end_time,
                 source="bot",

@@ -27,10 +27,11 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.db.models import Appointment, Doctor, Patient
+from clinic.db.models import Appointment, Doctor, DoctorSchedule, Patient
 from clinic.domain.appointments import within_cutoff
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import DateWindow, Slot, booking_window
+from clinic.org.infra.models import Branch
 from clinic.services.audit import ActorType, AuditService
 from clinic.services.availability import DoctorCalendar, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -129,6 +130,22 @@ def constraint_name(exc: IntegrityError) -> str | None:
     driver_error = exc.orig.__cause__ if exc.orig is not None else None
     name = getattr(driver_error, "constraint_name", None)
     return name if isinstance(name, str) else None
+
+
+async def _branch_of(session: AsyncSession, doctor_id: UUID, slot: Slot) -> UUID:
+    """The branch of the roster block the slot lies in. The Phase 1 admin page writes blocks without one: they
+    belong to the tenant's only branch, and with several branches the booking fails rather than guess."""
+    branch_id = await session.scalar(
+        select(DoctorSchedule.branch_id)
+        .where(
+            DoctorSchedule.doctor_id == doctor_id,
+            DoctorSchedule.weekday == slot.start.weekday(),
+            DoctorSchedule.start_time <= slot.start.time(),
+            DoctorSchedule.end_time > slot.start.time(),
+        )
+        .limit(1)
+    )
+    return branch_id or (await session.scalars(select(Branch.id).limit(2))).one()
 
 
 def _booked_event(appointment: Appointment) -> DomainEvent:
@@ -272,10 +289,12 @@ class BookingService:
                     if check.code is not ResultCode.OK or check.slot is None:
                         self._audit(session, actor_type, actor_id, audit_args, check.code, patient_id)
                         return BookingOutcome(check.code, check.doctor_name, check.slot, reason=check.reason)
+                    branch_id = await _branch_of(session, doctor_id, check.slot)
                     appointment = Appointment(
                         ref=await allocate_appointment_ref(session),
                         patient_id=patient_id,
                         doctor_id=doctor_id,
+                        branch_id=branch_id,
                         start_time=check.slot.start,
                         end_time=check.slot.end,
                         status="booked",
@@ -466,6 +485,7 @@ class BookingService:
                             session, "appointment.reschedule", appointment, check.code, patient_id
                         )
                         return ChangeOutcome(check.code, appointment, reason=check.reason)
+                    branch_id = await _branch_of(session, appointment.doctor_id, check.slot)
                     ref = await allocate_appointment_ref(session)  # before the first write: lock order above
                     old = await session.get_one(Appointment, appointment_id)
                     old.status = "cancelled"
@@ -477,6 +497,7 @@ class BookingService:
                         ref=ref,
                         patient_id=patient_id,
                         doctor_id=appointment.doctor_id,
+                        branch_id=branch_id,
                         start_time=check.slot.start,
                         end_time=check.slot.end,
                         status="booked",

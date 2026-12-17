@@ -24,7 +24,15 @@ from clinic.db.registry import metadata
 from clinic.db.session import make_engine
 from clinic.shared.db import TENANT_FILTER_KEY, install_context_guard
 from clinic.shared.db.tenant_context import SET_CONTEXT, context_parameters
-from clinic.shared.tenancy import TENANT_1_ID, Actor, tenant_one_context, tenant_one_scope
+from clinic.shared.tenancy import (
+    TENANT_1_ID,
+    TENANT_1_MAIN_BRANCH_ID,
+    Actor,
+    tenant_one_context,
+    tenant_one_scope,
+)
+
+from .factories import add_main_branch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TEST_ACTOR = Actor(kind="system", audit_id="integration-test")
@@ -114,7 +122,8 @@ async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
     async with migrator_engine.begin() as conn:
         await conn.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
         await conn.execute(text(f'ALTER SEQUENCE "{schema}".appointment_ref_seq RESTART WITH 1'))
-        # Tenant 1 exists, as revision 0004 made it: the root tables reference organisations (revision 0006).
+        # Tenant 1 and its main branch exist, as revisions 0004 and 0011 made them: the root tables reference
+        # organisations (0006), and every appointment names a branch (0017).
         await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
         await conn.execute(
             text(
@@ -123,6 +132,7 @@ async def clean_db(settings: Settings, migrator_engine: AsyncEngine) -> None:
             ),
             {"t": TENANT_1_ID},
         )
+        await add_main_branch(conn, schema, TENANT_1_MAIN_BRANCH_ID)
 
 
 @pytest.fixture

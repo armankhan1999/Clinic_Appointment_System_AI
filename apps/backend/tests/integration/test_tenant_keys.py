@@ -24,7 +24,14 @@ from clinic.shared.tenancy import TENANT_1_ID
 from fingerprint import PHASE1_TABLES
 
 from .conftest import run_alembic
-from .factories import future_slot, make_appointment, make_doctor, make_patient
+from .factories import (
+    add_main_branch,
+    future_slot,
+    make_appointment,
+    make_clinic_settings,
+    make_doctor,
+    make_patient,
+)
 from .test_tenant_foundation import fingerprints, reset_engines, schema_tx
 
 Factory = async_sessionmaker[AsyncSession]
@@ -37,7 +44,8 @@ KEYED_TABLES = tuple(table for table, spec in PHASE1_TABLES.items() if spec.key 
 HEALTHY: dict[str, list[str]] = {"invalid": [], "unvalidated": [], "temporary": []}
 
 # (name, table, key) as pg_get_indexdef prints them. Section 4.4's per-tenant keys and the double-booking
-# guard rebuilt with tenant_id leading (task P2-S04-T02).
+# guard rebuilt with tenant_id leading (task P2-S04-T02). 0018 widened the guard to every status that holds
+# a slot, and 0021 the FAQ key to one answer per branch and language.
 TENANT_KEYS = (
     ("ux_patients_tenant_phone", "patients", "(tenant_id, phone) WHERE (phone IS NOT NULL)"),
     (
@@ -46,10 +54,14 @@ TENANT_KEYS = (
     ),
     ("ux_appointments_tenant_ref", "appointments", "(tenant_id, ref)"),
     ("ux_staff_users_tenant_username", "staff_users", "(tenant_id, lower(username))"),
-    ("uq_clinic_info_topic", "clinic_info", "(tenant_id, topic)"),
     (
-        "ux_appt_doctor_start_booked", "appointments",
-        "(tenant_id, doctor_id, start_time) WHERE (status = 'booked'::text)",
+        "uq_clinic_info_topic", "clinic_info",
+        "(tenant_id, branch_id, topic, locale) NULLS NOT DISTINCT",
+    ),
+    (
+        "ux_appointments_slot_active", "appointments",
+        "(tenant_id, doctor_id, start_time) WHERE ((status = ANY (ARRAY['pending_payment'::text, "
+        "'pending_his'::text, 'booked'::text, 'booked_pay_at_counter'::text])) AND (NOT is_overbook))",
     ),
 )  # fmt: skip
 # The same keys as Phase 1 built them (0001_baseline.py:66, :168-169, :203, :226-227, :322).
@@ -150,14 +162,15 @@ async def execute_with(conn: AsyncConnection, statement: str, params: dict[str, 
     await conn.execute(text(statement), named)
 
 
-async def add_tenant_b_rows(conn: AsyncConnection, *, ref: str) -> None:
+async def add_tenant_b_rows(conn: AsyncConnection, schema: str, *, ref: str) -> None:
     """Tenant B holds the same phone, Telegram ID, user name (other case), FAQ topic and reference as
     tenant 1."""
-    doctor, patient = uuid.uuid7(), uuid.uuid7()
+    branch, doctor, patient = uuid.uuid7(), uuid.uuid7(), uuid.uuid7()
     start = future_slot(10, 0)
+    await add_main_branch(conn, schema, branch)
     params: dict[str, object] = {
         "t": TENANT_B_ID, "doctor": doctor, "patient": patient, "phone": PHONE, "tg": TELEGRAM_ID, "ref": ref,
-        "start": start, "end": start + timedelta(minutes=15), "now": datetime.now(UTC),
+        "start": start, "end": start + timedelta(minutes=15), "now": datetime.now(UTC), "branch": branch,
     }  # fmt: skip
     for statement in (
         "insert into staff_users (tenant_id, username, display_name, password_hash, role) "
@@ -167,8 +180,8 @@ async def add_tenant_b_rows(conn: AsyncConnection, *, ref: str) -> None:
         "insert into patients (tenant_id, id, phone, telegram_user_id, full_name, consent_at, "
         "consent_source, registered_via) "
         "values (:t, :patient, :phone, :tg, 'Sunrise Patient', :now, 'telegram', 'bot')",
-        "insert into appointments (tenant_id, ref, patient_id, doctor_id, start_time, end_time, source) "
-        "values (:t, :ref, :patient, :doctor, :start, :end, 'bot')",
+        "insert into appointments (tenant_id, ref, patient_id, doctor_id, branch_id, start_time, "
+        "end_time, source) values (:t, :ref, :patient, :doctor, :branch, :start, :end, 'bot')",
         "insert into clinic_info (tenant_id, topic, answer) "
         "values (:t, 'parking', 'Valet parking at gate 2.')",
     ):
@@ -190,7 +203,7 @@ async def test_ac3_two_tenants_can_hold_the_same_natural_keys(
         await session.commit()
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
-        await add_tenant_b_rows(conn, ref=booked.ref)
+        await add_tenant_b_rows(conn, schema, ref=booked.ref)
     for tenant in (TENANT_1_ID, TENANT_B_ID):
         async with schema_tx(migrator_engine, schema, tenant) as conn:
             held = await conn.execute(
@@ -223,9 +236,10 @@ DUPLICATES_IN_TENANT_B = {
         "insert into clinic_info (tenant_id, topic, answer) values (:t, 'parking', 'Again.')"
     ),
     "ux_appointments_tenant_ref": (
-        "insert into appointments (tenant_id, ref, patient_id, doctor_id, start_time, end_time, source) "
-        "select tenant_id, ref, patient_id, doctor_id, start_time + interval '1 day', "
-        "end_time + interval '1 day', source from appointments where tenant_id = :t"
+        "insert into appointments (tenant_id, ref, patient_id, doctor_id, branch_id, start_time, "
+        "end_time, source) select tenant_id, ref, patient_id, doctor_id, branch_id, "
+        "start_time + interval '1 day', end_time + interval '1 day', source from appointments "
+        "where tenant_id = :t"
     ),
 }
 
@@ -236,7 +250,7 @@ async def test_ac3_a_duplicate_inside_one_tenant_is_refused_by_the_per_tenant_ke
     schema = settings.db_test_schema
     async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
         await add_tenant_b_organisation(conn)
-        await add_tenant_b_rows(conn, ref="APT-000777")
+        await add_tenant_b_rows(conn, schema, ref="APT-000777")
     refused: dict[str, str | None] = {}
     params: dict[str, object] = {"t": TENANT_B_ID, "phone": PHONE, "tg": TELEGRAM_ID}
     for expected, statement in DUPLICATES_IN_TENANT_B.items():
@@ -250,8 +264,8 @@ async def test_ac3_a_duplicate_inside_one_tenant_is_refused_by_the_per_tenant_ke
 async def test_ac3_ac4_global_keys_are_replaced_by_tenant_leading_keys(
     settings: Settings, migrator_engine: AsyncEngine
 ) -> None:
-    """Section 4.4: the global keys are gone, the per-tenant keys lead with tenant_id, and the double-booking
-    guard keeps its name and status = 'booked' predicate with tenant_id leading (P2-S04-AC4 in R0)."""
+    """Section 4.4: the global keys are gone, the per-tenant keys lead with tenant_id, and so does the
+    double-booking guard (P2-S04-AC4)."""
     schema = settings.db_test_schema
     definitions = await index_definitions(migrator_engine, schema)
     constraints = await constraint_types(migrator_engine, schema)
@@ -300,7 +314,7 @@ async def test_m10_the_names_services_map_are_the_names_of_the_keys(
     slot = {name for table, name, d in keys if table == "appointments" and "doctor_id" in d}
     username = {name for table, name, d in keys if table == "staff_users" and "username" in d}
     topic = {name for table, name, d in keys if table == "clinic_info" and "topic" in d}
-    assert slot == {"ux_appt_doctor_start_booked", "ex_appt_no_overlap"}
+    assert slot == {"ux_appointments_slot_active", "ex_appointments_no_overlap"}
     assert slot <= DOUBLE_BOOKING_CONSTRAINTS
     assert username == {"ux_staff_users_tenant_username"}
     assert username <= USERNAME_TAKEN_CONSTRAINTS
@@ -317,6 +331,7 @@ async def test_downgrade_restores_the_phase1_keys_without_changing_a_row(
     async with session_factory() as session:
         doctor = await make_doctor(session)
         patient = await make_patient(session, phone=PHONE, telegram_user_id=TELEGRAM_ID)
+        await make_clinic_settings(session)  # 0011 makes the branch from them on the way back up
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         await session.commit()
     before = await fingerprints(migrator_engine, schema)

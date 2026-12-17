@@ -1,12 +1,15 @@
 """Synthetic rows for integration tests. Phones use the NANPA fictional range +1 202-555-01xx."""
 
+import uuid
 from datetime import UTC, datetime, time, timedelta
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from clinic.db.models import Appointment, Doctor, DoctorSchedule, Patient
+from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID
 from seed import CLINIC
 
 if TYPE_CHECKING:
@@ -18,6 +21,17 @@ EMERGENCY_PHRASES: tuple[str, ...] = tuple(CLINIC["emergency_phrases"])
 
 def fictional_phone() -> str:
     return f"+1202555{next(_phone_suffix) % 100 + 100:04d}"
+
+
+async def add_main_branch(conn: AsyncConnection, schema: str, branch_id: uuid.UUID) -> None:
+    """The first branch of the tenant in context, as revision 0011 makes tenant 1's."""
+    await conn.execute(
+        text(
+            f'INSERT INTO "{schema}".branches (id, code, name, kind, address, phone, status) '  # noqa: S608  # schema from the test settings
+            "VALUES (:id, 'main', 'Main', 'clinic', '12 Example Road', '+12025550100', 'active')"
+        ),
+        {"id": branch_id},
+    )
 
 
 async def make_doctor(
@@ -81,6 +95,7 @@ async def make_appointment(
     appointment = Appointment(
         doctor_id=doctor.id,
         patient_id=patient.id,
+        branch_id=TENANT_1_MAIN_BRANCH_ID,
         start_time=start,
         end_time=start + timedelta(minutes=minutes),
         status=status,

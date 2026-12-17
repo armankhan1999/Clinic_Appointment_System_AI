@@ -18,16 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.config import Settings
 from clinic.services.booking import DOUBLE_BOOKING_CONSTRAINTS, constraint_name
-from clinic.shared.tenancy import TENANT_1_ID
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
 
 from .conftest import run_alembic
 from .test_tenant_foundation import reset_engines, schema_tx
 
 START = datetime(2031, 1, 6, 4, 0, tzinfo=UTC)
 QUARTER = timedelta(minutes=15)
-BRANCH, DOCTOR, PATIENT, STAFF = (uuid.UUID(f"0190a5f2-0000-7000-8000-0000000002{n:02d}") for n in range(4))
+DOCTOR, PATIENT, STAFF = (uuid.UUID(f"0190a5f2-0000-7000-8000-0000000002{n:02d}") for n in range(3))
 PARENTS = (
-    "insert into branches (id, code, name) values (:branch, 'north', 'North')",
     "insert into doctors (id, name, specialty) values (:doctor, 'Dr. Iyer', 'General Physician')",
     "insert into patients (id, telegram_user_id, phone, full_name, consent_at, consent_source, "
     "registered_via) values (:patient, 7001, '+919900000001', 'Asha Verma', now(), 'telegram', 'bot')",
@@ -54,7 +53,7 @@ HOLD = text(
 
 def slot(start: datetime = START, **more: Any) -> dict[str, Any]:
     return {
-        "patient": PATIENT, "doctor": DOCTOR, "branch": BRANCH, "staff": STAFF,
+        "patient": PATIENT, "doctor": DOCTOR, "branch": TENANT_1_MAIN_BRANCH_ID, "staff": STAFF,
         "start": start, "end": start + QUARTER, **more,
     }  # fmt: skip
 

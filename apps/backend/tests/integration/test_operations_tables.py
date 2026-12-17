@@ -27,7 +27,8 @@ from .test_tenant_policies import deleting, every, run_each, updating
 
 # One row per table, parents first. A tenant's rows share one id, so each reference names it.
 PARENTS = {
-    "branches": "insert into branches (id, code, name) values (:x, 'north', 'North')",
+    "branches": "insert into branches (id, code, name, kind, address, city, state_code, pincode, phone) "
+    "values (:x, 'north', 'North', 'hospital', '1 North Road', 'Bengaluru', 'KA', '560001', '+12025550100')",
     "staff_users": "insert into staff_users (id, email, display_name) values "
     "(:x, 'lead@hospital.example', 'Lead')",
     "roles": "insert into roles (id, code, name) values (:x, 'front_desk', 'Front desk')",
