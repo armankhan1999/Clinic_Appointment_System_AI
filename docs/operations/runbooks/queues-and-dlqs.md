@@ -20,8 +20,8 @@ Nothing here needs an operator yet, and there is no shared queue to look at:
 |---|---|---|
 | Queues in AWS, their alarms and permissions | Not built | P4-S02-T01, T02 (decision D-70) |
 | Queue adapter | `LocalQueue` only: messages live in the memory of one process, so no other process sees them and a restart loses them | The SQS adapter (decision D-70) |
-| Outbox relay, which fills most queues | Built into the worker. It runs only together with consumers, so today it runs nowhere: new `outbox_events` rows wait | The first handler |
-| Consumers | The base and the worker's poll loops are built; no queue has a handler, so the worker refuses to start for any queue | Each feature's handler |
+| Outbox relay, which fills most queues | Runs in every worker that has `LOCAL_OBJECT_DIR`. It sends one message to each handler of the event; an event without a handler is marked published |  |
+| Consumers | The worker runs the handlers in `SUBSCRIPTIONS` (`entrypoints/worker.py`) | Each feature's handler |
 | Redrive and replay from the operations console | Not built | P4-S06-T01 |
 
 The rest of this page describes the code that exists and the procedure for when those parts arrive.
@@ -89,7 +89,7 @@ tenant is wrong. Their `event_id` leads to the outbox row.
 | `missing_tenant` | The tenant is absent, malformed, or not the same in the attribute and the body. No handler ran and no data was read | Treat it as a security event ([`incident-response.md`](../incident-response.md)): find the sender. **Never redrive it** |
 | `unsupported_version` | This release does not know the event type or version. Usual during a rollout or after a rollback | Deploy the release that knows it, then redrive |
 | `payload_missing` | The event was too large for a message and its stored copy is not in the object store | Find out why the copy is gone. A redrive fails the same way unless the copy is back: replay the source row |
-| `max_receives` with `last_error_class` | The handler failed every time. `MalformedEnvelopeError`: the body is not an envelope, so find the sender instead | Fix the cause, then redrive |
+| `max_receives` with `last_error_class` | The handler that the attribute `handler` names failed every time; the event's other handlers are not affected. `UnknownHandlerError`: this release has no such handler, as after a rollback. `MalformedEnvelopeError`: the body is not an envelope, so find the sender instead | Fix the cause, then redrive |
 | `max_receives` without `last_error_class` | No handler reported the last try: the worker crashed, or a deploy stopped it and the message had no receive left | Look for `shutdown_incomplete` and `queue_message_returned` in the log at that time. If a deploy was the cause, redrive |
 
 ## Decide: redrive, replay or leave

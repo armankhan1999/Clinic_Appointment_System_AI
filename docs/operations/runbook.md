@@ -38,11 +38,11 @@ exits 1.
 |---|---|
 | `uv run python -m clinic.entrypoints.api` | The staff API; the same server as `python -m clinic.api` and `clinic-api` |
 | `uv run python -m clinic.entrypoints.gateway` | Webhook gateway on `GATEWAY_PORT` (default 8000, so set another port next to the API); needs `META_APP_SECRETS` and `DB_GATEWAY_PASSWORD` (role `clinic_gateway`, which `/readyz` uses). Serves `/healthz` and `/readyz` only until the provider routes arrive (P4-S04-T02) |
-| `uv run python -m clinic.entrypoints.worker [--queues <list>]` | Without queues (the default): logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082), until SIGTERM. With `--queues` or `WORKER_QUEUES`: logs `worker_refused` and exits 78, because no queue has a consumer yet. The poll loops (P4-S03-T01) and the outbox relay (P4-S01-T03) are built; the first handlers and the SQS adapter (decision D-70) are not. A worker with handlers also needs `LOCAL_OBJECT_DIR`, and must consume every queue that events are routed to |
+| `uv run python -m clinic.entrypoints.worker [--queues <list>]` | With `LOCAL_OBJECT_DIR`: runs the outbox relay and consumes the queues of `--queues` or `WORKER_QUEUES`, by default every queue that has a handler, until SIGTERM. While queues live in its memory (decision D-70) it must consume every queue that has a handler, and only one worker may run. Without `LOCAL_OBJECT_DIR` and without a list: logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082) |
 | `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:SCHEDULER_HEALTH_PORT` (default 8083), until SIGTERM: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
 | `uv run python -m clinic.entrypoints.migrate [--schema-set dev\|test]` | Upgrades the platform history, then the tenant history, to head (human-run; see [Database](#database)) |
 
-Once a worker has a consumer (backend LLD 8.4):
+While the worker runs (backend LLD 8.4):
 
 - Its `/readyz` also reports each queue, whatever the status: `{"status": "ready", "queues": {"<name>":
   {"state": "polling", "last_successful_poll": "<UTC time>"}}}`. A poll that finds nothing also counts. States:
@@ -101,7 +101,7 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | `conversation_failed`, `telegram_handler_error` | error | Unexpected error while handling a message; the patient got a short apology | Investigate with the `request_id` |
 | `readiness_failed` | warning | `/readyz` could not reach the database | Network or Supabase status |
 | `shutdown_incomplete` | error | A worker or scheduler still had work running 30 s after SIGTERM; that work was cancelled and the process exited 1 (an unacknowledged message is delivered again) | Find the slow unit by `process`; check the database |
-| `worker_refused` | error | The worker exited 78: a queue it was told to consume has no consumer in this release, or `WORKER_CONCURRENCY` is lower than the number of queues | Correct `--queues`, `WORKER_QUEUES` or `WORKER_CONCURRENCY` (`reason` says which) |
+| `worker_refused` | error | The worker exited 78: a queue it was told to consume has no handler in this release, it leaves out a queue that has one, `LOCAL_OBJECT_DIR` is not set, or `WORKER_CONCURRENCY` is lower than the number of queues | Correct the setting that `reason` names |
 | `worker_receiving_paused`, `worker_receiving_resumed` | error, info | The database stopped answering and the worker receives nothing until it does; logged once per outage | Network or Supabase status; no action on the queues |
 | `queue_poll_failing`, `queue_poll_recovered` | error, info | A queue could not be polled, or a handled message not deleted; retried with up to 30 s between tries, logged once per outage | Check the queue service; `error` names the kind of failure |
 | `queue_message_returned` | info | At shutdown a message went back to its queue unhandled; another worker takes it | None for occasional lines; many at each deploy → a handler is slower than 25 s |

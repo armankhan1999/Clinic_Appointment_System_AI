@@ -40,8 +40,8 @@ class EventSchema:
     version: int
     aggregate_type: str
     fields: Mapping[str, FieldKind]  # every field is required
-    # Where the relay sends the event: one message per queue (LLD 8.2, last column; 8.3). Part of the
-    # registration, so an event that no queue gets cannot be written.
+    # Where the event's handlers may read it (LLD 8.2, last column). Part of the registration, so whether its
+    # events need a FIFO queue is decided once, not by each subscription (messaging/subscriptions.py).
     queues: tuple[str, ...]
     # The payload id that, after the tenant, names the FIFO message group (`tenant_id:<id>`, LLD 8.3), for
     # events whose consumers must see one aggregate's changes in order.

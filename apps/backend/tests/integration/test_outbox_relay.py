@@ -4,7 +4,7 @@ the queue loses nothing and raises the alert, and a crash between send and mark 
 under the same id.
 
 The queue is the local adapter behind its port. What consumers do with the repeated message is P4-S01-T04
-(test_consumer_tenancy.py).
+(test_consumer_dedupe.py).
 """
 
 import asyncio
@@ -27,16 +27,18 @@ from clinic.entrypoints import relaying
 from clinic.entrypoints.lifecycle import Drain
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import load_settings
-from clinic.entrypoints.worker import Subscription, relay_and_consume
+from clinic.entrypoints.worker import relay_and_consume
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
 from clinic.shared.events import APPOINTMENT_BOOKED
 from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.messaging import relay as relay_module
+from clinic.shared.messaging.consumer import Handler
 from clinic.shared.messaging.envelope import Envelope, parse_envelope
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.queue import OutgoingMessage
 from clinic.shared.messaging.relay import OutboxRelay
+from clinic.shared.messaging.subscriptions import Subscription
 from clinic.shared.observability import configure_logging
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.tenancy import Actor, TenantContext
@@ -80,6 +82,14 @@ def never() -> bool:
     return False
 
 
+async def never_called(_envelope: Envelope, _uow: UnitOfWork) -> None:
+    raise AssertionError
+
+
+def relayed_to(handler: Handler, name: str = "tests.relay") -> Subscription:
+    return Subscription(name=name, queue=QUEUE, events=(APPOINTMENT_BOOKED,), handler=handler)
+
+
 def context(tenant_id: UUID) -> TenantContext:
     return TenantContext(
         tenant_id=tenant_id,
@@ -115,7 +125,8 @@ def clock() -> FakeClock:
 def new_relay(queue: Queue, router: DbRouter, clock: FakeClock, tmp_path: Path) -> Callable[[], OutboxRelay]:
     """Each call is another worker process: it remembers nothing of the relays before it."""
     producer = QueueProducer(port=queue, objects=LocalObjectStore(tmp_path))
-    return lambda: OutboxRelay(producer=producer, router=router, clock=clock)
+    handlers = [relayed_to(never_called)]
+    return lambda: OutboxRelay(producer=producer, subscriptions=handlers, router=router, clock=clock)
 
 
 async def commit(
@@ -402,9 +413,9 @@ async def test_the_worker_carries_a_committed_event_to_its_handler_and_stops_on_
         seen.append((envelope.event_id, visible or 0))  # its own tenant's
         signal.raise_signal(signal.SIGTERM)
 
-    subscription = Subscription(name="tests.relay", queue=QUEUE, handler=handler)
     settings = load_settings("worker", WorkerSettings)
-    assert await asyncio.wait_for(relay_and_consume(settings, [subscription], router), 60) == 0
+    work = relay_and_consume(settings, [QUEUE], [relayed_to(handler)], router)
+    assert await asyncio.wait_for(work, 60) == 0
     assert seen == [(event_id, 1)]
     [row] = (await rows_of(router, TENANT_A)).values()
     assert (row.published_at is not None, row.attempts) == (True, 1)
