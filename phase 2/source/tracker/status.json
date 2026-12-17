@@ -1327,16 +1327,16 @@
    "note": "Being built on a short branch since 17 Dec 2026."
   },
   "P4-S01-T03": {
-   "status": "doing",
+   "status": "done",
    "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "commit": "ff93f74",
+   "note": "Events published in commit order per aggregate; an outage loses nothing. Lag up to 4.6 s measured from here."
   },
   "P4-S01-T04": {
-   "status": "doing",
+   "status": "done",
    "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "commit": "747a65d",
+   "note": "Each event handled once per consumer and hospital, also after a crash."
   },
   "P7-S10-T05": {
    "status": "done",
@@ -1433,6 +1433,24 @@
    "date": "17 Dec 2026",
    "commit": "76970ad",
    "note": "Patient API with the public hospital details and browser security reports. Rate limits come with P2-S08-T02 before it is exposed."
+  },
+  "P4-S03-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "74d8c06",
+   "note": "Worker polls the queues with bounded concurrency and stops cleanly. Local queue; SQS comes with the cloud work."
+  },
+  "P4-S05-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "4bf27f2",
+   "note": "One policy for outbound HTTP calls: time limits, jittered retries, no secrets in logs."
+  },
+  "P4-S02-T06": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "200a121",
+   "note": "Queues, dead letters and redrive described."
   }
  },
  "log": [
@@ -2150,6 +2168,51 @@
    "status": "done",
    "commit": "f38141f",
    "note": "Prompts are versioned files with a content hash, author and evaluation run; a changed tool needs a new version."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S03-T01"
+   ],
+   "status": "done",
+   "commit": "74d8c06",
+   "note": "Worker polls the queues with bounded concurrency and stops cleanly. Local queue; SQS comes with the cloud work."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S05-T01"
+   ],
+   "status": "done",
+   "commit": "4bf27f2",
+   "note": "One policy for outbound HTTP calls: time limits, jittered retries, no secrets in logs."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S02-T06"
+   ],
+   "status": "done",
+   "commit": "200a121",
+   "note": "Queues, dead letters and redrive described."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S01-T03"
+   ],
+   "status": "done",
+   "commit": "ff93f74",
+   "note": "Events published in commit order per aggregate; an outage loses nothing. Lag up to 4.6 s measured from here."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S01-T04"
+   ],
+   "status": "done",
+   "commit": "747a65d",
+   "note": "Each event handled once per consumer and hospital, also after a crash."
   }
  ]
 }
