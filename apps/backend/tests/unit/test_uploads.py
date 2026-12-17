@@ -14,7 +14,12 @@ from uuid import UUID
 
 import pytest
 
-from clinic.shared.errors import MissingTenantContext, ValidationProblem
+from clinic.shared.errors import (
+    MissingTenantContext,
+    PayloadTooLargeError,
+    ProblemError,
+    UnsupportedMediaTypeError,
+)
 from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.object_store import ObjectKey, QuarantinedObjectError
 from clinic.shared.observability import configure_logging
@@ -205,15 +210,24 @@ def stored(root: Path) -> list[str]:
     return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
 
 
+STATUSES = {
+    "type_not_allowed": (415, "UNSUPPORTED_MEDIA_TYPE"),
+    "content_mismatch": (415, "UNSUPPORTED_MEDIA_TYPE"),
+    "too_large": (413, "PAYLOAD_TOO_LARGE"),
+    "empty": (422, "VALIDATION_ERROR"),
+    "size_mismatch": (422, "VALIDATION_ERROR"),
+}
+
+
 async def refused(
     store: LocalObjectStore, data: bytes, declared: str, policy: UploadPolicy = ANY_TYPE, **options: Any
 ) -> tuple[str, str]:
-    """The one entry of `errors[]` as (code, message)."""
-    with pytest.raises(ValidationProblem) as caught:
+    """The one entry of `errors[]` as (code, message); its code decides the status."""
+    with pytest.raises(ProblemError) as caught:
         await quarantine_upload(store, policy, Source(data), declared_type=declared, **options)
-    assert (caught.value.status, caught.value.code) == (422, "VALIDATION_ERROR")
     [error] = caught.value.extensions["errors"]
     assert error["pointer"] == "/file"
+    assert (caught.value.status, caught.value.code) == STATUSES[error["code"]]
     return error["code"], error["message"]
 
 
@@ -294,7 +308,7 @@ async def test_ac5_a_declared_type_outside_the_features_list_is_refused_unread(
     store: LocalObjectStore, root: Path, declared: str
 ) -> None:
     source = Source(PNG)
-    with pytest.raises(ValidationProblem) as caught:
+    with pytest.raises(UnsupportedMediaTypeError) as caught:
         await quarantine_upload(store, PHOTOS, source, declared_type=declared)
     [error] = caught.value.extensions["errors"]
     assert (error["code"], error["message"]) == ("type_not_allowed", "Must be one of: image/jpeg, image/png.")
@@ -505,19 +519,143 @@ def test_package_xml_cannot_unpack_to_more_than_the_limit() -> None:
         assert peak < 2 * MAX_PACKAGE_XML_BYTES
 
 
-def test_an_archive_that_two_programs_would_read_differently_is_refused() -> None:
-    """One reads the list of contents, another the headers in front of the files, a third stops at a NUL."""
-    second = DOCX.index(b"PK\x03\x04", 4)
-    for at in (second + 14, second + 18, second + 22, second + 30):  # checksum, two sizes, name
-        assert detected_type(DOCX[:at] + bytes([DOCX[at] ^ 1]) + DOCX[at + 1 :]) is None
-    streamed = docx(stream=True)
-    sizes = streamed.index(b"PK\x07\x08") + 8
-    assert detected_type(streamed[:sizes] + bytes([streamed[sizes] ^ 1]) + streamed[sizes + 1 :]) is None
+def patched(data: bytes, at: int, value: bytes) -> bytes:
+    return data[:at] + value + data[at + len(value) :]
+
+
+def listed_at(data: bytes, name: str) -> tuple[int, int]:
+    """Where the header in front of a file and its entry in the list of contents start."""
+    listed = data.rindex(name.encode()) - 46
+    return struct.unpack_from("<I", data, listed + 42)[0], listed
+
+
+def test_the_header_in_front_of_a_file_says_what_the_list_says() -> None:
+    """One program reads the list of contents, another the headers in front of the files."""
+    here, listed = listed_at(DOCX, "word/styles.xml")
+    for field, size in {
+        6: 2,
+        8: 2,
+        14: 4,
+        18: 4,
+        22: 4,
+        30: 1,
+    }.items():  # flags, method, checksum, sizes, name
+        assert detected_type(patched(DOCX, here + field, bytes([DOCX[here + field] ^ 2]))) is None, (
+            field,
+            size,
+        )
+    same_in_both = patched(patched(DOCX, here + 6, b"\x02"), listed + 8, b"\x02")  # "best compression"
+    assert detected_type(same_in_both) is FileType.DOCX
+    here_stored, listed_stored = listed_at(stored := docx(first={"word/a.bin": b"hidden"}), "word/a.bin")
+    for field in (0, 3):  # nothing is said to be in it, or more than there is
+        shorter = patched(
+            patched(stored, here_stored + 22, bytes([field])), listed_stored + 24, bytes([field])
+        )
+        assert detected_type(shorter) is None
+
+    encrypted = patched(patched(DOCX, here + 6, b"\x01"), listed + 8, b"\x01")
+    assert detected_type(encrypted) is None
+
+
+def test_sizes_that_follow_the_file_leave_zeros_or_the_same_in_front() -> None:
+    data = docx({"word/styles.xml": "<styles/>" * 9}, stream=True)
+    here, listed = listed_at(data, "word/styles.xml")
+    sizes = data[listed + 16 : listed + 28]
+    assert data[here + 14 : here + 26] == bytes(12)
+    assert detected_type(data) is FileType.DOCX
+    assert detected_type(patched(data, here + 14, sizes)) is FileType.DOCX
+    for field in (0, 4, 8):
+        assert detected_type(patched(data, here + 14 + field, b"\x07")) is None
+    record = data.index(b"PK\x07\x08", here)
+    for field in (4, 8, 12):
+        assert detected_type(patched(data, record + field, bytes([data[record + field] ^ 1]))) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "word\\a.xml",
+        "/word/a.xml",
+        "word//a.xml",
+        "word/./a.xml",
+        "word/../a.xml",
+        "../a.xml",
+        "word/a.xml.",  # Windows drops the dot
+        "word./a.xml",
+        "word/a\x01.xml",
+        "word/a\x7f.xml",
+        "word/%61.xml",
+        "word/%2E%2e/a.xml",
+        "word%2Fa.xml",
+        "word%5ca.xml",
+        "word/a%00.xml",
+        "word/a%.xml",
+        "word/a%zz.xml",
+        "word//",
+    ],
+)
+def test_a_part_name_with_a_second_spelling_is_refused(name: str) -> None:
+    """`replace` because zipfile itself rewrites some of these names."""
+    plain = "n" * len(name)
+    data = docx({plain: "" if name.endswith("/") else "x"})
+    assert detected_type(data) is FileType.DOCX
+    assert detected_type(data.replace(plain.encode(), name.encode())) is None
+
+
+@pytest.mark.parametrize(
+    "name", ["word/a b.xml", "word/a%20b.xml", "word/चित्र.png", "word/.a/b..c.xml", "word/"]
+)
+def test_other_part_names_are_accepted(name: str) -> None:
+    assert detected_type(docx({name: ""})) is FileType.DOCX
+
+
+def test_a_folder_holds_nothing_and_no_name_comes_twice() -> None:
+    folder = docx({"word/media_": "x"})
+    assert detected_type(folder) is FileType.DOCX
+    assert detected_type(folder.replace(b"word/media_", b"word/media/")) is None
 
     for other in (b"[content_types].XML", b"[Content_Types].xm\0"):
         twice = docx({"[Content_Types].xm_": GOOD_TYPES})
         assert detected_type(twice) is FileType.DOCX
         assert detected_type(twice.replace(b"[Content_Types].xm_", other)) is None
+
+
+UNICODE_PATH = struct.pack("<HHBI", 0x7075, 5 + 17, 1, 0) + b"word/document.xml"
+PADDING = struct.pack("<HHHH", 0xA220, 8, 0xA028, 0) + bytes(4)
+
+
+@pytest.mark.parametrize(
+    ("extra", "accepted"),
+    [
+        (PADDING, True),
+        (struct.pack("<HHIHHQQQ", 0x000A, 32, 0, 1, 24, 0, 0, 0), True),
+        (struct.pack("<HHBI", 0x5455, 5, 1, 0), False),
+        (PADDING + PADDING, True),
+        (UNICODE_PATH, False),
+        (PADDING + UNICODE_PATH, False),
+        (struct.pack("<HHQQ", 0x0001, 16, 1, 1), False),  # ZIP64 sizes
+        (struct.pack("<HH", 0x9901, 0), False),  # encryption
+        (PADDING + b"\x00", False),
+        (PADDING[:-1], False),
+        (b"\x20\xa2", False),
+        (struct.pack("<HH", 0xA220, 400), False),
+    ],
+)
+def test_extra_fields_hold_times_or_padding_only(extra: bytes, accepted: bool) -> None:
+    """Such a field can give a file another name or size for the programs that read it."""
+    here, listed = listed_at(DOCX, "word/styles.xml")
+    end = len(DOCX) - 22
+    name = len("word/styles.xml")
+    size = struct.pack("<H", len(extra))
+
+    in_list = patched(DOCX, listed + 30, size)
+    in_list = in_list[: listed + 46 + name] + extra + in_list[listed + 46 + name :]
+    list_bytes = struct.unpack_from("<I", DOCX, end + 12)[0] + len(extra)
+    in_list = patched(in_list, end + len(extra) + 12, struct.pack("<I", list_bytes))
+
+    in_front = with_gap(patched(DOCX, here + 28, size), here + 30 + name, extra)
+    for data in (in_list, in_front):
+        assert (detected_type(data) is FileType.DOCX) is accepted
 
 
 async def test_an_archive_cannot_make_the_check_expensive() -> None:
@@ -538,15 +676,28 @@ def test_damaged_files_have_no_type_and_never_raise() -> None:
     assert detected_type(DOCX[:-2] + b"\x05\x00") is None, "the end promises a comment that is not there"
 
 
-def test_an_archive_with_a_second_list_of_contents_is_refused() -> None:
-    """ZIP64 readers follow a locator in front of the end record to another list than the one checked here."""
-    last = zipfile.ZipInfo("word/styles.xml")
-    last.comment = b"PK\x06\x07" + bytes(16)
-    file = io.BytesIO(docx())
+def with_last(**attributes: bytes) -> bytes:
+    """DOCX and one file more, listed last, with a comment or extra fields."""
+    last = zipfile.ZipInfo("word/last.xml")
+    for name, value in attributes.items():
+        setattr(last, name, value)
+    file = io.BytesIO(DOCX)
     with zipfile.ZipFile(file, "a") as made:
         made.writestr(last, "x")
-    assert detected_type(file.getvalue()) is None
-    assert detected_type(file.getvalue().replace(b"PK\x06\x07", b"note")) is FileType.DOCX
+    return file.getvalue()
+
+
+def test_a_listed_file_has_no_comment() -> None:
+    assert detected_type(with_last()) is FileType.DOCX
+    assert detected_type(with_last(comment=b"x")) is None
+
+
+def test_an_archive_with_a_second_list_of_contents_is_refused() -> None:
+    """ZIP64 readers follow a locator in front of the end record to another list than the one checked here. It
+    can stand inside a field that is allowed."""
+    data = with_last(extra=struct.pack("<HH", 0x000A, 20) + b"PK\x06\x07" + bytes(16))
+    assert detected_type(data) is None
+    assert detected_type(data.replace(b"PK\x06\x07", b"time")) is FileType.DOCX
 
 
 async def test_ac5_size_is_counted_not_believed(store: LocalObjectStore, root: Path) -> None:
@@ -561,7 +712,7 @@ async def test_ac5_size_is_counted_not_believed(store: LocalObjectStore, root: P
     )  # fmt: skip
 
     endless = Source(b"a" * (50 * CHUNK_BYTES))
-    with pytest.raises(ValidationProblem) as caught:
+    with pytest.raises(PayloadTooLargeError) as caught:
         await quarantine_upload(store, policy, endless, declared_type="text/csv", declared_size=10)
     [error] = caught.value.extensions["errors"]
     assert (error["code"], error["message"]) == ("too_large", "Must be at most 196608 bytes.")
@@ -569,7 +720,7 @@ async def test_ac5_size_is_counted_not_believed(store: LocalObjectStore, root: P
     assert sum(endless.reads) <= policy.max_bytes + CHUNK_BYTES, "stops at the limit"
 
     declared_too_large = Source(CSV)
-    with pytest.raises(ValidationProblem):
+    with pytest.raises(PayloadTooLargeError):
         await quarantine_upload(
             store, policy, declared_too_large, declared_type="text/csv", declared_size=policy.max_bytes + 1
         )
@@ -599,9 +750,9 @@ async def test_neither_the_answer_nor_the_log_holds_anything_of_the_file(
 ) -> None:
     """`quarantine_upload` takes no file name: a name is often a patient's name, and never a path."""
     configure_logging("DEBUG")
-    with pytest.raises(ValidationProblem) as caught:
+    with pytest.raises(UnsupportedMediaTypeError) as caught:
         await quarantine_upload(store, PHOTOS, Source(b"Asha Rao 9876543210"), declared_type="image/png")
-    with pytest.raises(ValidationProblem) as declared:
+    with pytest.raises(UnsupportedMediaTypeError) as declared:
         await quarantine_upload(store, PHOTOS, Source(PNG), declared_type="asha-rao/x-ray")
     said = (
         json.dumps([caught.value.extensions, declared.value.extensions])

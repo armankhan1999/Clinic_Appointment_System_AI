@@ -1104,7 +1104,7 @@ P7 = epic(
                 ac(
                     "a file upload",
                     "its declared type, detected type or size is outside the allowed list for that feature",
-                    "it is rejected with 422 before storage; accepted files land in the quarantine prefix until the malware scan passes",
+                    "it is rejected before storage (413 `payload_too_large` over the size, 415 `unsupported_media_type` for the type, 422 when it is empty or incomplete); accepted files land in the quarantine prefix until the malware scan passes",
                 ),
             ],
             depends_on=("P7-S01",),
