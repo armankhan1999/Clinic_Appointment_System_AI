@@ -31,7 +31,7 @@ from clinic.services.handoff import HandoffService
 from clinic.services.patients import PatientService, PatientView
 from clinic.shared.tenancy import TENANT_1_ID, tenant_scope
 
-from .agent_doubles import NOT_A_KEY, ROUTING, gemini_answering
+from .agent_doubles import NOT_A_KEY, PROMPT, ROUTING, gemini_answering
 from .test_agent_parts import VIEW
 from .test_observability_tenant import TENANT_A, TENANT_B, context, log_events
 
@@ -88,7 +88,11 @@ class Provider:
     async def call(self, timeout_seconds: float = 8.0) -> LlmTurn:
         route = replace(ROUTE, timeout_seconds=timeout_seconds)
         return await self.llm.generate(
-            route=route, system="rules", transcript=[UserText("my private question")], tools=[]
+            route=route,
+            system="rules",
+            temperature=0.2,
+            transcript=[UserText("my private question")],
+            tools=[],
         )
 
 
@@ -236,7 +240,7 @@ async def no_audit(entry: AuditEntry) -> None:
 async def run_turn(provider: Provider, *, budget_seconds: float = 25.0) -> str | None:
     loop = AgentLoop(provider.llm, ToolRegistry([]), no_audit, routing=ROUTING, budget_seconds=budget_seconds)
     ctx = ToolContext(patient_id=TENANT_A, request_id="req-1")
-    return (await loop.run(ctx, ConversationMemory(), 1, "hello", "rules")).stopped
+    return (await loop.run(ctx, ConversationMemory(), 1, "hello", PROMPT)).stopped
 
 
 @pytest.mark.parametrize("outcome", [refusal(503), refusal(429, retry_info("1.9s")), HANGS])

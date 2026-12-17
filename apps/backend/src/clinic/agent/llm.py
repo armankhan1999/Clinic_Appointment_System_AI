@@ -133,6 +133,7 @@ class LLM(Protocol):
         *,
         route: ModelRoute,
         system: str,
+        temperature: float,
         transcript: Sequence[TranscriptItem],
         tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn: ...
@@ -191,6 +192,7 @@ class GeminiLLM:
         *,
         route: ModelRoute,
         system: str,
+        temperature: float,
         transcript: Sequence[TranscriptItem],
         tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
@@ -208,7 +210,7 @@ class GeminiLLM:
             system_instruction=system,
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-            temperature=0.2,
+            temperature=temperature,
             max_output_tokens=route.max_output_tokens,
             thinking_config=types.ThinkingConfig(
                 thinking_level=types.ThinkingLevel(route.thinking_level.upper())

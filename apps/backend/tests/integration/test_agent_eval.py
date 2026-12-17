@@ -17,7 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.agent.llm import GeminiLLM
-from clinic.agent.prompt import PROMPT_VERSION
+from clinic.agent.prompt import ACTIVE_PROMPT
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.config import Settings
 from clinic.db.models import ClinicInfo, Doctor
@@ -74,7 +74,7 @@ def eval_results(settings: Settings) -> Iterator[list[ScenarioResult]]:
     meta = {
         "model": f"{default.model} (hard turns: {hard.model})",
         "routing_version": str(routing.version),
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": ACTIVE_PROMPT.version_id,
         "started_at": _started.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "runs": str(RUNS),
         "clock": NOW.isoformat(),

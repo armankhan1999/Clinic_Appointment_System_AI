@@ -24,7 +24,7 @@ from clinic.domain.results import FAILURE_CODES, ResultCode
 from clinic.observability import configure_logging
 from clinic.runtime import build_bot_runtime
 
-from .agent_doubles import gemini_answering
+from .agent_doubles import PROMPT, gemini_answering
 from .test_config import make_settings
 from .test_observability_tenant import RecordingSpan
 
@@ -164,7 +164,7 @@ class Conversation:
         self.code = code
         self.provider.add(*[call_part("c2ln")] * tool_calls, text_part("done"))
         ctx = ToolContext(patient_id=PATIENT, request_id="req-1")
-        return await self.loop.run(ctx, self.memory, key, text, "rules")
+        return await self.loop.run(ctx, self.memory, key, text, PROMPT)
 
     async def model_of_next_turn(self, **turn: Any) -> str:
         seen = len(self.provider.models)
@@ -173,12 +173,12 @@ class Conversation:
         return model
 
 
-async def test_a_booking_turn_asks_flash_lite_with_the_tables_limits() -> None:
+async def test_a_booking_turn_asks_flash_lite_with_the_tables_limits_and_the_prompts_temperature() -> None:
     talk = Conversation()
     outcome = await talk.turn(tool_calls=1)
     assert outcome.text == "done"
     assert talk.provider.models == [LITE, LITE]
-    assert talk.provider.bodies[0]["generationConfig"] == {"temperature": 0.2, "maxOutputTokens": 1024}
+    assert talk.provider.bodies[0]["generationConfig"] == {"temperature": 0.4, "maxOutputTokens": 1024}
 
 
 async def test_the_turn_after_two_failed_tool_calls_asks_flash() -> None:
@@ -294,6 +294,7 @@ async def test_the_chosen_model_is_on_the_run_its_audit_rows_its_log_line_and_it
         ("patient_turn", "hard", FLASH, "reply", 1),
     ]
     assert all(t["routing_version"] == 1 and t["duration_ms"] >= 0 for t in turns)
+    assert {t["prompt_version"] for t in turns} == {PROMPT.version_id}
     assert "secret question" not in output
 
 

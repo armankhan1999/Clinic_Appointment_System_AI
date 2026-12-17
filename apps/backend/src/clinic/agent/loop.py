@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.agent.grounding import is_grounded, sources_from
 from clinic.agent.llm import LLM, LlmTurn, LlmUnavailableError, ModelTurn, ToolCall, ToolResults, UserText
 from clinic.agent.memory import ConversationMemory
+from clinic.agent.prompt import SystemPrompt
 from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult
 from clinic.assistant.prompts.routing import ModelRoute, RoutingTable
 from clinic.domain.results import FAILURE_CODES, ResultCode
@@ -70,7 +71,12 @@ class AgentLoop:
         self._budget = budget_seconds
 
     async def run(
-        self, ctx: ToolContext, memory: ConversationMemory, user_key: int, user_text: str, system_prompt: str
+        self,
+        ctx: ToolContext,
+        memory: ConversationMemory,
+        user_key: int,
+        user_text: str,
+        prompt: SystemPrompt,
     ) -> AgentOutcome:
         """The budget covers model calls, tool execution and audit writes together (E1-S1-AC3)."""
         started = time.perf_counter()
@@ -83,7 +89,7 @@ class AgentLoop:
         )
         try:
             async with asyncio.timeout(self._budget):
-                outcome = await self._run(route, ctx, memory, user_key, user_text, system_prompt)
+                outcome = await self._run(route, ctx, memory, user_key, user_text, prompt)
         except TimeoutError:
             log.warning("agent_budget_exhausted", budget_s=self._budget)
             outcome = AgentOutcome(None, "llm_error", 0)
@@ -93,6 +99,7 @@ class AgentLoop:
             tier=route.tier,
             model=route.model,
             routing_version=route.routing_version,
+            prompt_version=prompt.version_id,
             outcome=outcome.stopped,
             tool_calls=outcome.tool_calls_made,
             duration_ms=int((time.perf_counter() - started) * 1000),
@@ -116,13 +123,13 @@ class AgentLoop:
         memory: ConversationMemory,
         user_key: int,
         user_text: str,
-        system_prompt: str,
+        prompt: SystemPrompt,
     ) -> AgentOutcome:
         exchange: list[Any] = [UserText(user_text)]
         calls_made = 0
         results_seen: list[tuple[str, ToolResult]] = []
         while True:
-            turn = await self._generate(route, system_prompt, memory.history(user_key) + exchange)
+            turn = await self._generate(route, prompt, memory.history(user_key) + exchange)
             if turn is None:
                 return AgentOutcome(None, "llm_error", calls_made, tuple(results_seen))
             exchange.append(ModelTurn(turn))
@@ -150,10 +157,16 @@ class AgentLoop:
                 results_seen.append((call.name, result))
             exchange.append(ToolResults(results))
 
-    async def _generate(self, route: ModelRoute, system: str, transcript: list[Any]) -> LlmTurn | None:
+    async def _generate(
+        self, route: ModelRoute, prompt: SystemPrompt, transcript: list[Any]
+    ) -> LlmTurn | None:
         try:
             return await self._llm.generate(
-                route=route, system=system, transcript=transcript, tools=self._registry.specs
+                route=route,
+                system=prompt.text,
+                temperature=prompt.temperature,
+                transcript=transcript,
+                tools=self._registry.specs,
             )
         except LlmUnavailableError:
             return None

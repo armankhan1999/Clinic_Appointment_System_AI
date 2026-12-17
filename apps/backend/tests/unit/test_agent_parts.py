@@ -77,7 +77,7 @@ def test_tool_schema_forbids_extra_fields_and_flattens_optionals() -> None:
 
 
 def test_system_prompt_states_scope_and_contains_no_patient_data() -> None:
-    prompt = build_system_prompt(VIEW, date(2030, 1, 9))
+    prompt = build_system_prompt(VIEW, date(2030, 1, 9)).text
     assert "Demo Family Clinic" in prompt
     assert "Wednesday, 9 January 2030" in prompt
     assert "Asia/Kolkata" in prompt
@@ -170,7 +170,9 @@ def _gemini_with_responses(statuses: list[int]) -> tuple[GeminiLLM, list[int], h
 async def test_a_temporary_provider_error_is_retried_once() -> None:
     # Live 2026-11-05: Gemini answered 503 twice in four minutes and each turn fell back to "can't answer".
     llm, seen, client = _gemini_with_responses([503, 200])
-    turn = await llm.generate(route=ROUTE, system="rules", transcript=[UserText("hello")], tools=[])
+    turn = await llm.generate(
+        route=ROUTE, system="rules", temperature=0.2, transcript=[UserText("hello")], tools=[]
+    )
     assert (turn.text, seen) == ("OK", [503, 200])
     await client.aclose()
 
@@ -178,7 +180,9 @@ async def test_a_temporary_provider_error_is_retried_once() -> None:
 async def test_quota_errors_are_not_retried() -> None:
     llm, seen, client = _gemini_with_responses([429, 200])
     with pytest.raises(LlmUnavailableError):
-        await llm.generate(route=ROUTE, system="rules", transcript=[UserText("hello")], tools=[])
+        await llm.generate(
+            route=ROUTE, system="rules", temperature=0.2, transcript=[UserText("hello")], tools=[]
+        )
     assert seen == [429], "a used-up daily quota does not recover within the call budget"
     await client.aclose()
 
@@ -186,7 +190,9 @@ async def test_quota_errors_are_not_retried() -> None:
 async def test_a_provider_that_stays_down_is_given_up_after_one_retry() -> None:
     llm, seen, client = _gemini_with_responses([503, 503, 503])
     with pytest.raises(LlmUnavailableError):
-        await llm.generate(route=ROUTE, system="rules", transcript=[UserText("hello")], tools=[])
+        await llm.generate(
+            route=ROUTE, system="rules", temperature=0.2, transcript=[UserText("hello")], tools=[]
+        )
     assert seen == [503, 503]
     await client.aclose()
 
@@ -209,6 +215,7 @@ async def test_one_model_call_is_cut_off_at_the_per_call_timeout(monkeypatch: py
         await llm.generate(
             route=replace(ROUTE, timeout_seconds=0.05),
             system="rules",
+            temperature=0.2,
             transcript=[UserText("hello")],
             tools=[],
         )
@@ -239,7 +246,11 @@ async def test_a_call_past_the_timeout_is_tried_once_more() -> None:
     # "can't answer right now"; the call after a slow one was fast again (D-54).
     llm, seen, client = _gemini_answering_after([5.0, 0.0])
     turn = await llm.generate(
-        route=replace(ROUTE, timeout_seconds=0.2), system="rules", transcript=[UserText("hello")], tools=[]
+        route=replace(ROUTE, timeout_seconds=0.2),
+        system="rules",
+        temperature=0.2,
+        transcript=[UserText("hello")],
+        tools=[],
     )
     assert (turn.text, len(seen)) == ("OK", 2)
     await client.aclose()
@@ -253,6 +264,7 @@ async def test_a_provider_that_never_answers_is_given_up_after_one_timeout_retry
         await llm.generate(
             route=replace(ROUTE, timeout_seconds=0.1),
             system="rules",
+            temperature=0.2,
             transcript=[UserText("hello")],
             tools=[],
         )

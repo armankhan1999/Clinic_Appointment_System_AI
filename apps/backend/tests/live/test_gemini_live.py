@@ -7,6 +7,7 @@ import pytest
 from clinic.agent.llm import GeminiLLM
 from clinic.agent.loop import AgentLoop, AuditEntry
 from clinic.agent.memory import ConversationMemory
+from clinic.agent.prompt import SystemPrompt
 from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolRegistry, ToolResult, ToolSpec
 from clinic.assistant.prompts.routing import load_routing
 from clinic.config import get_settings
@@ -44,7 +45,11 @@ async def test_gemini_calls_list_doctors_and_answers_from_the_result() -> None:
     loop = AgentLoop(llm, registry, write, routing=routing, budget_seconds=20)
     ctx = ToolContext(uuid.uuid4(), "live-1")
     outcome = await loop.run(
-        ctx, ConversationMemory(), 1, "Which skin doctors do you have?", "Use the tools."
+        ctx,
+        ConversationMemory(),
+        1,
+        "Which skin doctors do you have?",
+        SystemPrompt("Use the tools.", 0.2, "live"),
     )
     assert outcome.stopped == "reply", outcome
     assert [e.action for e in audit] == ["list_doctors"]

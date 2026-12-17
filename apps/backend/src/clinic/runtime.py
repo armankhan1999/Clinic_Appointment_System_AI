@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from clinic.agent.llm import GeminiLLM
 from clinic.agent.loop import AgentLoop, db_audit_writer
 from clinic.agent.memory import ConversationMemory
+from clinic.agent.prompt import ACTIVE_PROMPT
 from clinic.agent.tools import AgentServices, build_registry
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.config import DbTarget, Settings
@@ -38,12 +39,14 @@ class BotRuntime:
 def build_bot_runtime(settings: Settings) -> BotRuntime:
     routing = load_routing(timeout_override=settings.llm_timeout_seconds)
     routing.require_turn_budget(settings.agent_turn_budget_seconds)
+    tools = build_registry()
+    ACTIVE_PROMPT.require_tools(tools.specs)
     engine = make_engine(DbTarget.app(settings), settings)
     install_context_guard(engine)
     session_factory = make_session_factory(engine)
     agent = AgentLoop(
         GeminiLLM(settings.gemini_api_key),
-        build_registry(),
+        tools,
         db_audit_writer(session_factory),
         routing=routing,
         budget_seconds=settings.agent_turn_budget_seconds,  # each call is still capped by its route's limit

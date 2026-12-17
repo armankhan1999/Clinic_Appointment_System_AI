@@ -12,7 +12,7 @@ from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import ToolContext, ToolRegistry, ToolResult, ToolSpec
 from clinic.domain.results import ResultCode
 
-from .agent_doubles import ROUTING, ScriptedLLM, call_turn, text_turn
+from .agent_doubles import PROMPT, ROUTING, ScriptedLLM, call_turn, text_turn
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def _loop(llm: ScriptedLLM) -> AgentLoop:
 async def test_loop_blocks_an_invented_time() -> None:
     llm = ScriptedLLM(call_turn(("check_availability", {})), text_turn("You can come at 11:45 AM."))
     memory = ConversationMemory()
-    outcome = await _loop(llm).run(ToolContext(uuid.uuid4(), "r"), memory, 1, "slots?", "system")
+    outcome = await _loop(llm).run(ToolContext(uuid.uuid4(), "r"), memory, 1, "slots?", PROMPT)
     assert outcome.stopped == "ungrounded"
     assert outcome.text is None
     assert memory.history(1) == [], "an ungrounded reply is not remembered"
@@ -85,9 +85,7 @@ async def test_loop_blocks_an_invented_time() -> None:
 
 async def test_loop_allows_a_time_from_the_tool() -> None:
     llm = ScriptedLLM(call_turn(("check_availability", {})), text_turn("9:30 AM is free."))
-    outcome = await _loop(llm).run(
-        ToolContext(uuid.uuid4(), "r"), ConversationMemory(), 1, "slots?", "system"
-    )
+    outcome = await _loop(llm).run(ToolContext(uuid.uuid4(), "r"), ConversationMemory(), 1, "slots?", PROMPT)
     assert (outcome.stopped, outcome.text) == ("reply", "9:30 AM is free.")
 
 

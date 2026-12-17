@@ -1,0 +1,22 @@
+# One entry per version of every file in this folder, newest last. scripts/log_prompt_change.py adds them;
+# tests/unit/test_prompt_versions.py fails the build when a file or a tool changed without one.
+
+[[change]]
+key = "booking"
+version = 1
+file_sha256 = "4b01dd890f7d1232113c752895bec4f3fe1398ece206ff84cfc578f9530aa49d"
+content_sha256 = "448e0bb598c7a146e5e8a1756e906861a2783fec0474dcde9d26f1589b618440"
+author = "Md Arman Khan"
+date = 2026-12-17
+eval_run = "AEV-PROD-07"
+summary = "The Phase 1 prompt 2026-11-04.3, word for word, moved from agent/prompt.py into a file"
+
+[[change]]
+key = "routing.models"
+version = 1
+file_sha256 = "815a599fae75118af05c8de47ddbae7f94c8e5fadaef2d3021afa118b6b07278"
+content_sha256 = "815a599fae75118af05c8de47ddbae7f94c8e5fadaef2d3021afa118b6b07278"
+author = "Claude"
+date = 2026-12-17
+eval_run = "pending"
+summary = "First routing table: gemini-3.5-flash-lite for a patient's turn, gemini-3.5-flash for a hard turn"

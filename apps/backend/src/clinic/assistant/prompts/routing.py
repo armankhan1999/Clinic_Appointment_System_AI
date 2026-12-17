@@ -101,6 +101,10 @@ class RoutingTable:
             )
 
 
+def describe(exc: ValidationError) -> str:
+    return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+
+
 def parse_routing(version: int, text: str, *, timeout_override: float | None = None) -> RoutingTable:
     name = f"{ROUTING_KEY} v{version:03d}"
     try:
@@ -108,8 +112,7 @@ def parse_routing(version: int, text: str, *, timeout_override: float | None = N
     except tomllib.TOMLDecodeError as exc:
         raise RoutingTableError(f"{name} is not valid TOML: {exc}") from None
     except ValidationError as exc:
-        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        raise RoutingTableError(f"{name} is not usable: {problems}") from None
+        raise RoutingTableError(f"{name} is not usable: {describe(exc)}") from None
     return RoutingTable(version, document.tasks.patient_turn, timeout_override)
 
 

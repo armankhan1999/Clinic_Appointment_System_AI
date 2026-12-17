@@ -9,10 +9,12 @@ import httpx
 from pydantic import SecretStr
 
 from clinic.agent.llm import GeminiLLM, LlmTurn, LlmUnavailableError, ToolCall, TranscriptItem
+from clinic.agent.prompt import SystemPrompt
 from clinic.agent.tools import ToolSpec
 from clinic.assistant.prompts.routing import ModelRoute, load_routing
 
 ROUTING = load_routing()  # the table the bot runs with
+PROMPT = SystemPrompt("rules", temperature=0.4, version_id="test.v001")
 
 
 class ScriptedLLM:
@@ -28,6 +30,7 @@ class ScriptedLLM:
         *,
         route: ModelRoute,
         system: str,
+        temperature: float,
         transcript: Sequence[TranscriptItem],
         tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
@@ -48,6 +51,7 @@ class SlowLLM:
         *,
         route: ModelRoute,
         system: str,
+        temperature: float,
         transcript: Sequence[TranscriptItem],
         tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:

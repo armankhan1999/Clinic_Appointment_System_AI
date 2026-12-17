@@ -79,6 +79,7 @@ class CountingLLM:
         *,
         route: ModelRoute,
         system: str,
+        temperature: float,
         transcript: Sequence[TranscriptItem],
         tools: Sequence[ToolSpec[Any]],
     ) -> LlmTurn:
@@ -89,7 +90,9 @@ class CountingLLM:
                     self.evidence_times |= extract_times(json.dumps(result.payload(), default=str))
         started = perf.perf_counter()
         try:
-            return await self._inner.generate(route=route, system=system, transcript=transcript, tools=tools)
+            return await self._inner.generate(
+                route=route, system=system, temperature=temperature, transcript=transcript, tools=tools
+            )
         except LlmUnavailableError as exc:
             status = getattr(exc.__cause__, "code", None)
             self.errors.append(f"{exc}" + (f" (HTTP {status})" if status else ""))
