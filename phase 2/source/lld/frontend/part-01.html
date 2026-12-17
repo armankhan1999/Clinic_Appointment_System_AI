@@ -45,8 +45,8 @@
 <h4>How the patient app finds its tenant</h4>
 <ol>
 <li>The viewer requests <code>https://book.&lt;hospital-domain&gt;/...</code>. CloudFront's distribution tenant for that domain forwards the original <code>Host</code> header (origin request policy) and the ALB preserves it (attribute <code>routing.http.preserve_host_header.enabled</code>, default <code>false</code>, set to <code>true</code>).</li>
-<li><code>apps/patient/proxy.ts</code> (Node.js runtime by default: <code>apps/web/node_modules/next/dist/docs/app/api-reference/file-conventions/proxy.md:257</code>) asks the backend for the public tenant context of that host (name, logo URL, brand colour, enabled languages, enabled features) and caches the answer in memory for 60 seconds. This data is public branding, never patient data.</li>
-<li>An unknown or unverified host gets a plain 404 page that names no tenant. A suspended tenant gets a neutral "online booking is paused, call the hospital" page with the number from the tenant context.</li>
+<li><code>apps/patient/proxy.ts</code> (Node.js runtime by default: <code>apps/web/node_modules/next/dist/docs/app/api-reference/file-conventions/proxy.md:257</code>) asks the backend for the public tenant context of that host (name, logo URL, brand colour, enabled languages, enabled features) and caches the answer in memory for 60 seconds. Its request must carry the viewer's <code>Host</code> header, because the API reads no other header for the host (backend 6.3). This data is public branding, never patient data.</li>
+<li>A host that is unknown, unverified or belongs to a suspended tenant gets one generic SlotSense AI page with no tenant name or data, and the request is logged (P8-S02 AC3). The API answers the same 404 for each of them, so the page cannot say more.</li>
 <li>Every patient API call is resolved to a tenant by the backend from the same <code>Host</code> header against verified rows in <a href="#tbl-tenant_domains"><code>tenant_domains</code></a>. The tenant is never taken from a request body, query or anything the patient types (ADR-204).</li>
 </ol>
 

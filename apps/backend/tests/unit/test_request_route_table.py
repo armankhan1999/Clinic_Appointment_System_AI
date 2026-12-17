@@ -23,9 +23,10 @@ import pytest
 from annotated_types import Ge, GroupedMetadata, Gt, Le, Lt, MaxLen
 from fastapi import APIRouter, Body, Depends, FastAPI, Path, Query, Request
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic.fields import FieldInfo
+from starlette.routing import Mount
 
 from clinic.api.app import create_app
 from clinic.entrypoints.gateway import create_gateway_app
@@ -45,6 +46,13 @@ NOT_STRICT_ROUTES: dict[str, str] = {
     "api /api/v1/openapi.json": _DOCS,
     "api /api/v1/docs": _DOCS,
     "api /docs/oauth2-redirect": _DOCS,
+    "api /api/patient/v1/openapi.json": _DOCS,
+    "api /api/patient/v1/docs": _DOCS,
+    "api /api/patient/v1/docs/oauth2-redirect": _DOCS,
+    "api /api/patient/v1/csp-reports": (
+        "browser payload: the CSP and Reporting API standards define the body, and browsers add members; "
+        "tests/unit/test_csp_reports.py covers what it accepts"
+    ),
     "gateway /healthz": _HEALTH,
     "gateway /readyz": _HEALTH,
     "health port /healthz": _HEALTH,
@@ -156,16 +164,27 @@ def _route_problems(route: APIRoute, dependant: Dependant, label: str) -> Iterat
                 yield from problems_of(info.annotation, f"{label} {kind} {field.name}", tuple(info.metadata))
 
 
+def _routes(app: FastAPI, prefix: str = "") -> Iterator[tuple[str, RouteContext]]:
+    """Every route with its full path, those of mounted apps included."""
+    for context in iter_route_contexts(app.routes):
+        path = f"{prefix}{context.path}"
+        route = context.original_route
+        if isinstance(route, Mount) and isinstance(route.app, FastAPI):
+            yield from _routes(route.app, path)
+        else:
+            yield path, context
+
+
 def not_strict(app_name: str, app: FastAPI) -> dict[str, list[str]]:
     """{"<app> <path>": problems} for every route of the app that breaks a rule."""
     found: dict[str, list[str]] = {}
-    for context in iter_route_contexts(app.routes):
-        key = f"{app_name} {context.path}"
+    for path, context in _routes(app):
+        key = f"{app_name} {path}"
         route = context.original_route
         if not isinstance(route, StrictRoute):
             found.setdefault(key, []).append(f"{key}: not a StrictRoute, so unknown input is ignored")
             continue
-        label = f"{app_name} {'/'.join(sorted(route.methods or ()))} {context.path}"
+        label = f"{app_name} {'/'.join(sorted(route.methods or ()))} {path}"
         found.setdefault(key, []).extend(_route_problems(route, context.dependant, label))
     return {key: messages for key, messages in found.items() if messages}
 
@@ -190,11 +209,11 @@ def test_every_route_outside_the_strict_rules_is_listed_with_a_reason_and_still_
     assert all(reason.strip() for reason in NOT_STRICT_ROUTES.values())
 
 
-def test_the_walk_sees_all_35_phase1_endpoints() -> None:
-    app = all_apps()["api"]
-    strict = [c for c in iter_route_contexts(app.routes) if isinstance(c.original_route, StrictRoute)]
-    assert sum(len(c.methods or ()) for c in strict) == 35  # backend LLD 7.8
-    assert all((c.path or "").startswith("/api/v1/") for c in strict)
+def test_the_walk_sees_all_35_phase1_endpoints_and_the_mounted_patient_api() -> None:
+    strict = [(p, c) for p, c in _routes(all_apps()["api"]) if isinstance(c.original_route, StrictRoute)]
+    phase1 = [context for path, context in strict if path.startswith("/api/v1/")]
+    assert sum(len(c.methods or ()) for c in phase1) == 35  # backend LLD 7.8
+    assert [path for path, _ in strict if not path.startswith("/api/v1/")] == ["/api/patient/v1/tenant"]
 
 
 async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_body_field() -> None:
@@ -367,6 +386,16 @@ def test_probe_lax_query_and_path_parameters_are_reported() -> None:
         assert "query page: int without a lower and an upper bound" in unbounded
     [unbounded] = probe("GET", text_path, path="/probe/{name}")
     assert "path name: text without max_length" in unbounded
+
+
+def test_probe_a_lax_route_of_a_mounted_app_is_reported_with_its_full_path() -> None:
+    async def webhook(request: Request) -> None: ...
+
+    mounted = FastAPI(openapi_url=None)
+    mounted.add_api_route("/hook", webhook, methods=["POST"])
+    app = FastAPI(openapi_url=None)
+    app.mount("/api/other/v1", mounted)
+    assert list(not_strict("probe", app)) == ["probe /api/other/v1/hook"]
 
 
 def test_probe_a_route_outside_the_strict_rules_must_be_listed() -> None:
