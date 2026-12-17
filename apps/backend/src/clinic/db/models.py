@@ -10,6 +10,7 @@ tables until revision 0009, the transaction's tenant context (clinic.current_ten
 """
 
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, time
 from typing import Any, ClassVar
 
@@ -17,6 +18,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    Constraint,
     Date,
     DateTime,
     FetchedValue,
@@ -28,6 +30,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     SmallInteger,
+    Table,
     Text,
     Time,
     UniqueConstraint,
@@ -38,10 +41,19 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-NAMING_CONVENTION = {
+
+def _reference_column(constraint: Constraint, _table: Table) -> str:
+    """A composite key is named after its last column, the one that is not tenant_id (data LLD 1.1)."""
+    if not isinstance(constraint, ForeignKeyConstraint):
+        raise TypeError("reference_column names foreign keys only")
+    return str(constraint.column_keys[-1])
+
+
+NAMING_CONVENTION: dict[str, str | Callable[[Constraint, Table], str]] = {
+    "reference_column": _reference_column,
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
     "uq": "uq_%(table_name)s_%(column_0_N_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s",
+    "fk": "fk_%(table_name)s_%(reference_column)s",
     "pk": "pk_%(table_name)s",
     "ck": "ck_%(table_name)s_%(constraint_name)s",
 }
@@ -108,20 +120,72 @@ class StaffUser(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         _organisation_fk(),
+        # use_alter: doctors will name staff users too, and the two tables must still sort (revision 0011).
+        ForeignKeyConstraint(
+            ["tenant_id", "doctor_id"],
+            ["doctors.tenant_id", "doctors.id"],
+            name="fk_staff_users_doctor_id",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ),
         Index("ux_staff_users_tenant_username", "tenant_id", func.lower(text("username")), unique=True),
+        Index(
+            "ux_staff_users_tenant_cognito_sub",
+            "tenant_id",
+            "cognito_sub",
+            unique=True,
+            postgresql_where=text("cognito_sub IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_email",
+            "tenant_id",
+            func.lower(text("email")),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_doctor",
+            "tenant_id",
+            "doctor_id",
+            unique=True,
+            postgresql_where=text("doctor_id IS NOT NULL"),
+        ),
+        Index(
+            "ux_staff_users_tenant_federated",
+            "tenant_id",
+            "federated_provider",
+            "federated_subject",
+            unique=True,
+            postgresql_where=text("federated_subject IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _phase1_tenant_id()
-    username: Mapped[str]
+    # username, password_hash and role are Phase 1's sign-in; an account of revision 0010 can have none.
+    username: Mapped[str | None]
     display_name: Mapped[str]
-    password_hash: Mapped[str]
-    role: Mapped[str]
+    password_hash: Mapped[str | None]
+    role: Mapped[str | None]
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
     first_failed_at: Mapped[datetime | None]
     locked_until: Mapped[datetime | None]
     last_login_at: Mapped[datetime | None]
+    cognito_sub: Mapped[str | None]
+    email: Mapped[str | None]
+    doctor_id: Mapped[uuid.UUID | None]
+    preferred_locale: Mapped[str] = mapped_column(server_default=text("'en'"))
+    invited_at: Mapped[datetime | None]
+    mfa_factor: Mapped[str | None]
+    mfa_enrolled_at: Mapped[datetime | None]
+    work_phone: Mapped[str | None]
+    work_phone_verified_at: Mapped[datetime | None]
+    federated_provider: Mapped[str | None]
+    federated_subject: Mapped[str | None]
+    deprovisioned_at: Mapped[datetime | None]
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()

@@ -35,6 +35,9 @@ EXPECTED_TABLES = {
     # Revision 0004: the tenant root, its counters and the shared kernel (data LLD 3.4, 3.17).
     "organisations", "tenant_counters", "outbox_events", "webhook_inbox", "consumed_events",
     "idempotency_keys", "scheduled_jobs", "dead_letters",
+    # Revision 0010: identity (data LLD 3.3).
+    "roles", "role_permissions", "memberships", "idp_group_mappings", "patient_sessions", "otp_challenges",
+    "staff_invitations", "access_reviews", "access_review_items",
 }  # fmt: skip
 
 Factory = async_sessionmaker[AsyncSession]
