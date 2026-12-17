@@ -404,16 +404,78 @@ class Patient(Base):
             unique=True,
             postgresql_where=text("telegram_user_id IS NOT NULL"),
         ),
+        _tenant_fk("patients", "merged_into_id", "patients", ondelete="RESTRICT"),
+        # The duplicate guard, the search by number and the matcher's blocking keys (revision 0013).
+        Index(
+            "ix_patients_tenant_name_dob",
+            "tenant_id",
+            "record_group",
+            func.lower(text("full_name")),
+            "date_of_birth",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_patients_phone_bidx",
+            "tenant_id",
+            "phone_bidx",
+            postgresql_where=text("phone_bidx IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_match_dob",
+            "tenant_id",
+            "record_group",
+            "date_of_birth",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_patients_match_phonetic",
+            "tenant_id",
+            "record_group",
+            "name_phonetic",
+            postgresql_where=text("deleted_at IS NULL AND name_phonetic IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_match_pincode",
+            "tenant_id",
+            "record_group",
+            "pincode",
+            postgresql_where=text("deleted_at IS NULL AND pincode IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_consent_review",
+            "tenant_id",
+            postgresql_where=text("consent_review_due_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     phone: Mapped[str | None]
+    # phone again, encrypted, with its blind index: written by the job backfill_account_holders (E06-S01-T03).
+    phone_ct: Mapped[bytes | None]
+    phone_bidx: Mapped[bytes | None]
+    phone_last4: Mapped[str | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    bidx_key_version: Mapped[int | None] = mapped_column(SmallInteger)
     full_name: Mapped[str | None]
+    name_phonetic: Mapped[str | None]
+    name_translit: Mapped[str | None]
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    sex: Mapped[str | None]
+    pincode: Mapped[str | None]
+    preferred_locale: Mapped[str | None]
     consent_at: Mapped[datetime | None]
     consent_source: Mapped[str | None]
+    consent_review_due_at: Mapped[datetime | None]
     registered_via: Mapped[str]
+    his_match_status: Mapped[str] = mapped_column(server_default=text("'none'"))
+    abha_status: Mapped[str] = mapped_column(server_default=text("'none'"))
+    record_group: Mapped[str] = mapped_column(server_default=text("'default'"))
+    merged_into_id: Mapped[uuid.UUID | None]
+    merged_at: Mapped[datetime | None]
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     deleted_at: Mapped[datetime | None]

@@ -139,6 +139,7 @@ class PatientSession(TenantRow, Base):
         CheckConstraint("verified_by IN ('otp_sms', 'otp_whatsapp', 'channel_link')", name="verified_by"),
         CheckConstraint("octet_length(token_hash) = 32", name="token_hash"),
         CheckConstraint("char_length(user_agent) <= 300", name="user_agent"),
+        tenant_fk("account_holder_id", "account_holders"),
         Index("ix_patient_sessions_expires_at", "expires_at"),
     )
 
@@ -173,6 +174,7 @@ class OtpChallenge(TenantRow, Base):
             name="hashes",
         ),
         CheckConstraint("destination_last4 ~ '^[0-9]{4}$'", name="destination_last4"),
+        tenant_fk("account_holder_id", "account_holders"),
         Index("ix_otp_challenges_destination", "tenant_id", "destination_bidx", text("created_at DESC")),
     )
 
