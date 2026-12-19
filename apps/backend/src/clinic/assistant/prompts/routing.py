@@ -15,9 +15,11 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 ROUTING_KEY = "routing.models"
-ACTIVE_ROUTING_VERSION = 1
+ACTIVE_ROUTING_VERSION = 2
 
-type ModelTask = Literal["patient_turn"]
+# patient_turn: the chat graph. draft and summary: model calls outside it (AiTasks, backend LLD 9.3), from
+# version 2 on.
+type ModelTask = Literal["patient_turn", "draft", "summary"]
 type ModelTier = Literal["default", "hard"]
 type ThinkingLevel = Literal["minimal", "low", "medium", "high"]
 
@@ -61,8 +63,16 @@ class PatientTurn(_Entry):
     max_hard_turns_per_conversation: int = Field(ge=0)
 
 
+class TaskRoute(_Entry):
+    """A task outside the chat graph: one model, no harder tier."""
+
+    default: ModelChoice
+
+
 class _Tasks(_Entry):
     patient_turn: PatientTurn
+    draft: TaskRoute | None = None
+    summary: TaskRoute | None = None
 
 
 class _Document(_Entry):
@@ -75,10 +85,17 @@ class RoutingTable:
     patient_turn: PatientTurn
     # LLM_TIMEOUT_SECONDS: one limit for every call, for a provider slower than the table expects.
     timeout_override: float | None = None
+    draft: TaskRoute | None = None
+    summary: TaskRoute | None = None
 
     def route(self, task: ModelTask, tier: ModelTier) -> ModelRoute:
-        routes = {"patient_turn": self.patient_turn}[task]
-        choice = routes.hard if tier == "hard" else routes.default
+        if task == "patient_turn":
+            choice = self.patient_turn.hard if tier == "hard" else self.patient_turn.default
+        else:
+            entry = self.draft if task == "draft" else self.summary
+            if entry is None or tier == "hard":
+                raise RoutingTableError(f"{ROUTING_KEY} v{self.version:03d} has no {tier} route for {task}")
+            choice = entry.default
         return ModelRoute(
             task=task,
             tier=tier,
@@ -113,7 +130,8 @@ def parse_routing(version: int, text: str, *, timeout_override: float | None = N
         raise RoutingTableError(f"{name} is not valid TOML: {exc}") from None
     except ValidationError as exc:
         raise RoutingTableError(f"{name} is not usable: {describe(exc)}") from None
-    return RoutingTable(version, document.tasks.patient_turn, timeout_override)
+    tasks = document.tasks
+    return RoutingTable(version, tasks.patient_turn, timeout_override, tasks.draft, tasks.summary)
 
 
 def load_routing(

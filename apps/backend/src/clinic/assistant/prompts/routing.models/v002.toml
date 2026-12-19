@@ -1,0 +1,35 @@
+# Which model each AI task uses (backend LLD 9.10). Never edit a released version: copy it to the next
+# number, run the evaluation suite, then change ACTIVE_ROUTING_VERSION in routing.py.
+
+[tasks.patient_turn]
+# A turn is hard once this many tool calls have failed since the conversation began or since its last hard
+# turn. The second number bounds what one patient can spend on the larger model.
+hard_after_failed_tool_calls = 2
+max_hard_turns_per_conversation = 3
+
+[tasks.patient_turn.default]
+model = "gemini-3.5-flash-lite"
+timeout_seconds = 8
+max_output_tokens = 1024
+
+[tasks.patient_turn.hard]
+model = "gemini-3.5-flash"
+timeout_seconds = 8
+max_output_tokens = 1024
+# Thinking tokens count against max_output_tokens, and this model thinks at "medium" unless told otherwise,
+# which can leave an empty reply.
+thinking_level = "minimal"
+
+# Model calls outside the chat graph (AiTasks, backend LLD 9.3 and 9.10): sent once, with no retry; on a
+# failure the screen keeps its manual path.
+[tasks.draft.default]
+# Reply drafts, bio drafts, complaint tags and survey themes.
+model = "gemini-3.5-flash-lite"
+timeout_seconds = 8
+max_output_tokens = 512
+
+[tasks.summary.default]
+# Interaction summaries and translation drafts.
+model = "gemini-3.5-flash-lite"
+timeout_seconds = 15
+max_output_tokens = 512

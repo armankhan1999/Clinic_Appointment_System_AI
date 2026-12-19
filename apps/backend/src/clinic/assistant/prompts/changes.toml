@@ -20,3 +20,13 @@ author = "Claude"
 date = 2026-12-17
 eval_run = "pending"
 summary = "First routing table: gemini-3.5-flash-lite for a patient's turn, gemini-3.5-flash for a hard turn"
+
+[[change]]
+key = "routing.models"
+version = 2
+file_sha256 = "308b7e0a9104833033de1995bc1126b20a9cef87d94e9ff125937ccc348925b9"
+content_sha256 = "308b7e0a9104833033de1995bc1126b20a9cef87d94e9ff125937ccc348925b9"
+author = "Claude"
+date = 2026-12-19
+eval_run = "pending"
+summary = "Adds the draft and summary routes of AiTasks (flash-lite, sent once); patient_turn unchanged"
