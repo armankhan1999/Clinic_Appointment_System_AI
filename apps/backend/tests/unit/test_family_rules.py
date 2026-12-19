@@ -13,7 +13,10 @@ from clinic.patients.domain.family import (
     changed_policy,
     member_problems,
     name_key,
+    picker_label,
+    picker_language,
     policy_from_doc,
+    relationship_label,
 )
 from clinic.shared.errors import FieldProblem
 
@@ -124,3 +127,24 @@ def test_age_turns_on_the_birthday() -> None:
     assert age_on(date(2008, 12, 20), TODAY) == 18
     assert age_on(date(2008, 12, 21), TODAY) == 17
     assert age_on(date(2008, 2, 29), date(2026, 2, 28)) == 17
+
+
+def test_a_picker_row_reads_name_relationship_and_birth_date_in_the_conversation_language() -> None:
+    born = date(2015, 7, 3)
+    assert picker_label("Rohan Verma", "son", born, "en") == "Rohan Verma (son, 03 Jul 2015)"
+    assert picker_label("Rohan Verma", "बेटा", born, "hi") == "Rohan Verma (बेटा, 03 जुलाई 2015)"
+    assert picker_label("Rohan Verma", "son", None, "en") == "Rohan Verma (son)"
+    assert [picker_language(tag) for tag in ("hi-IN", "HI", "en-IN", "ta-IN")] == ["hi", "hi", "en", "en"]
+
+
+def test_a_hospitals_own_label_wins_and_the_standard_one_fills_in() -> None:
+    policy, problems = changed_policy(
+        DEFAULT_POLICY,
+        [RelationshipChange("child", offered=True, label_en="son or daughter", label_hi="बेटा/बेटी")],
+        None,
+    )
+    assert problems == []
+    assert relationship_label(policy, "child", "en") == "son or daughter"
+    assert relationship_label(policy, "child", "hi") == "बेटा/बेटी"
+    assert relationship_label(policy, "parent", "en") == "parent"
+    assert relationship_label(DEFAULT_POLICY, "child", "hi") == "संतान"

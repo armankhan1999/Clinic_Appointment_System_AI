@@ -28,6 +28,7 @@ from clinic.api.errors import (
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.compliance.infra.audit_log import SqlAuditWriter
+from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
@@ -38,7 +39,11 @@ from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
-from clinic.patients.app.registry import Registry
+from clinic.patients.api import staff as patients_staff
+from clinic.patients.api.deps import PatientsServices
+from clinic.patients.app.family import FamilyLinks
+from clinic.patients.app.family_settings import FamilySettings
+from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
 from clinic.platform.infra.entitlements import SqlEntitlementStore
@@ -148,15 +153,24 @@ def create_app(
         SqlHostedTenants(session_factory, settings.db_platform_schema), SqlPublicProfiles(session_factory)
     )
     secret = settings.auth_secret.get_secret_value().encode()
+    audit = SqlAuditWriter(secret)
+    crypto = crypto or build_crypto(settings, session_factory, settings.db_platform_schema)
     patient_sessions = PatientSessions(
         session_factory,
-        crypto=crypto or build_crypto(settings, session_factory, settings.db_platform_schema),
+        crypto=crypto,
         sender=otp_sender or NotConnectedOtpSender(),
         holders=Registry(),
-        audit=SqlAuditWriter(secret),
+        audit=audit,
         secret=secret,
     )
-    patient_app = create_patient_app(sites, patient_sessions=patient_sessions, development=development)
+    patients = PatientsServices(
+        family=FamilyLinks(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
+        family_settings=FamilySettings(session_factory, audit),
+        directory=PersonDirectory(session_factory, crypto, audit),
+    )
+    patient_app = create_patient_app(
+        sites, patient_sessions=patient_sessions, patients=patients, development=development
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -175,6 +189,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
+    app.state.patients = patients
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -187,6 +202,7 @@ def create_app(
     app.include_router(routes_auth.router, prefix="/api/v1")
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")
+    app.include_router(patients_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")

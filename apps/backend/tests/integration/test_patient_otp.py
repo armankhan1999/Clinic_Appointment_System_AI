@@ -297,6 +297,7 @@ async def test_sms_carries_the_code_when_whatsapp_fails_and_when_no_channel_does
 
 async def sign_in(client: httpx.AsyncClient, sender: RecordingSender, number: str) -> None:
     sent = await outside(client.post(CHALLENGES, json={"phone": number}))
+    assert sent.status_code == 201, sent.text
     verify = f"{CHALLENGES}/{sent.json()['challenge_id']}/verify"
     answer = await outside(client.post(verify, json={"phone": number, "code": sender.last_code()}))
     assert answer.status_code == 200, answer.text

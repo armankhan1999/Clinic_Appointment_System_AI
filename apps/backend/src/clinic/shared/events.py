@@ -108,7 +108,17 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# Backend LLD 8.2 evt-person_registered: a person joined a number (E06-S02). `source` is how: `patient_web`,
+# `desk` or a channel. Integration pushes it to the HIS or MPI; compliance checks its consent.
+PERSON_REGISTERED: Final = EventSchema(
+    type="person.registered",
+    version=1,
+    aggregate_type="person",
+    fields={"person_id": "id", "account_holder_id": "id", "source": "code"},
+    queues=("events",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, PERSON_REGISTERED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

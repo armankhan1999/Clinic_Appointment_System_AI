@@ -1,0 +1,192 @@
+"""Family links at the desk and the hospital's family settings (E06-S02, E06-S10; backend LLD 7.3).
+
+Rate classes (backend LLD 7.2): R for reads, M for writes, declared per route for P2-S08-T02.
+"""
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal, Self
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
+
+from clinic.api.deps import Staff
+from clinic.identity.api.patient import ChallengeOut, challenge_out, client_of, rate_class
+from clinic.identity.domain.patient_otp import CODE_DIGITS
+from clinic.patients.api.deps import Patients
+from clinic.patients.api.schemas import (
+    FamilyOut,
+    Locale,
+    MemberBody,
+    MemberOut,
+    RelationshipBody,
+    family_out,
+    member_out,
+)
+from clinic.patients.app.family import DeskConsent
+from clinic.patients.app.family_settings import FamilySettingsView
+from clinic.patients.domain.family import RelationshipChange
+from clinic.shared.api.concurrency import ExpectedVersion, etag
+from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody
+from clinic.shared.tenancy import current_tenant
+
+router = APIRouter(route_class=StrictRoute, tags=["family"])
+
+
+@router.get("/account-holders/{holder_id}/persons", openapi_extra=rate_class("R"))
+async def get_persons(
+    holder_id: Identifier, query: Locale, request: Request, principal: Staff, patients: Patients
+) -> FamilyOut:
+    locale = query.locale or current_tenant().locale
+    family = await patients.family.family_for_staff(principal, holder_id, locale, client_of(request))
+    return family_out(family)
+
+
+class DeskMemberBody(MemberBody):
+    """At the counter the holder consents by a code to their number or aloud to the staff member, who
+    records it (E06-S09-AC2)."""
+
+    consent_method: Literal["verbal", "otp"]
+    verbal_consent_recorded: bool | None = None
+    challenge_id: Identifier | None = None
+    code: str | None = Field(default=None, max_length=CODE_DIGITS, pattern=rf"^[0-9]{{{CODE_DIGITS}}}$")
+
+    @model_validator(mode="after")
+    def _evidence(self) -> Self:
+        if self.consent_method == "verbal" and self.verbal_consent_recorded is not True:
+            raise PydanticCustomError("verbal_consent_required", "Confirm that the holder agreed aloud.")
+        if self.consent_method == "otp" and (self.challenge_id is None or self.code is None):
+            raise PydanticCustomError("code_required", "Enter the code sent to the holder's number.")
+        return self
+
+    def consent(self) -> DeskConsent:
+        if self.consent_method == "verbal":
+            return DeskConsent("verbal")
+        return DeskConsent("otp", self.challenge_id, self.code)
+
+
+@router.post("/account-holders/{holder_id}/consent-codes", status_code=201, openapi_extra=rate_class("O"))
+async def send_consent_code(
+    holder_id: Identifier, request: Request, principal: Staff, patients: Patients
+) -> ChallengeOut:
+    sent = await patients.family.send_consent_code(principal, holder_id, client_of(request))
+    return challenge_out(sent)
+
+
+@router.post("/account-holders/{holder_id}/persons", status_code=201, openapi_extra=rate_class("M"))
+async def add_person(
+    holder_id: Identifier,
+    body: DeskMemberBody,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> MemberOut:
+    added = await patients.family.add_for_staff(
+        principal, holder_id, body.member(), body.consent(), client_of(request), idempotency_key=key
+    )
+    if added.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return member_out(added.member)
+
+
+class MobileSearch(RequestBody):
+    """The number travels in the body only, never in a URL (E06-S09-T02)."""
+
+    mobile: PlainText = Field(max_length=20)
+
+
+@dataclass(frozen=True)
+class FoundFamilyOut:
+    account_holder_id: UUID
+    phone_last4: str
+    status: str
+    members: list[MemberOut]
+
+
+@dataclass(frozen=True)
+class FoundPersonOut:
+    person_id: UUID
+    full_name: str
+    date_of_birth: date | None
+
+
+@dataclass(frozen=True)
+class SearchOut:
+    families: list[FoundFamilyOut]
+    unlinked: list[FoundPersonOut]
+
+
+@router.post("/persons/search", openapi_extra=rate_class("R"))
+async def search_persons(
+    body: MobileSearch, request: Request, principal: Staff, patients: Patients
+) -> SearchOut:
+    found = await patients.directory.search_by_mobile(principal, body.mobile, client_of(request))
+    return SearchOut(
+        [
+            FoundFamilyOut(f.account_holder_id, f.phone_last4, f.status, [member_out(m) for m in f.members])
+            for f in found.families
+        ],
+        [FoundPersonOut(p.person_id, p.full_name, p.date_of_birth) for p in found.unlinked],
+    )
+
+
+class FamilySettingsPatch(PatchBody):
+    relationships: list[RelationshipBody] | None = Field(default=None, max_length=7)
+    # Wide bounds here: the family rules refuse anything outside 1 to 6 with the reason (E06-S10-AC2).
+    max_members: int | None = Field(default=None, ge=0, le=100)
+
+
+@dataclass(frozen=True)
+class RelationshipSettingOut:
+    code: str
+    offered: bool
+    label_en: str | None
+    label_hi: str | None
+
+
+@dataclass(frozen=True)
+class FamilySettingsOut:
+    relationships: list[RelationshipSettingOut]
+    max_members: int
+    accounts_over_limit: int
+
+
+def _settings_out(view: FamilySettingsView, response: Response) -> FamilySettingsOut:
+    response.headers["ETag"] = etag(view.version)
+    return FamilySettingsOut(
+        [
+            RelationshipSettingOut(s.code, s.offered, s.label_en, s.label_hi)
+            for s in view.policy.relationships
+        ],
+        view.policy.max_members,
+        view.accounts_over_limit,
+    )
+
+
+@router.get("/tenant/settings/family", openapi_extra=rate_class("R"))
+async def get_family_settings(response: Response, principal: Staff, patients: Patients) -> FamilySettingsOut:
+    return _settings_out(await patients.family_settings.read(principal), response)
+
+
+@router.patch("/tenant/settings/family", openapi_extra=rate_class("M"))
+async def patch_family_settings(
+    body: FamilySettingsPatch,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> FamilySettingsOut:
+    changes = None
+    if body.relationships is not None:
+        changes = [RelationshipChange(r.code, r.offered, r.label_en, r.label_hi) for r in body.relationships]
+    view = await patients.family_settings.update(
+        principal, version, changes, body.max_members, client_of(request)
+    )
+    return _settings_out(view, response)

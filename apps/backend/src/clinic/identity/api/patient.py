@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field
 
-from clinic.identity.app.patient_sessions import PatientPrincipal, patient_context
+from clinic.identity.app.patient_sessions import ChallengeSent, PatientPrincipal, patient_context
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.patient_otp import (
     CODE_DIGITS,
@@ -136,6 +136,10 @@ async def request_code(body: ChallengeIn, request: Request, tenant: Tenant, api:
         locale=tenant.default_locale,
         first=body.channel,
     )
+    return challenge_out(sent)
+
+
+def challenge_out(sent: ChallengeSent) -> ChallengeOut:
     return ChallengeOut(
         sent.challenge_id, _seconds_until(sent.expires_at), sent.channel, sent.destination_last4
     )

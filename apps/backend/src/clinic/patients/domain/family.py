@@ -228,3 +228,70 @@ def name_key(full_name: str) -> str:
     """How two spellings of one name compare (E06-S02-AC3): compatibility forms folded (NFKC), case folded
     in every script, and runs of spaces made one."""
     return " ".join(unicodedata.normalize("NFKC", full_name).casefold().split())
+
+
+# --- the person picker (E06-S03) ---
+
+type PickerLanguage = Literal["en", "hi"]
+
+# The standard labels when a hospital has not set its own. A native speaker reviews the Hindi before release.
+STANDARD_LABELS: Final[dict[PickerLanguage, dict[Relationship, str]]] = {
+    "en": {
+        "self": "self",
+        "spouse": "spouse",
+        "child": "child",
+        "parent": "parent",
+        "sibling": "sibling",
+        "grandparent": "grandparent",
+        "other": "other",
+    },
+    "hi": {
+        "self": "स्वयं",
+        "spouse": "पति/पत्नी",
+        "child": "संतान",
+        "parent": "माता/पिता",
+        "sibling": "भाई/बहन",
+        "grandparent": "दादा-दादी/नाना-नानी",
+        "other": "अन्य",
+    },
+}
+MONTHS: Final[dict[PickerLanguage, tuple[str, ...]]] = {
+    "en": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
+    "hi": (
+        "जनवरी",
+        "फ़रवरी",
+        "मार्च",
+        "अप्रैल",
+        "मई",
+        "जून",
+        "जुलाई",
+        "अगस्त",
+        "सितंबर",
+        "अक्टूबर",
+        "नवंबर",
+        "दिसंबर",
+    ),
+}
+SOMEONE_NEW: Final[dict[PickerLanguage, str]] = {"en": "Someone new", "hi": "कोई नया व्यक्ति"}
+
+
+def picker_language(locale: str) -> PickerLanguage:
+    """ "hi-IN" and "hi" read Hindi; every other language reads English until it has a catalogue."""
+    return "hi" if locale.lower().split("-")[0] == "hi" else "en"
+
+
+def relationship_label(policy: FamilyPolicy, code: Relationship, language: PickerLanguage) -> str:
+    """The hospital's own label in the language, else the standard one (E06-S10-AC3)."""
+    setting = next((s for s in policy.relationships if s.code == code), None)
+    own = None if setting is None else (setting.label_hi if language == "hi" else setting.label_en)
+    return own or STANDARD_LABELS[language][code]
+
+
+def picker_label(
+    full_name: str, relationship: str, date_of_birth: date | None, language: PickerLanguage
+) -> str:
+    """`Rohan Verma (son, 03 Jul 2015)` (E06-S03-AC1, AC3). Without a date of birth: `Rohan Verma (son)`."""
+    if date_of_birth is None:
+        return f"{full_name} ({relationship})"
+    born = f"{date_of_birth.day:02d} {MONTHS[language][date_of_birth.month - 1]} {date_of_birth.year}"
+    return f"{full_name} ({relationship}, {born})"
