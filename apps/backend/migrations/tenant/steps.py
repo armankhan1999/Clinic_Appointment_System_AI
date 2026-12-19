@@ -126,6 +126,18 @@ class Steps:
         self.run(f"built {name}", f"CREATE {kind} CONCURRENTLY {name} ON {table} {key}")
         self._lock_timeout(LOCK_TIMEOUT)
 
+    def replace_index(self, name: str, table: str, key: str, *, unique: bool = False) -> None:
+        """Give `name` a new definition: the new index is built beside it, then takes its name. A stand-in
+        that is there already may come from the other direction of an interrupted run, so it is rebuilt."""
+        stand_in = f"{name}_next"
+        self.drop_index(stand_in)
+        self.build_index(stand_in, table, key, unique=unique)
+        self.run(
+            f"replaced {name}",
+            f"DROP INDEX IF EXISTS {name}",
+            f"ALTER INDEX {stand_in} RENAME TO {name}",
+        )
+
     def drop_index(self, name: str) -> None:
         checked(name)
         if name in self.indexes():
@@ -146,6 +158,26 @@ class Steps:
             ],
         )
         self._validate({name: table for name, (table, _) in checks.items()})
+
+    def replace_checks(self, checks: Mapping[str, tuple[str, str]]) -> None:
+        """Give each check a new definition (arguments as in add_checks): the new one is validated beside it,
+        then takes its name, so the table is never without the rule. A stand-in that is there already may come
+        from the other direction of an interrupted run, so it is added again."""
+        stand_ins = {f"{name}_next": check for name, check in checks.items()}
+        for name, (table, _) in stand_ins.items():
+            self.drop_constraint(table, name)
+        self.add_checks(stand_ins)
+        self.run(
+            f"replaced {', '.join(checks)}",
+            *(
+                statement
+                for name, (table, _) in checks.items()
+                for statement in (
+                    f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}",
+                    f"ALTER TABLE {table} RENAME CONSTRAINT {name}_next TO {name}",
+                )
+            ),
+        )
 
     def add_foreign_keys(self, keys: Sequence[ForeignKey]) -> None:
         """Rule M-5 on forced tables. The owner validates a key with a query on both tables, which fails

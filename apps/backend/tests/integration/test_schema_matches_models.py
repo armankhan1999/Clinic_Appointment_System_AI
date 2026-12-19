@@ -13,11 +13,13 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import CheckConstraint, Connection, Table, text
+from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from clinic.config import SchemaSet, Settings
 from clinic.db.models import Base
 from clinic.db.registry import metadata
+from clinic.knowledge.infra.models import HalfVec
 
 PHASE1_MODULE = "clinic.db.models"
 CONTEXT_TABLES: tuple[Table, ...] = tuple(
@@ -56,13 +58,26 @@ PROTECTION = text(
     " FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'tenant_isolation') AS by_tenant, "
     "(SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid) AS policies "
     "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-    "WHERE n.nspname = :schema AND c.relkind = 'r'"
+    "WHERE n.nspname = :schema AND c.relkind IN ('r', 'p')"
+)
+PARTITIONS = text(
+    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relispartition"
 )
 
 
-def _diff(connection: Connection) -> list[Any]:
+def schema_differences(connection: Connection) -> list[Any]:
+    """Without the monthly partitions: a job creates them, and each has the shape of its parent."""
+    partitions = set(connection.scalars(PARTITIONS))
+    # SQLAlchemy does not know pgvector's type: without this it warns and compares nothing.
+    ischema_names["extensions.halfvec"] = HalfVec
     context = MigrationContext.configure(
-        connection, opts={"compare_type": True, "compare_server_default": False}
+        connection,
+        opts={
+            "compare_type": True,
+            "compare_server_default": False,
+            "include_name": lambda name, kind, _parents: kind != "table" or name not in partitions,
+        },
     )
     return list(compare_metadata(context, metadata))
 
@@ -72,7 +87,7 @@ async def test_the_models_and_the_migrated_schema_are_the_same(
 ) -> None:
     async with migrator_engine.connect() as conn:
         await conn.execute(text(f'set search_path to "{settings.db_test_schema}"'))
-        differences = await conn.run_sync(_diff)
+        differences = await conn.run_sync(schema_differences)
     assert differences == []
 
 

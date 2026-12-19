@@ -65,7 +65,7 @@ fk tenant_id -> organisations(tenant_id) restrict
 n The matcher columns and their indexes are added in {{0013}} (columns nullable, indexes {{CONCURRENTLY}}, because {{patients}} exists from Phase 1); index names carry no personal data. The person's own mobile number, which E07-S03-AC1 calls identifier type {{mobile}}, is {{phone_ct}}, {{phone_bidx}} and {{phone_last4}} here, not a [[person_identifiers]] row: a second copy would drift, and a mobile shared by a family must not be unique.
 n Fuzzy name search may add a {{pg_trgm}} index on {{lower(full_name)}}; add it only after measuring (the extension is available on the dev project, version 1.6, not installed).
 
-T account_holders | clinic | M | T1 | RC-ID | personal | New (backfilled from [[patients]] in {{0013}})
+T account_holders | clinic | M | T1 | RC-ID | personal | New (backfilled from [[patients]] with a Telegram ID in {{0013}}, the others by {{backfill_account_holders}})
 d The contact that books: a verified phone number, plus the WhatsApp and Telegram identities and the optional email address that belong to it. One per phone number per tenant and record group. Contact values are encrypted with a blind index for lookup (E06-S01-AC4, HLD 8.4).
 c phone_ct | bytea | Y | | E.164 number, encrypted (section <a href="#s5-5">5.5</a>); NULL only after erasure
 c phone_bidx | bytea | Y | | blind index, domain {{phone}} (section <a href="#s5-6">5.6</a>); the lookup and uniqueness key
@@ -264,7 +264,7 @@ c on_share_status | text | N | 'pending' | {{pending}}, {{acknowledged}}, {{miss
 c on_share_attempts | smallint | N | 0 |
 uq uq_scan_share_tokens_txn (tenant_id, abdm_transaction_id)
 ck ck_scan_share_tokens_on_share CHECK (on_share_status IN ('pending', 'acknowledged', 'missed') AND on_share_attempts >= 0)
-fk tenant_id, queue_token_id -> queue_tokens(tenant_id, id) restrict -- added NOT VALID in {{0013}}, validated in {{0017}}, which creates [[queue_tokens]] (rule M-15)
+fk tenant_id, queue_token_id -> queue_tokens(tenant_id, id) restrict -- added and validated in {{0017}}, which creates [[queue_tokens]]; until then the column has no key, because a key cannot name a table that does not exist
 ix ix_scan_share_tokens_counter (tenant_id, abdm_counter_id, status)
 fk tenant_id, abdm_counter_id -> abdm_counters(tenant_id, id) restrict
 fk tenant_id, abdm_transaction_id -> abdm_transactions(tenant_id, id) restrict

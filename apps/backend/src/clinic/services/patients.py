@@ -8,12 +8,13 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Appointment, Patient
 from clinic.domain.patients import first_name
+from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.services.audit import AuditService
 from clinic.services.tickets import TicketService
 from clinic.shared.db import tenant_session
@@ -53,8 +54,30 @@ class RegistrationResult:
 
 def _view(patient: Patient) -> PatientView:
     if patient.full_name is None or patient.phone is None:
-        raise ValueError("an active patient always has a name and phone (ck_patients_identity)")
+        raise ValueError("a patient of the Phase 1 clinic always has a name and a phone")
     return PatientView(patient.id, patient.full_name, patient.phone, patient.telegram_user_id)
+
+
+async def _erase_own_account_holder(session: AsyncSession, patient_id: UUID, now: datetime) -> None:
+    """The holder made from this patient (revision 0013) has a copy of their Telegram ID and, once the
+    backfill job has run, of their number: the promise of /deletemydata covers both."""
+    own = select(FamilyLink.account_holder_id).where(
+        FamilyLink.patient_id == patient_id, FamilyLink.relationship == "self", FamilyLink.status == "active"
+    )
+    contact = dict.fromkeys(
+        ("telegram_user_id", "phone_ct", "phone_bidx", "phone_last4", "phone_verified_at", "display_name",
+         "whatsapp_wa_id_ct", "whatsapp_wa_id_bidx", "email_ct", "email_bidx", "email_verified_at")
+    )  # fmt: skip
+    await session.execute(
+        update(AccountHolder)
+        .where(AccountHolder.id.in_(own), AccountHolder.status != "erased")
+        .values(**contact, status="erased", erased_at=now)
+    )
+    await session.execute(
+        update(FamilyLink)
+        .where(FamilyLink.patient_id == patient_id, FamilyLink.status == "active")
+        .values(status="revoked", revoked_at=now)
+    )
 
 
 def _phone_check(owner: Patient | None, telegram_user_id: int) -> PhoneCheck:
@@ -201,7 +224,9 @@ class PatientService:
             patient.full_name = "Deleted patient"
             patient.phone = None
             patient.telegram_user_id = None
+            patient.phone_ct = patient.phone_bidx = patient.phone_last4 = None
             patient.deleted_at = now
+            await _erase_own_account_holder(session, patient_id, now)
             AuditService.record(
                 session,
                 actor_type="patient_button",
