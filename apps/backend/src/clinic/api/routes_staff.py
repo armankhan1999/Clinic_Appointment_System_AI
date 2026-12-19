@@ -18,6 +18,7 @@ from clinic.services.staff_ops import (
     NewPatient,
     PatientRefOut,
 )
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, Instant, IsoDate, PlainText, QueryParams, RequestBody
 from clinic.shared.api.validation import union_tag
@@ -106,6 +107,7 @@ class AvailabilityQuery(QueryParams):
 
 
 @router.get("/schedule")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def schedule(principal: Staff, api: Api, query: Annotated[ScheduleQuery, Query()]) -> ScheduleOut:
     return ScheduleOut(query.date, await api.ops.schedule(query.date))
 
@@ -117,17 +119,20 @@ class ClinicTodayOut:
 
 
 @router.get("/clinic/today")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def clinic_today(principal: Staff, api: Api) -> ClinicTodayOut:
     day, timezone = await api.ops.clinic_today()
     return ClinicTodayOut(day, timezone)
 
 
 @router.get("/attention")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def attention(principal: Staff, api: Api) -> AttentionPanelOut:
     return await api.ops.attention()
 
 
 @router.get("/doctors")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def doctors(principal: Staff, api: Api, query: Annotated[DoctorsQuery, Query()]) -> Items[DoctorOut]:
     async with tenant_session(api.session_factory) as session:
         statement = select(Doctor).order_by(Doctor.name)
@@ -138,6 +143,7 @@ async def doctors(principal: Staff, api: Api, query: Annotated[DoctorsQuery, Que
 
 
 @router.get("/availability")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def availability(
     principal: Staff, api: Api, query: Annotated[AvailabilityQuery, Query()]
 ) -> AvailabilityOut:
@@ -150,12 +156,14 @@ class PhoneLookupIn(RequestBody):
 
 
 @router.post("/patients/lookup")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def patients(body: PhoneLookupIn, principal: Staff, api: Api) -> Items[PatientRefOut]:
     """Exact match on the normalised phone. A POST body keeps the number out of URLs and their logs (L1)."""
     return Items(await api.ops.find_patients(body.phone))
 
 
 @router.post("/appointments", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="M")
 async def book(body: BookIn, principal: Staff, api: Api) -> AppointmentOut:
     if isinstance(body.patient, PatientById):
         return await api.ops.book(
@@ -172,25 +180,30 @@ async def book(body: BookIn, principal: Staff, api: Api) -> AppointmentOut:
 
 
 @router.post("/appointments/{appointment_id}/cancel")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
 async def cancel(appointment_id: UUID, body: CancelIn, principal: Staff, api: Api) -> AppointmentOut:
     return await api.ops.cancel(principal, appointment_id, body.reason)
 
 
 @router.post("/appointments/{appointment_id}/attendance")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def attendance(appointment_id: UUID, body: AttendanceIn, principal: Staff, api: Api) -> AppointmentOut:
     return await api.ops.mark_attendance(principal, appointment_id, body.status)
 
 
 @router.post("/appointments/{appointment_id}/clear-attention")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def clear_attention(appointment_id: UUID, principal: Staff, api: Api) -> AppointmentOut:
     return await api.ops.clear_attention(principal, appointment_id)
 
 
 @router.post("/tickets/{ticket_id}/resolve")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def resolve_ticket(ticket_id: UUID, principal: Staff, api: Api) -> dict[str, Any]:
     return await api.ops.resolve_ticket(principal, ticket_id)
 
 
 @router.post("/alerts/{alert_id}/acknowledge")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def acknowledge_alert(alert_id: UUID, principal: Staff, api: Api) -> dict[str, Any]:
     return await api.ops.acknowledge_alert(principal, alert_id)

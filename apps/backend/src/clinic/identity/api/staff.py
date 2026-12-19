@@ -28,6 +28,7 @@ from clinic.identity.domain.sign_in import (
 )
 from clinic.services.staff_auth import LoginResult, csrf_token_for
 from clinic.shared.api.client import client_key
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, PlainText, RequestBody
 from clinic.shared.errors import FieldProblem, LegacyLoginDisabled, RateLimited, ValidationProblem
@@ -152,6 +153,7 @@ def _code_sent(sent: CodeSent) -> CodeSentOut:
 
 
 @router.post("/login")
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="A")
 async def login(body: LoginIn, request: Request, response: Response, api: Api) -> SessionOut | CodeSentOut:
     """With an email: checks the password and sends the code. With a Phase 1 username: signs in."""
     if (body.email is None) == (body.username is None):
@@ -171,12 +173,14 @@ async def login(body: LoginIn, request: Request, response: Response, api: Api) -
 
 
 @router.post("/login/resend")
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="A")
 async def resend(body: ResendIn, request: Request, api: Api) -> CodeSentOut:
     _limit(api, request)
     return _code_sent(await api.staff.resend_code(body.attempt_id, _client(request)))
 
 
 @router.post("/login/verify")
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="A")
 async def verify(body: VerifyIn, request: Request, response: Response, api: Api) -> SessionOut:
     _limit(api, request)
     signed_in = await api.staff.complete_login(body.attempt_id, body.code, _client(request))
@@ -209,6 +213,7 @@ async def _legacy_login(
 
 
 @router.post("/logout", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def logout(request: Request, response: Response, principal: Staff, api: Api) -> None:
     if is_platform_session(request.cookies.get(SESSION_COOKIE, "")):
         await api.staff.logout(principal)
@@ -218,11 +223,13 @@ async def logout(request: Request, response: Response, principal: Staff, api: Ap
 
 
 @router.get("/me")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def me(request: Request, principal: Staff, api: Api) -> SessionOut:
     return await _session(api, principal, request.cookies.get(SESSION_COOKIE, ""))
 
 
 @router.post("/session/tenant")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def switch_tenant(
     body: SwitchTenantIn, request: Request, response: Response, principal: Staff, api: Api
 ) -> SessionOut:
