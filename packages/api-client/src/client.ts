@@ -75,6 +75,14 @@ const envelopeSchema = z.object({
   }),
 });
 
+/** RFC 9457 problem details (ADR-222). Endpoints move to it one at a time, so both formats are read. */
+const problemSchema = z.object({
+  code: z.string().min(1),
+  title: z.string(),
+  detail: z.string().nullish(),
+  request_id: z.string().nullish(),
+});
+
 const STATUS_FALLBACK_CODES: Record<number, string> = {
   400: "VALIDATION_ERROR",
   401: "UNAUTHENTICATED",
@@ -110,6 +118,11 @@ export function errorFromResponse(status: number, payload: unknown, headerReques
       requestId: request_id ?? headerRequestId,
       details: details ?? null,
     });
+  }
+  const problem = problemSchema.safeParse(payload);
+  if (problem.success) {
+    const { code, detail, request_id } = problem.data;
+    return new ApiError({ status, code, message: detail, requestId: request_id ?? headerRequestId });
   }
   const code = STATUS_FALLBACK_CODES[status] ?? "ERROR";
   return new ApiError({

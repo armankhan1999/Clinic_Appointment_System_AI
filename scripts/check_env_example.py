@@ -9,7 +9,7 @@ What it checks:
   `os.environ` / `os.getenv` read in apps/backend/{src,scripts,migrations}, is in the root `.env.example`.
   A required field must be listed uncommented so a copied file has a line to fill in.
 - Frontend: every `process.env.NAME` / `process.env["NAME"]` in each apps/* package is in that app's
-  `.env.example`, except variables the platform sets (NODE_ENV, CI). Any other `process.env` use must be
+  `.env.example`, except variables the platform sets (NODE_ENV, NEXT_RUNTIME, CI). Any other `process.env` use must be
   declared in DYNAMIC_READS with the names it can read.
 - Every variable in an example sits in a block (lines between blank lines) with a prose comment above it,
   and is listed once. A secret (a SecretStr field, or a name with PASSWORD, PASSWD, PWD, SECRET, TOKEN,
@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ".env.example"
 
 # Set by Node.js, Next.js or the CI runner, never by an operator.
-PLATFORM_VARIABLES = frozenset({"NODE_ENV", "CI"})
+PLATFORM_VARIABLES = frozenset({"NODE_ENV", "NEXT_RUNTIME", "CI"})
 # Files that read process.env with a computed key, and every name they can read.
 E2E_ACCOUNTS = (
     "E2E_ADMIN_USERNAME",

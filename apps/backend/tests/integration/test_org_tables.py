@@ -248,8 +248,9 @@ async def test_round_trip_gives_every_phase1_row_the_main_branch_and_changes_non
         )
         await session.commit()
     before = await phase1_rows(migrator_engine, schema)
-    at_head = await schema_objects(settings, schema)
     try:
+        await alembic("downgrade", "0011")
+        at_0011 = await schema_objects(settings, schema)
         await alembic("downgrade", "0010")
         at_0010 = await schema_objects(settings, schema)
         assert await phase1_rows(migrator_engine, schema) == before
@@ -269,7 +270,7 @@ async def test_round_trip_gives_every_phase1_row_the_main_branch_and_changes_non
         await refused("upgrade", "0011")
         await execute("drop sequence pk_clinic_settings_next")
         await alembic("upgrade", "0011")
-        assert await schema_objects(settings, schema) == at_head
+        assert await schema_objects(settings, schema) == at_0011
         assert await phase1_rows(migrator_engine, schema) == before
         async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
             rows = (await conn.execute(BRANCH_OF_ROWS, {"main": TENANT_1_MAIN_BRANCH_ID})).all()

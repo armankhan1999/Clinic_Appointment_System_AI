@@ -1321,10 +1321,10 @@
    "note": "Tenant policies and the Phase 2 database roles (revision 0007). 26 database tests pass on a test set; applied to the dev database together with 0008 and 0009."
   },
   "P2-S04-T05": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "b4deb6a",
+   "note": "0008 drops app_access, 0009 forces RLS on the owner and defaults tenant_id from the context; 126 DB tests on set d, round trip ends on 0006's catalog; refuses downgrade with a second tenant."
   },
   "P4-S01-T03": {
    "status": "done",
@@ -1399,28 +1399,28 @@
    "note": "Being built on a short branch since 17 Dec 2026."
   },
   "P8-S01-T01": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "f02c8b6",
+   "note": "apps/patient on the shared packages; /api forwarded by a route handler locally (keeps Host), by the load balancer in production."
   },
   "P8-S01-T03": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "1b029c9",
+   "note": "Nonce CSP, no third-party origins, violation reports to the API; 0 reports on a clean walk."
   },
   "P8-S01-T04": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "21756be",
+   "note": "Shell and home page at 360/768/1280; axe 0 serious; LCP 1.6-1.9 s lab; first-load JS 150 KB gzip under the 160 KB budget (D-83)."
   },
   "P8-S01-T05": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "d505c21",
+   "note": "packages/i18n English and Hindi incl. errors; choice kept in the session. Hindi text needs a native speaker's review before release."
   },
   "P2-S03-T02": {
    "status": "done",
@@ -1611,8 +1611,8 @@
   "E02-S01-T01": {
    "status": "review",
    "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
   },
   "E02-S04-T01": {
    "status": "review",
@@ -1697,6 +1697,216 @@
    "date": "19 Dec 2026",
    "commit": "7152838",
    "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
+  },
+  "E02-S02-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E02-S02-T02": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S01-T02": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S02-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S06-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S08-T07": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S09-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E06-S10-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E07-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E07-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E07-S06-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E07-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E08-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E15-S08-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E03-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E03-S02-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E03-S06-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E11-S11-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E12-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E12-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E12-S12-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E10-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E11-S01-T03": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E11-S08-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E12-S02-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E12-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E03-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E13-S10-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E14-S10-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E15-S12-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "E17-S09-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "P8-S01-T09": {
+   "status": "doing",
+   "date": "20 Dec 2026",
+   "commit": "21756be",
+   "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
   }
  },
  "log": [
@@ -2516,6 +2726,103 @@
    "status": "doing",
    "commit": "7152838",
    "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
+  },
+  {
+   "date": "19 Dec 2026",
+   "tasks": [
+    "E02-S01-T01",
+    "E02-S02-T01",
+    "E02-S02-T02",
+    "E06-S01-T01",
+    "E06-S01-T02",
+    "E06-S02-T01",
+    "E06-S05-T01",
+    "E06-S06-T01",
+    "E06-S07-T01",
+    "E06-S08-T07",
+    "E06-S09-T01",
+    "E06-S10-T01",
+    "E07-S03-T01",
+    "E07-S05-T01",
+    "E07-S06-T01",
+    "E07-S07-T01",
+    "E08-S01-T01",
+    "E15-S08-T01",
+    "E03-S01-T01",
+    "E03-S02-T01",
+    "E03-S06-T01",
+    "E11-S11-T01",
+    "E12-S01-T01",
+    "E12-S03-T01",
+    "E12-S12-T01",
+    "E10-S07-T01",
+    "E11-S01-T03",
+    "E11-S08-T01",
+    "E12-S02-T01",
+    "E12-S04-T01",
+    "E03-S04-T01",
+    "E13-S10-T01",
+    "E14-S10-T01",
+    "E15-S12-T01",
+    "E17-S09-T01"
+   ],
+   "status": "review",
+   "commit": "2a96639",
+   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T01"
+   ],
+   "status": "done",
+   "commit": "f02c8b6",
+   "note": "apps/patient on the shared packages; /api forwarded by a route handler locally (keeps Host), by the load balancer in production."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T03"
+   ],
+   "status": "done",
+   "commit": "1b029c9",
+   "note": "Nonce CSP, no third-party origins, violation reports to the API; 0 reports on a clean walk."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T05"
+   ],
+   "status": "done",
+   "commit": "d505c21",
+   "note": "packages/i18n English and Hindi incl. errors; choice kept in the session. Hindi text needs a native speaker's review before release."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T04"
+   ],
+   "status": "done",
+   "commit": "21756be",
+   "note": "Shell and home page at 360/768/1280; axe 0 serious; LCP 1.6-1.9 s lab; first-load JS 150 KB gzip under the 160 KB budget (D-83)."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T09"
+   ],
+   "status": "doing",
+   "commit": "21756be",
+   "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P2-S04-T05"
+   ],
+   "status": "done",
+   "commit": "b4deb6a",
+   "note": "0008 drops app_access, 0009 forces RLS on the owner and defaults tenant_id from the context; 126 DB tests on set d, round trip ends on 0006's catalog; refuses downgrade with a second tenant."
   }
  ]
 }

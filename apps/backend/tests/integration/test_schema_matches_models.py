@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from clinic.config import SchemaSet, Settings
 from clinic.db.models import Base
+from clinic.db.profiles import AppendOnlyRow
 from clinic.db.registry import metadata
 from clinic.knowledge.infra.models import HalfVec
 
@@ -31,6 +32,12 @@ CONTEXT_TABLES: tuple[Table, ...] = tuple(
         ),
         key=lambda table: table.name,
     )
+)
+# Template T5: the runtime roles may read and insert, never update or delete.
+APPEND_ONLY_TABLES = frozenset(
+    mapper.local_table.name
+    for mapper in Base.registry.mappers
+    if issubclass(mapper.class_, AppendOnlyRow) and isinstance(mapper.local_table, Table)
 )
 
 CONSTRAINTS = text(
