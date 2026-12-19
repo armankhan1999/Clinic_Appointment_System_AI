@@ -194,11 +194,13 @@ def test_every_configured_schema_must_be_distinct() -> None:
         make_settings(db_test_platform_schema="platform")
     with pytest.raises(ValidationError, match="must all differ"):
         make_settings(db_test_agent_state_schema="agent_state")
+    with pytest.raises(ValidationError, match="must all differ"):
+        make_settings(db_test_analytics_schema="analytics")
 
 
 SCHEMA_FIELDS = (
     "db_schema", "db_test_schema", "db_platform_schema", "db_test_platform_schema",
-    "db_agent_state_schema", "db_test_agent_state_schema",
+    "db_agent_state_schema", "db_test_agent_state_schema", "db_analytics_schema", "db_test_analytics_schema",
 )  # fmt: skip
 
 
@@ -233,6 +235,7 @@ def test_schema_sets_pair_each_schema_with_its_twin_and_roles() -> None:
     assert (test.app_role, test.gateway_role, test.platform_ops_role, test.maintenance_role) == (
         "clinic_test_app", "clinic_test_gateway", "clinic_test_platform_ops", "clinic_test_maintenance",
     )  # fmt: skip
+    assert (dev.analytics_schema, test.analytics_schema) == ("analytics", "analytics_test")
     assert (dev.agent_state_role, dev.analytics_ro_role) == ("clinic_agent_state", "clinic_analytics_ro")
     assert (test.agent_state_role, test.analytics_ro_role) == (
         "clinic_test_agent_state", "clinic_test_analytics_ro",

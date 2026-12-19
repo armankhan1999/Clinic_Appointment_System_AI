@@ -4,8 +4,8 @@
 -- Re-runnable: every statement is idempotent. Rollback: infrastructure/db/bootstrap_phase2_rollback.sql
 --
 -- Run it before tenant revision 0007, which names every role below (P2-S04-T04). Tenant revisions 0019 and
--- 0020 need the agent_state schemas and the vector extension below: run the file again on a cluster set up
--- before they were added. The analytics schemas join this file with the revision that creates a table in them.
+-- 0020 need the agent_state schemas and the vector extension below, and revision 0026 the analytics schemas:
+-- run the file again on a cluster set up before they were added.
 
 -- Vectors for the knowledge search (data LLD 3.9). clinic_migrator names the type and its operator class in
 -- DDL; the app role names the type and the distance operator in its queries.
@@ -55,6 +55,16 @@ revoke all on schema agent_state, agent_state_test from public;
 grant usage, create on schema agent_state, agent_state_test to clinic_migrator;
 grant usage on schema agent_state to clinic_agent_state, clinic_maintenance;
 grant usage on schema agent_state_test to clinic_test_agent_state, clinic_test_maintenance;
+
+-- Report roll-ups under template T1 (data LLD 2.2, 3.16): the app and the embedded-BI role read them, the
+-- maintenance role's refresh job writes them; the table grants of revision 0026 say which.
+create schema if not exists analytics;
+create schema if not exists analytics_test;
+
+revoke all on schema analytics, analytics_test from public;
+grant usage, create on schema analytics, analytics_test to clinic_migrator;
+grant usage on schema analytics to clinic_app, clinic_analytics_ro, clinic_maintenance;
+grant usage on schema analytics_test to clinic_test_app, clinic_test_analytics_ro, clinic_test_maintenance;
 
 -- Runtime limits (data LLD 2.3).
 alter role clinic_gateway set statement_timeout = '2s';

@@ -1,6 +1,7 @@
 -- Reverses infrastructure/db/bootstrap_phase2.sql. DESTRUCTIVE: deletes every platform table and row,
--- including the tenant catalog and the platform audit log, and every LangGraph checkpoint. Run only with
--- explicit approval, as the project owner. The Phase 1 schemas and roles are left as they are.
+-- including the tenant catalog and the platform audit log, every LangGraph checkpoint and every report
+-- roll-up. Run only with explicit approval, as the project owner. The Phase 1 schemas and roles are left as
+-- they are.
 --
 -- First take both tenant schemas back to revision 0003 (alembic --name tenant ... downgrade 0003): a role that
 -- a policy or a grant still names cannot be dropped. One transaction, so a refused drop deletes nothing.
@@ -10,6 +11,8 @@ drop schema if exists platform cascade;
 drop schema if exists platform_test cascade;
 drop schema if exists agent_state cascade;
 drop schema if exists agent_state_test cascade;
+drop schema if exists analytics cascade;
+drop schema if exists analytics_test cascade;
 -- No cascade: refused while a column still has a vector type.
 drop extension if exists vector;
 revoke usage on schema extensions from clinic_migrator, clinic_app, clinic_test_app;
