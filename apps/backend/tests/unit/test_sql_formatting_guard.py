@@ -466,6 +466,18 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "{4}": Checked(2, _UUID_REGEX),
         "{12}": Checked(1, _UUID_REGEX),
     },
+    "migrations/tenant/versions/0026_integration_analytics.py": {
+        "{a}": Checked(10, "the analytics schema, checked in analytics_first(), formatted into ROLLUP_DDL"),
+        "{s}": Checked(5, _CHECKED_NEWTABLES + "; the schema, formatted into the constant ROLLUP_DDL"),
+        "analytics": Checked(1, "SchemaSet.analytics_schema, checked with newtables.checked() just before"),
+        "where.schema": Checked(2, _CHECKED_NEWTABLES),
+        "table": Checked(3, "loop over the constant ROLLUPS"),
+        "roles.app_role": Checked(1, _CHECKED_NEWTABLES),
+        "roles.analytics_ro_role": Checked(2, _CHECKED_NEWTABLES),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "key.table": Checked(1, "the constant EARLIER_KEYS"),
+        "key.name": Checked(1, "the constant EARLIER_KEYS"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
             2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"

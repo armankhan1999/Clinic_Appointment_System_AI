@@ -164,6 +164,7 @@ class OnboardingImport(MutableRow, Base):
     __table_args__ = (
         *mutable_keys(),
         organisation_fk(),
+        tenant_fk("sync_run_id", "sync_runs"),
         CheckConstraint(
             "kind IN ('branches', 'departments', 'doctors', 'schedules', 'fees', 'faq')", name="kind"
         ),
@@ -183,7 +184,7 @@ class OnboardingImport(MutableRow, Base):
     kind: Mapped[str]
     source: Mapped[str]
     object_key: Mapped[str | None]
-    sync_run_id: Mapped[uuid.UUID | None]  # its key comes with sync_runs, in revision 0026 (rule M-15)
+    sync_run_id: Mapped[uuid.UUID | None]
     status: Mapped[str] = mapped_column(server_default=text("'uploaded'"))
     counts_doc: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'"))
     errors_object_key: Mapped[str | None]

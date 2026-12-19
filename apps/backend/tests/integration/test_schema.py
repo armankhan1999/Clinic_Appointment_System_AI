@@ -70,6 +70,11 @@ EXPECTED_TABLES = {
     "payment_gateway_accounts", "payers", "tariffs", "estimates", "estimate_lines", "insurance_cases",
     "insurance_case_events", "insurance_case_documents", "payment_intents", "payments", "refunds",
     "payment_events", "settlements", "reconciliation_runs", "reconciliation_items", "payment_receipts",
+    # Revision 0026: integration and analytics (data LLD 3.14, 3.16); the roll-ups are in the analytics
+    # schema.
+    "connectors", "connector_credentials", "connector_mappings", "sync_runs",
+    "outbound_webhook_subscriptions", "outbound_webhook_deliveries", "kpi_targets", "branch_groups",
+    "branch_group_members", "export_schedules", "export_recipients", "export_jobs",
 }  # fmt: skip
 
 HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")

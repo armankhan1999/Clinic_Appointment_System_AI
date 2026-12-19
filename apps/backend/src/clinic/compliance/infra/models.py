@@ -185,6 +185,7 @@ class RightsRequest(MutableRow, Base):
         tenant_fk("patient_id", "patients"),
         tenant_fk("account_holder_id", "account_holders"),
         tenant_fk("decided_by", "staff_users"),
+        tenant_fk("export_id", "export_jobs"),
         CheckConstraint("status NOT IN ('approved', 'rejected') OR decided_by IS NOT NULL", name="decided"),
         CheckConstraint("status <> 'rejected' OR decision_reason IS NOT NULL", name="reason"),
         CheckConstraint(

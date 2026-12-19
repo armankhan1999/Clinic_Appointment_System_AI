@@ -974,6 +974,8 @@ class DeadLetter(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "source", "message_id", name="uq_dead_letters_message"),
+        # Revision 0026, which creates connectors (rule M-15).
+        _tenant_fk("dead_letters", "connector_id", "connectors", ondelete="RESTRICT"),
         Index(
             "ix_dead_letters_purge",
             "tenant_id",
