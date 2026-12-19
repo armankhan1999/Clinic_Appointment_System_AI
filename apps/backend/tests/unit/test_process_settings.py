@@ -92,12 +92,49 @@ def test_the_worker_and_the_scheduler_have_their_own_health_ports_as_the_app_rol
     assert DbTarget.app(made()).role == "clinic_app"
 
 
-# --- the worker's local object store (P4-S02-T03, decision D-69) ---
-
-
 def worker_settings(**overrides: Any) -> WorkerSettings:
     values = {"env": "test", "db_host": "db.example.test", "db_app_password": APP_DB_PASSWORD, **overrides}
     return WorkerSettings(_env_file=None, **values)
+
+
+# --- the worker's queues and poll loops (P4-S03-T01; backend LLD 11.2) ---
+
+
+def test_the_worker_consumes_no_queue_unless_told_and_polls_as_the_lld_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("WORKER_QUEUES", "WORKER_CONCURRENCY", "SQS_WAIT_TIME_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    settings = worker_settings()
+    assert (settings.worker_queues, settings.worker_concurrency, settings.sqs_wait_time_seconds) == (
+        (),
+        16,
+        20,
+    )
+
+
+def test_the_workers_queues_are_names_from_the_queue_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WORKER_QUEUES", "inbox-messaging, events-ordered")
+    assert worker_settings().worker_queues == ("inbox-messaging", "events-ordered")
+    monkeypatch.setenv("WORKER_QUEUES", "")
+    assert worker_settings().worker_queues == ()
+    for refused in ("inbox-messaging,", "unknown", "events-ordered.fifo", "Events"):
+        monkeypatch.setenv("WORKER_QUEUES", refused)
+        with pytest.raises(ValidationError):
+            worker_settings()
+
+
+@pytest.mark.parametrize(
+    ("field", "refused"), [("worker_concurrency", (0, -1, 101)), ("sqs_wait_time_seconds", (0, 21))]
+)
+def test_the_workers_polling_stays_inside_its_bounds(field: str, refused: tuple[int, ...]) -> None:
+    """Without a wait the worker would ask an empty queue without a pause; SQS allows 20 s at most."""
+    for value in refused:
+        with pytest.raises(ValidationError):
+            worker_settings(**{field: value})
+
+
+# --- the worker's local object store (P4-S02-T03, decision D-69) ---
 
 
 def test_the_local_object_directory_is_optional_and_read_from_the_environment(

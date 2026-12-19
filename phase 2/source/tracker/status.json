@@ -1327,16 +1327,16 @@
    "note": "Being built on a short branch since 17 Dec 2026."
   },
   "P4-S01-T03": {
-   "status": "doing",
+   "status": "done",
    "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "commit": "ff93f74",
+   "note": "Events published in commit order per aggregate; an outage loses nothing. Lag up to 4.6 s measured from here."
   },
   "P4-S01-T04": {
-   "status": "doing",
+   "status": "done",
    "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "commit": "747a65d",
+   "note": "Each event handled once per consumer and hospital, also after a crash."
   },
   "P7-S10-T05": {
    "status": "done",
@@ -1433,6 +1433,270 @@
    "date": "17 Dec 2026",
    "commit": "76970ad",
    "note": "Patient API with the public hospital details and browser security reports. Rate limits come with P2-S08-T02 before it is exposed."
+  },
+  "P4-S03-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "74d8c06",
+   "note": "Worker polls the queues with bounded concurrency and stops cleanly. Local queue; SQS comes with the cloud work."
+  },
+  "P4-S05-T01": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "4bf27f2",
+   "note": "One policy for outbound HTTP calls: time limits, jittered retries, no secrets in logs."
+  },
+  "P4-S02-T06": {
+   "status": "done",
+   "date": "17 Dec 2026",
+   "commit": "200a121",
+   "note": "Queues, dead letters and redrive described."
+  },
+  "E13-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E13-S02-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E13-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E13-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E13-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E13-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S08-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S04-T08": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E14-S04-T09": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E04-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E04-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E08-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "P6-S07-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E10-S11-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E10-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E21-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E21-S03-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E21-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E21-S08-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E21-S10-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E10-S12-T10": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S06-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S09-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S11-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E02-S08-T02": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E18-S01-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E18-S04-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E18-S05-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E18-S09-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E12-S06-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E12-S08-T01": {
+   "status": "review",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  "E01-S08-T01": {
+   "status": "doing",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
+  },
+  "E10-S01-T01": {
+   "status": "doing",
+   "date": "19 Dec 2026",
+   "commit": "7152838",
+   "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
   }
  },
  "log": [
@@ -2150,6 +2414,108 @@
    "status": "done",
    "commit": "f38141f",
    "note": "Prompts are versioned files with a content hash, author and evaluation run; a changed tool needs a new version."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S03-T01"
+   ],
+   "status": "done",
+   "commit": "74d8c06",
+   "note": "Worker polls the queues with bounded concurrency and stops cleanly. Local queue; SQS comes with the cloud work."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S05-T01"
+   ],
+   "status": "done",
+   "commit": "4bf27f2",
+   "note": "One policy for outbound HTTP calls: time limits, jittered retries, no secrets in logs."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S02-T06"
+   ],
+   "status": "done",
+   "commit": "200a121",
+   "note": "Queues, dead letters and redrive described."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S01-T03"
+   ],
+   "status": "done",
+   "commit": "ff93f74",
+   "note": "Events published in commit order per aggregate; an outage loses nothing. Lag up to 4.6 s measured from here."
+  },
+  {
+   "date": "17 Dec 2026",
+   "tasks": [
+    "P4-S01-T04"
+   ],
+   "status": "done",
+   "commit": "747a65d",
+   "note": "Each event handled once per consumer and hospital, also after a crash."
+  },
+  {
+   "date": "19 Dec 2026",
+   "tasks": [
+    "E13-S01-T01",
+    "E13-S02-T01",
+    "E13-S03-T01",
+    "E13-S04-T01",
+    "E13-S05-T01",
+    "E13-S07-T01",
+    "E14-S01-T01",
+    "E14-S03-T01",
+    "E14-S04-T01",
+    "E14-S05-T01",
+    "E14-S07-T01",
+    "E14-S08-T01",
+    "E14-S04-T08",
+    "E14-S04-T09",
+    "E04-S03-T01",
+    "E04-S04-T01",
+    "E08-S04-T01",
+    "P6-S07-T01",
+    "E10-S11-T01",
+    "E10-S04-T01",
+    "E21-S01-T01",
+    "E21-S03-T01",
+    "E21-S05-T01",
+    "E21-S08-T01",
+    "E21-S10-T01",
+    "E10-S12-T10",
+    "E02-S01-T01",
+    "E02-S04-T01",
+    "E02-S05-T01",
+    "E02-S06-T01",
+    "E02-S09-T01",
+    "E02-S11-T01",
+    "E02-S08-T02",
+    "E18-S01-T01",
+    "E18-S04-T01",
+    "E18-S05-T01",
+    "E18-S09-T01",
+    "E12-S06-T01",
+    "E12-S08-T01"
+   ],
+   "status": "review",
+   "commit": "7152838",
+   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+  },
+  {
+   "date": "19 Dec 2026",
+   "tasks": [
+    "E01-S08-T01",
+    "E10-S01-T01"
+   ],
+   "status": "doing",
+   "commit": "7152838",
+   "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
   }
  ]
 }
