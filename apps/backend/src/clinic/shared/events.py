@@ -108,7 +108,25 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# A doctor's weekly sessions at one branch were replaced (E01-S04); scheduling recomputes availability.
+ROSTER_CHANGED: Final = EventSchema(
+    type="roster.changed",
+    version=1,
+    aggregate_type="doctor",
+    fields={"doctor_id": "id", "branch_id": "id", "effective_at": "time"},
+    queues=("events",),
+)
+
+# Leave was recorded (E01-S04-AC3); consumers re-read the leave for its branch and hours.
+LEAVE_ADDED: Final = EventSchema(
+    type="leave.added",
+    version=1,
+    aggregate_type="doctor",
+    fields={"doctor_id": "id", "leave_id": "id", "starts_at": "time", "ends_at": "time"},
+    queues=("events",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, ROSTER_CHANGED, LEAVE_ADDED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:
