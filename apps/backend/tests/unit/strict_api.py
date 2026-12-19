@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.api.app import create_app
 from clinic.api.deps import SESSION_COOKIE, ApiServices
+from clinic.identity.app.access import Access, RoleGrant
 from clinic.identity.app.staff_auth import StaffAuth, Workplace
+from clinic.identity.domain.permissions import Permission
 from clinic.platform.app.entitlements import Entitlements
 from clinic.services.admin import AdminService
 from clinic.services.staff_auth import Role, StaffAuthService, StaffPrincipal, csrf_token_for
@@ -61,7 +63,12 @@ class RecordingSessions(RecordingService):
 class RecordingAuth(RecordingService):
     def __init__(self, role: Role) -> None:
         super().__init__()
-        self.principal = StaffPrincipal(uuid.UUID(ANY_ID), "asha", "Asha", role, uuid.uuid4())
+        # An admin holds every permission hospital-wide, so permission checks pass and the request's own
+        # rules decide the answer; other roles hold none.
+        grants = [RoleGrant(role, frozenset(Permission))] if role == "admin" else []
+        self.principal = StaffPrincipal(
+            uuid.UUID(ANY_ID), "asha", "Asha", role, uuid.uuid4(), access=Access(grants)
+        )
 
     async def authenticate(self, token: str, *, touch: bool) -> StaffPrincipal | None:
         return self.principal if token == TOKEN else None

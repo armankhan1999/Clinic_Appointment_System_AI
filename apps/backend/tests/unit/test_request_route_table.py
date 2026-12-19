@@ -214,6 +214,7 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/auth/login/resend",
     "POST /api/v1/auth/login/verify",
     "POST /api/v1/auth/session/tenant",
+    "GET /api/v1/availability/earliest",
 }
 
 
