@@ -17,6 +17,7 @@ from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.app.staff_auth import StaffAuth, staff_context
 from clinic.identity.domain.sign_in import is_platform_session
 from clinic.org.app.branches import Branches
+from clinic.org.app.departments import Departments
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.services.admin import AdminService
@@ -50,6 +51,7 @@ class ApiServices:
     login_limiter: RateLimiter
     tenant_settings: TenantSettings
     branches: Branches
+    departments: Departments
 
 
 def services(request: Request) -> ApiServices:

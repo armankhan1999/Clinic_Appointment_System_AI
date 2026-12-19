@@ -37,6 +37,7 @@ from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.org.api import staff as org_staff
 from clinic.org.app.branches import Branches
+from clinic.org.app.departments import Departments
 from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
@@ -125,6 +126,7 @@ def _services(
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
         tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
         branches=Branches(session_factory, clinic_settings, entitlements, clock=clock),
+        departments=Departments(session_factory, clinic_settings, entitlements, platform_schema),
     )
 
 

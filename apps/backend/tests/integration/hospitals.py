@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.identity.app.access import Access, RoleGrant, StaffPrincipal
 from clinic.org.app.branches import Branches
+from clinic.org.app.departments import Departments
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.platform.infra.entitlements import SqlEntitlementStore
@@ -98,6 +99,14 @@ class Hospitals:
             self.entitlements(),
             clock=lambda: datetime.now(UTC),
             security_log=security_log,
+        )
+
+    def departments(self) -> Departments:
+        return Departments(
+            self.factory,
+            ClinicSettingsService(self.factory),
+            self.entitlements(),
+            self.world.settings.db_test_platform_schema,
         )
 
     async def audit(self, tenant: uuid.UUID, action: str) -> list[dict[str, Any]]:

@@ -226,6 +226,13 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/branches",
     "POST /api/v1/branches/{branch_id}/activate",
     "POST /api/v1/branches/{branch_id}/deactivate",
+    # E01-S03: departments
+    "GET /api/v1/departments",
+    "GET /api/v1/departments/mapping-review",
+    "POST /api/v1/departments",
+    "PATCH /api/v1/departments/{department_id}",
+    "DELETE /api/v1/departments/{department_id}",
+    "POST /api/v1/departments/{department_id}/doctors",
 }
 
 
