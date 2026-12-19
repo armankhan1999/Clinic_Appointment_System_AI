@@ -33,9 +33,8 @@ from clinic.shared.tenancy import (
     tenant_one_scope,
 )
 
-from .factories import add_main_branch
-
 from ..revisions import platform_revision
+from .factories import add_main_branch
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 TEST_ACTOR = Actor(kind="system", audit_id="integration-test")
