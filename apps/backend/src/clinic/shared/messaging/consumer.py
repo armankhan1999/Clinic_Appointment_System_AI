@@ -1,11 +1,19 @@
-"""The queue consumer base: one tenant-bound unit of work per message, and no handler without a trusted tenant
-(P2-S03-T03, P2-S03-AC4 and AC5; P4-S02-T03; backend LLD 6.3, 8.1, 8.4, 8.7; CTL-17).
+"""The queue consumer base: one tenant-bound unit of work per message, each event handled once, and no handler
+without a trusted tenant (P2-S03-T03, P2-S03-AC4 and AC5; P4-S01-T04; P4-S02-T03; backend LLD 6.3, 8.1, 8.4,
+8.7; CTL-17).
 
 For each message the consumer reads the tenant from the `tenant_id` attribute, checks that the envelope's body
 names the same tenant, enters that tenant's scope and runs the handler inside one unit of work, whose first
 statement sets the tenant for that transaction only. The message is deleted only after the unit of work
 commits (LLD 8.1). An envelope that was too large for its message is read from the object store first, and
 must name the same tenant and event too.
+
+Messages repeat: a queue may deliver one twice, and the relay publishes again after a crash. The unit of work
+therefore first inserts (consumer, event id) into `consumed_events`, and that commits or rolls back with the
+handler's work. A message whose event is there already is acknowledged without its handler (P4-S01-AC4). Two
+copies at the same time are settled by the table's primary key: the second insert waits for the first
+transaction to end. What a handler does outside its unit of work, such as a call to a provider, is not
+covered; it needs the provider's own idempotency key.
 
 A message that cannot be handled ends in the dead-letter queue with a reason and its own attributes:
 
@@ -20,10 +28,10 @@ The last two also carry `last_error_class`. Before the last receive a failed mes
 backoff and full jitter. No log line and no attribute carries the body, an exception's text or anything
 personal.
 
-Not here yet: consumed_events deduplication (P4-S01-T04); the active-tenant check with reason
-`tenant_inactive` (LLD 6.3); what some handlers do on the last receive, such as a fallback reply (LLD 8.7),
-which comes with those handlers; extending the visibility of a message whose handler runs long (LLD 8.4).
-Until then a handler on a FIFO queue is stopped before its message would be offered again.
+Not here yet: the active-tenant check with reason `tenant_inactive` (LLD 6.3); what some handlers do on the
+last receive, such as a fallback reply (LLD 8.7), which comes with those handlers; extending the visibility of
+a message whose handler runs long (LLD 8.4). Until then a handler on a FIFO queue is stopped before its
+message would be offered again.
 """
 
 import asyncio
@@ -31,9 +39,12 @@ import random
 import re
 from collections.abc import Awaitable, Callable, Container, Mapping
 from typing import Final, Literal
+from uuid import UUID
 
 import structlog
+from sqlalchemy.dialects.postgresql import insert
 
+from clinic.db.models import ConsumedEvent
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.events import EVENTS
 from clinic.shared.messaging.envelope import (
@@ -60,7 +71,7 @@ from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
 log = structlog.get_logger(__name__)
 
 type Handler = Callable[[Envelope, UnitOfWork], Awaitable[None]]
-type Outcome = Literal["handled", "dead_lettered", "failed"]
+type Outcome = Literal["handled", "duplicate", "dead_lettered", "failed"]
 type LogFields = dict[str, str | int]
 
 # consumed_events.consumer is 1 to 100 characters (data LLD 3.17); the name is also the job's actor.
@@ -82,7 +93,10 @@ def retry_ceiling_s(receive_count: int, cap_s: float) -> float:
 
 
 class QueueConsumer:
-    """`accepts` holds the (event type, schema version) pairs the handler reads: by default every registered
+    """`name` identifies the consumer in `consumed_events`. Renamed, it would handle again every event whose
+    message is still to come a second time.
+
+    `accepts` holds the (event type, schema version) pairs the handler reads: by default every registered
     one; during a rollout the current and the previous version (LLD 8.2)."""
 
     def __init__(
@@ -111,14 +125,26 @@ class QueueConsumer:
         # same message, finishes it and starts the next of its group. Standard queues promise no order.
         self._time_limit_s = self._spec.visibility_timeout_s - FIFO_MARGIN_S if self._spec.fifo else None
 
+    @property
+    def queue(self) -> str:
+        return self._queue
+
     async def poll_once(self, *, max_messages: int = MAX_BATCH, wait_seconds: float = 0.0) -> list[Outcome]:
-        """Receive one batch and handle its messages one at a time, each in its own transaction.
+        """Receive one batch and handle its messages one at a time, each in its own transaction."""
+        messages = await self.receive(max_messages=max_messages, wait_seconds=wait_seconds)
+        return [await self.handle(message) for message in messages]
+
+    async def receive(self, *, max_messages: int, wait_seconds: float) -> list[ReceivedMessage]:
+        """The messages of one poll, each still to be given to `handle` or, with `hide`, back to the queue.
 
         A FIFO queue gives one message per receive. Run several polls at once to handle several groups.
         """
         limit = 1 if self._spec.fifo else max_messages
-        messages = await self._port.receive(self._queue, max_messages=limit, wait_seconds=wait_seconds)
-        return [await self.handle(message) for message in messages]
+        return await self._port.receive(self._queue, max_messages=limit, wait_seconds=wait_seconds)
+
+    async def hide(self, message: ReceivedMessage, seconds: float) -> None:
+        """Keep a received message from every other worker for `seconds` from now; 0 gives it back."""
+        await self._port.change_visibility(self._queue, message.receipt, seconds)
 
     async def handle(self, message: ReceivedMessage) -> Outcome:
         fields: LogFields = {
@@ -153,15 +179,30 @@ class QueueConsumer:
                     async with asyncio.timeout(self._time_limit_s):
                         envelope = await self._envelope(document, header)
                         async with UnitOfWork(self._sessions, ctx) as uow:
-                            await self._handler(envelope, uow)
+                            first_time = await self._claim(uow, header.event_id)
+                            if first_time:
+                                await self._handler(envelope, uow)
                 except MessageTenantError as exc:
                     return await self._refuse(message, exc, fields)
                 except Exception as exc:
                     # The unit of work rolled back.
                     return await self._fail(message, exc, fields)
                 await self._port.delete(self._queue, message.receipt)
+                if not first_time:
+                    log.info("queue_message_duplicate", **fields)
+                    return "duplicate"
                 log.info("queue_message_handled", **fields)
         return "handled"
+
+    async def _claim(self, uow: UnitOfWork, event_id: UUID) -> bool:
+        """Whether this consumer has not handled the event before; from now on it has, if `uow` commits."""
+        claim = (
+            insert(ConsumedEvent)
+            .values(consumer=self._name, event_id=event_id, tenant_id=uow.context.tenant_id)
+            .on_conflict_do_nothing()
+            .returning(ConsumedEvent.event_id)
+        )
+        return await uow.session.scalar(claim) is not None
 
     async def _envelope(self, document: Mapping[str, object], header: EnvelopeHeader) -> Envelope:
         key = stored_envelope_key(document, header)

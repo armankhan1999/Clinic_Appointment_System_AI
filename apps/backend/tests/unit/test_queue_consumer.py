@@ -498,7 +498,7 @@ async def test_the_tenant_is_checked_before_the_version(
 
 async def publish_large(queue: LocalQueue, objects: LocalObjectStore) -> OutboxEvent:
     row = outbox_row(payload=large_payload(300))
-    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row)
+    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row, "tests.consumer")
     return row
 
 
