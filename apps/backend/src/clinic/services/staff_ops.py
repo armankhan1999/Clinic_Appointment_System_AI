@@ -31,7 +31,6 @@ from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.services.notifications import queue_notice
-from clinic.services.staff_auth import StaffPrincipal
 from clinic.services.staff_places import appointments_within, doctors_within, rosters_within
 from clinic.shared.db import tenant_session
 

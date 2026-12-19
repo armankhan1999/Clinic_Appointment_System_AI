@@ -34,12 +34,7 @@ from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.notifications import queue_notice
-from clinic.services.staff_auth import (
-    InvalidUsernameError,
-    Role,
-    StaffAuthService,
-    StaffPrincipal,
-)
+from clinic.services.staff_auth import InvalidUsernameError, Role, StaffAuthService
 from clinic.services.staff_ops import AppointmentOut, OperationRefusedError, appointment_rows
 from clinic.services.staff_places import (
     appointments_within,
