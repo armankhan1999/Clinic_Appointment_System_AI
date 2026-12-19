@@ -30,7 +30,7 @@ from clinic.domain.results import ResultCode
 from clinic.identity.app.access import Access
 from clinic.identity.app.access import Role as Role
 from clinic.identity.app.access import StaffPrincipal as StaffPrincipal
-from clinic.identity.infra.staff_accounts import SqlStaffAccounts
+from clinic.identity.infra.staff_accounts import SqlStaffAccounts, StaffAccount
 from clinic.observability import safe_exception_fields
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
@@ -262,8 +262,11 @@ class StaffAuthService:
                 staff_session.last_seen_at = now
             return _principal(user, staff_session.id, await self._access(session, user.id))
 
+    async def account(self, session: AsyncSession, staff_user_id: UUID) -> StaffAccount | None:
+        return await self._accounts.load(session, staff_user_id) if self._accounts else None
+
     async def _access(self, session: AsyncSession, staff_user_id: UUID) -> Access:
-        account = await self._accounts.load(session, staff_user_id) if self._accounts else None
+        account = await self.account(session, staff_user_id)
         return account.access if account else Access()
 
     async def logout(self, session_id: UUID) -> None:

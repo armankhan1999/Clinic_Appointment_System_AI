@@ -4,6 +4,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -19,12 +20,14 @@ class ScheduleBlock:
     start: time
     end: time
     slot_minutes: int
+    branch_id: UUID | None = None
 
 
 @dataclass(frozen=True)
 class Slot:
     start: datetime  # aware, clinic time zone
     end: datetime
+    branch_id: UUID | None = None  # where the doctor sits then
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,7 @@ def day_slots(blocks: Iterable[ScheduleBlock], day: date, tz: ZoneInfo) -> list[
         cursor = datetime.combine(day, block.start, tzinfo=tz)
         block_end = datetime.combine(day, block.end, tzinfo=tz)
         while cursor + step <= block_end:
-            slots.append(Slot(cursor, cursor + step))
+            slots.append(Slot(cursor, cursor + step, block.branch_id))
             cursor += step
     return slots
 

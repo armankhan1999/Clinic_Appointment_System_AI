@@ -63,6 +63,7 @@ from clinic.shared.tenancy import (
 )
 from tests.e2e_support.common import _run as run_e2e_fixture
 
+from ..phase1_roles import phase1_access
 from .test_config import make_settings
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -428,7 +429,9 @@ class FakeAuth:
 
 async def test_a_signed_in_request_runs_as_tenant_one_with_the_staff_user_as_actor() -> None:
     user_id = UUID("0193f6c2-7d1e-7000-8000-0000000000aa")
-    principal = StaffPrincipal(user_id, "reception1", "Reception", "receptionist", uuid.uuid4())
+    principal = StaffPrincipal(
+        user_id, "reception1", "Reception", "receptionist", uuid.uuid4(), access=phase1_access("receptionist")
+    )
     auth = FakeAuth(principal)
     app = create_app(make_settings())
     services: ApiServices = app.state.services

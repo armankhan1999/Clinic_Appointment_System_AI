@@ -59,7 +59,7 @@
 <tr><td class="id">POST</td><td><code>/staff/invitations</code></td><td>Invite by work email with role and scope; local users get a Cognito invitation, SSO users are linked on first sign-in; re-auth for admin roles</td><td>BA (branch roles), CA</td><td>all</td><td>Key</td><td>M</td></tr>
 <tr><td class="id">GET</td><td><code>/staff/{staff_id}</code></td><td>One staff user</td><td>BA, CA</td><td>all</td><td></td><td>R</td></tr>
 <tr><td class="id">PATCH</td><td><code>/staff/{staff_id}</code></td><td>Name, language; If-Match</td><td>BA, CA</td><td>all</td><td>Natural</td><td>W</td></tr>
-<tr><td class="id">PUT</td><td><code>/staff/{staff_id}/roles</code></td><td>Role assignments with branch and department scopes; re-auth; If-Match; nobody can grant a role above their own</td><td>BA (within branch), CA</td><td>all</td><td>Natural</td><td>M</td></tr>
+<tr><td class="id">PUT</td><td><code>/staff/{staff_id}/roles</code></td><td>Role assignments with branch and department scopes; If-Match; the rules are <a href="#s7-3-grants">below</a>; a change ends the person's sessions. Re-auth comes with P3-S09</td><td>BA (within branch), CA</td><td>all</td><td>Natural</td><td>M</td></tr>
 <tr><td class="id">POST</td><td><code>/staff/{staff_id}/deactivate</code></td><td>Revoke every session, Cognito global sign-out, close open streams (<code>session.revoked</code>); re-auth</td><td>BA, CA</td><td>all</td><td>State</td><td>M</td></tr>
 <tr><td class="id">POST</td><td><code>/staff/{staff_id}/reactivate</code></td><td>Restore access</td><td>CA</td><td>all</td><td>State</td><td>W</td></tr>
 <tr><td class="id">POST</td><td><code>/staff/{staff_id}/unlock</code></td><td>Clear a Phase 1 password lockout during the transition (replaces <code>/staff-users/{id}/unlock</code> (P1))</td><td>BA, CA</td><td>all</td><td>State</td><td>W</td></tr>
@@ -71,7 +71,7 @@
 <tr><td class="id">GET</td><td><code>/access-reviews/{review_id}</code></td><td>Items per staff member: roles, scopes, last sign-in, MFA status; the DPO's view also lists the quarter's <a href="#tbl-operator_access_grants">operator_access_grants</a> for the tenant</td><td>BA (own branch), CA, DPO</td><td>all</td><td></td><td>R</td></tr>
 <tr><td class="id">POST</td><td><code>/access-reviews/{review_id}/items/{item_id}/decision</code></td><td>Keep or revoke; a revoke deactivates the membership and revokes sessions within 60 s through the P3-S07 path (E02-S12 AC2)</td><td>BA (own branch), CA</td><td>all</td><td>State</td><td>M</td></tr>
 <tr><td class="id">POST</td><td><code>/access-reviews/{review_id}/attest</code></td><td>Close the review with the reviewer's attestation and the approved list kept as evidence (E02-S12 AC4); open items refuse it with 409 <code>CONFLICT</code></td><td>BA (own branch), CA</td><td>all</td><td>State</td><td>W</td></tr>
-<tr><td class="id">GET</td><td><code>/roles</code></td><td>Role catalogue with permissions</td><td>Staff</td><td>all</td><td></td><td>R</td></tr>
+<tr><td class="id">GET</td><td><code>/roles</code></td><td>The hospital's roles: code, name, description, permissions, <code>chain</code> (works for the whole hospital) and <code>grantable</code> (by the caller, somewhere); the first call copies the 15 templates into the tenant</td><td>BA, CA</td><td>all</td><td></td><td>R</td></tr>
 <tr><td class="id">GET</td><td><code>/idp-connections</code></td><td>The chain's SAML or OIDC providers and email domains</td><td>CA, IT</td><td><code>F1.chain</code></td><td></td><td>R</td></tr>
 <tr><td class="id">POST</td><td><code>/idp-connections</code></td><td>Add a provider: creates the Cognito identity provider and one app client mapped 1:1 to it (<code>research/cloud-aws-vertex.md</code> Q1b); re-auth</td><td>CA</td><td><code>F1.chain</code></td><td>Key</td><td>M</td></tr>
 <tr><td class="id">GET</td><td><code>/idp-connections/{idp_id}</code></td><td>One provider: status, email domains, certificates by fingerprint only, group mappings and <code>deprovisioning_mode</code> (<code>scim</code>, <code>directory_api</code> or <code>next_sign_in</code>), so the SSO page can say when removals take effect (P3-S07 AC3)</td><td>CA, IT</td><td><code>F1.chain</code></td><td></td><td>R</td></tr>
@@ -89,6 +89,15 @@
 <li><strong>Session.</strong> The token has the prefix <code>s2.</code>; a token without it is a Phase 1 session of tenant 1. The server never redirects after sign-in: the frontend accepts only a same-origin path as <code>next</code> (frontend LLD 12.8).</li>
 <li><strong>Re-authentication.</strong> Until P3-S09 an action that needs a fresh sign-in answers 401 <code>STEP_UP_REQUIRED</code> and the console asks the person to sign in again.</li>
 </ul>
+<h5 id="s7-3-grants">Who may give a role, and who may change an account</h5>
+<p>Both answers come from the roles the caller holds at that moment: the two staff rows are locked in id order and the caller's roles are read again under the lock.</p>
+<ul>
+<li>A <strong>chain role</strong> holds at least one permission that only the chain admin, data protection officer, IT and integration admin or finance templates have (11.4; <code>identity/domain/grants.py</code>, tested against revision <code>p006</code>). Giving or taking it needs <code>staff.roles.grant_all</code>; every other role needs <code>staff.roles.grant</code>. In both cases the caller's own role must cover the branch and department of the assignment; otherwise 403.</li>
+<li>Nobody changes their own roles, resets their own second factor or offboards themselves. So a hospital keeps its last chain admin.</li>
+<li>A person is visible where one of their roles lies in a place the caller's <code>staff.read</code> covers; anybody else is 404.</li>
+<li>Changing the account itself (password, second factor, sessions, offboarding) needs <code>staff.manage</code> over every role the person holds, and <code>staff.roles.grant_all</code> when one of them is a chain role. An account without a role belongs to the hospital as a whole.</li>
+<li>An account with no membership row still has its Phase 1 role for the whole hospital (P3-S05 AC6). The first change writes that role down as a row, so it never comes back by itself.</li>
+</ul>
 <h5 id="s7-3-me">Body of <code>GET /auth/me</code>, of a finished sign-in and of a tenant switch</h5>
 <div class="table-wrap"><table class="data"><caption>Session body</caption>
 <thead><tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Meaning</th></tr></thead>
@@ -98,6 +107,7 @@
 <tr><td class="id">tenant</td><td>object</td><td><code>id</code>, <code>name</code> of the active tenant</td></tr>
 <tr><td class="id">tenants</td><td>array</td><td>Every active tenant the person has an account in, the active one included; more than one shows the switcher</td></tr>
 <tr><td class="id">permissions</td><td>array of codes</td><td>Codes of 11.4 the person has at any scope. The console hides controls with it; the server decides each request again</td></tr>
+<tr><td class="id">branches</td><td>array</td><td>The open branches the person's roles reach, by name: <code>id</code>, <code>name</code>, <code>departments</code> (<code>id</code>, <code>name</code>). Empty for a hospital without branches</td></tr>
 <tr><td class="id">scopes</td><td>array</td><td>One entry per role: <code>role</code> (code), <code>branch_id</code>, <code>department_id</code>; null means all</td></tr>
 <tr><td class="id">entitlements</td><td>array of codes</td><td>Feature codes of 11.3 that are on for the tenant</td></tr>
 </tbody></table></div>

@@ -1,4 +1,5 @@
-"""Request dependencies: the staff principal (session cookie + CSRF on writes) and role checks (E6-S1-AC4)."""
+"""Request dependencies: the signed-in person, from the session cookie, with CSRF checked on writes
+(E6-S1-AC4). `identity.api.deps.requires` adds the permission."""
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from clinic.config import Settings
 from clinic.domain.results import ResultCode
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.app.staff_auth import StaffAuth, staff_context
+from clinic.identity.app.staff_directory import StaffDirectory
 from clinic.identity.domain.sign_in import is_platform_session
 from clinic.platform.app.entitlements import Entitlements
 from clinic.services.admin import AdminService
@@ -42,6 +44,7 @@ class ApiServices:
     session_factory: async_sessionmaker[AsyncSession]
     auth: StaffAuthService  # Phase 1 sign-in and its sessions, tenant 1 only
     staff: StaffAuth
+    directory: StaffDirectory
     entitlements: Entitlements
     ops: StaffOpsService
     admin: AdminService
@@ -106,12 +109,5 @@ async def current_staff(
             yield principal
 
 
-async def require_admin(principal: Annotated[StaffPrincipal, Depends(current_staff)]) -> StaffPrincipal:
-    if principal.role != "admin":
-        raise HTTPException(403, "Only an admin can do this.")
-    return principal
-
-
 Api = Annotated[ApiServices, Depends(services)]
 Staff = Annotated[StaffPrincipal, Depends(current_staff)]
-Admin = Annotated[StaffPrincipal, Depends(require_admin)]

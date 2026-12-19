@@ -116,20 +116,24 @@ class SqlStaffSessions:
     async def revoke(
         self, session: AsyncSession, staff_user_id: UUID, reason: str, session_id: UUID | None = None
     ) -> int:
-        """End one session of a staff user, or all of them: the Phase 1 ones, the new ones, and any sign-in
-        that waits for its code."""
-        if session_id is None:
-            await session.execute(
-                update(StaffSession)
-                .where(StaffSession.staff_user_id == staff_user_id, StaffSession.revoked_at.is_(None))
-                .values(revoked_at=func.now())
-            )
+        """End one session of a staff user, or all of them and any sign-in that waits for its code. The
+        sessions are the new ones and those of the Phase 1 sign-in; answers how many ended."""
         ended: int = (
             await session.execute(
                 select(self._functions.revoke_staff_session(staff_user_id, session_id, reason))
             )
         ).scalar_one()
-        return ended
+        if session_id is not None and ended:
+            return ended
+        legacy = (
+            update(StaffSession)
+            .where(StaffSession.staff_user_id == staff_user_id, StaffSession.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+            .returning(StaffSession.id)
+        )
+        if session_id is not None:
+            legacy = legacy.where(StaffSession.id == session_id)
+        return ended + len((await session.scalars(legacy)).all())
 
 
 def _tenant(row: Any) -> StaffTenant:

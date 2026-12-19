@@ -2,6 +2,7 @@
 
 import re
 
+from clinic.identity.domain.grants import CHAIN_PERMISSIONS
 from clinic.identity.domain.permissions import PHASE1_ROLE_TEMPLATES, Permission
 
 from ..revisions import platform_revision
@@ -32,6 +33,19 @@ def test_only_the_chain_admin_grants_every_role() -> None:
     assert {code for code, held in TEMPLATES.items() if "staff.roles.grant" in held} == {
         "chain_admin",
         "branch_admin",
+    }
+
+
+def test_a_role_for_the_whole_chain_is_known_by_the_codes_no_branch_role_holds() -> None:
+    """P3-S05-AC4: the list that stops a branch admin from giving a chain role follows the seeded roles."""
+    chain_personas = {"CA", "DPO", "IT", "FIN"}
+    expected = {
+        code for code, holders in P006.ROLE_PERMISSIONS.items() if set(holders.split()) <= chain_personas
+    }
+    assert expected == CHAIN_PERMISSIONS
+    codes = {persona: code for persona, code, _, _ in P006.ROLES}
+    assert {code for code, held in TEMPLATES.items() if held & CHAIN_PERMISSIONS} == {
+        codes[persona] for persona in chain_personas
     }
 
 

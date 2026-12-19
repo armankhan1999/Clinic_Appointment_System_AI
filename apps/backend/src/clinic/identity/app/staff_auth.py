@@ -29,6 +29,8 @@ from clinic.identity.app.ports import (
 from clinic.identity.domain.sign_in import new_session_token
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts, StaffAccount
 from clinic.identity.infra.staff_sessions import SqlStaffSessions, StaffTenant
+from clinic.org import contracts as org
+from clinic.org.contracts import BranchRef
 from clinic.services.audit import AuditService
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import (
@@ -70,6 +72,7 @@ class Workplace:
     tenant_id: UUID
     name: str
     tenants: tuple[StaffTenant, ...]
+    branches: tuple[BranchRef, ...]  # those the person's roles reach
 
 
 def token_hash(token: str) -> bytes:
@@ -224,7 +227,11 @@ class StaffAuth:
             own = next((each for each in hospitals if each.tenant_id == principal.tenant_id), None)
             # A Phase 1 account has no identity link yet, so its hospital's name comes from the settings.
             name = own.name if own else await uow.session.scalar(select(ClinicSettings.clinic_name))
-        return Workplace(principal.tenant_id, name or "", hospitals)
+            places = {grant.branch_id for grant in principal.access.grants}
+            branches = await org.branches(
+                uow.session, None if None in places else {place for place in places if place}
+            )
+        return Workplace(principal.tenant_id, name or "", hospitals, tuple(branches))
 
     # --- security events ---
 
@@ -257,7 +264,7 @@ def _principal(
 ) -> StaffPrincipal:
     return StaffPrincipal(
         account.user_id,
-        account.username,
+        account.username or account.email or account.display_name,
         account.display_name,
         account.role,
         session_id,

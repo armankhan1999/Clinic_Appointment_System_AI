@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import (
@@ -26,11 +26,12 @@ from clinic.domain.appointments import AppointmentStatus, can_transition
 from clinic.domain.patients import InvalidNameError, InvalidPhoneError, normalise_name, normalise_phone
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_time_12h
+from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
 from clinic.services.audit import AuditService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
-from clinic.services.staff_auth import StaffPrincipal
+from clinic.services.staff_places import appointments_within, doctors_within, rosters_within
 from clinic.shared.db import tenant_session
 
 DEFAULT_PHONE_REGION = "IN"
@@ -128,6 +129,23 @@ class NewPatient:
     verbal_consent: bool
 
 
+def _checked_walk_in(new: NewPatient) -> tuple[str, str]:
+    """The name and phone to store, or a 422 that names the field; nothing is read or written before it."""
+    if not new.verbal_consent:
+        raise OperationRefusedError(
+            ResultCode.VALIDATION_ERROR,
+            "Record the patient's verbal consent first.",
+            pointers=["/patient/verbal_consent"],
+        )
+    try:
+        return normalise_name(new.full_name), normalise_phone(new.phone, DEFAULT_PHONE_REGION)
+    except (InvalidNameError, InvalidPhoneError) as exc:
+        field = "full_name" if isinstance(exc, InvalidNameError) else "phone"
+        raise OperationRefusedError(
+            ResultCode.VALIDATION_ERROR, str(exc), pointers=[f"/patient/{field}"]
+        ) from exc
+
+
 def _patient_ref(patient: Patient) -> PatientRefOut:
     return PatientRefOut(
         id=patient.id,
@@ -135,6 +153,20 @@ def _patient_ref(patient: Patient) -> PatientRefOut:
         phone=patient.phone,
         telegram=patient.telegram_user_id is not None,
     )
+
+
+def _tickets_for(access: Access) -> ColumnElement[bool]:
+    """The chat does not know its branch yet. A message or an emergency that nobody sees is worse than one
+    that two branches see, so one without a branch is shown to everybody who may settle it."""
+    reach = access.reach(Permission.TICKETS_RESOLVE)
+    here = within(reach, branch=HandoffTicket.branch_id, department=None)
+    return or_(here, HandoffTicket.branch_id.is_(None)) if reach.grants else here
+
+
+def _alerts_for(access: Access) -> ColumnElement[bool]:
+    reach = access.reach(Permission.ALERTS_ACKNOWLEDGE)
+    here = within(reach, branch=EmergencyAlert.branch_id, department=None)
+    return or_(here, EmergencyAlert.branch_id.is_(None)) if reach.grants else here
 
 
 async def appointment_rows(
@@ -207,19 +239,25 @@ class StaffOpsService:
 
     # ---- reads -----------------------------------------------------------------------------------
 
-    async def schedule(self, day: date) -> list[DoctorDayOut]:
-        """E6-S2-AC1: every active doctor's appointments for one clinic day, all statuses, by start time."""
+    async def schedule(self, principal: StaffPrincipal, day: date) -> list[DoctorDayOut]:
+        """E6-S2-AC1: every active doctor's appointments for one clinic day, all statuses, by start time; of
+        the caller's branches only (P3-S05-AC2)."""
+        reach = principal.access.authorize(Permission.APPOINTMENTS_READ)
         view = await self._settings.get()
         start = datetime.combine(day, time.min, tzinfo=view.tz)
         async with tenant_session(self._session_factory) as session:
             doctors = (
-                await session.scalars(select(Doctor).where(Doctor.active.is_(True)).order_by(Doctor.name))
+                await session.scalars(
+                    select(Doctor).where(Doctor.active.is_(True), doctors_within(reach)).order_by(Doctor.name)
+                )
             ).all()
             appointments = (
                 await session.scalars(
                     select(Appointment)
                     .where(
-                        Appointment.start_time >= start, Appointment.start_time < start + timedelta(days=1)
+                        Appointment.start_time >= start,
+                        Appointment.start_time < start + timedelta(days=1),
+                        appointments_within(reach),
                     )
                     .order_by(Appointment.start_time)
                 )
@@ -234,15 +272,17 @@ class StaffOpsService:
         view = await self._settings.get()
         return self._clock().astimezone(view.tz).date(), view.tz.key
 
-    async def attention(self) -> AttentionPanelOut:
-        """E6-S2-AC3: open tickets, unacknowledged emergency alerts and flagged booked appointments."""
+    async def attention(self, principal: StaffPrincipal) -> AttentionPanelOut:
+        """E6-S2-AC3: open tickets, unacknowledged emergency alerts and flagged booked appointments: those the
+        caller may settle, of their branches."""
+        access = principal.access
         view = await self._settings.get()
         async with tenant_session(self._session_factory) as session:
             tickets = (
                 await session.execute(
                     select(HandoffTicket, Patient)
                     .join(Patient, Patient.id == HandoffTicket.patient_id)
-                    .where(HandoffTicket.status == "open")
+                    .where(HandoffTicket.status == "open", _tickets_for(access))
                     .order_by(HandoffTicket.created_at)
                 )
             ).all()
@@ -250,14 +290,17 @@ class StaffOpsService:
                 await session.execute(
                     select(EmergencyAlert, Patient)
                     .outerjoin(Patient, Patient.id == EmergencyAlert.patient_id)
-                    .where(EmergencyAlert.acknowledged_at.is_(None))
+                    .where(EmergencyAlert.acknowledged_at.is_(None), _alerts_for(access))
                     .order_by(EmergencyAlert.created_at)
                 )
             ).all()
             flagged = (
                 await session.scalars(
                     select(Appointment)
-                    .where(Appointment.staff_attention_reason.is_not(None))
+                    .where(
+                        Appointment.staff_attention_reason.is_not(None),
+                        appointments_within(access.reach(Permission.APPOINTMENTS_READ)),
+                    )
                     .order_by(Appointment.start_time)
                 )
             ).all()
@@ -273,8 +316,10 @@ class StaffOpsService:
             flagged=flagged_rows,
         )
 
-    async def find_patients(self, phone: str) -> list[PatientRefOut]:
-        """E6-S4-AC1: exact lookup on the normalised phone only, never a listing."""
+    async def find_patients(self, principal: StaffPrincipal, phone: str) -> list[PatientRefOut]:
+        """E6-S4-AC1: exact lookup on the normalised phone only, never a listing. A patient belongs to the
+        hospital and not to a branch, so any branch that may search finds the same person."""
+        principal.access.authorize(Permission.PATIENTS_SEARCH)
         try:
             normalised = normalise_phone(phone, DEFAULT_PHONE_REGION)
         except InvalidPhoneError as exc:
@@ -289,7 +334,8 @@ class StaffOpsService:
             ).all()
         return [_patient_ref(p) for p in patients]
 
-    async def appointment(self, appointment_id: UUID) -> AppointmentOut:
+    async def _appointment(self, appointment_id: UUID) -> AppointmentOut:
+        """The row a write of this service just changed; the write checked the caller."""
         view = await self._settings.get()
         async with tenant_session(self._session_factory) as session:
             row = await session.get(Appointment, appointment_id)
@@ -310,8 +356,15 @@ class StaffOpsService:
         new_patient: NewPatient | None,
     ) -> AppointmentOut:
         """E6-S4-AC1/AC2: walk-in or phone booking through the same booking rules as the bot."""
+        reach = principal.access.authorize(Permission.APPOINTMENTS_BOOK)
+        walk_in: tuple[str, str] | None = None
         if new_patient is not None:
-            patient_id = await self._create_walk_in(principal, new_patient)
+            principal.access.authorize(Permission.PATIENTS_WRITE)
+            walk_in = _checked_walk_in(new_patient)
+        if not await self._doctor_exists(doctor_id, doctors_within(reach)):  # before a walk-in is registered
+            raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor or patient not found.")
+        if walk_in is not None:
+            patient_id = await self._create_walk_in(principal, *walk_in)
         if patient_id is None:
             raise OperationRefusedError(ResultCode.VALIDATION_ERROR, "Choose a patient or enter a new one.")
         outcome = await self._booking.book(
@@ -321,6 +374,7 @@ class StaffOpsService:
             source="staff",
             actor_type="staff",
             staff_user_id=principal.user_id,
+            rosters=rosters_within(reach),
         )
         if outcome.code is not ResultCode.OK or outcome.appointment_id is None:
             messages = {
@@ -337,23 +391,9 @@ class StaffOpsService:
             raise OperationRefusedError(
                 outcome.code, messages.get(outcome.code, "The booking was refused."), details
             )
-        return await self.appointment(outcome.appointment_id)
+        return await self._appointment(outcome.appointment_id)
 
-    async def _create_walk_in(self, principal: StaffPrincipal, new: NewPatient) -> UUID:
-        if not new.verbal_consent:
-            raise OperationRefusedError(
-                ResultCode.VALIDATION_ERROR,
-                "Record the patient's verbal consent first.",
-                pointers=["/patient/verbal_consent"],
-            )
-        try:
-            full_name = normalise_name(new.full_name)
-            phone = normalise_phone(new.phone, DEFAULT_PHONE_REGION)
-        except (InvalidNameError, InvalidPhoneError) as exc:
-            field = "full_name" if isinstance(exc, InvalidNameError) else "phone"
-            raise OperationRefusedError(
-                ResultCode.VALIDATION_ERROR, str(exc), pointers=[f"/patient/{field}"]
-            ) from exc
+    async def _create_walk_in(self, principal: StaffPrincipal, full_name: str, phone: str) -> UUID:
         async with tenant_session(self._session_factory) as session:
             if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
                 raise OperationRefusedError(
@@ -375,9 +415,9 @@ class StaffOpsService:
         """E6-S4-AC3: staff are not bound by the bot cut-off (GAP-21); linked patients get notices."""
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
-            appointment = await session.get(Appointment, appointment_id, with_for_update=True)
-            if appointment is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
+            appointment = await self._locked(
+                session, principal, Permission.APPOINTMENTS_CANCEL, appointment_id
+            )
             if appointment.status == "cancelled":
                 raise OperationRefusedError(
                     ResultCode.ALREADY_CANCELLED, "This appointment is already cancelled."
@@ -409,20 +449,24 @@ class StaffOpsService:
                 "OK",
                 patient.id,
             )
-        return await self.appointment(appointment_id)
+        return await self._appointment(appointment_id)
 
     async def mark_attendance(
         self, principal: StaffPrincipal, appointment_id: UUID, status: Literal["completed", "no_show"]
     ) -> AppointmentOut:
-        """E6-S5: only after the start; switching completed and no_show is admin-only (GAP-22)."""
+        """E6-S5: only after the start; switching completed and no_show takes a permission of its own
+        (GAP-22)."""
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
-            appointment = await session.get(Appointment, appointment_id, with_for_update=True)
-            if appointment is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
+            appointment = await self._locked(
+                session, principal, Permission.APPOINTMENTS_ATTENDANCE, appointment_id
+            )
             if appointment.start_time > now:
                 raise OperationRefusedError("CONFLICT", "Attendance can be marked only after the start time.")
-            actor: Literal["staff", "admin"] = "admin" if principal.role == "admin" else "staff"
+            may_correct = principal.access.reaches(
+                Permission.APPOINTMENTS_ATTENDANCE_CORRECT, Place(appointment.branch_id)
+            )
+            actor: Literal["staff", "admin"] = "admin" if may_correct else "staff"
             if not can_transition(
                 AppointmentStatus(appointment.status), AppointmentStatus(status), actor=actor
             ):
@@ -436,13 +480,13 @@ class StaffOpsService:
             appointment.attendance_marked_at = now
             args = {"appointment_id": str(appointment.id), "status": status}
             self._audit(session, principal, "appointment.attendance", args, "OK", appointment.patient_id)
-        return await self.appointment(appointment_id)
+        return await self._appointment(appointment_id)
 
     async def clear_attention(self, principal: StaffPrincipal, appointment_id: UUID) -> AppointmentOut:
         async with tenant_session(self._session_factory) as session:
-            appointment = await session.get(Appointment, appointment_id, with_for_update=True)
-            if appointment is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
+            appointment = await self._locked(
+                session, principal, Permission.APPOINTMENTS_ATTENTION_CLEAR, appointment_id
+            )
             appointment.staff_attention_reason = None
             appointment.staff_attention_at = None
             self._audit(
@@ -453,13 +497,18 @@ class StaffOpsService:
                 "OK",
                 appointment.patient_id,
             )
-        return await self.appointment(appointment_id)
+        return await self._appointment(appointment_id)
 
     async def resolve_ticket(self, principal: StaffPrincipal, ticket_id: UUID) -> dict[str, Any]:
         """E5-S4-AC2: status, resolver and time are saved."""
+        principal.access.authorize(Permission.TICKETS_RESOLVE)
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
-            ticket = await session.get(HandoffTicket, ticket_id, with_for_update=True)
+            ticket = await session.scalar(
+                select(HandoffTicket)
+                .where(HandoffTicket.id == ticket_id, _tickets_for(principal.access))
+                .with_for_update()
+            )
             if ticket is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
             if ticket.status == "open":
@@ -480,9 +529,14 @@ class StaffOpsService:
             }
 
     async def acknowledge_alert(self, principal: StaffPrincipal, alert_id: UUID) -> dict[str, Any]:
+        principal.access.authorize(Permission.ALERTS_ACKNOWLEDGE)
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
-            alert = await session.get(EmergencyAlert, alert_id, with_for_update=True)
+            alert = await session.scalar(
+                select(EmergencyAlert)
+                .where(EmergencyAlert.id == alert_id, _alerts_for(principal.access))
+                .with_for_update()
+            )
             if alert is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Alert not found.")
             if alert.acknowledged_at is None:
@@ -501,15 +555,36 @@ class StaffOpsService:
                 "acknowledged_at": alert.acknowledged_at,
             }
 
-    async def free_slots(self, doctor_id: UUID, day: date) -> list[dict[str, str]]:
+    async def free_slots(self, principal: StaffPrincipal, doctor_id: UUID, day: date) -> list[dict[str, str]]:
+        reach = principal.access.authorize(Permission.APPOINTMENTS_BOOK)
         view = await self._settings.get()
-        result = await self._availability.day(doctor_id, day)
-        if result.code is ResultCode.NOT_FOUND:
+        found = await self._doctor_exists(doctor_id, doctors_within(reach))
+        result = await self._availability.day(doctor_id, day, rosters=rosters_within(reach))
+        if not found or result.code is ResultCode.NOT_FOUND:
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
         return [
             {"start": slot.start.isoformat(), "time_label": format_time_12h(slot.start.astimezone(view.tz))}
             for slot in result.slots
         ]
+
+    async def _doctor_exists(self, doctor_id: UUID, reached: ColumnElement[bool]) -> bool:
+        async with tenant_session(self._session_factory) as session:
+            return await session.scalar(select(Doctor.id).where(Doctor.id == doctor_id, reached)) is not None
+
+    @staticmethod
+    async def _locked(
+        session: AsyncSession, principal: StaffPrincipal, permission: Permission, appointment_id: UUID
+    ) -> Appointment:
+        """The appointment, locked, when the permission reaches its branch; another branch's is not found."""
+        reach = principal.access.authorize(permission)
+        appointment = await session.scalar(
+            select(Appointment)
+            .where(Appointment.id == appointment_id, appointments_within(reach))
+            .with_for_update()
+        )
+        if appointment is None:
+            raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
+        return appointment
 
     @staticmethod
     def _audit(

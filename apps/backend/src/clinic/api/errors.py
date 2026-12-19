@@ -16,9 +16,10 @@ from clinic.domain.results import ResultCode
 from clinic.observability import request_id_var
 from clinic.services.staff_ops import OperationRefusedError
 from clinic.shared.api.client import client_key
+from clinic.shared.api.routing import Phase1Route
 from clinic.shared.api.validation import rejected_fields
-from clinic.shared.errors import FieldProblem, ValidationProblem
-from clinic.shared.problems import problem_response, route_label, withhold_path_values
+from clinic.shared.errors import FieldProblem, ProblemError, ValidationProblem
+from clinic.shared.problems import answer_problem, problem_response, route_label, withhold_path_values
 
 log = structlog.get_logger(__name__)
 
@@ -88,6 +89,15 @@ async def validation_error_handler(request: Request, exc: Exception) -> Response
         log.warning("tenant_override_attempt", route=route_label(request), client_ip=client_key(request))
     message = f"Please check these fields: {', '.join(names)}"
     return _validation_response(request, message, [field.problem for field in rejected], {"fields": names})
+
+
+async def staff_problem_handler(request: Request, exc: Exception) -> Response:
+    """Problem details; on a Phase 1 endpoint with the envelope beside them, as its 422 has."""
+    if not isinstance(exc, ProblemError):
+        raise exc
+    if isinstance(request.scope.get("route"), Phase1Route):
+        return answer_problem(request, exc, error=_envelope(exc.code, exc.detail or exc.title, None))
+    return answer_problem(request, exc)
 
 
 async def api_error_handler(_: Request, exc: Exception) -> Response:

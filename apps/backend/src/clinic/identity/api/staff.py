@@ -85,6 +85,19 @@ class TenantOut:
 
 
 @dataclass(frozen=True)
+class DepartmentOut:
+    id: UUID
+    name: str
+
+
+@dataclass(frozen=True)
+class BranchOut:
+    id: UUID
+    name: str
+    departments: list[DepartmentOut]
+
+
+@dataclass(frozen=True)
 class ScopeOut:
     """One role. Without a branch it reaches every branch."""
 
@@ -99,6 +112,7 @@ class SessionOut:
     csrf_token: str
     tenant: TenantOut
     tenants: list[TenantOut]
+    branches: list[BranchOut]
     permissions: list[str]
     scopes: list[ScopeOut]
     entitlements: list[str]
@@ -138,6 +152,10 @@ async def _session(api: ApiServices, principal: StaffPrincipal, token: str) -> S
         csrf_token=csrf_token_for(token),
         tenant=here,
         tenants=[TenantOut(each.tenant_id, each.name) for each in workplace.tenants] or [here],
+        branches=[
+            BranchOut(each.id, each.name, [DepartmentOut(d.id, d.name) for d in each.departments])
+            for each in workplace.branches
+        ],
         permissions=sorted(principal.access.permissions),
         scopes=[
             ScopeOut(grant.role, grant.branch_id, grant.department_id) for grant in principal.access.grants

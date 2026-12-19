@@ -24,16 +24,20 @@ from clinic.api.errors import (
     api_error_handler,
     error_response,
     refused_handler,
+    staff_problem_handler,
     validation_error_handler,
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
+from clinic.identity.api import staff_members
 from clinic.identity.app.staff_auth import StaffAuth
+from clinic.identity.app.staff_directory import StaffDirectory
 from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
+from clinic.identity.infra.tenant_roles import SqlTenantRoles
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
@@ -49,7 +53,7 @@ from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
 from clinic.shared.health import Readiness, is_ready
 from clinic.shared.mail import MailSender, mail_sender
-from clinic.shared.problems import database_error_handler, problem_handler, shown_path
+from clinic.shared.problems import database_error_handler, shown_path
 
 log = structlog.get_logger(__name__)
 
@@ -113,6 +117,7 @@ def _services(
             sessions,
             accounts,
         ),
+        directory=StaffDirectory(session_factory, accounts, SqlTenantRoles(platform_schema), sessions),
         entitlements=Entitlements(SqlEntitlementStore(session_factory, platform_schema)),
         ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
         admin=AdminService(session_factory, clinic_settings, auth, sessions, clock=clock),
@@ -165,10 +170,11 @@ def create_app(
     app.add_exception_handler(OperationRefusedError, refused_handler)
     # Phase 2 problem details (backend LLD 6.5). Only a missing tenant context turns a database error into a
     # problem; every other database error still reaches the generic 500 in request_context below.
-    app.add_exception_handler(ProblemError, problem_handler)
+    app.add_exception_handler(ProblemError, staff_problem_handler)
     app.add_exception_handler(DBAPIError, database_error_handler)
     # The tenant of each request comes from its session (current_staff); without one these fail closed.
     app.include_router(routes_auth.router, prefix="/api/v1")
+    app.include_router(staff_members.router, prefix="/api/v1")
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)

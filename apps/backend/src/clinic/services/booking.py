@@ -190,9 +190,10 @@ class BookingService:
         doctor_id: UUID,
         slot_start: datetime,
         exclude_appointment_id: UUID | None,
+        rosters: ColumnElement[bool] | None = None,
     ) -> tuple[BookingCheck, DoctorCalendar | None]:
         window = booking_window(now, view.tz, view.booking_window_days)
-        calendar = await load_calendar(session, doctor_id, window, view.tz)
+        calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
         if calendar is None:
             return BookingCheck(ResultCode.NOT_FOUND), None
         day = slot_start.astimezone(view.tz).date()
@@ -242,7 +243,9 @@ class BookingService:
         source: BookingSource,
         actor_type: ActorType = "patient_button",
         staff_user_id: UUID | None = None,
+        rosters: ColumnElement[bool] | None = None,
     ) -> BookingOutcome:
+        """`rosters` limits the bookable roster to what the staff member reaches (P3-S05-AC2)."""
         view = await self._settings.get()
         now = self._now()
         audit_args = {
@@ -266,7 +269,9 @@ class BookingService:
                     .where(Doctor.id == doctor_id)
                     .with_for_update(read=True, key_share=True)  # before the check: lock order above
                 )
-                check, _ = await self._check(session, view, now, patient_id, doctor_id, slot_start, None)
+                check, _ = await self._check(
+                    session, view, now, patient_id, doctor_id, slot_start, None, rosters
+                )
                 if check.code is not ResultCode.SLOT_TAKEN:
                     if check.code is not ResultCode.OK or check.slot is None:
                         self._audit(session, actor_type, actor_id, audit_args, check.code, patient_id)
@@ -275,6 +280,7 @@ class BookingService:
                         ref=await allocate_appointment_ref(session),
                         patient_id=patient_id,
                         doctor_id=doctor_id,
+                        branch_id=check.slot.branch_id,
                         start_time=check.slot.start,
                         end_time=check.slot.end,
                         status="booked",
@@ -296,7 +302,7 @@ class BookingService:
             if constraint_name(exc) not in DOUBLE_BOOKING_CONSTRAINTS:
                 raise
         return await self._slot_taken(
-            view, now, patient_id, doctor_id, slot_start, actor_type, actor_id, audit_args
+            view, now, patient_id, doctor_id, slot_start, actor_type, actor_id, audit_args, rosters
         )
 
     async def _slot_taken(
@@ -309,11 +315,12 @@ class BookingService:
         actor_type: ActorType,
         actor_id: str | None,
         audit_args: dict[str, str],
+        rosters: ColumnElement[bool] | None = None,
     ) -> BookingOutcome:
         window = booking_window(now, view.tz, view.booking_window_days)
         async with tenant_session(self._session_factory) as session:
             self._audit(session, actor_type, actor_id, audit_args, ResultCode.SLOT_TAKEN, patient_id)
-            calendar = await load_calendar(session, doctor_id, window, view.tz)
+            calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
         if calendar is None:
             return BookingOutcome(ResultCode.SLOT_TAKEN)
         alternatives = nearest_free_slots(calendar, slot_start, view.tz, now, window, ALTERNATIVES)
@@ -476,6 +483,7 @@ class BookingService:
                         ref=ref,
                         patient_id=patient_id,
                         doctor_id=appointment.doctor_id,
+                        branch_id=check.slot.branch_id,
                         start_time=check.slot.start,
                         end_time=check.slot.end,
                         status="booked",

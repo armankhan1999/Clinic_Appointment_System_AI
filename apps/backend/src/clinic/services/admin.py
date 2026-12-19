@@ -27,19 +27,23 @@ from clinic.db.models import (
     StaffUser,
 )
 from clinic.domain.results import ResultCode
+from clinic.identity.contracts import HOSPITAL, Permission, Place, StaffPrincipal, manages
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
+from clinic.org.infra.models import DoctorBranch
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
 from clinic.services.clinic_settings import ClinicSettingsService
-from clinic.services.staff_auth import (
-    InvalidUsernameError,
-    Role,
-    StaffAuthService,
-    StaffPrincipal,
-)
+from clinic.services.staff_auth import InvalidUsernameError, Role, StaffAuthService
 from clinic.services.staff_ops import AppointmentOut, OperationRefusedError, appointment_rows
+from clinic.services.staff_places import (
+    appointments_within,
+    branches_within,
+    doctor_branches,
+    doctors_within,
+)
 from clinic.shared.db import tenant_session
+from clinic.shared.errors import Forbidden
 from clinic.shared.passwords import WeakPasswordError, hash_password
 from clinic.shared.tenancy import current_tenant
 
@@ -160,10 +164,17 @@ class AdminService:
     # ---- doctors and schedules (IMP-01, E6-S3) -----------------------------------------------------
 
     async def create_doctor(self, principal: StaffPrincipal, name: str, specialty: str) -> DoctorOut:
+        """The form has no branch: the doctor joins the caller's branch when there is exactly one."""
+        reach = principal.access.authorize(Permission.DOCTORS_MANAGE)
         async with tenant_session(self._session_factory) as session:
+            branches = await branches_within(session, reach)
+            if len(branches) != 1 and not reach.everywhere:
+                raise OperationRefusedError("CONFLICT", "Choose the branch this doctor works at first.")
             doctor = Doctor(name=name.strip(), specialty=specialty.strip())
             session.add(doctor)
             await session.flush()
+            if len(branches) == 1:
+                session.add(DoctorBranch(doctor_id=doctor.id, branch_id=branches[0]))
             self._audit(session, principal, "doctor.create", {"doctor_id": str(doctor.id)})
             return DoctorOut(doctor.id, doctor.name, doctor.specialty, doctor.active)
 
@@ -171,9 +182,7 @@ class AdminService:
         self, principal: StaffPrincipal, doctor_id: UUID, changes: dict[str, Any]
     ) -> DoctorOut:
         async with tenant_session(self._session_factory) as session:
-            doctor = await session.get(Doctor, doctor_id, with_for_update=True)
-            if doctor is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+            doctor = await self._whole_doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
             for key in ("name", "specialty", "active"):
                 if key in changes and changes[key] is not None:
                     setattr(
@@ -184,10 +193,9 @@ class AdminService:
             )
             return DoctorOut(doctor.id, doctor.name, doctor.specialty, doctor.active)
 
-    async def schedule(self, doctor_id: UUID) -> list[Block]:
+    async def schedule(self, principal: StaffPrincipal, doctor_id: UUID) -> list[Block]:
         async with tenant_session(self._session_factory) as session:
-            if await session.get(Doctor, doctor_id) is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+            await self._doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
             rows = (
                 await session.scalars(
                     select(DoctorSchedule)
@@ -203,8 +211,12 @@ class AdminService:
         validate_blocks(blocks)
         async with tenant_session(self._session_factory) as session:
             # The doctor row lock serialises concurrent edits of one doctor's week (GAP-09).
-            if await session.get(Doctor, doctor_id, with_for_update=True) is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
+            branches = await doctor_branches(session, doctor_id)
+            if len(branches) > 1:  # this form knows no branch and would overwrite the others' weeks
+                raise OperationRefusedError(
+                    "CONFLICT", "This doctor works at several branches. Change the week of each branch."
+                )
             for row in (
                 await session.scalars(select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id))
             ).all():
@@ -213,6 +225,7 @@ class AdminService:
             session.add_all(
                 DoctorSchedule(
                     doctor_id=doctor_id,
+                    branch_id=next(iter(branches), None),
                     weekday=b.weekday,
                     start_time=b.start,
                     end_time=b.end,
@@ -223,10 +236,11 @@ class AdminService:
             self._audit(
                 session, principal, "doctor.schedule", {"doctor_id": str(doctor_id), "blocks": len(blocks)}
             )
-        return await self.schedule(doctor_id)
+        return await self.schedule(principal, doctor_id)
 
-    async def leaves(self, doctor_id: UUID) -> list[dict[str, Any]]:
+    async def leaves(self, principal: StaffPrincipal, doctor_id: UUID) -> list[dict[str, Any]]:
         async with tenant_session(self._session_factory) as session:
+            await self._doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
             rows = (
                 await session.scalars(
                     select(DoctorLeave)
@@ -255,9 +269,12 @@ class AdminService:
             ).all()
         )
 
-    async def preview_leave(self, doctor_id: UUID, day: date) -> list[AppointmentOut]:
+    async def preview_leave(
+        self, principal: StaffPrincipal, doctor_id: UUID, day: date
+    ) -> list[AppointmentOut]:
         view = await self._settings.get()
         async with tenant_session(self._session_factory) as session:
+            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
             return await appointment_rows(
                 session, await self._booked_on(session, doctor_id, day), view, self._clock()
             )
@@ -270,8 +287,7 @@ class AdminService:
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
             # FOR UPDATE, not a weaker lock: it waits for the bookings under way (lock order in booking.py).
-            if await session.get(Doctor, doctor_id, with_for_update=True) is None:
-                raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
             affected = await self._booked_on(session, doctor_id, day)
             if affected and not confirm_affected:
                 rows = await appointment_rows(session, affected, view, now)
@@ -324,21 +340,51 @@ class AdminService:
 
     async def delete_leave(self, principal: StaffPrincipal, doctor_id: UUID, leave_id: UUID) -> None:
         async with tenant_session(self._session_factory) as session:
+            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
             leave = await session.get(DoctorLeave, leave_id)
             if leave is None or leave.doctor_id != doctor_id:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Leave not found.")
             await session.delete(leave)
             self._audit(session, principal, "doctor.leave_delete", {"doctor_id": str(doctor_id)})
 
-    # ---- FAQ (IMP-02) ------------------------------------------------------------------------------
+    @staticmethod
+    async def _doctor(
+        session: AsyncSession,
+        principal: StaffPrincipal,
+        permission: Permission,
+        doctor_id: UUID,
+        *,
+        lock: bool = False,
+    ) -> Doctor:
+        """The doctor when the permission reaches a branch they work at; otherwise not found."""
+        reach = principal.access.authorize(permission)
+        query = select(Doctor).where(Doctor.id == doctor_id, doctors_within(reach))
+        doctor = await session.scalar(query.with_for_update() if lock else query)
+        if doctor is None:
+            raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+        return doctor
 
-    async def faq(self, page: int, page_size: int) -> tuple[list[ClinicInfo], int]:
+    async def _whole_doctor(
+        self, session: AsyncSession, principal: StaffPrincipal, permission: Permission, doctor_id: UUID
+    ) -> Doctor:
+        """The doctor, locked, for a change that is felt at every branch they work at."""
+        doctor = await self._doctor(session, principal, permission, doctor_id, lock=True)
+        for branch_id in await doctor_branches(session, doctor_id):
+            if not principal.access.reaches(permission, Place(branch_id)):
+                raise Forbidden("This doctor also works at a branch that you do not manage.")
+        return doctor
+
+    # ---- FAQ (IMP-02): the hospital's answers, of no branch ------------------------------------------
+
+    async def faq(self, principal: StaffPrincipal, page: int, page_size: int) -> tuple[list[ClinicInfo], int]:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             return await _page(session, select(ClinicInfo), (ClinicInfo.topic,), page, page_size)
 
     async def save_faq(
         self, principal: StaffPrincipal, entry_id: UUID | None, changes: dict[str, Any]
     ) -> ClinicInfo:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         topic_taken = OperationRefusedError("CONFLICT", "Another entry already uses that topic.")
         async with tenant_session(self._session_factory) as session:
             if changes.get("topic") is not None:
@@ -369,6 +415,7 @@ class AdminService:
             return entry
 
     async def delete_faq(self, principal: StaffPrincipal, entry_id: UUID) -> None:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             entry = await session.get(ClinicInfo, entry_id)
             if entry is None:
@@ -378,7 +425,8 @@ class AdminService:
 
     # ---- settings (IMP-05) ---------------------------------------------------------------------------
 
-    async def get_settings(self) -> dict[str, Any]:
+    async def get_settings(self, principal: StaffPrincipal) -> dict[str, Any]:
+        principal.access.authorize(Permission.SETTINGS_READ, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             row = await session.scalar(_own_settings())
         if row is None:
@@ -386,6 +434,7 @@ class AdminService:
         return {name: getattr(row, name) for name in SETTINGS_FIELDS}
 
     async def update_settings(self, principal: StaffPrincipal, changes: dict[str, Any]) -> dict[str, Any]:
+        principal.access.authorize(Permission.SETTINGS_WRITE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             row = await session.scalar(_own_settings().with_for_update())
             if row is None:
@@ -408,14 +457,16 @@ class AdminService:
                 setattr(row, name, value)
             row.updated_by = principal.user_id
             self._audit(session, principal, "settings.update", {"fields": sorted(changes)})
-        return await self.get_settings()
+        return await self.get_settings(principal)
 
     # ---- audit viewer (E7-S2-AC3, IMP-03) ------------------------------------------------------------
 
     async def audit(
-        self, filters: dict[str, Any], page: int, page_size: int
+        self, principal: StaffPrincipal, filters: dict[str, Any], page: int, page_size: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """`from` and `to` are whole days in the clinic time zone, both inclusive."""
+        """`from` and `to` are whole days in the clinic time zone, both inclusive. An audit row names no
+        branch, so only a role for the whole hospital reads them."""
+        principal.access.authorize(Permission.AUDIT_READ, HOSPITAL)
         view = await self._settings.get()
         query = select(AuditLog)
         if filters.get("from"):
@@ -449,19 +500,26 @@ class AdminService:
 
     # ---- weekly metrics (E6-S6, GAP-24) --------------------------------------------------------------
 
-    async def weekly_metrics(self, week_start: date) -> dict[str, Any]:
+    async def weekly_metrics(self, principal: StaffPrincipal, week_start: date) -> dict[str, Any]:
         """Appointments starting in the week (clinic time): source, cancellations, no-show rate per doctor.
 
         no_show_rate = no_show / (completed + no_show), and 0 when nobody attended or missed (E6-S6-AC2).
         """
+        reach = principal.access.authorize(Permission.ANALYTICS_READ)
         view = await self._settings.get()
         start = datetime.combine(week_start, time.min, tzinfo=view.tz)
         end = start + timedelta(days=7)
         async with tenant_session(self._session_factory) as session:
-            doctors = (await session.scalars(select(Doctor).order_by(Doctor.name))).all()
+            doctors = (
+                await session.scalars(select(Doctor).where(doctors_within(reach)).order_by(Doctor.name))
+            ).all()
             appointments = (
                 await session.scalars(
-                    select(Appointment).where(Appointment.start_time >= start, Appointment.start_time < end)
+                    select(Appointment).where(
+                        Appointment.start_time >= start,
+                        Appointment.start_time < end,
+                        appointments_within(reach),
+                    )
                 )
             ).all()
         by_source = {"bot": 0, "staff": 0}
@@ -490,9 +548,12 @@ class AdminService:
             "per_doctor": per_doctor,
         }
 
-    # ---- staff users (IMP-04) --------------------------------------------------------------------------
+    # ---- staff users (IMP-04): Phase 1's password accounts, each with a role for the whole hospital -----
 
-    async def staff_users(self, page: int, page_size: int) -> tuple[list[StaffUserOut], int]:
+    async def staff_users(
+        self, principal: StaffPrincipal, page: int, page_size: int
+    ) -> tuple[list[StaffUserOut], int]:
+        principal.access.authorize(Permission.STAFF_READ, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             accounts = select(StaffUser).where(StaffUser.username.is_not(None), StaffUser.role.is_not(None))
             rows, total = await _page(session, accounts, (StaffUser.username,), page, page_size)
@@ -501,6 +562,8 @@ class AdminService:
     async def create_staff_user(
         self, principal: StaffPrincipal, username: str, display_name: str, role: Role, password: str
     ) -> StaffUserOut:
+        principal.access.authorize(Permission.STAFF_MANAGE, HOSPITAL)
+        principal.access.authorize(Permission.STAFF_ROLES_GRANT, HOSPITAL)
         try:
             user = await self._auth.create_user(
                 username=username,
@@ -522,6 +585,7 @@ class AdminService:
         self, principal: StaffPrincipal, user_id: UUID, changes: dict[str, Any]
     ) -> StaffUserOut:
         """A new password, a new role and a switched-off account each end everything the person has open."""
+        principal.access.authorize(Permission.STAFF_MANAGE, HOSPITAL)
         new_hash = None
         if changes.get("password"):
             try:
@@ -536,6 +600,9 @@ class AdminService:
                 changes.get("active") is False or changes.get("role") == "receptionist"
             ):
                 raise OperationRefusedError("CONFLICT", "You cannot deactivate or demote your own account.")
+            await self._check_account(
+                session, principal, user.id, role_changes=changes.get("role") not in (None, user.role)
+            )
             if new_hash is not None and await self._sessions.tenants_of(session, user.id):
                 # One password opens every hospital this person works at, so no single hospital may set it.
                 raise OperationRefusedError(
@@ -559,11 +626,25 @@ class AdminService:
             self._audit(session, principal, "staff_user.update", args)
             return _staff_user_out(user)
 
+    async def _check_account(
+        self, session: AsyncSession, principal: StaffPrincipal, user_id: UUID, *, role_changes: bool
+    ) -> None:
+        """A new password is a way into the account, so nobody sets one for a person with a higher role."""
+        account = await self._auth.account(session, user_id)
+        if account is None or not account.has_memberships:
+            return
+        if not manages(principal.access, account.access):
+            raise Forbidden("This person holds a role that you do not manage. Ask a chain admin.")
+        if role_changes:
+            raise OperationRefusedError("CONFLICT", "Change this person's roles in the staff list.")
+
     async def unlock_staff_user(self, principal: StaffPrincipal, user_id: UUID) -> StaffUserOut:
+        principal.access.authorize(Permission.STAFF_MANAGE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
             user = await session.get(StaffUser, user_id, with_for_update=True)
             if user is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Staff user not found.")
+            await self._check_account(session, principal, user.id, role_changes=False)
             user.locked_until, user.failed_attempts, user.first_failed_at = None, 0, None
             self._audit(session, principal, "staff_user.unlock", {"user_id": str(user.id)})
             return _staff_user_out(user)

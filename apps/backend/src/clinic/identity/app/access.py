@@ -69,16 +69,24 @@ class Access:
     def permissions(self) -> frozenset[str]:
         return frozenset(code for grant in self.grants for code in grant.permissions)
 
+    def reach(self, permission: Permission) -> Reach:
+        """Where the person holds `permission`, nowhere included. For a list that leaves out what is not
+        theirs; `authorize` is for an action that is refused."""
+        return Reach(tuple(grant for grant in self.grants if permission in grant.permissions))
+
+    def reaches(self, permission: Permission, place: Place) -> bool:
+        return any(grant.covers(place) for grant in self.reach(permission).grants)
+
     def authorize(self, permission: Permission, place: Place | None = None) -> Reach:
         """The reach of `permission`, or `Forbidden` (403) or `NotFound` (404).
 
         Pass the place of the object acted on, or `HOSPITAL` for something that belongs to no branch. Without
         a place the caller must apply the returned reach itself.
         """
-        holding = tuple(grant for grant in self.grants if permission in grant.permissions)
-        if holding and (place is None or any(grant.covers(place) for grant in holding)):
-            return Reach(holding)
-        outside = bool(holding) and place is not None and place != HOSPITAL
+        reach = self.reach(permission)
+        if reach.grants and (place is None or self.reaches(permission, place)):
+            return reach
+        outside = bool(reach.grants) and place is not None and place != HOSPITAL
         # A security event (P3-S05-AC3); the log context names the tenant and the request.
         log.warning("access_denied", permission=str(permission), outside_scope=outside)
         if outside:

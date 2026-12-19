@@ -46,6 +46,7 @@ from clinic.shared.tenancy import TENANT_1_ID, Actor, TenantContext, tenant_scop
 from seed import run_seed
 from tests.e2e_support.common import add_appointments
 
+from ..phase1_roles import phase1_access
 from .factories import add_schedule, fictional_phone, make_appointment, make_doctor
 from .test_tenant_foundation import schema_tx
 from .test_tenant_keys import TENANT_B_ID, add_tenant_b_organisation
@@ -180,7 +181,14 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             )
             session.add_all([*rows, staff])
             await session.flush()
-            admin = StaffPrincipal(staff.id, "leave.admin", staff.display_name, "admin", uuid.uuid4())
+            admin = StaffPrincipal(
+                staff.id,
+                "leave.admin",
+                staff.display_name,
+                "admin",
+                uuid.uuid4(),
+                access=phase1_access("admin"),
+            )
             return Clinic(tenant_id, factory, doctor, [row.id for row in rows], admin)
 
 

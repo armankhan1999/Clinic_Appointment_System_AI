@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Appointment, Doctor, DoctorLeave, DoctorSchedule
@@ -72,13 +72,24 @@ class DoctorCalendar:
 
 
 async def load_calendar(
-    session: AsyncSession, doctor_id: UUID, window: DateWindow, tz: ZoneInfo
+    session: AsyncSession,
+    doctor_id: UUID,
+    window: DateWindow,
+    tz: ZoneInfo,
+    *,
+    rosters: ColumnElement[bool] | None = None,
 ) -> DoctorCalendar | None:
-    """None when the doctor does not exist or is inactive (E2-S1-AC2)."""
+    """None when the doctor does not exist or is inactive (E2-S1-AC2).
+
+    `rosters` limits the roster to what a staff member may book (P3-S05-AC2). Leave and bookings always count
+    in full: a doctor is not free because another branch has them.
+    """
     doctor = await session.get(Doctor, doctor_id)
     if doctor is None or not doctor.active:
         return None
-    schedule_query = select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id)
+    schedule_query = select(DoctorSchedule).where(
+        DoctorSchedule.doctor_id == doctor_id, true() if rosters is None else rosters
+    )
     schedules = (await session.scalars(schedule_query)).all()
     leaves = (
         await session.scalars(
@@ -103,7 +114,9 @@ async def load_calendar(
     return DoctorCalendar(
         doctor_id=doctor.id,
         doctor_name=doctor.name,
-        blocks=tuple(ScheduleBlock(s.weekday, s.start_time, s.end_time, s.slot_minutes) for s in schedules),
+        blocks=tuple(
+            ScheduleBlock(s.weekday, s.start_time, s.end_time, s.slot_minutes, s.branch_id) for s in schedules
+        ),
         leave_days=frozenset(leaves),
         busy=tuple((row[0], row[1]) for row in booked),
     )
@@ -142,12 +155,19 @@ class AvailabilityService:
         view = await self._settings.get()
         return booking_window(self.now(), view.tz, view.booking_window_days)
 
-    async def day(self, doctor_id: UUID, day: date, part: PartOfDay | None = None) -> DayAvailability:
+    async def day(
+        self,
+        doctor_id: UUID,
+        day: date,
+        part: PartOfDay | None = None,
+        *,
+        rosters: ColumnElement[bool] | None = None,
+    ) -> DayAvailability:
         view = await self._settings.get()
         now = self.now()
         window = booking_window(now, view.tz, view.booking_window_days)
         async with tenant_session(self._session_factory) as session:
-            calendar = await load_calendar(session, doctor_id, window, view.tz)
+            calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
         if calendar is None:
             return DayAvailability(ResultCode.NOT_FOUND, day)
         if not window.contains(day):
