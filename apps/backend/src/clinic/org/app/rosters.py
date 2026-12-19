@@ -10,7 +10,7 @@ front desk to reschedule. The audit row and the `roster.changed` event commit wi
 """
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from typing import Final, Protocol
 from uuid import UUID
@@ -27,11 +27,19 @@ from clinic.org.domain.errors import (
     RosterOverlapError,
     TravelBufferTooShortError,
 )
-from clinic.org.domain.roster import MAX_SESSIONS, Booking, Session, check_roster, describe, uncovered
+from clinic.org.domain.roster import (
+    MAX_SESSIONS,
+    Booking,
+    RosterProblem,
+    Session,
+    check_roster,
+    describe,
+    uncovered,
+)
 from clinic.org.infra import rosters_repo as repo
 from clinic.services.clinic_settings import ClinicSettingsView
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import FieldProblem, NotFound, PreconditionFailed, ValidationProblem
+from clinic.shared.errors import FieldProblem, NotFound, PreconditionFailed, ProblemError, ValidationProblem
 from clinic.shared.events import ROSTER_CHANGED
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.ports import AuditEntry, AuditWriter
@@ -41,6 +49,7 @@ QUEUE_REASON: Final = (
     "roster_changed"  # the front-desk reschedule list reads appointments.staff_attention_reason
 )
 ROSTER_EXCLUSION: Final = "ex_doctor_schedules_no_overlap"
+HIDDEN_CLASH: Final = "The doctor has another commitment at that time."
 
 _FIELD_OF: Final = {
     "weekday_out_of_range": "weekday",
@@ -141,6 +150,7 @@ class Rosters:
 
     async def preview(self, principal: StaffPrincipal, change: RosterChange) -> list[AffectedView]:
         """The upcoming bookings the change would leave outside the doctor's hours; writes nothing."""
+        change = _at_its_branch(change)
         async with UnitOfWork(self._router, current_tenant()) as uow:
             prepared = await self._prepare(uow.session, principal, change, lock=False)
             return [_affected(row) for row, _ in prepared.affected]
@@ -148,6 +158,7 @@ class Rosters:
     async def save(
         self, principal: StaffPrincipal, change: RosterChange, expected_version: int
     ) -> RosterSaved:
+        change = _at_its_branch(change)
         try:
             async with UnitOfWork(self._router, current_tenant()) as uow:
                 prepared = await self._prepare(
@@ -203,16 +214,8 @@ class Rosters:
         others = [repo.as_session(row) for row in stored if row not in replaced]
         buffer = await repo.travel_buffer_minutes(session)
         problem = check_roster(change.sessions, others, buffer)
-        if problem is not None and problem.kind == "roster_overlap":
-            raise RosterOverlapError(
-                "The doctor already has a session at that time.", session=describe(problem.other)
-            )
         if problem is not None:
-            raise TravelBufferTooShortError(
-                "The doctor needs more time to travel between these branches.",
-                session=describe(problem.other),
-                buffer_minutes=buffer,
-            )
+            raise _clash(principal, problem, buffer)
         bookings = await repo.upcoming_bookings(
             session, change.doctor_id, change.branch_id, self._clock(), lock=lock
         )
@@ -278,6 +281,42 @@ class Rosters:
             ),
         )
         return [_affected(row) for row, _ in prepared.affected]
+
+
+def _at_its_branch(change: RosterChange) -> RosterChange:
+    """Every session belongs to the roster's branch: one naming another is refused (422), so the checks that
+    follow (reach, overlap, HIS master, bookings) all look at the branch the caller was authorized for."""
+    problems = [
+        FieldProblem(
+            f"/sessions/{index}/branch_id", "branch_mismatch", "Save each branch's sessions on its own."
+        )
+        for index, item in enumerate(change.sessions)
+        if item.branch_id != change.branch_id
+    ]
+    if problems:
+        raise ValidationProblem("Some sessions are not valid. Nothing was saved.", problems)
+    sessions = tuple(replace(item, branch_id=change.branch_id) for item in change.sessions)
+    return replace(change, sessions=sessions)
+
+
+def _clash(principal: StaffPrincipal, problem: RosterProblem, buffer: int) -> ProblemError:
+    """The clashing session is described only to a caller who may read its branch and department; anyone
+    else learns only that the doctor is busy, not where or when (AC7)."""
+    other = problem.other
+    shown = {"session": describe(other)} if _can_read(principal, other) else {}
+    if problem.kind == "roster_overlap":
+        detail = "The doctor already has a session at that time." if shown else HIDDEN_CLASH
+        return RosterOverlapError(detail, **shown)
+    detail = "The doctor needs more time to travel between these branches." if shown else HIDDEN_CLASH
+    return TravelBufferTooShortError(detail, buffer_minutes=buffer, **shown)
+
+
+def _can_read(principal: StaffPrincipal, other: Session) -> bool:
+    place = Place(other.branch_id, other.department_id)
+    return any(
+        Permission.DOCTORS_READ in grant.permissions and grant.covers(place)
+        for grant in principal.access.grants
+    )
 
 
 def _authorize(principal: StaffPrincipal, change: RosterChange, replaced: Iterable[DoctorSchedule]) -> None:

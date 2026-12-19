@@ -55,7 +55,7 @@ def monday(chain: Chain, branch: uuid.UUID, start: tuple[int, int], end: tuple[i
 async def test_overlap_buffer_his_scope_and_version_rules(session_factory: Factory) -> None:
     chain = await build_chain(session_factory, patients=0)
     service = rosters(session_factory)
-    everywhere, whitefield_only = admin(), admin(chain.whitefield)
+    everywhere, whitefield_only, koramangala_only = admin(), admin(chain.whitefield), admin(chain.koramangala)
 
     before = await service.read(everywhere, chain.rao)
     assert before.version == 1
@@ -81,6 +81,25 @@ async def test_overlap_buffer_his_scope_and_version_rules(session_factory: Facto
     with pytest.raises(TravelBufferTooShortError) as buffer:
         await service.save(everywhere, at_koramangala(monday(chain, chain.koramangala, (10, 15), (12, 0))), 1)
     assert buffer.value.extensions["buffer_minutes"] == 30
+    assert buffer.value.extensions["session"]["branch_id"] == str(chain.whitefield)
+
+    with pytest.raises(RosterOverlapError) as hidden_overlap:
+        await service.save(
+            koramangala_only, at_koramangala(monday(chain, chain.koramangala, (9, 30), (12, 0))), 1
+        )
+    with pytest.raises(TravelBufferTooShortError) as hidden_buffer:
+        await service.save(
+            koramangala_only, at_koramangala(monday(chain, chain.koramangala, (10, 15), (12, 0))), 1
+        )
+    for refused in (hidden_overlap.value, hidden_buffer.value):
+        assert "session" not in refused.extensions, "AC7: a clash at a branch out of reach is not described"
+        assert refused.detail == "The doctor has another commitment at that time."
+
+    with pytest.raises(ValidationProblem) as elsewhere:
+        await service.save(everywhere, at_koramangala(monday(chain, chain.whitefield, (14, 0), (15, 0))), 1)
+    assert [(e["pointer"], e["code"]) for e in elsewhere.value.extensions["errors"]] == [
+        ("/sessions/1/branch_id", "branch_mismatch")
+    ], "a session cannot name a branch other than the roster's"
 
     with pytest.raises(ValidationProblem) as invalid:
         await service.save(
