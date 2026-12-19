@@ -215,6 +215,9 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/auth/login/verify",
     "POST /api/v1/auth/session/tenant",
     "GET /api/v1/availability/earliest",
+    "GET /api/v1/fee-items",
+    "POST /api/v1/fee-items",
+    "PATCH /api/v1/fee-items/{fee_item_id}",
 }
 
 
@@ -236,9 +239,12 @@ async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_
             continue
         path = "/".join(ANY_ID if part.startswith("{") else part for part in (context.path or "").split("/"))
         for method in context.methods or ():
-            answers = [await api.client.request(method, path, params={"nope": "1"})]
+            # With a valid Idempotency-Key and If-Match, so a creating POST or a PATCH gets as far as its body
+            # (their 428 comes first).
+            keyed = {"Idempotency-Key": "strict-route-probe", "If-Match": '"1"'}
+            answers = [await api.client.request(method, path, params={"nope": "1"}, headers=keyed)]
             if method != "GET":
-                answers.append(await api.client.request(method, path, json={"nope": 1}))
+                answers.append(await api.client.request(method, path, json={"nope": 1}, headers=keyed))
             for answer in answers:
                 assert answer.status_code == 422, f"{method} {context.path}: {answer.text}"
                 errors = {e["pointer"]: e["code"] for e in answer.json()["errors"]}

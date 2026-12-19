@@ -36,6 +36,8 @@ from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.org.api import fees as routes_fees
+from clinic.org.api.deps import DoctorServices, build_doctor_services
 from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
@@ -133,6 +135,15 @@ def _scheduling(
     return build_scheduling(session_factory, ClinicSettingsService(session_factory), fees, audit, clock=clock)
 
 
+def _doctor_services(
+    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+) -> DoctorServices:
+    secret = settings.auth_secret.get_secret_value().encode()
+    return build_doctor_services(
+        session_factory, ClinicSettingsService(session_factory), SqlAuditWriter(secret), secret, clock=clock
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -173,6 +184,7 @@ def create_app(
     )
     app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
     app.state.scheduling = _scheduling(settings, session_factory, clock)
+    app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -186,6 +198,7 @@ def create_app(
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")
     app.include_router(routes_scheduling.router, prefix="/api/v1")
+    app.include_router(routes_fees.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")
