@@ -6,14 +6,15 @@ Every message built from an outbox row carries a `tenant_id` message attribute c
 only, and only in canonical UUID form; the body must agree with it (CTL-17), or the message is refused.
 
 Every message also carries `event_type` and `schema_version`, so a consumer knows whether it understands the
-message before it reads the payload. An envelope too large for a message is stored whole in the object store,
+message before it reads the payload, and `handler`, the one handler this copy of the event is for
+(`addressed`). An envelope too large for a message is stored whole in the object store,
 under its tenant's prefix, and the message carries only its header and the object's key (`pointer_message`).
 """
 
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
@@ -26,6 +27,7 @@ from clinic.shared.object_store import ObjectKey
 TENANT_ID_ATTRIBUTE: Final = "tenant_id"
 EVENT_TYPE_ATTRIBUTE: Final = "event_type"
 SCHEMA_VERSION_ATTRIBUTE: Final = "schema_version"
+HANDLER_ATTRIBUTE: Final = "handler"
 # Bounds what one message can make a worker hold in memory; 16 times the message limit.
 MAX_STORED_ENVELOPE_BYTES: Final = 4 * 1024 * 1024
 
@@ -90,6 +92,20 @@ def outbox_message(row: OutboxEvent) -> OutgoingMessage:
 def pointer_message(row: OutboxEvent) -> OutgoingMessage:
     """The message for a row whose envelope is stored under `payload_key` (P4-S02-AC5)."""
     return _message(row, {_POINTER_FIELD: str(payload_key(row.tenant_id, row.id))})
+
+
+def addressed(message: OutgoingMessage, handler: str) -> OutgoingMessage:
+    """The copy of an event's message for one handler.
+
+    The group and the deduplication id are the handler's own: within a shared group, a message that one
+    handler cannot process would hold up the others, and SQS would drop the copies after the first.
+    """
+    return replace(
+        message,
+        attributes={**message.attributes, HANDLER_ATTRIBUTE: handler},
+        group_id=message.group_id and f"{message.group_id}:{handler}",
+        deduplication_id=message.deduplication_id and f"{message.deduplication_id}:{handler}",
+    )
 
 
 def payload_key(tenant_id: UUID, event_id: UUID) -> ObjectKey:

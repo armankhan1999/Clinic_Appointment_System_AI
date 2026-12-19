@@ -1532,9 +1532,9 @@ CI uses placeholder secrets and `DB_SSL=disable`; it never reaches Telegram or G
 
 Python ≥ 3.14, built with `uv_build`; console scripts `clinic-api` and `clinic-bot`. Exact versions are locked
 in `uv.lock` (CI installs with `--locked`): alembic 1.20.1, argon2-cffi 25.1.0, asyncpg 0.32.0, fastapi
-0.162.0, google-genai 2.34.0, phonenumbers 9.0.42, pydantic 2.14.2, pydantic-settings 2.16.2,
+0.162.0, google-genai 2.34.0, httpx 0.28.1, phonenumbers 9.0.42, pydantic 2.14.2, pydantic-settings 2.16.2,
 python-telegram-bot[job-queue] 22.8 (with APScheduler 3.11.3), sqlalchemy[asyncio] 2.1.6, structlog 26.1.0,
-uvicorn 0.54.0; dev: httpx 0.28.1, mypy 2.4.1, pip-audit 2.10.1, pytest 9.2.0, pytest-asyncio 1.4.1.post1,
+uvicorn 0.54.0; dev: mypy 2.4.1, pip-audit 2.10.1, pytest 9.2.0, pytest-asyncio 1.4.1.post1,
 ruff 0.17.3. Ruff: line length 110, rule sets including security (`S`), async (`ASYNC`) and datetime (`DTZ`);
 `TRY400` is disabled on purpose because tracebacks can carry personal data. Pytest treats warnings as errors.
 
