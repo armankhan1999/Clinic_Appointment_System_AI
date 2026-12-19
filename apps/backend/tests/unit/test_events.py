@@ -131,12 +131,28 @@ def test_every_registered_event_follows_the_catalogue_rules() -> None:
 
 def test_a_schema_must_be_well_formed() -> None:
     with pytest.raises(ValueError, match="fifo_key"):
-        EventSchema("thing.happened", 1, "thing", {"thing_id": "id"}, fifo_key="other_id")
+        EventSchema("thing.happened", 1, "thing", {"thing_id": "id"}, ("events",), fifo_key="other_id")
     with pytest.raises(ValueError, match="version"):
-        EventSchema("thing.happened", 0, "thing", {"thing_id": "id"})
+        EventSchema("thing.happened", 0, "thing", {"thing_id": "id"}, ("events",))
+
+
+def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
+    """Backend LLD 8.2, last column. Routing is part of the registration, so no event can be left without."""
+    assert {key: schema.queues for key, schema in EVENTS.items()} == {
+        ("appointment.booked", 1): ("events-ordered",)
+    }
+    for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
+        with pytest.raises(ValueError, match=problem):
+            EventSchema("thing.happened", 1, "thing", {"thing_id": "id"}, queues)
+
+
+def test_an_event_on_a_fifo_queue_needs_the_id_that_groups_its_messages() -> None:
+    """SQS refuses a FIFO message without a group, so the relay could never send the event."""
+    with pytest.raises(ValueError, match="fifo_key"):
+        EventSchema("thing.happened", 1, "thing", {"thing_id": "id"}, ("events", "events-ordered"))
 
 
 def test_a_type_and_version_can_be_registered_only_once() -> None:
-    copy = EventSchema("appointment.booked", 1, "appointment", {"appointment_id": "id"})
+    copy = EventSchema("appointment.booked", 1, "appointment", {"appointment_id": "id"}, ("events",))
     with pytest.raises(ValueError, match=r"appointment\.booked"):
         registry(APPOINTMENT_BOOKED, copy)
