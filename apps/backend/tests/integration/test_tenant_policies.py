@@ -86,8 +86,8 @@ HEAD_ROWS = PHASE1_ROWS | {
     "(select id from branches))",
 }
 BRANCH_ROW = {
-    "branches": "insert into branches (code, name, kind, address, phone) values "
-    "('main', 'Main', 'clinic', '12 Example Road', '+12025550100')",
+    "branches": "insert into branches (code, name, kind, address, city, state_code, pincode, phone) values "
+    "('main', 'Main', 'clinic', '12 Example Road', 'Bengaluru', 'KA', '560001', '+12025550100')",
 }
 ROOT_ROWS = {
     "organisations": "insert into organisations (legal_name, display_name, kind) values "
@@ -318,6 +318,10 @@ def expected_grants(roles: SchemaSet) -> Grants:
         # A partition is reached through its table only, so it has no grant of its own.
         **{("table", "inbox_items", role): ("SELECT",) for role in (app, maintenance)},
         ("function", "ensure_partitions", maintenance): ("EXECUTE",),
+        ("function", "create_tenant_partitions", maintenance): ("EXECUTE",),
+        # The nightly job alone extends the audit chain.
+        ("table", "audit_chain", app): ("SELECT",),
+        ("table", "audit_chain", maintenance): ("SELECT", "INSERT"),
         **{("table", APPEND_ONLY, role): ("SELECT", "INSERT") for role in (app, maintenance)},
         **{("table", table, app): ("SELECT", "UPDATE") for table in ROOT_TABLES},
         **{("table", table, maintenance): ("SELECT", "INSERT", "UPDATE") for table in ROOT_TABLES},

@@ -168,8 +168,9 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             branch_id = await session.scalar(select(Branch.id))  # `clean_db` made tenant 1's
             if branch_id is None:
                 branch = Branch(
-                    code="main", name="Main", kind="clinic", address="1 Road", phone=fictional_phone()
-                )
+                    code="main", name="Main", kind="clinic", address="1 Road", city="Bengaluru",
+                    state_code="KA", pincode="560001", phone=fictional_phone(),
+                )  # fmt: skip
                 session.add(branch)
                 await session.flush()
                 branch_id = branch.id

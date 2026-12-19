@@ -467,6 +467,7 @@ class ScanShareToken(MutableRow, Base):
         tenant_fk("abdm_counter_id", "abdm_counters"),
         tenant_fk("abdm_transaction_id", "abdm_transactions"),
         tenant_fk("patient_id", "patients"),
+        tenant_fk("queue_token_id", "queue_tokens"),
         Index("ix_scan_share_tokens_counter", "tenant_id", "abdm_counter_id", "status"),
     )
 

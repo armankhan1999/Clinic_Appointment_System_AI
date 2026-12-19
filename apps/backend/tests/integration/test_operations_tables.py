@@ -252,6 +252,10 @@ async def test_round_trip_keeps_phase1_rows_and_refuses_to_drop_new_ones(
 
         async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
             assert await run_each(conn, with_id(new, x)) == every(new, 1)
+            # What an upgrade interrupted inside 0023 leaves: the downgrade must not take it for its own.
+            await conn.execute(
+                text("alter table reminders add constraint ck_reminders_type_next check (true)")
+            )
         for revision, target in pairwise(REVISIONS):
             if revision != "0018":  # its own refusal is in test_slot_guard.py
                 with pytest.raises(subprocess.CalledProcessError) as caught:

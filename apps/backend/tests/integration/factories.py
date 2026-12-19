@@ -27,8 +27,9 @@ async def add_main_branch(conn: AsyncConnection, schema: str, branch_id: uuid.UU
     """The first branch of the tenant in context, as revision 0011 makes tenant 1's."""
     await conn.execute(
         text(
-            f'INSERT INTO "{schema}".branches (id, code, name, kind, address, phone, status) '  # noqa: S608  # schema from the test settings
-            "VALUES (:id, 'main', 'Main', 'clinic', '12 Example Road', '+12025550100', 'active')"
+            f'INSERT INTO "{schema}".branches '  # noqa: S608  # schema from the test settings
+            "(id, code, name, kind, address, city, state_code, pincode, phone, status) VALUES (:id, 'main', "
+            "'Main', 'clinic', '12 Example Road', 'Bengaluru', 'KA', '560001', '+12025550100', 'active')"
         ),
         {"id": branch_id},
     )

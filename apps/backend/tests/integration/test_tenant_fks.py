@@ -186,6 +186,10 @@ LATER_KEYS = {
     "fk_emergency_alerts_account_holder_id",
     "fk_emergency_alerts_conversation_id",
     "fk_emergency_alerts_call_id",
+    # Revisions 0017, 0021 and 0023
+    "fk_appointments_department_id", "fk_appointments_booked_by_account_holder_id",
+    "fk_appointments_fee_schedule_id", "fk_appointments_overbook_approved_by", "fk_clinic_info_branch_id",
+    "fk_reminders_notification_id",
 }  # fmt: skip
 
 
