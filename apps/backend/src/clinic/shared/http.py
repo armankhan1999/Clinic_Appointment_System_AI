@@ -20,8 +20,16 @@ succeed later; a queue handler lets a temporary one out, and its message returns
   text. httpx logs each URL at INFO and httpcore more at DEBUG; `clinic.shared.observability` keeps both
   loggers at WARNING (QUIET_LOGGERS).
 
-Not here yet: the circuit breaker (P4-S05-T02), and the check that a hostname entered by a tenant does not
-resolve to a private address (CTL-05, with the first tenant-entered URL in E04).
+- A circuit breaker per provider, or per provider and tenant account for endpoints a tenant owns (P4-S05-T02,
+  AC2, AC3, AC5): when at least half of the last minute's attempts fail (a transport error, a timeout or 5xx,
+  over at least BREAKER_MIN_CALLS attempts) it opens, and calls fail at once with `CircuitOpenError`, which is
+  `provider_unavailable` to a worker and 503 PROVIDER_UNAVAILABLE to an API caller. One probe goes through
+  every `probe_s`; its success closes the breaker. A 4xx answer is the caller's problem and counts as the
+  provider being up. Every change of state is logged (`circuit_breaker_state`) and counted
+  (`circuit_breaker_transitions`) with the provider, the account and the state. Breakers live in the process.
+
+Not here yet: the check that a hostname entered by a tenant does not resolve to a private address (CTL-05,
+with the first tenant-entered URL in E04).
 """
 
 import asyncio
@@ -33,10 +41,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar, DefaultCookiePolicy
-from typing import Any, Final
+from typing import Any, Final, Literal, Protocol
 
 import httpx
 import structlog
+from opentelemetry import metrics
+
+from clinic.shared.errors import ProviderUnavailable
 
 log = structlog.get_logger(__name__)
 
@@ -90,6 +101,115 @@ class CallPolicy:
 
 
 DEFAULT_POLICY: Final = CallPolicy()
+
+type BreakerState = Literal["closed", "open", "half_open"]
+
+# P4-S05-AC2 (Proposed values): half the calls of the last 60 s failing opens it; one probe every 30 s.
+BREAKER_WINDOW_S: Final = 60.0
+BREAKER_FAILURE_RATIO: Final = 0.5
+# Fewer attempts than this in the window never open it: one failed call is not an outage.
+BREAKER_MIN_CALLS: Final = 5
+BREAKER_PROBE_S: Final = 30.0
+_MAX_ACCOUNT_CHARS: Final = 120
+
+
+class TransitionCounter(Protocol):
+    """The part of an OpenTelemetry counter the breakers use."""
+
+    def add(self, amount: int, attributes: dict[str, str]) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BreakerPolicy:
+    window_s: float = BREAKER_WINDOW_S
+    failure_ratio: float = BREAKER_FAILURE_RATIO
+    min_calls: int = BREAKER_MIN_CALLS
+    probe_s: float = BREAKER_PROBE_S
+
+    def __post_init__(self) -> None:
+        if self.window_s <= 0 or self.probe_s <= 0 or self.min_calls < 1 or not 0 < self.failure_ratio <= 1:
+            raise ValueError(
+                "breaker window, probe interval, minimum calls and failure ratio must be positive"
+            )
+
+
+class CircuitOpenError(ProviderUnavailable):
+    """The provider's breaker is open: the call was not made. `account` is the tenant account it is keyed by,
+    or None for the provider as a whole."""
+
+    def __init__(self, provider: str, account: str | None) -> None:
+        super().__init__("The service this needs is not answering. Please try again in a minute.")
+        self.provider = provider
+        self.account = account
+
+
+class CircuitBreaker:
+    """Closed, open or half open, from the outcomes of the attempts it is told about."""
+
+    def __init__(
+        self,
+        provider: str,
+        account: str | None,
+        policy: BreakerPolicy,
+        clock: Callable[[], float],
+        transitions: TransitionCounter,
+    ) -> None:
+        self._provider = provider
+        self._account = account
+        self._policy = policy
+        self._clock = clock
+        self._transitions = transitions
+        self._outcomes: list[tuple[float, bool]] = []  # (time, failed) within the window
+        self._state: BreakerState = "closed"
+        self._opened_at = 0.0
+        self._probing = False
+
+    @property
+    def state(self) -> BreakerState:
+        return self._state
+
+    def admit(self) -> bool:
+        """Whether an attempt may go out now; the one probe of a half-open breaker is admitted once."""
+        if self._state == "closed":
+            return True
+        if self._state == "open" and self._clock() - self._opened_at >= self._policy.probe_s:
+            self._move("half_open")
+        if self._state == "half_open" and not self._probing:
+            self._probing = True
+            return True
+        return False
+
+    def record(self, *, failed: bool) -> None:
+        now = self._clock()
+        if self._state == "half_open":
+            self._probing = False
+            if failed:
+                self._open(now)
+            else:
+                self._outcomes.clear()
+                self._move("closed")
+            return
+        if self._state == "open":
+            return  # an attempt admitted before the breaker opened
+        self._outcomes.append((now, failed))
+        start = now - self._policy.window_s
+        self._outcomes = [each for each in self._outcomes if each[0] > start]
+        failures = sum(1 for _, bad in self._outcomes if bad)
+        if len(self._outcomes) >= self._policy.min_calls and failures >= self._policy.failure_ratio * len(
+            self._outcomes
+        ):
+            self._open(now)
+
+    def _open(self, now: float) -> None:
+        self._opened_at = now
+        self._outcomes.clear()
+        self._move("open")
+
+    def _move(self, state: BreakerState) -> None:
+        previous, self._state = self._state, state
+        fields = {"provider": self._provider, "account": self._account or "", "state": state}
+        self._transitions.add(1, fields)
+        log.warning("circuit_breaker_state", previous=previous, **fields)
 
 
 class ProviderCallError(Exception):
@@ -146,8 +266,16 @@ class ProviderHttp:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
+        breaker: BreakerPolicy | None = None,
+        transitions: TransitionCounter | None = None,
     ) -> None:
         self._provider = _checked_name(provider)
+        self._breaker_policy = breaker or BreakerPolicy()
+        self._transitions = transitions or metrics.get_meter(__name__).create_counter(
+            "circuit_breaker_transitions",
+            description="Circuit breaker state changes per provider and account",
+        )
+        self._breakers: dict[str | None, CircuitBreaker] = {}
         url = httpx.URL(base_url)
         if url.scheme != "https" and not (url.scheme == "http" and url.host in _LOOPBACK_HOSTS):
             raise ValueError("the provider's address must be https, or http on this machine")
@@ -167,6 +295,18 @@ class ProviderHttp:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def breaker(self, account: str | None = None) -> CircuitBreaker:
+        """The breaker of the provider, or of one tenant account of it (an id, never a secret or a number)."""
+        if account is not None and not 0 < len(account) <= _MAX_ACCOUNT_CHARS:
+            raise ValueError(f"a breaker account key is 1 to {_MAX_ACCOUNT_CHARS} characters")
+        found = self._breakers.get(account)
+        if found is None:
+            found = CircuitBreaker(
+                self._provider, account, self._breaker_policy, self._clock, self._transitions
+            )
+            self._breakers[account] = found
+        return found
+
     async def request(
         self,
         method: str,
@@ -179,9 +319,13 @@ class ProviderHttp:
         headers: Mapping[str, str] | None = None,
         json: Any = None,
         content: bytes | None = None,
+        account: str | None = None,
     ) -> httpx.Response:
-        """The provider's 2xx response, or ProviderCallError. `path` is relative to the provider's address."""
+        """The provider's 2xx response, ProviderCallError, or CircuitOpenError when the breaker of the
+        provider, or of `account` for an endpoint a tenant owns, is open. `path` is relative to the provider's
+        address."""
         _checked_name(operation)
+        breaker = self.breaker(account)
         target = httpx.URL(path)
         if target.scheme or target.host:
             raise ValueError("the path must be relative: these calls may carry the provider's credentials")
@@ -200,8 +344,14 @@ class ProviderHttp:
         deadline = self._clock() + policy.deadline_s
         attempt = 1
         while True:
+            if not breaker.admit():
+                log.warning(
+                    "provider_call_refused", provider=self._provider, operation=operation, state="open"
+                )
+                raise CircuitOpenError(self._provider, account)
             started = self._clock()
             result = await self._attempt(request, operation, policy)
+            breaker.record(failed=_provider_down(result))
             fields: dict[str, str | int | None] = {
                 "provider": self._provider,
                 "operation": operation,
@@ -293,6 +443,13 @@ class ProviderHttp:
         if response is None or self._request_id_header is None:
             return None
         return _matching(_PROVIDER_REQUEST_ID, response.headers.get(self._request_id_header))
+
+
+def _provider_down(result: httpx.Response | ProviderCallError) -> bool:
+    """No answer, or a 5xx one: a 4xx is the provider working and refusing this request."""
+    if isinstance(result, httpx.Response):
+        return False
+    return result.status is None or result.status >= 500
 
 
 async def _read(response: httpx.Response, limit: int) -> bytes:

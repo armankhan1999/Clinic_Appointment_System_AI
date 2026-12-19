@@ -25,9 +25,13 @@ from cryptography.x509.oid import NameOID
 from clinic.observability import configure_logging
 from clinic.shared.db import UnitOfWork
 from clinic.shared.http import (
+    BREAKER_PROBE_S,
+    BREAKER_WINDOW_S,
     DEFAULT_POLICY,
     MAX_RETRY_AFTER_S,
+    BreakerPolicy,
     CallPolicy,
+    CircuitOpenError,
     ProviderCallError,
     ProviderHttp,
     retry_after_s,
@@ -59,6 +63,10 @@ class Provider:
         if isinstance(answer, Exception):
             raise answer
         return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+
+    def recover(self, *answers: Answer) -> None:
+        """From now on, answer with `answers` instead."""
+        self._answers = list(answers)
 
 
 class Waits:
@@ -135,7 +143,8 @@ async def test_ac1_an_idempotent_call_is_retried_three_times_with_full_jitter(
 async def test_the_waits_spread_over_the_whole_range(
     client: Callable[..., ProviderHttp], waits: Waits
 ) -> None:
-    http = client(Provider(httpx.Response(500)))
+    # 240 failed attempts would open the breaker; this test is about the retries' jitter only.
+    http = client(Provider(httpx.Response(500)), breaker=BreakerPolicy(min_calls=1_000))
     for _ in range(60):
         await failed(http.request("GET", "/", operation="acme.templates"))
     for retry, ceiling in enumerate((1, 2, 4)):
@@ -640,3 +649,168 @@ async def test_names_for_the_log_are_names(name: str, client: Callable[..., Prov
         ProviderHttp(name, base_url=ADDRESS)
     with pytest.raises(ValueError, match="lower case"):
         await client(Provider(httpx.Response(200))).request("GET", "/", operation=name)
+
+
+# --- circuit breakers (P4-S05-T02: P4-S05-AC2, AC3 and AC5) ---
+
+
+class Answering(Provider):
+    """Answers by the request, for tests where the path decides the outcome."""
+
+    def __init__(self, answer: Callable[[httpx.Request], httpx.Response]) -> None:
+        super().__init__(httpx.Response(200))
+        self._answer = answer
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self._answer(request)
+
+
+class Transitions:
+    """Stands in for the OpenTelemetry counter."""
+
+    def __init__(self) -> None:
+        self.points: list[dict[str, str]] = []
+
+    def add(self, amount: int, attributes: dict[str, str]) -> None:
+        assert amount == 1
+        self.points.append(dict(attributes))
+
+
+ONCE = CallPolicy(retries=0)
+
+
+async def refused(call: Awaitable[httpx.Response]) -> CircuitOpenError:
+    with pytest.raises(CircuitOpenError) as raised:
+        await call
+    return raised.value
+
+
+async def test_ac2_half_the_calls_failing_in_a_minute_opens_the_breaker_and_calls_fail_fast(
+    client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    provider = Provider(httpx.Response(200), httpx.Response(503))
+    http = client(provider, transitions=Transitions())
+    await http.request("GET", "/", operation="acme.templates", policy=ONCE)
+    for _ in range(4):
+        await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    assert http.breaker().state == "open"  # 4 of 5 failed
+    sent = len(provider.requests)
+
+    error = await refused(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+
+    assert len(provider.requests) == sent  # nothing went out
+    assert (error.code, error.status, error.provider, error.account) == (
+        "PROVIDER_UNAVAILABLE",
+        503,
+        "acme",
+        None,
+    )
+
+
+async def test_failures_older_than_the_window_do_not_count(
+    client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    http = client(Provider(httpx.Response(503)), transitions=Transitions())
+    for _ in range(4):
+        await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    clock.now += BREAKER_WINDOW_S + 1
+    await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    assert http.breaker().state == "closed"
+
+
+async def test_client_errors_are_the_provider_working_and_never_open_it(
+    client: Callable[..., ProviderHttp],
+) -> None:
+    http = client(Provider(httpx.Response(400), httpx.Response(429)), transitions=Transitions())
+    for _ in range(10):
+        await failed(http.request("POST", "/", operation="acme.templates", policy=ONCE))
+    assert http.breaker().state == "closed"
+
+
+async def test_ac2_one_probe_every_30_seconds_and_a_success_closes_it(
+    client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    provider = Provider(httpx.Response(503))
+    http = client(provider, transitions=Transitions())
+    for _ in range(5):
+        await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    clock.now += BREAKER_PROBE_S - 1
+    await refused(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+
+    clock.now += 1
+    await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))  # the probe fails
+    assert http.breaker().state == "open"
+    await refused(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+
+    clock.now += BREAKER_PROBE_S
+    provider.recover(httpx.Response(200))
+    await http.request("GET", "/", operation="acme.templates", policy=ONCE)
+    assert http.breaker().state == "closed"
+    await http.request("GET", "/", operation="acme.templates", policy=ONCE)
+
+
+async def test_a_half_open_breaker_lets_only_one_probe_through_at_a_time(
+    client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    http = client(Provider(httpx.Response(503)), transitions=Transitions())
+    for _ in range(5):
+        await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    clock.now += BREAKER_PROBE_S
+    breaker = http.breaker()
+    assert breaker.admit()
+    assert not breaker.admit()
+
+
+async def test_ac3_an_open_breaker_for_tenant_a_leaves_tenant_b_unaffected(
+    client: Callable[..., ProviderHttp],
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503 if request.url.path.endswith("/a") else 200)
+
+    http = client(Answering(answer), transitions=Transitions())
+    for _ in range(5):
+        await failed(http.request("GET", "/a", operation="acme.sync", policy=ONCE, account="tenant-a-his"))
+    await refused(http.request("GET", "/a", operation="acme.sync", policy=ONCE, account="tenant-a-his"))
+
+    response = await http.request("GET", "/b", operation="acme.sync", policy=ONCE, account="tenant-b-his")
+
+    assert response.status_code == 200
+    assert http.breaker("tenant-b-his").state == "closed"
+    assert http.breaker().state == "closed"
+
+
+async def test_ac5_every_change_of_state_is_counted_and_logged_with_provider_account_and_state(
+    client: Callable[..., ProviderHttp], clock: FakeClock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    transitions = Transitions()
+    answers = [httpx.Response(503)] * 5 + [httpx.Response(200)]
+    http = client(Provider(*answers), transitions=transitions)
+    configure_logging("INFO")
+    for _ in range(5):
+        await failed(http.request("GET", "/", operation="acme.sync", policy=ONCE, account="acct-1"))
+    clock.now += BREAKER_PROBE_S
+    await http.request("GET", "/", operation="acme.sync", policy=ONCE, account="acct-1")
+
+    states = ["open", "half_open", "closed"]
+    assert transitions.points == [{"provider": "acme", "account": "acct-1", "state": s} for s in states]
+    logged = [e for e in log_events("".join(capsys.readouterr())) if e["event"] == "circuit_breaker_state"]
+    expected = [("acme", "acct-1", state) for state in states]
+    assert [(e["provider"], e["account"], e["state"]) for e in logged] == expected
+
+
+async def test_a_retried_call_stops_when_the_breaker_opens_on_the_way(
+    client: Callable[..., ProviderHttp],
+) -> None:
+    provider = Provider(httpx.Response(503))
+    http = client(provider, transitions=Transitions())
+
+    await refused(http.request("GET", "/", operation="acme.templates", policy=CallPolicy(retries=5)))
+
+    assert len(provider.requests) == 5  # the fifth failure opened it; the sixth attempt never went out
+
+
+def test_a_breaker_account_key_is_short() -> None:
+    http = ProviderHttp("acme", base_url=ADDRESS, transitions=Transitions())
+    with pytest.raises(ValueError, match="account"):
+        http.breaker("x" * 121)
