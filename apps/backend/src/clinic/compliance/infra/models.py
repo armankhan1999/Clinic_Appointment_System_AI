@@ -257,6 +257,7 @@ class LegalHold(MutableRow, Base):
         tenant_fk("placed_by", "staff_users"),
         tenant_fk("released_by", "staff_users"),
         tenant_fk("complaint_id", "complaints"),
+        tenant_fk("insurance_case_id", "insurance_cases"),
         CheckConstraint("num_nonnulls(patient_id, insurance_case_id, complaint_id) = 1", name="one"),
         CheckConstraint("scope IN ('patient', 'insurance_case', 'complaint')", name="scope"),
         CheckConstraint("status IN ('active', 'released')", name="status"),

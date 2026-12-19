@@ -125,7 +125,7 @@ ck ck_refunds_two_person CHECK (approved_by IS NULL OR approved_by IS DISTINCT F
 fk tenant_id, payment_id -> payments(tenant_id, id) restrict
 fk tenant_id, requested_by -> staff_users(tenant_id, id) restrict
 fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
-tr refunds_total_guard -- BEFORE INSERT; locks the payment row and rejects a refund that would take the refunded total above the captured amount
+tr refunds_total_guard -- BEFORE INSERT OR UPDATE OF payment_id, amount_paise, status; locks the payment row and rejects a refund of a payment that is not captured, or one that would take the total of the refunds that are not {{failed}} or {{rejected}} above the payment's amount (the update case keeps a failed refund from coming back above it)
 
 T settlements | clinic | M | T1 | RC-FIN | none | New
 d A settlement batch the gateway paid into the hospital's bank account, read from the gateway's settlement report.

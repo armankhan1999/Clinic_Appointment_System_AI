@@ -66,6 +66,10 @@ EXPECTED_TABLES = {
     "documents", "prescription_templates", "partner_pharmacies", "result_hold_rules", "teleconsults",
     "teleconsult_events", "prescriptions", "prescription_lines", "prescription_signatures", "reports",
     "document_deliveries", "journey_templates", "journeys", "journey_steps", "journey_flags",
+    # Revision 0025: payments and estimates (data LLD 3.12, 3.13).
+    "payment_gateway_accounts", "payers", "tariffs", "estimates", "estimate_lines", "insurance_cases",
+    "insurance_case_events", "insurance_case_documents", "payment_intents", "payments", "refunds",
+    "payment_events", "settlements", "reconciliation_runs", "reconciliation_items", "payment_receipts",
 }  # fmt: skip
 
 HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")

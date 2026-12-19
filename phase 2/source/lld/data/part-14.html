@@ -81,7 +81,7 @@
   <li><b>Foreign key:</b> <code>(tenant_id, payment_id)</code> &rarr; <a href="#tbl-payments"><code>payments</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, requested_by)</code> &rarr; <a href="#tbl-staff_users"><code>staff_users</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, approved_by)</code> &rarr; <a href="#tbl-staff_users"><code>staff_users</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
-  <li><b>Trigger:</b> <code>refunds_total_guard</code> &mdash; BEFORE INSERT; locks the payment row and rejects a refund that would take the refunded total above the captured amount</li>
+  <li><b>Trigger:</b> <code>refunds_total_guard</code> &mdash; BEFORE INSERT OR UPDATE OF payment_id, amount_paise, status; locks the payment row and rejects a refund of a payment that is not captured, or one that would take the total of the refunds that are not <code>failed</code> or <code>rejected</code> above the payment's amount (the update case keeps a failed refund from coming back above it)</li>
 </ul>
 <h4 id="tbl-settlements"><code>clinic.settlements</code></h4>
 <p>A settlement batch the gateway paid into the hospital's bank account, read from the gateway's settlement report.</p>

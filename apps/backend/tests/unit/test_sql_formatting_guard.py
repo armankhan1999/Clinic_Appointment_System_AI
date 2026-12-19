@@ -64,6 +64,7 @@ _CHECKED_BACKFILL = "run_backfill() checks it against _IDENTIFIER before any sta
 _CHECKED_0005 = "_check_names(), which _schema() calls before any statement, checks it against _IDENTIFIER"
 _CHECKED_0006 = "_schema() checks it against _IDENTIFIER before any statement"
 _CHECKED_NEWTABLES = "target() checks every name of the SchemaSet with _IDENTIFIER.fullmatch"
+_UUID_REGEX = "not a field: a group of the UUID in the regex of ck_insurance_case_events_actor"
 _CHECKED_STEPS = "checked with newtables.checked() (_IDENTIFIER.fullmatch) in the same method"
 _SET_ROLES = "the app, gateway and maintenance roles, each checked in _target(), joined with ', '"
 # Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
@@ -443,7 +444,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "OWNER": Checked(1, "constant of newtables: 'clinic_migrator'"),
         "VALIDATION_POLICY": Checked(2, "constant of steps: 'migration_check'"),
-        "table": Checked(2, "messages, documents and the catalog's partitions of messages, checked in the loop"),
+        "table": Checked(
+            2, "messages, documents and the catalog's partitions of messages, checked in the loop"
+        ),
         "key.table": Checked(2, "the constants DOCUMENT_KEYS and MESSAGE_KEY"),
         "key.name": Checked(2, "the constants DOCUMENT_KEYS and MESSAGE_KEY"),
         "key.parent": Checked(1, "the constant MESSAGE_KEY"),
@@ -451,6 +454,16 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "', '.join(key.parent_columns)": Checked(1, "the constant MESSAGE_KEY"),
         "key.on_delete": Checked(1, "the constant MESSAGE_KEY: RESTRICT"),
         "name": Checked(1, "loop over the constant GUARD_FUNCTIONS"),
+    },
+    "migrations/tenant/versions/0025_payments_estimates.py": {
+        "{s}": Checked(3, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
+        "where.schema": Checked(1, _CHECKED_NEWTABLES),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "LEGAL_HOLD_KEY.table": Checked(1, "the constant LEGAL_HOLD_KEY"),
+        "LEGAL_HOLD_KEY.name": Checked(1, "the constant LEGAL_HOLD_KEY"),
+        "{8}": Checked(1, _UUID_REGEX),
+        "{4}": Checked(2, _UUID_REGEX),
+        "{12}": Checked(1, _UUID_REGEX),
     },
     "scripts/db_move.py": {
         "schema": Checked(
