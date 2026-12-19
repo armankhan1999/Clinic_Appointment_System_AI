@@ -1321,10 +1321,10 @@
    "note": "Tenant policies and the Phase 2 database roles (revision 0007). 26 database tests pass on a test set; applied to the dev database together with 0008 and 0009."
   },
   "P2-S04-T05": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "b4deb6a",
+   "note": "0008 drops app_access, 0009 forces RLS on the owner and defaults tenant_id from the context; 126 DB tests on set d, round trip ends on 0006's catalog; refuses downgrade with a second tenant."
   },
   "P4-S01-T03": {
    "status": "done",
@@ -2814,6 +2814,15 @@
    "status": "doing",
    "commit": "21756be",
    "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P2-S04-T05"
+   ],
+   "status": "done",
+   "commit": "b4deb6a",
+   "note": "0008 drops app_access, 0009 forces RLS on the owner and defaults tenant_id from the context; 126 DB tests on set d, round trip ends on 0006's catalog; refuses downgrade with a second tenant."
   }
  ]
 }
