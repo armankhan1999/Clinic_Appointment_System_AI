@@ -29,7 +29,10 @@ P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
 P004_TABLES = {"unrouted_webhooks"}
 P005_TABLES = {"prompt_versions", "prompt_rollouts"}
 P006_TABLES = {"staff_identities", "staff_sign_in_locks", "staff_sign_in_attempts"}
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES | P006_TABLES
+P007_TABLES = {"job_runs"}
+EXPECTED_PLATFORM_TABLES = (
+    P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES | P006_TABLES | P007_TABLES
+)
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
@@ -217,6 +220,9 @@ async def test_policies_follow_the_templates(
         f"({tenant} OR (tenant_id IS NULL))",
         None,
     )
+    # The scheduler starts a tenant's runs as the app role; the worker ends them as the role of the job.
+    runs = {roles.app_role, roles.maintenance_role}
+    expected[("job_runs", "tenant_runs")] = ("ALL", runs, tenant, tenant)
     expected[("unrouted_webhooks", "gateway_insert")] = ("INSERT", {roles.gateway_role}, None, "true")
     expected[("platform_outbox_events", "maintenance_insert")] = (
         "INSERT",
@@ -481,7 +487,11 @@ async def test_runtime_config_and_active_tenant_list(
     )
     assert (config.db_cluster_id, config.timezone, config.tier) == (cluster, "Asia/Kolkata", "pooled")
     assert missing == []
-    assert [tuple(row) for row in listed] == [(active, cluster, "Asia/Kolkata", False)]
+    # p007: a suspended tenant keeps compliance jobs and reminders (D-72); one that is onboarding has none.
+    assert [tuple(row) for row in listed] == [
+        (active, cluster, "Asia/Kolkata", False, "active"),
+        (suspended, cluster, "Asia/Kolkata", False, "suspended"),
+    ]
 
 
 async def test_the_platform_audit_log_is_append_only_even_for_the_owner(platform: AsyncConnection) -> None:

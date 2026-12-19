@@ -41,7 +41,7 @@ c is_canary | boolean | N | false | our own test tenant in production; excluded 
 uq uq_tenants_slug (slug)
 fk db_cluster_id -> platform.db_clusters(id) restrict
 ck ck_tenants_suspended CHECK (status <> 'suspended' OR suspended_reason IS NOT NULL)
-n Runtime roles have no privilege on the table; they call {{platform.list_active_tenants()}} and {{platform.tenant_runtime_config(tenant_id)}}. Tenant 1 (the Phase 1 clinic) is inserted by revision {{p001}} with the fixed ID from section <a href="#s4-3">4.3</a>.
+n Runtime roles have no privilege on the table; they call {{platform.list_active_tenants()}} (active and suspended tenants with their status, since {{p007}}: suspended ones keep compliance jobs and reminders, D-72) and {{platform.tenant_runtime_config(tenant_id)}}. Tenant 1 (the Phase 1 clinic) is inserted by revision {{p001}} with the fixed ID from section <a href="#s4-3">4.3</a>.
 
 T db_clusters | platform | P | ops_all; runtime through T6 functions | RC-CFG | none | New
 d One row per Postgres cluster that holds tenant data: the shared Supabase project and each dedicated Supabase project or RDS/Aurora cluster (section <a href="#s2-1">2.1</a>).
@@ -940,21 +940,26 @@ c last_error | text | Y | |
 pk pk_platform_outbox_events (id)
 ix ix_platform_outbox_events_unpublished (next_attempt_at) WHERE published_at IS NULL
 
-T job_runs | platform | X | ops_all; INSERT and UPDATE by clinic_maintenance | RC-SEC | none | New | shared
-d One row per run of a recurring job and window (the 43 jobs of backend LLD 8.5): retention, erasure, partition upkeep, audit sealing, KPI roll-ups, reconciliation and the rest. The leader inserts the row with {{ON CONFLICT DO NOTHING}} before enqueuing, so each window runs once even after a failover. It is also the evidence that retention and erasure actually ran.
+T job_runs | platform | X | ops_all; tenant_runs: a tenant's own rows for clinic_app and clinic_maintenance | RC-SEC | none | New | shared
+d One row per run of a recurring job and window (the 43 jobs of backend LLD 8.5): retention, erasure, partition upkeep, audit sealing, KPI roll-ups, reconciliation and the rest. The leader inserts the row with {{ON CONFLICT DO NOTHING}} in the tenant's transaction that also writes the outbox event of the run, so each window runs once even after a failover and no run is recorded without being started. It is also the evidence that retention and erasure actually ran.
 c id | uuid | N | gen_random_uuid() |
 c job_name | text | N | |
 c db_cluster_id | uuid | Y | |
 c tenant_id | uuid | Y | | NULL for platform and per-cluster jobs
 c scope_key | text | N | '' | the sub-scope of a job that runs per gateway account, per connector or per cluster (its ID); {{''}} for per-tenant and platform jobs
-c window_start | timestamptz | N | | start of the window the run covers, for example the tenant-local day in UTC
+c window_start | timestamptz | N | | start of the window the run covers: for a daily job the midnight that begins the tenant-local day, in UTC
 c started_at | timestamptz | N | now() |
 c finished_at | timestamptz | Y | |
-c status | text | N | 'running' | {{running}}, {{succeeded}}, {{failed}}, {{skipped}}
+c status | text | N | 'running' | {{running}}, {{succeeded}}, {{failed}}, {{skipped}}; a failed run is tried again by the queue and may still succeed
 c rows_affected | bigint | Y | |
-c error_code | text | Y | |
+c error_code | text | Y | | the error's class
 c error_detail | text | Y | | no SQL text and no personal data
-c lease_owner | text | N | | task ID of the scheduler leader
+c lease_owner | text | N | | host and process of the scheduler that started the run
 pk pk_job_runs (id)
 uq uq_job_runs_window UNIQUE NULLS NOT DISTINCT (job_name, tenant_id, scope_key, window_start) -- backend LLD 8.5's key (job_name, tenant_id, window_start), plus {{scope_key}} so per-account, per-connector and per-cluster jobs also run once per window
+ck ck_job_runs_status CHECK (status IN ('running', 'succeeded', 'failed', 'skipped'))
+ck ck_job_runs_finished_at CHECK ((status = 'running') = (finished_at IS NULL))
+ck ck_job_runs_rows_affected CHECK (rows_affected >= 0)
+ck ck_job_runs_text CHECK (char_length(job_name) BETWEEN 1 AND 100 AND char_length(scope_key) <= 200 AND char_length(error_code) BETWEEN 1 AND 100 AND char_length(error_detail) <= 2000 AND char_length(lease_owner) BETWEEN 1 AND 200)
 ix ix_job_runs_job_name_started_at (job_name, started_at DESC)
+n Created by {{p007}} in R0. The app role inserts {{job_name}}, {{tenant_id}}, {{window_start}} and {{lease_owner}}; the app and maintenance roles update {{finished_at}}, {{status}}, {{rows_affected}} and {{error_code}}; neither reads {{error_detail}} or {{lease_owner}}. Rows without a tenant get their own grant with the first platform job.

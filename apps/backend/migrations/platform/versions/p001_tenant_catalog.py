@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Sequence
 
 from alembic import context, op
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from clinic.config import SchemaSet
 
@@ -367,6 +367,14 @@ def _insert_tenant_1(schema_set: SchemaSet) -> None:
     settings_table = f'"{schema_set.tenant_schema}".clinic_settings'
     if bind.execute(text("SELECT to_regclass(:name) IS NULL"), {"name": settings_table}).scalar_one():
         return
+    # Since tenant revision 0007 clinic_migrator is under the tenant policy: reading clinic_settings needs a
+    # tenant context, and tenant 1's row is the one read. An error ends the transaction, and the setting too.
+    bind.execute(text("SELECT set_config('app.tenant_id', :tenant_id, true)"), {"tenant_id": TENANT_1_ID})
+    _copy_tenant_1(bind, settings_table)
+    bind.execute(text("SELECT set_config('app.tenant_id', '', true)"))
+
+
+def _copy_tenant_1(bind: Connection, settings_table: str) -> None:
     if bind.execute(text(f"SELECT count(*) FROM {settings_table}")).scalar_one() != 1:  # noqa: S608  # checked
         return
     cluster_id = uuid.uuid7()
