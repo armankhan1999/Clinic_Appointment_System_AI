@@ -217,12 +217,23 @@ PHASE2_ENDPOINTS = {
 }
 
 
+# The patient API (backend LLD 7.4), mounted at /api/patient/v1; the CSP report route is not strict.
+PATIENT_PATHS = {
+    "/tenant",
+    "/otp/challenges",
+    "/otp/challenges/{challenge_id}/verify",
+    "/session",
+    "/session/logout",
+}
+
+
 def test_the_walk_sees_all_35_phase1_endpoints_the_new_ones_and_the_mounted_patient_api() -> None:
     strict = [(p, c) for p, c in _routes(all_apps()["api"]) if isinstance(c.original_route, StrictRoute)]
     staff = {f"{m} {path}" for path, c in strict if path.startswith("/api/v1/") for m in c.methods or ()}
     assert staff >= PHASE2_ENDPOINTS
     assert len(staff - PHASE2_ENDPOINTS) == 35  # backend LLD 7.8
-    assert [path for path, _ in strict if not path.startswith("/api/v1/")] == ["/api/patient/v1/tenant"]
+    patient = {path for path, _ in strict if not path.startswith("/api/v1/")}
+    assert patient == {f"/api/patient/v1{path}" for path in PATIENT_PATHS}
 
 
 async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_body_field() -> None:

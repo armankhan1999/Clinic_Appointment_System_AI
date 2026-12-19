@@ -16,6 +16,8 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 
+from clinic.identity.api import patient as patient_session
+from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.platform.api import csp_reports, patient
 from clinic.platform.api.csp_reports import CspViolations
 from clinic.platform.api.patient import PatientApiServices
@@ -76,7 +78,9 @@ async def _unexpected(request: Request, call_next: Callable[[Request], Awaitable
         )
 
 
-def create_patient_app(sites: PatientSites, *, development: bool) -> FastAPI:
+def create_patient_app(
+    sites: PatientSites, *, patient_sessions: PatientSessions, development: bool
+) -> FastAPI:
     violations = CspViolations()
 
     @asynccontextmanager
@@ -93,7 +97,9 @@ def create_patient_app(sites: PatientSites, *, development: bool) -> FastAPI:
         redirect_slashes=False,  # the redirect would be built from the caller's Host header
         lifespan=lifespan,
     )
-    app.state.services = PatientApiServices(sites=sites, violations=violations)
+    app.state.services = PatientApiServices(
+        sites=sites, violations=violations, patient_sessions=patient_sessions
+    )
     app.add_exception_handler(HTTPException, _not_routed)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(ProblemError, problem_handler)
@@ -101,5 +107,6 @@ def create_patient_app(sites: PatientSites, *, development: bool) -> FastAPI:
     app.add_exception_handler(ClientDisconnect, _client_left)
     app.middleware("http")(_unexpected)
     app.include_router(patient.router)
+    app.include_router(patient_session.router)
     app.include_router(csp_reports.router)
     return app

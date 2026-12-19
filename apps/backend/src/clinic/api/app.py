@@ -27,14 +27,18 @@ from clinic.api.errors import (
     validation_error_handler,
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
+from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
+from clinic.identity.app.patient_ports import NotConnectedOtpSender, OtpSender
+from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.identity.app.staff_auth import StaffAuth
 from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.patients.app.registry import Registry
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
 from clinic.platform.infra.entitlements import SqlEntitlementStore
@@ -45,6 +49,7 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.staff_auth import StaffAuthService
 from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
+from clinic.shared.crypto import Crypto, build_crypto
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
 from clinic.shared.health import Readiness, is_ready
@@ -127,6 +132,8 @@ def create_app(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     clock: Callable[[], datetime] = utc_now,
     mail: MailSender | None = None,
+    crypto: Crypto | None = None,
+    otp_sender: OtpSender | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     dispose: Callable[[], Awaitable[None]] | None = None
@@ -140,7 +147,16 @@ def create_app(
     sites = PatientSites(
         SqlHostedTenants(session_factory, settings.db_platform_schema), SqlPublicProfiles(session_factory)
     )
-    patient_app = create_patient_app(sites, development=development)
+    secret = settings.auth_secret.get_secret_value().encode()
+    patient_sessions = PatientSessions(
+        session_factory,
+        crypto=crypto or build_crypto(settings, session_factory, settings.db_platform_schema),
+        sender=otp_sender or NotConnectedOtpSender(),
+        holders=Registry(),
+        audit=SqlAuditWriter(secret),
+        secret=secret,
+    )
+    patient_app = create_patient_app(sites, patient_sessions=patient_sessions, development=development)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
