@@ -214,6 +214,11 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/auth/login/resend",
     "POST /api/v1/auth/login/verify",
     "POST /api/v1/auth/session/tenant",
+    # P2-S06: settings with branch overrides
+    "GET /api/v1/tenant/settings",
+    "PATCH /api/v1/tenant/settings",
+    "GET /api/v1/branches/{branch_id}/settings",
+    "PATCH /api/v1/branches/{branch_id}/settings",
 }
 
 

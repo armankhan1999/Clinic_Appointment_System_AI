@@ -1,6 +1,10 @@
 """Append-only audit trail of agent tool calls and data changes (FR-10, E7-S2)."""
 
+import hashlib
+import json
 from collections.abc import Mapping
+from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -8,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import AuditLog
 from clinic.observability import request_id_var
+from clinic.shared.origin import Origin
 
 type ActorType = Literal["agent", "staff", "system", "patient_button"]
 
@@ -58,3 +63,56 @@ class AuditService:
                 request_id=request_id or request_id_var.get(),
             )
         )
+
+
+def fingerprint(values: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON of `values`. Change audits keep this, not the text that changed."""
+    return hashlib.sha256(
+        json.dumps(values, sort_keys=True, separators=(",", ":"), default=_canonical).encode()
+    ).hexdigest()
+
+
+def _canonical(value: object) -> object:
+    if isinstance(value, datetime | date | time):
+        return value.isoformat()
+    if isinstance(value, UUID | Decimal):
+        return str(value)
+    if isinstance(value, frozenset | set | tuple):
+        return sorted(value) if isinstance(value, frozenset | set) else list(value)
+    raise TypeError(f"{type(value).__name__} cannot be fingerprinted")
+
+
+def record_change(
+    session: AsyncSession,
+    *,
+    actor_id: UUID,
+    action: str,
+    entity: str,
+    entity_id: UUID | None,
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    origin: Origin,
+    details: Mapping[str, Any] | None = None,
+) -> None:
+    """A staff change of configuration: who, what and where from, with hashes of the before and after state.
+
+    `details` holds codes and numbers only (changed key names, counts); the forbidden-keys guard still runs.
+    """
+    AuditService.record(
+        session,
+        actor_type="staff",
+        actor_id=str(actor_id),
+        action=action,
+        args={
+            "entity": entity,
+            "entity_id": None if entity_id is None else str(entity_id),
+            "before_hash": fingerprint(before),
+            "after_hash": fingerprint(after),
+            "ip": origin.ip,
+            "user_agent": origin.user_agent,
+            **(details or {}),
+        },
+        result="OK",
+        patient_id=None,
+        latency_ms=None,
+    )

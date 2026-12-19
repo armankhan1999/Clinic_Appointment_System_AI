@@ -108,7 +108,17 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# Backend LLD 8.2 evt-tenant_settings_changed: every process drops its cached settings of the tenant. One
+# event per changed section; `scope` is `tenant` or `branch`, and `target_id` the tenant or the branch.
+TENANT_SETTINGS_CHANGED: Final = EventSchema(
+    type="tenant.settings_changed",
+    version=1,
+    aggregate_type="settings",
+    fields={"scope": "code", "target_id": "id", "section": "code"},
+    queues=("events",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, TENANT_SETTINGS_CHANGED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

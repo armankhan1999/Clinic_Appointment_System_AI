@@ -74,7 +74,7 @@ def context(tenant_id: uuid.UUID) -> TenantContext:
 class FixedSettings(ClinicSettingsService):
     """Both tenants book under these rules: `clinic_settings` holds a single row until revision 0011."""
 
-    async def get(self) -> ClinicSettingsView:
+    async def get(self, branch_id: uuid.UUID | None = None) -> ClinicSettingsView:
         return ClinicSettingsView(
             clinic_name="Demo Family Clinic",
             phone="+12025550100",

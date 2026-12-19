@@ -35,10 +35,13 @@ from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
+from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfiles
+from clinic.platform.infra.queued_messages import SqlQueuedMessages
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -103,6 +106,7 @@ def _services(
     accounts = SqlStaffAccounts(platform_schema)
     sessions = SqlStaffSessions(session_factory, platform_schema)
     auth = StaffAuthService(session_factory, secret=secret, clock=clock, accounts=accounts)
+    entitlements = Entitlements(SqlEntitlementStore(session_factory, platform_schema))
     return ApiServices(
         settings=settings,
         session_factory=session_factory,
@@ -113,10 +117,11 @@ def _services(
             sessions,
             accounts,
         ),
-        entitlements=Entitlements(SqlEntitlementStore(session_factory, platform_schema)),
+        entitlements=entitlements,
         ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
         admin=AdminService(session_factory, clinic_settings, auth, sessions, clock=clock),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
+        tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
     )
 
 
@@ -171,6 +176,7 @@ def create_app(
     app.include_router(routes_auth.router, prefix="/api/v1")
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")
+    app.include_router(settings_api.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")
