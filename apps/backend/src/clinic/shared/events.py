@@ -108,7 +108,20 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# The scheduler recorded a run of a recurring job for this tenant: the worker does it as the app role, or for
+# maintenance_run as clinic_maintenance (LLD 8.5). `job_run_id` names the row of platform.job_runs.
+JOB_RUN_STARTED: Final = EventSchema(
+    type="job_run.started", version=1, aggregate_type="job_run", fields={"job_run_id": "id"}, queues=("jobs",)
+)
+MAINTENANCE_RUN_STARTED: Final = EventSchema(
+    type="maintenance_run.started",
+    version=1,
+    aggregate_type="job_run",
+    fields={"job_run_id": "id"},
+    queues=("jobs",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, JOB_RUN_STARTED, MAINTENANCE_RUN_STARTED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

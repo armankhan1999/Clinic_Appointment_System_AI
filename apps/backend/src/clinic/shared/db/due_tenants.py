@@ -1,12 +1,13 @@
-"""Which tenants have work due: the one question that is asked across tenants, so before there is a tenant
-context (revision 0005; backend LLD 8.3). The definer function answers with ids only; the work itself is then
-done per tenant in a unit of work."""
+"""Which tenants have work due: the questions that are asked across tenants, so before there is a tenant
+context (revisions 0005 and p007; backend LLD 8.3, 8.5). Definer functions answer them with ids, statuses and
+time zones only; the work itself is then done per tenant in a unit of work."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import Uuid, func, select
+from sqlalchemy import Text, Uuid, column, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 
@@ -23,3 +24,21 @@ async def outbox_due_tenants(engine: AsyncEngine, *, behind: timedelta, limit: i
     lookup = getattr(func, schema_of(engine)).outbox_due_tenants(func.now() - behind, limit, type_=Uuid())
     async with engine.connect() as connection:
         return (await connection.scalars(select(lookup.column_valued("tenant_id")))).all()
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledTenant:
+    tenant_id: UUID
+    status: str  # active or suspended
+    timezone: str
+
+
+async def scheduled_tenants(engine: AsyncEngine, platform_schema: str) -> Sequence[ScheduledTenant]:
+    """Every tenant that jobs may run for. As above, `engine` must carry no tenant-context guard."""
+    listed = getattr(func, platform_schema).list_active_tenants()
+    tenants = listed.table_valued(
+        column("tenant_id", Uuid()), column("status", Text()), column("timezone", Text())
+    )
+    async with engine.connect() as connection:
+        rows = await connection.execute(select(tenants.c.tenant_id, tenants.c.status, tenants.c.timezone))
+        return [ScheduledTenant(*row) for row in rows]

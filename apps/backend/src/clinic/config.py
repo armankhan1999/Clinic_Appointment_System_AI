@@ -235,6 +235,8 @@ class WorkerSettings(AppRoleSettings):
     # Where the local object store keeps what S3 will hold (decision D-69): the envelopes of events too large
     # for a queue message (LLD 8.1). Unset means no local store.
     local_object_dir: DirectoryPath | None = None
+    # clinic_maintenance, for the jobs that run as it (clinic.entrypoints.jobs); required while there are any.
+    db_maintenance_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
 
     @field_validator("local_object_dir")
     @classmethod
@@ -253,6 +255,27 @@ class SchedulerSettings(AppRoleSettings):
 
     # /healthz and /readyz on 127.0.0.1 for the container health check.
     scheduler_health_port: ListenPort = 8083
+    # Where the connection that holds the leader lock goes: PostgreSQL itself or a session-mode pooler, never
+    # a transaction-mode pooler, which cannot hold a session lock. Unset means DB_HOST and DB_PORT.
+    db_direct_host: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    db_direct_port: int = Field(default=5432, ge=1, le=65535)
+    # The number of the advisory lock. Schedulers that share a database and a schema share it.
+    scheduler_lock_key: int = Field(default=4_030_200_801, ge=-(2**63), le=2**63 - 1)
+    # Jobs run as often as every minute, so a tick is never further apart than that.
+    scheduler_tick_seconds: int = Field(default=30, ge=1, le=60)
+    scheduler_lock_retry_seconds: int = Field(default=10, ge=1, le=30)
+
+    @model_validator(mode="after")
+    def _lock_has_a_direct_connection(self) -> Self:
+        if self.env == "production" and self.db_direct_host is None:
+            raise ValueError("DB_DIRECT_HOST is required when ENV=production: DB_HOST may be a pooler")
+        return self
+
+    def direct(self) -> Self:
+        """These settings with the database address of the leader lock."""
+        if self.db_direct_host is None:
+            return self
+        return self.model_copy(update={"db_host": self.db_direct_host, "db_port": self.db_direct_port})
 
 
 class Settings(AppRoleSettings):
@@ -412,6 +435,14 @@ class DbTarget:
     def migrator(cls, settings: Settings, schema: str) -> DbTarget:
         cls.app_role_for_schema(settings, schema)
         return cls("clinic_migrator", schema, settings.db_migrator_password)
+
+    @classmethod
+    def worker_maintenance(cls, settings: WorkerSettings) -> DbTarget:
+        if settings.db_maintenance_password is None:
+            raise ValueError(
+                "DB_MAINTENANCE_PASSWORD is not set: clinic_maintenance cannot log in without it"
+            )
+        return cls("clinic_maintenance", settings.db_schema, settings.db_maintenance_password)
 
     @classmethod
     def maintenance(cls, settings: Settings, schema: str) -> DbTarget:

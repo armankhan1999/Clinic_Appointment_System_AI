@@ -92,6 +92,31 @@ def test_the_worker_and_the_scheduler_have_their_own_health_ports_as_the_app_rol
     assert DbTarget.app(made()).role == "clinic_app"
 
 
+def scheduler_settings(**overrides: Any) -> SchedulerSettings:
+    values = {"env": "test", "db_host": "pooler.example.test", "db_port": 6543, **overrides}
+    return SchedulerSettings(_env_file=None, db_app_password=APP_DB_PASSWORD, **values)
+
+
+def test_the_leader_lock_has_its_own_database_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P4-S03-T02: a transaction-mode pooler cannot hold it, so production must name the direct address."""
+    for name in ("DB_DIRECT_HOST", "DB_DIRECT_PORT"):
+        monkeypatch.delenv(name, raising=False)
+
+    def address(settings: SchedulerSettings) -> tuple[str | None, int | None]:
+        url = DbTarget.app(settings).url(settings.direct())
+        return url.host, url.port
+
+    assert address(scheduler_settings()) == ("pooler.example.test", 6543)
+    assert address(scheduler_settings(db_direct_host="db.example.test")) == ("db.example.test", 5432)
+    settings = scheduler_settings()
+    assert (settings.scheduler_tick_seconds, settings.scheduler_lock_retry_seconds) == (30, 10)
+    with pytest.raises(ValidationError, match="DB_DIRECT_HOST"):
+        scheduler_settings(env="production", db_direct_host="")
+    for refused in ({"scheduler_tick_seconds": 61}, {"scheduler_lock_retry_seconds": 0}):
+        with pytest.raises(ValidationError):
+            scheduler_settings(**refused)
+
+
 def worker_settings(**overrides: Any) -> WorkerSettings:
     values = {"env": "test", "db_host": "db.example.test", "db_app_password": APP_DB_PASSWORD, **overrides}
     return WorkerSettings(_env_file=None, **values)

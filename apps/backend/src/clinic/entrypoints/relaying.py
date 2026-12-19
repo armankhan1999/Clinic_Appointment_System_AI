@@ -11,7 +11,6 @@ metrics client yet (P5-S01), so an alarm counts these lines.
 """
 
 import asyncio
-import contextlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Final, Protocol
@@ -37,13 +36,6 @@ class Relay(Protocol):
     async def publish_due(self, *, stopping: Callable[[], bool]) -> int: ...
 
     async def overdue(self, seconds: float) -> int: ...
-
-
-async def _pause(drain: Drain, seconds: float) -> None:
-    """Wait, but not through a shutdown."""
-    with contextlib.suppress(TimeoutError):
-        async with asyncio.timeout(seconds):
-            await drain.wait_requested()
 
 
 class RelayLoop:
@@ -78,13 +70,13 @@ class RelayLoop:
                 self._failures += 1
                 if self._failures == 1:
                     log.error("outbox_relay_failing", **safe_exception_fields(exc))
-                await _pause(drain, retry_delay(self._failures))
+                await drain.pause(retry_delay(self._failures))
                 continue
             if self._failures:
                 self._failures = 0
                 log.info("outbox_relay_recovered")
             self._last_pass = datetime.now(UTC)
-            await _pause(drain, BUSY_PAUSE_S if published else IDLE_PAUSE_S)
+            await drain.pause(BUSY_PAUSE_S if published else IDLE_PAUSE_S)
 
     async def _watch_lag(self, drain: Drain) -> None:
         failing = False
@@ -98,7 +90,7 @@ class RelayLoop:
             else:
                 failing = False
                 self._alert(over, tenants)
-            await _pause(drain, LAG_CHECK_S)
+            await drain.pause(LAG_CHECK_S)
 
     async def _measure_lag(self) -> tuple[int, int]:
         """The highest alert level that is passed, and by how many tenants."""
