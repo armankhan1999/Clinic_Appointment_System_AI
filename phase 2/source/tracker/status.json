@@ -1399,28 +1399,28 @@
    "note": "Being built on a short branch since 17 Dec 2026."
   },
   "P8-S01-T01": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "f02c8b6",
+   "note": "apps/patient on the shared packages; /api forwarded by a route handler locally (keeps Host), by the load balancer in production."
   },
   "P8-S01-T03": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "1b029c9",
+   "note": "Nonce CSP, no third-party origins, violation reports to the API; 0 reports on a clean walk."
   },
   "P8-S01-T04": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "21756be",
+   "note": "Shell and home page at 360/768/1280; axe 0 serious; LCP 1.6-1.9 s lab; first-load JS 150 KB gzip under the 160 KB budget (D-83)."
   },
   "P8-S01-T05": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026. Hindi text needs a native speaker's review before release."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "d505c21",
+   "note": "packages/i18n English and Hindi incl. errors; choice kept in the session. Hindi text needs a native speaker's review before release."
   },
   "P2-S03-T02": {
    "status": "done",
@@ -1901,6 +1901,12 @@
    "date": "19 Dec 2026",
    "commit": "2a96639",
    "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  "P8-S01-T09": {
+   "status": "doing",
+   "date": "20 Dec 2026",
+   "commit": "21756be",
+   "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
   }
  },
  "log": [
@@ -2763,6 +2769,51 @@
    "status": "review",
    "commit": "2a96639",
    "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T01"
+   ],
+   "status": "done",
+   "commit": "f02c8b6",
+   "note": "apps/patient on the shared packages; /api forwarded by a route handler locally (keeps Host), by the load balancer in production."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T03"
+   ],
+   "status": "done",
+   "commit": "1b029c9",
+   "note": "Nonce CSP, no third-party origins, violation reports to the API; 0 reports on a clean walk."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T05"
+   ],
+   "status": "done",
+   "commit": "d505c21",
+   "note": "packages/i18n English and Hindi incl. errors; choice kept in the session. Hindi text needs a native speaker's review before release."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T04"
+   ],
+   "status": "done",
+   "commit": "21756be",
+   "note": "Shell and home page at 360/768/1280; axe 0 serious; LCP 1.6-1.9 s lab; first-load JS 150 KB gzip under the 160 KB budget (D-83)."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P8-S01-T09"
+   ],
+   "status": "doing",
+   "commit": "21756be",
+   "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
   }
  ]
 }
