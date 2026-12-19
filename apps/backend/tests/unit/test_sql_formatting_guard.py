@@ -172,6 +172,18 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             " ROUTE_COLUMNS names",
         ),
     },
+    "migrations/platform/versions/p008_tenant_key_access.py": {
+        "{s}": Checked(2, "FUNCTIONS templates, formatted with s=schema"),
+        "{max_wrapped}": Checked(1, "add_first_tenant_data_key template, formatted with MAX_WRAPPED_BYTES"),
+        "runtime": Checked(5, "_runtime_roles(): three SchemaSet roles _target() checked with _IDENTIFIER"),
+        "schema": Checked(10, _FULLMATCH_SCHEMA_SET + "; 2 of the 10 into the function templates (.format)"),
+        "READ_COLUMNS": Checked(1, "module constant: column names of tenant_data_keys"),
+        "MAX_WRAPPED_BYTES": Checked(1, "module constant: the integer 4096"),
+        "signature": Checked(3, "keys of the constant FUNCTIONS mapping"),
+        "KEY_AUDIT_COLUMNS": Checked(1, "module constant: the audit target type and column names"),
+        "roles.gateway_role": Checked(1, _FULLMATCH_ROLE.format("roles.gateway_role")),
+        "roles.maintenance_role": Checked(1, _FULLMATCH_ROLE.format("roles.maintenance_role")),
+    },
     "migrations/platform/versions/p005_prompt_registry.py": {
         "table": Checked(5, "loop over the constant tuple TABLES"),
         "ops": Checked(5, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
@@ -460,6 +472,27 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "', '.join((f'DROP COLUMN IF EXISTS {column}' for column in NEW_REMINDER_COLUMNS))": Checked(
             1, "names taken from the module constant REMINDER_COLUMNS"
         ),
+    },
+    "migrations/tenant/versions/0029_inbox_lookups.py": {
+        "{s}": Checked(3, "_BODY and query templates, formatted with s=where.schema"),
+        "{name}": Checked(1, "_BODY template, formatted with a key of the module constant FUNCTIONS"),
+        "{params}": Checked(1, "_BODY template, formatted with parameter lists from FUNCTIONS"),
+        "{missing}": Checked(1, "_BODY template, formatted with the null checks in FUNCTIONS"),
+        "{limit}": Checked(1, "_BODY template, formatted with the integer constant LIMIT"),
+        "{no_tenant}": Checked(1, "_BODY template, formatted with the constant NO_TENANT"),
+        "{query}": Checked(1, "_BODY template, formatted with a query from FUNCTIONS"),
+        "LOCK_TIMEOUT": Checked(2, "constant of newtables: '3s'"),
+        "POLICY": Checked(3, "module constant: the policy name"),
+        "OWNER": Checked(1, "constant of newtables: clinic_migrator"),
+        "where.schema": Checked(4, "target() checks it with newtables.checked before any statement"),
+        "name": Checked(4, "a key of the module constant FUNCTIONS"),
+        "params": Checked(1, "parameter list from the module constant FUNCTIONS"),
+        "missing": Checked(1, "null checks from the module constant FUNCTIONS"),
+        "LIMIT": Checked(1, "module constant: the integer 1000"),
+        "NO_TENANT": Checked(1, "module constant: the nil UUID"),
+        "query.format(s=where.schema)": Checked(1, "a query from FUNCTIONS with the checked schema"),
+        "types": Checked(3, "argument types from the module constant FUNCTIONS"),
+        "app_role": Checked(1, "target() checks every SchemaSet name with newtables.checked"),
     },
     "scripts/db_move.py": {
         "schema": Checked(

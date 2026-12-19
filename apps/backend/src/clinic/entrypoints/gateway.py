@@ -2,9 +2,9 @@
 
 The gateway only verifies, stores and acknowledges webhooks; it never runs business processing or model
 calls. Today it serves the load balancer's health check and its readiness, the database reached as
-clinic_gateway within 5 s (P1-S03-T02). The provider routes (verify with `clinic.shared.webhooks.verify`,
-resolve the tenant and open its unit of work with `clinic.channels.app.routing.InboundChannels`, insert into
-`webhook_inbox`, answer) come with P4-S04-T02. Answers are plain status codes: providers read only the status.
+clinic_gateway within 5 s (P1-S03-T02), and the channel webhooks (`clinic.channels.api.hooks`,
+P4-S04-T02): verify, resolve the tenant, insert into `webhook_inbox`, answer. Answers are plain status codes:
+providers read only the status.
 """
 
 import time
@@ -15,20 +15,32 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from clinic.channels.app.routing import ChannelRoutingUnavailableError
+from clinic.channels.api.hooks import GatewayHooks, hooks_router
+from clinic.channels.app.routing import (
+    ChannelRoutes,
+    ChannelRoutingUnavailableError,
+    InboundChannels,
+    UnroutedWebhooks,
+)
+from clinic.channels.infra.routing import SqlChannelRouteStore
 from clinic.config import DbTarget, GatewaySettings
-from clinic.db.session import make_engine
+from clinic.db.session import make_engine, make_session_factory
 from clinic.entrypoints.lifecycle import serve_http
 from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.shared.crypto import KeyUnavailableError, build_crypto
 from clinic.shared.db.readiness import database_probe
 from clinic.shared.health import Readiness, is_ready
+from clinic.shared.webhooks.verify import WebhookRejectedError, WebhookVerifier
 
 log = structlog.get_logger(__name__)
 
 
 def create_gateway_app(
-    *, readiness: Readiness, on_shutdown: Callable[[], Awaitable[None]] | None = None
+    *,
+    readiness: Readiness,
+    on_shutdown: Callable[[], Awaitable[None]] | None = None,
+    hooks: GatewayHooks | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -78,6 +90,16 @@ def create_gateway_app(
         # Not 2xx, so the provider sends the event again (P4-S04-AC5); the cause is already logged.
         return Response(status_code=503)
 
+    @app.exception_handler(KeyUnavailableError)
+    async def key_unavailable(_: Request, __: KeyUnavailableError) -> Response:
+        # The tenant's data key cannot be opened: nothing is stored, and the provider tries again later.
+        log.error("webhook_key_unavailable")
+        return Response(status_code=503)
+
+    app.add_exception_handler(WebhookRejectedError, WebhookRejectedError.handler)
+    if hooks is not None:
+        app.include_router(hooks_router(hooks))
+
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -94,11 +116,25 @@ def create_gateway_app(
 def main() -> None:
     settings = load_settings("gateway", GatewaySettings)
     log.info("process_started", process="gateway", port=settings.gateway_port)
-    # No tenant-context guard on this engine: until P4-S04-T02 it only runs the readiness probe.
+    # No tenant-context guard: the route lookups share this engine and run before the tenant is known
+    # (channels/infra/routing.py). A tenant table still refuses a statement without a tenant (42501).
     engine = make_engine(DbTarget.gateway(settings), settings)
+    sessions = make_session_factory(engine)
+    platform_schema = settings.db_platform_schema
+    store = SqlChannelRouteStore(engine, platform_schema)
+    hooks = GatewayHooks(
+        verifier=WebhookVerifier(
+            {"meta": settings.meta_app_secrets, "razorpay": settings.razorpay_webhook_secrets},
+            max_body_bytes=settings.webhook_max_body_bytes,
+        ),
+        channels=InboundChannels(ChannelRoutes(store), UnroutedWebhooks(store), sessions),
+        crypto=build_crypto(settings, sessions, platform_schema),
+        meta_verify_tokens=settings.meta_webhook_verify_token,
+        telegram_keys=settings.telegram_webhook_keys,
+    )
     serve_http(
         "gateway",
-        create_gateway_app(readiness=database_probe(engine), on_shutdown=engine.dispose),
+        create_gateway_app(readiness=database_probe(engine), on_shutdown=engine.dispose, hooks=hooks),
         host=HOST,
         port=settings.gateway_port,
         access_log=False,

@@ -108,7 +108,17 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# A verified webhook stored in webhook_inbox and due for processing (P4-S04-T04; backend LLD 7.6, 8.4). The
+# provider says which inbox queue's handler owns it; the body stays encrypted in the row.
+WEBHOOK_RECEIVED: Final = EventSchema(
+    type="webhook.received",
+    version=1,
+    aggregate_type="webhook_inbox",
+    fields={"inbox_id": "id", "provider": "code"},
+    queues=("inbox-messaging", "inbox-payments", "inbox-integration"),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, WEBHOOK_RECEIVED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

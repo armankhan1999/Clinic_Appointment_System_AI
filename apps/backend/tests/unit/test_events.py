@@ -139,7 +139,8 @@ def test_a_schema_must_be_well_formed() -> None:
 def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
     """Backend LLD 8.2, last column. Routing is part of the registration, so no event can be left without."""
     assert {key: schema.queues for key, schema in EVENTS.items()} == {
-        ("appointment.booked", 1): ("events-ordered",)
+        ("appointment.booked", 1): ("events-ordered",),
+        ("webhook.received", 1): ("inbox-messaging", "inbox-payments", "inbox-integration"),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

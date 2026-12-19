@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Protocol, TextIO
 from uuid import UUID
 
 import structlog
@@ -33,6 +33,12 @@ from sqlalchemy.exc import DBAPIError
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 # The route template, bot handler, job or script being run; `tenant_context_missing` lines name it (gate G2).
 entry_point_var: ContextVar[str | None] = ContextVar("entry_point", default=None)
+
+
+class Counter(Protocol):
+    """The part of an OpenTelemetry counter that our code uses; tests count with their own."""
+
+    def add(self, amount: int, attributes: dict[str, str]) -> None: ...
 
 
 @dataclass(slots=True)
@@ -70,9 +76,13 @@ SENSITIVE_KEYS = frozenset(
         "db_test_app_password",
         "db_test_maintenance_password",
         "gemini_api_key",
+        "local_kms_key",
         "meta_app_secrets",
+        "meta_webhook_verify_token",
         "razorpay_webhook_secrets",
+        "smtp_password",
         "telegram_bot_token",
+        "telegram_webhook_keys",
     }
 )
 # httpx logs full request URLs at INFO; Telegram URLs embed the bot token.

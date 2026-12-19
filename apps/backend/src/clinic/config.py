@@ -238,6 +238,20 @@ class AppRoleSettings(DatabaseSettings):
     """Processes that log in as clinic_app, the runtime role with DML rights only (api, worker, scheduler)."""
 
     db_app_password: SecretStr
+    # WhatsApp Cloud API (E03-S01, backend LLD 10.2): the Meta app tenants' numbers are onboarded to. Until
+    # the app id, its secret and the Graph version are all set, WhatsApp shows "not connected", sends nothing.
+    meta_app_id: str | None = Field(default=None, pattern=r"^[0-9]{1,32}$")
+    meta_app_secrets: RotatingSecrets = ()
+    meta_graph_base_url: str = "https://graph.facebook.com"
+    # Pinned, never "latest": a new version is adopted on purpose, after its changes are read.
+    meta_graph_api_version: str | None = Field(default=None, pattern=r"^v[0-9]{1,3}\.[0-9]{1,2}$")
+    # Telegram Bot API (E03-S08, backend LLD 10.3). Bot tokens are stored per tenant, encrypted.
+    telegram_api_base_url: str = "https://api.telegram.org"
+    # Derives each bot's webhook secret, so the gateway checks it without reading the database. Unset:
+    # Telegram cannot be enabled. The gateway needs the same value.
+    telegram_webhook_keys: RotatingSecrets = ()
+    # The webhook gateway's public address (https://hooks.<domain>), for addresses registered with providers.
+    hooks_base_url: str | None = Field(default=None, pattern=r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
 class GatewaySettings(DatabaseSettings):
@@ -253,6 +267,11 @@ class GatewaySettings(DatabaseSettings):
     # configured every Razorpay webhook is refused.
     razorpay_webhook_secrets: RotatingSecrets = ()
     webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
+    # Answers Meta's one-off check of the webhook address (hub.verify_token). Unset: the check is refused.
+    meta_webhook_verify_token: RotatingSecrets = ()
+    # Derives each Telegram bot's webhook secret (the api's TELEGRAM_WEBHOOK_KEYS). Unset: every Telegram
+    # update is refused.
+    telegram_webhook_keys: RotatingSecrets = ()
 
 
 def _known_queue(value: str) -> str:

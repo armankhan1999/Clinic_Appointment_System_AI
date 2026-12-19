@@ -274,20 +274,35 @@ class InboundChannels:
         Call it once per event, after the signature of the request has been verified. Everything the block
         raises, `ChannelRoutingUnavailableError` included, must end in an answer that is not 2xx.
         """
+        ctx = await self.context(kind, external_key, event_type=event_type)
+        if ctx is None:
+            yield None
+            return
+        async with self.open(ctx) as uow:
+            yield uow
+
+    async def context(
+        self, kind: ChannelKind, external_key: str, *, event_type: str | None
+    ) -> TenantContext | None:
+        """The routed tenant's context, or None when there is no route (recorded). For a caller that needs the
+        tenant before its unit of work opens, such as for its encryption keys; then `open` it."""
         route = await self._routes.resolve_channel(kind, external_key)
         if route is None:
             await self._unrouted.record(kind, external_key, event_type)
-            yield None
-            return
+            return None
         # db_route keeps its default: every tenant is on the pooled cluster until P2-S11 adds others and maps
         # route.db_cluster_id to theirs.
-        ctx = TenantContext(
+        return TenantContext(
             tenant_id=route.tenant_id,
             branch_id=route.branch_id,
             actor=GATEWAY_ACTOR,
             source="webhook",
             request_id=request_id_var.get() or new_request_id(),
         )
+
+    @asynccontextmanager
+    async def open(self, ctx: TenantContext) -> AsyncIterator[UnitOfWork]:
+        """The unit of work of a context from `context`, in its tenant scope."""
         with tenant_scope(ctx):
             async with UnitOfWork(self._sessions, ctx) as uow:
                 yield uow

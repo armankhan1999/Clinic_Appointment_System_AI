@@ -41,13 +41,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar, DefaultCookiePolicy
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal
 
 import httpx
 import structlog
 from opentelemetry import metrics
 
 from clinic.shared.errors import ProviderUnavailable
+from clinic.shared.observability import Counter
 
 log = structlog.get_logger(__name__)
 
@@ -113,12 +114,6 @@ BREAKER_PROBE_S: Final = 30.0
 _MAX_ACCOUNT_CHARS: Final = 120
 
 
-class TransitionCounter(Protocol):
-    """The part of an OpenTelemetry counter the breakers use."""
-
-    def add(self, amount: int, attributes: dict[str, str]) -> None: ...
-
-
 @dataclass(frozen=True, slots=True)
 class BreakerPolicy:
     window_s: float = BREAKER_WINDOW_S
@@ -168,7 +163,7 @@ class CircuitBreaker:
         account: str | None,
         policy: BreakerPolicy,
         clock: Callable[[], float],
-        transitions: TransitionCounter,
+        transitions: Counter,
     ) -> None:
         self._provider = provider
         self._account = account
@@ -298,7 +293,7 @@ class ProviderHttp:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
         breaker: BreakerPolicy | None = None,
-        transitions: TransitionCounter | None = None,
+        transitions: Counter | None = None,
     ) -> None:
         self._provider = _checked_name(provider)
         self._breaker_policy = breaker or BreakerPolicy()
