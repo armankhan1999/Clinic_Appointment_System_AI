@@ -118,7 +118,27 @@ WEBHOOK_RECEIVED: Final = EventSchema(
     queues=("inbox-messaging", "inbox-payments", "inbox-integration"),
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED, WEBHOOK_RECEIVED)
+# A contact's message stored for its conversation (E03-S02-T03; backend LLD 10.1). The assistant answers it
+# (agent-turns); other handlers see it in order per conversation.
+MESSAGE_RECEIVED: Final = EventSchema(
+    type="message.received",
+    version=1,
+    aggregate_type="conversation",
+    fields={"message_id": "id", "conversation_id": "id", "channel": "code", "sent_at": "time"},
+    queues=("agent-turns", "events-ordered"),
+    fifo_key="conversation_id",
+)
+
+# An outbound message moved forward (E03-S02-T03, P4-S07): `failed` starts the channel fallback.
+MESSAGE_STATUS_CHANGED: Final = EventSchema(
+    type="message.status_changed",
+    version=1,
+    aggregate_type="message",
+    fields={"message_id": "id", "conversation_id": "id", "status": "code"},
+    queues=("notifications", "events"),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, WEBHOOK_RECEIVED, MESSAGE_RECEIVED, MESSAGE_STATUS_CHANGED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

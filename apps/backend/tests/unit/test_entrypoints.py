@@ -368,6 +368,15 @@ def test_the_worker_relays_to_every_handler_and_consumes_its_queues_as_the_app_r
     assert (started["event"], started["queues"]) == ("process_started", queues)
 
 
+def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_names_before_building_them(
+    monkeypatch: pytest.MonkeyPatch, relay_and_consume: RelayAndConsume
+) -> None:
+    """The queues are known before any engine is made, so a refusal or an idle worker never builds one."""
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    assert worker.main([]) == 0
+    assert relay_and_consume.started == [(list(worker.RELEASE_QUEUES), ["channels.inbox"])]
+
+
 def test_the_relay_runs_before_the_first_handler_exists(relay_and_consume: RelayAndConsume) -> None:
     """Otherwise every event since the first release would come at once with the first handler."""
     assert worker.main([], handlers=()) == 0
