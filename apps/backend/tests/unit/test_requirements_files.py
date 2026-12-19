@@ -13,6 +13,9 @@ EXPORT_COMMANDS = {
     "requirements-dev.txt": "uv export --locked --no-emit-project -o requirements-dev.txt",
 }
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
+# A package that is not on PyPI (the spaCy model, D-84) is pinned to one wheel file by URL; the wheel's file name
+# carries its version, and the hash below still covers the download.
+_WHEEL_PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) @ https://\S+/[A-Za-z0-9_.]+-([^-\s]+)-[^/\s]+\.whl(?:\s|$)")
 
 
 def _entries(file_name: str) -> list[str]:
@@ -35,8 +38,8 @@ def _entries(file_name: str) -> list[str]:
 def _pins(file_name: str) -> dict[str, str]:
     pins: dict[str, str] = {}
     for entry in _entries(file_name):
-        match = _PIN.match(entry)
-        assert match, f"{file_name}: not an exact '==' pin: {entry[:80]}"
+        match = _PIN.match(entry) or _WHEEL_PIN.match(entry)
+        assert match, f"{file_name}: not an exact '==' or wheel pin: {entry[:80]}"
         pins[re.sub(r"[-_.]+", "-", match[1]).lower()] = match[2]
     return pins
 
