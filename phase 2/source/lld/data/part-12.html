@@ -76,7 +76,7 @@
   <li><b>Foreign key:</b> <code>(tenant_id, pdf_document_id)</code> &rarr; <a href="#tbl-documents"><code>documents</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, replaces_prescription_id)</code> &rarr; <a href="#tbl-prescriptions"><code>prescriptions</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, cancelled_by)</code> &rarr; <a href="#tbl-staff_users"><code>staff_users</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
-  <li><b>Trigger:</b> <code>prescriptions_sign_guard</code> &mdash; BEFORE UPDATE OF status; moving to <code>signed</code> fails unless every line has <code>checked_at</code> and <code>signed_at</code>, and an issued row rejects any change other than the move to <code>cancelled</code> with its three cancellation columns</li>
+  <li><b>Trigger:</b> <code>prescriptions_sign_guard</code> &mdash; BEFORE INSERT OR UPDATE OR DELETE; a row is written as <code>draft</code> or <code>ready_to_sign</code>; moving to <code>signed</code> or <code>issued</code> fails unless every line has <code>checked_at</code> and <code>signed_at</code>; from <code>signed</code> on the content is fixed and the row is never deleted: it moves only from <code>signed</code> to <code>issued</code> (setting <code>pdf_document_id</code> and <code>issued_at</code>) or to <code>cancelled</code> with its three cancellation columns, which then stay as they are; <code>his_writeback_status</code>, <code>abha_linked_at</code> and the row bookkeeping stay writable, because the HIS write-back and the ABHA link come after issue (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E15-S03">E15-S03</a>, <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E15-S10">E15-S10</a>)</li>
   <li><b>Note:</b> The verify page runs before any tenant context exists, so it calls a T6-style definer function <code>clinic.verify_prescription(code)</code> that returns only validity (including Cancelled and the cancellation date), issue date, doctor name and registration number, never patient data.</li>
 </ul>
 <h4 id="tbl-prescription_lines"><code>clinic.prescription_lines</code></h4>
@@ -88,6 +88,7 @@
   <li><b>Unique:</b> <code>uq_prescription_lines_no (tenant_id, prescription_id, line_no)</code></li>
   <li><b>Check:</b> <code>ck_prescription_lines_signed CHECK (signed_at IS NULL OR checked_at IS NOT NULL)</code></li>
   <li><b>Foreign key:</b> <code>(tenant_id, prescription_id)</code> &rarr; <a href="#tbl-prescriptions"><code>prescriptions</code></a> <code>(tenant_id, id)</code> ON DELETE CASCADE</li>
+  <li><b>Trigger:</b> <code>prescription_lines_sign_guard</code> &mdash; BEFORE INSERT OR UPDATE OR DELETE; locks the prescription row (FOR SHARE) and rejects any change to the lines of a <code>signed</code>, <code>issued</code> or <code>cancelled</code> prescription, so a line written during the signing is either seen by it or refused after it</li>
 </ul>
 <h4 id="tbl-prescription_signatures"><code>clinic.prescription_signatures</code></h4>
 <p>Evidence of each signing: who signed, after which re-authentication, with which tier, over which content hash (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E15-S02">E15-S02</a>).</p>

@@ -521,6 +521,16 @@ class Appointment(Base):
             ),
         ),
         Index("ix_appointments_branch_start", "tenant_id", "branch_id", "start_time"),
+        # Revision 0027: the future bookings of a branch, counted before it is deactivated (E01-S02-AC4).
+        Index(
+            "ix_appointments_tenant_id_branch_id_start_time",
+            "tenant_id",
+            "branch_id",
+            "start_time",
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter')"
+            ),
+        ),
         Index(
             "ix_appointments_hold_expiry",
             "hold_expires_at",
@@ -974,6 +984,8 @@ class DeadLetter(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "source", "message_id", name="uq_dead_letters_message"),
+        # Revision 0026, which creates connectors (rule M-15).
+        _tenant_fk("dead_letters", "connector_id", "connectors", ondelete="RESTRICT"),
         Index(
             "ix_dead_letters_purge",
             "tenant_id",

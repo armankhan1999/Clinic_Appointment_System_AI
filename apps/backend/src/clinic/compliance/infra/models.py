@@ -185,6 +185,7 @@ class RightsRequest(MutableRow, Base):
         tenant_fk("patient_id", "patients"),
         tenant_fk("account_holder_id", "account_holders"),
         tenant_fk("decided_by", "staff_users"),
+        tenant_fk("export_id", "export_jobs"),
         CheckConstraint("status NOT IN ('approved', 'rejected') OR decided_by IS NOT NULL", name="decided"),
         CheckConstraint("status <> 'rejected' OR decision_reason IS NOT NULL", name="reason"),
         CheckConstraint(
@@ -257,6 +258,7 @@ class LegalHold(MutableRow, Base):
         tenant_fk("placed_by", "staff_users"),
         tenant_fk("released_by", "staff_users"),
         tenant_fk("complaint_id", "complaints"),
+        tenant_fk("insurance_case_id", "insurance_cases"),
         CheckConstraint("num_nonnulls(patient_id, insurance_case_id, complaint_id) = 1", name="one"),
         CheckConstraint("scope IN ('patient', 'insurance_case', 'complaint')", name="scope"),
         CheckConstraint("status IN ('active', 'released')", name="status"),
@@ -343,6 +345,7 @@ class ErasureJob(MutableRow, Base):
         tenant_fk("patient_id", "patients"),
         tenant_fk("account_holder_id", "account_holders"),
         tenant_fk("approved_by", "staff_users"),
+        tenant_fk("certificate_document_id", "documents"),
         CheckConstraint("patient_id IS NOT NULL OR account_holder_id IS NOT NULL", name="subject"),
         CheckConstraint("status <> 'completed' OR certificate_document_id IS NOT NULL", name="certificate"),
         CheckConstraint(

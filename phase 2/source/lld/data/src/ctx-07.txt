@@ -84,6 +84,7 @@ ck ck_payments_external CHECK (verified_via <> 'external' OR his_receipt_ref IS 
 ix ix_payments_intent (tenant_id, payment_intent_id)
 fk tenant_id, payment_intent_id -> payment_intents(tenant_id, id) restrict
 fk tenant_id, gateway_account_id -> payment_gateway_accounts(tenant_id, id) restrict
+tr payments_refund_guard -- BEFORE UPDATE OF amount_paise, status; locks the payment row and rejects a change that leaves its refunds that are not {{failed}} or {{rejected}} above the amount, or a status other than {{captured}}, {{partially_refunded}} or {{refunded}} while such refunds exist; READ COMMITTED only, as refunds_total_guard
 n A captured amount different from the intent's amount, or a capture with a different reference, does not confirm anything: it becomes a reconciliation item.
 
 T payment_events | clinic | A | T1 + T5 | RC-FIN | none | New
@@ -114,7 +115,8 @@ c amount_paise | bigint | N | | CHECK {{> 0}}
 c rule | text | N | | {{auto_late_payment}}, {{auto_doctor_no_show}}, {{staff_request}}
 c reason_code | text | N | |
 c requested_by | uuid | Y | | NULL for automatic refunds
-c approved_by | uuid | Y | | required for staff requests above the tenant's threshold
+c approved_by | uuid | Y | | required once a refund that needs approval moves past {{requested}}, and for {{approved}}
+c needs_approval | boolean | N | true | the request is outside the tenant's refund rule (E19-S07-AC2)
 c status | text | N | 'requested' | {{requested}}, {{approved}}, {{processing}}, {{processed}}, {{failed}}, {{rejected}}
 c provider_refund_id | text | Y | |
 c idempotency_key | text | N | |
@@ -122,10 +124,14 @@ c processed_at | timestamptz | Y | |
 uq ux_refunds_idempotency (tenant_id, idempotency_key)
 uq ux_refunds_provider (tenant_id, provider_refund_id) WHERE provider_refund_id IS NOT NULL
 ck ck_refunds_two_person CHECK (approved_by IS NULL OR approved_by IS DISTINCT FROM requested_by)
+ck ck_refunds_requester CHECK ((rule = 'staff_request') = (requested_by IS NOT NULL))
+ck ck_refunds_approval CHECK (approved_by IS NOT NULL OR status IN ('requested', 'rejected') OR (NOT needs_approval AND status <> 'approved'))
 fk tenant_id, payment_id -> payments(tenant_id, id) restrict
 fk tenant_id, requested_by -> staff_users(tenant_id, id) restrict
 fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
-tr refunds_total_guard -- BEFORE INSERT; locks the payment row and rejects a refund that would take the refunded total above the captured amount
+tr refunds_total_guard -- BEFORE INSERT OR UPDATE OF payment_id, amount_paise, status; locks the payment row and rejects a refund of a payment that is not captured, or one that would take the total of the refunds that are not {{failed}} or {{rejected}} above the payment's amount (the update case keeps a failed refund from coming back above it); refuses to run outside READ COMMITTED (SQLSTATE 25000), where the sum would read a snapshot older than the lock
+tr refunds_request_guard -- BEFORE UPDATE OF rule, requested_by, needs_approval; a refund keeps them as inserted, so an exception cannot become a refund that needs no approval
+n The refund service sets {{needs_approval}} when the refund is requested, from the tenant's refund tiers ({{payments.refund_tiers}}) and the slot time; the database only enforces it.
 
 T settlements | clinic | M | T1 | RC-FIN | none | New
 d A settlement batch the gateway paid into the hospital's bank account, read from the gateway's settlement report.

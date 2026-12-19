@@ -1,4 +1,4 @@
-"""Synthetic rows for integration tests. Phones use the NANPA fictional range +1 202-555-01xx."""
+"""Synthetic rows for integration tests. Phones use the NANPA fictional range 555-0100 to 555-0199."""
 
 import uuid
 from datetime import UTC, datetime, time, timedelta
@@ -15,12 +15,14 @@ from seed import CLINIC
 if TYPE_CHECKING:
     from clinic.agent.tools import AgentServices
 
-_phone_suffix = count(100)
+_phone_suffix = count()
+# The seed and the tests' fixed numbers use area code 202; the factory's own numbers never meet them.
+FACTORY_AREA_CODE = "312"
 EMERGENCY_PHRASES: tuple[str, ...] = tuple(CLINIC["emergency_phrases"])
 
 
 def fictional_phone() -> str:
-    return f"+1202555{next(_phone_suffix) % 100 + 100:04d}"
+    return f"+1{FACTORY_AREA_CODE}555{next(_phone_suffix) % 100 + 100:04d}"
 
 
 async def add_main_branch(conn: AsyncConnection, schema: str, branch_id: uuid.UUID) -> None:

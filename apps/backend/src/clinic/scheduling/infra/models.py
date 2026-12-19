@@ -1,7 +1,6 @@
 """Tables of the scheduling context (data LLD 3.6), created by tenant revision 0017. The appointment itself
-is Phase 1's `clinic.db.models.Appointment`.
-
-The key of `HisSlot.connector_id` comes with revision 0026, which creates connectors (rule M-15).
+is Phase 1's `clinic.db.models.Appointment`. The key of `HisSlot.connector_id` comes with revision 0026,
+which creates connectors (rule M-15).
 """
 
 import uuid
@@ -79,6 +78,7 @@ class HisSlot(TenantRow, Base):
     __table_args__ = (
         tenant_fk("doctor_id", "doctors"),
         tenant_fk("branch_id", "branches"),
+        tenant_fk("connector_id", "connectors"),
         CheckConstraint("status IN ('free', 'held', 'booked', 'blocked')", name="status"),
         CheckConstraint("octet_length(his_content_hash) = 32", name="his_content_hash"),
         CheckConstraint("end_time > start_time", name="times"),

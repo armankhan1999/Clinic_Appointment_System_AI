@@ -111,6 +111,11 @@ class TranslationString(MutableRow, Base):
         ),
         CheckConstraint("status IN ('draft', 'machine_draft', 'approved', 'retired')", name="status"),
         CheckConstraint("status <> 'approved' OR approved_by IS NOT NULL", name="approval"),
+        # Revision 0027: an approved answer is approved by someone other than its author (E10-S12).
+        CheckConstraint(
+            "kind <> 'answer' OR status <> 'approved' OR approved_by IS DISTINCT FROM created_by",
+            name="answer_approver",
+        ),
         CheckConstraint(
             "char_length(message_key) BETWEEN 1 AND 200 AND char_length(locale) BETWEEN 2 AND 35 "
             "AND char_length(text_value) BETWEEN 1 AND 2000",
@@ -164,6 +169,7 @@ class OnboardingImport(MutableRow, Base):
     __table_args__ = (
         *mutable_keys(),
         organisation_fk(),
+        tenant_fk("sync_run_id", "sync_runs"),
         CheckConstraint(
             "kind IN ('branches', 'departments', 'doctors', 'schedules', 'fees', 'faq')", name="kind"
         ),
@@ -183,7 +189,7 @@ class OnboardingImport(MutableRow, Base):
     kind: Mapped[str]
     source: Mapped[str]
     object_key: Mapped[str | None]
-    sync_run_id: Mapped[uuid.UUID | None]  # its key comes with sync_runs, in revision 0026 (rule M-15)
+    sync_run_id: Mapped[uuid.UUID | None]
     status: Mapped[str] = mapped_column(server_default=text("'uploaded'"))
     counts_doc: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'"))
     errors_object_key: Mapped[str | None]
