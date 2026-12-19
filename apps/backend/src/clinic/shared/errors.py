@@ -220,3 +220,25 @@ class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD
             )
         super().__init__(detail, feature=feature)
         self.feature = feature
+
+
+class PlanLimitReached(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """A counted limit is used up; `reason` names it, for example `family_members` (E06-S02-AC4)."""
+
+    code = "PLAN_LIMIT_REACHED"
+    status = 409
+    title = "Limit reached"
+
+
+class IdempotencyKeyRequired(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    code = "IDEMPOTENCY_KEY_REQUIRED"
+    status = 428
+    title = "Idempotency-Key is required"
+
+
+class IdempotencyConflict(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """`reason` is `in_progress` (the same key is still running) or `key_reused` (same key, other body)."""
+
+    code = "IDEMPOTENCY_CONFLICT"
+    status = 409
+    title = "Request already used"

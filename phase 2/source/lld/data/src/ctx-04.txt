@@ -40,7 +40,7 @@ uq uq_channel_accounts_external (tenant_id, channel, external_account_id)
 ck ck_channel_accounts_voice_only CHECK (channel = 'voice' OR (call_hours_doc IS NULL AND failover_number IS NULL AND dlt_evidence_document_id IS NULL AND outbound_enabled_at IS NULL AND outbound_suspended_at IS NULL))
 ck ck_channel_accounts_outbound CHECK (outbound_enabled_at IS NULL OR (outbound_cli_declared_at IS NOT NULL AND dlt_evidence_document_id IS NOT NULL))
 ck ck_channel_accounts_failover CHECK (failover_number IS NULL OR failover_number ~ '^\+91[0-9]{10}$')
-fk tenant_id, dlt_evidence_document_id -> documents(tenant_id, id) restrict -- the column is created in {{0014}}; the key is added NOT VALID there and validated in {{0024}}, which creates [[documents]] (rule M-15)
+fk tenant_id, dlt_evidence_document_id -> documents(tenant_id, id) restrict -- the column is created in {{0014}}; the key is added and validated in {{0024}}, which creates [[documents]], because a key cannot name a table that does not exist
 ck ck_channel_accounts_active_secret CHECK (status <> 'active' OR channel = 'email' OR credentials_ct IS NOT NULL)
 ck ck_channel_accounts_flows CHECK ((flows_private_key_ct IS NULL AND flows_previous_private_key_ct IS NULL) OR channel = 'whatsapp')
 fk tenant_id, branch_id -> branches(tenant_id, id) restrict
@@ -421,6 +421,7 @@ c patient_id | uuid | Y | |
 n Definition ({{0016}}, after the base tables exist): {{UNION ALL}} of four selects, each with its tenant column and an open-status predicate: [[handoff_tickets]] in {{open}} or {{claimed}} left-joined to its conversation for the channel; [[conversations]] in {{waiting_staff}} with no open handoff ticket, joined to [[work_queues]] for {{sla_minutes}}; [[call_transfers]] with {{accepted_at}} and {{ended_at}} NULL, joined to [[calls]]; [[callbacks]] in {{open}} or {{attempted}}. Each select reads one of the existing open-item partial indexes ({{ix_handoff_tickets_queue}}, {{ix_conversations_inbox}}, {{ix_callbacks_open}}); a first page of 50 out of 500 open items is a sort of at most a few hundred rows (E12-S01-AC4), to be confirmed with {{EXPLAIN (ANALYZE, BUFFERS)}} on seeded data. The view is dropped and re-created by any revision that changes a column it reads.
 
 ## s3-8 | 3.8 Assistant: LangGraph checkpoints in their own schema, plus our run, interrupt and usage records
+p Revision {{0019}} creates the five tables in {{clinic}} only. The checkpoint tables below come in a later revision, together with the two LangGraph packages: on 17 December 2026 Windows Smart App Control on the development PC blocks a compiled file they need.
 p The checkpoint tables are LangGraph's own. Their DDL is copied from the {{langgraph-checkpoint-postgres}} {{MIGRATIONS}} list into an Alembic revision, so production never calls {{setup()}} and the runtime role needs no DDL rights. The columns below match the list on the library's {{main}} branch, fetched on 12 December 2026 ({{libs/checkpoint-postgres/langgraph/checkpoint/postgres/base.py}} in {{langchain-ai/langgraph}}: ten statements, numbered 0 to 9, three of them {{CREATE INDEX CONCURRENTLY}}). The repository does not pin the package yet ({{apps/backend/pyproject.toml}} has no LangGraph dependency), so the match with the version that will be pinned is <span class="pill unverified">Not verified</span>: the revision is generated from the installed package at build time, its index statements run in an autocommit block, and a CI test compares the two. The library's SQL is unqualified, so the checkpointer's connection sets {{search_path=agent_state}}.
 erd Assistant tables. Arrows point from the referencing table to the referenced one. Thread IDs tie the two schemas together.
  agent_state schema (library tables, RLS template T4 on thread_id prefix)
@@ -520,6 +521,7 @@ c expires_at | timestamptz | N | |
 c resolved_by | uuid | Y | |
 c resolved_at | timestamptz | Y | |
 ck ck_agent_interrupts_exception CHECK (kind <> 'staff_approval' OR exception_code IS NOT NULL)
+ck ck_agent_interrupts_enc_key_version CHECK (enc_key_version >= 1 AND (enc_key_version IS NULL) = (payload_ct IS NULL))
 uq ux_agent_interrupts_run_kind (tenant_id, agent_run_id, kind) -- the upsert key of backend LLD 9.6, so a re-run returns the same row
 ix ix_agent_interrupts_pending (tenant_id, kind, expires_at) WHERE status = 'pending'
 fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
@@ -549,7 +551,7 @@ fk tenant_id, agent_run_id -> agent_runs(tenant_id, id) restrict
 T prediction_models | clinic | M | T1 | RC-AI | none | New
 d Versions of the tenant's classical models: the no-show risk model (E14-S05, E14-S08) the duplicate matcher (E07-S05, E07-S09) and the consult-duration model behind queue ETAs (E13-S07). Each is trained only on the tenant's own data (a chain is one tenant, ADR-204), evaluated, and activated by a person: {{ck_prediction_models_active}} needs {{approved_by}}, so no model activates itself (E13-S07-AC3 and E14-S08-AC2 are read that way).
 c kind | text | N | | {{no_show_risk}}, {{duplicate_matcher}}, {{opd_eta}} (the consult-duration model behind queue ETAs, E13-S07)
-c version | text | N | | referenced by [[no_show_scores]] {{model_version}} and [[merge_candidates]] scores
+c model_version | text | N | | referenced by [[no_show_scores]] {{model_version}} and [[merge_candidates]] scores; not named {{version}}, which is the row version of profile M
 c trained_at | timestamptz | N | |
 c training_rows | integer | N | |
 c training_window_doc | jsonb | N | '{}' | date range and filters; no personal data
@@ -558,7 +560,7 @@ c artifact_object_key | text | N | | the model file in S3 under the tenant prefi
 c status | text | N | 'candidate' | {{candidate}}, {{active}}, {{retired}}, {{rejected}}
 c approved_by | uuid | Y | |
 c activated_at | timestamptz | Y | |
-uq uq_prediction_models_version (tenant_id, kind, version)
+uq uq_prediction_models_version (tenant_id, kind, model_version)
 uq ux_prediction_models_active (tenant_id, kind) WHERE status = 'active'
 ck ck_prediction_models_active CHECK (status <> 'active' OR approved_by IS NOT NULL)
 fk tenant_id, approved_by -> staff_users(tenant_id, id) restrict
@@ -669,13 +671,13 @@ c branch_id | uuid | Y | | copied from the document; NULL means tenant-wide (bac
 c department_id | uuid | Y | | copied from the document; NULL means every department
 c audience | text | N | |
 c locale | text | N | |
-c is_active | boolean | N | true | false until the version is approved, and again once it is superseded
+c is_active | boolean | N | false | true once the version is approved, false again once it is superseded; the default keeps a chunk nobody approved out of every search
 c content | text | N | | at most 4,000 characters; no patient data
 c token_count | integer | N | |
 c embedding | halfvec(768) | Y | | {{text-embedding-005}} vectors (768 dimensions); NULL for a chunk no India-committed model may embed yet (non-English text until the self-hosted model is live), which is then found by full-text search only
 c embedding_model | text | Y | | model ID and version that produced {{embedding}}; NULL when {{embedding}} is NULL
-c ts_config | regconfig | N | 'simple' | {{english}} for English text, {{simple}} otherwise
-c tsv | tsvector | N | | {{GENERATED ALWAYS AS (to_tsvector(ts_config, content)) STORED}}
+c ts_config | text | N | 'simple' | {{english}} for English text, {{simple}} otherwise; text and not {{regconfig}}, because a table column of that type stops an in-place major upgrade (PostgreSQL 17 docs, pg_upgrade)
+c tsv | tsvector | N | | generated and stored: {{to_tsvector('english', content)}} where {{ts_config}} is {{english}}, {{to_tsvector('simple', content)}} otherwise
 c created_at | timestamptz | N | now() |
 pk pk_knowledge_chunks (tenant_id, id) -- the partition key must be part of every unique key
 uq uq_knowledge_chunks_version_chunk (tenant_id, document_version_id, chunk_no)

@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:0.8.2-pg17  # postgres:17 plus the vector extension, as on Supabase
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -86,9 +86,9 @@ jobs:
       - name: Shared packages (lint, type check, unit tests)
         working-directory: .
         run: |
-          npm run lint --workspace packages/config --workspace packages/ui --workspace packages/api-client
-          npm run typecheck --workspace packages/config --workspace packages/ui --workspace packages/api-client
-          npm run test --workspace packages/config --workspace packages/ui --workspace packages/api-client
+          npm run lint --workspace packages/config --workspace packages/ui --workspace packages/api-client --workspace packages/i18n
+          npm run typecheck --workspace packages/config --workspace packages/ui --workspace packages/api-client --workspace packages/i18n
+          npm run test --workspace packages/config --workspace packages/ui --workspace packages/api-client --workspace packages/i18n
       - name: Lint
         run: npm run lint
       - name: Type check
@@ -111,6 +111,17 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      - name: Patient app (lint, type check, unit tests, build)
+        working-directory: apps/patient
+        run: |
+          npm run lint
+          npx next typegen
+          npx tsc --noEmit
+          npm run test
+          npm run build
+      - name: Patient app end-to-end tests (Chromium)
+        working-directory: apps/patient
+        run: npm run test:e2e
       - name: Dependency audit (runtime dependencies)
         working-directory: .
         run: npm audit --omit=dev --audit-level=high

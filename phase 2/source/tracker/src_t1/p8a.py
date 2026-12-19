@@ -7,8 +7,9 @@ story(
     t("FE", "Scaffold `apps/patient` on the shared packages with a same-origin API path",
       "New `apps/patient` (Next.js 16, `output: 'standalone'`, `packages/ui`, `packages/api-client`, `packages/i18n`), `proxy.ts` "
       "resolving the public tenant context from the Host header (cached 60 s), and `/api/*` reaching the patient API on the same origin: "
-      "in production CloudFront routes `/api/*` on the patient host to the patient API (frontend decision FE-01), and the Next.js "
-      "rewrite of `/api` is configured for local development only (ADR-221). Done when: the browser talks only to its own origin "
+      "in production the load balancer routes `/api/*` on the patient host to the patient API (frontend decision FE-01), and in "
+      "local development a route handler of the app forwards `/api/*` with the visitor's Host, because a Next.js rewrite would "
+      "change it (ADR-221). Done when: the browser talks only to its own origin "
       "(P8-S01-AC1).",
       8, acs=[1], deps=["P3-S08-T02", "P1-S04-T01"]),
     t("BE", "Mount the patient API family with the public tenant endpoint and a CSP report endpoint",
@@ -25,7 +26,7 @@ story(
     t("FE", "Design the mobile-first patient shell and landing page within the performance budget",
       "Header, language switch, footer with the hospital's phone, skip link, landmarks and headings, and the landing page using "
       "`packages/ui`, server-rendered with small client islands, with a shared layout budget so pages built on it, including `/book` "
-      "and `/d/[token]`, keep LCP under 2.5 s at p75 and first-load JavaScript at most 100 KB compressed (Proposed, frontend LLD 12.16). "
+      "and `/d/[token]`, keep LCP under 2.5 s at p75 and first-load JavaScript at most 160 KB gzip (D-83, frontend LLD 12.16). "
       "Done when: the shell meets the AC3 budgets and the automated part of AC5 (focus, landmarks, headings, axe) passes in CI.",
       8, acs=[3, 5], deps=["T01"], agent=UI),
     t("FE", "Switch all text between English and Hindi and keep the choice for the session",
@@ -34,8 +35,8 @@ story(
       4, acs=[4], deps=["T01"]),
     t("FE", "Add Lighthouse CI budgets for the patient app",
       "Lighthouse CI configuration `apps/patient/lighthouserc.json` and a CI job on the mobile profile of frontend LLD 12.16 (1.6 Mbps "
-      "down, 750 kbps up, 150 ms RTT, 4x CPU slowdown) asserting LCP under 2.5 s at p75 and first-load JavaScript at most 100 KB "
-      "compressed on `/book` and `/d/[token]` (Lighthouse CI is a new dev tool to approve). `/book` arrives with E06-S03 in R1 and "
+      "down, 750 kbps up, 150 ms RTT, 4x CPU slowdown) asserting LCP under 2.5 s at p75 and first-load JavaScript at most 160 KB "
+      "gzip on `/book` and `/d/[token]` (Lighthouse CI is a new dev tool to approve). `/book` arrives with E06-S03 in R1 and "
       "`/d/[token]` with P8-S05 in R2, so each URL joins the job when its page exists; until then the job measures the shell. Done "
       "when: the job fails on a budget breach (P8-S01-AC3).",
       3, acs=[3], deps=["T04"]),
@@ -50,7 +51,7 @@ story(
     qa("Automate the patient shell acceptance tests",
        "`apps/patient/tests/e2e/shell.spec.ts` (Playwright): every request goes to the page's own origin and `/api` reaches the patient "
        "API (AC1); request log shows no third-party domain and the CSP report count is 0 (AC2); Lighthouse CI on the LLD 12.16 mobile "
-       "profile asserts LCP < 2.5 s at p75 and first-load JS at most 100 KB on `/book` and `/d/[token]` as each page exists (AC3); switching to Hindi changes all text including a forced error, and persists across pages (AC4); "
+       "profile asserts LCP < 2.5 s at p75 and first-load JS at most 160 KB gzip on `/book` and `/d/[token]` as each page exists (AC3); switching to Hindi changes all text including a forced error, and persists across pages (AC4); "
        "keyboard-only walk with visible focus, landmarks and headings and axe with 0 serious or critical issues in CI, plus the manual NVDA "
        "and TalkBack pass recorded for each release (AC5). Done when: all automated checks pass and the manual pass is recorded.",
        8, deps=["T05", "T06", "T07"]),

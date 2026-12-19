@@ -111,8 +111,8 @@ async def test_only_a_verified_patient_host_of_an_active_tenant_is_served_and_on
             "default_locale": "hi",
         },
     )
-    # The single Phase 1 row belongs to Sunrise, and the Phase 1 row-level policy still lets every tenant read
-    # it: the unit of work's tenant filter is what keeps it from Dawn's page.
+    # The single Phase 1 row belongs to Sunrise: the row-level policy and the unit of work's tenant filter
+    # both keep it from Dawn's page.
     assert (others.status_code, others.json()["code"]) == (500, "INTERNAL")
     assert "Sunrise" not in others.text
 
@@ -123,8 +123,11 @@ async def test_only_a_verified_patient_host_of_an_active_tenant_is_served_and_on
         str(sorted(answers[0].headers.items()))
     }
 
+    # No statement can move a row to another tenant (revision 0009), not even the owner's.
+    async with schema_tx(migrator_engine, settings.db_test_schema, sunrise) as conn:
+        await conn.execute(text("delete from clinic_settings"))
     async with schema_tx(migrator_engine, settings.db_test_schema, dawn) as conn:
-        await conn.execute(text("update clinic_settings set tenant_id = :id"), {"id": dawn})
+        await conn.execute(SETTINGS_OF, {"tenant": dawn})
     own, others = await as_a_stranger("sunrise.example", "dawn.example")
     assert (own.status_code, others.status_code) == (500, 200)
     assert others.json()["default_locale"] == "en"

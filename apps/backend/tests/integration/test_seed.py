@@ -77,6 +77,8 @@ async def test_seed_script_onboards_tenant_1_on_an_empty_database(
     the role for each part; a second run changes nothing."""
     async with migrator_engine.begin() as conn:
         await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
+        # The main branch `clean_db` made goes too: the seed makes it again.
+        await conn.execute(text(f'DELETE FROM "{settings.db_test_schema}".branches'))  # noqa: S608
         await conn.execute(text(f'DELETE FROM "{settings.db_test_schema}".organisations'))  # noqa: S608
     for _ in range(2):
         status, stderr = await run_script()

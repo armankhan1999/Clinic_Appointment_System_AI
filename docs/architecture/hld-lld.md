@@ -53,7 +53,7 @@ flowchart LR
     S([Receptionist / Clinic admin<br/>web browser]) <-->|HTTPS pages + /api/v1| WEB[Next.js dashboard<br/>web]
     WEB <-->|HTTP on 127.0.0.1| API[Staff API<br/>clinic-api]
     API <-->|SQL over TLS| DB
-    GH[GitHub Actions CI] -.->|tests against<br/>postgres:17 container| GH
+    GH[GitHub Actions CI] -.->|tests against<br/>pgvector pg17 container| GH
 ```
 
 | External party | Interaction | Implemented in |
@@ -110,7 +110,7 @@ Key interaction rules:
 - **Development / demo:** one Windows PC runs the three processes through `scripts/start.ps1` (B13.1); logs
   and PIDs go to `logs/`. The database is a hosted Supabase project (region `eu-west-3`, reached through the
   session pooler, decision D-23) with two schemas: `clinic` (demo data, synthetic) and `clinic_test` (tests).
-- **CI:** GitHub Actions on every push and pull request; the backend job uses a throwaway `postgres:17`
+- **CI:** GitHub Actions on every push and pull request; the backend job uses a throwaway `pgvector/pgvector:0.8.2-pg17`
   container and placeholder secrets (B13.3).
 - **Not implemented** (documented only): a cloud deployment, Telegram webhook mode, containers. The Docker
   Compose route was replaced by the PowerShell scripts (D-31).
@@ -257,7 +257,7 @@ buttons) and 2 hours before (no buttons), each at most once; failed deliveries f
 
 ## B1 Database
 
-PostgreSQL 17 on Supabase (development) and a `postgres:17` container (CI). The schema is created only by
+PostgreSQL 17 on Supabase (development) and a `pgvector/pgvector:0.8.2-pg17` container (CI). The schema is created only by
 Alembic migrations (`apps/backend/migrations/tenant/versions/0001..0003`); the ORM models (`clinic/db/models.py`)
 mirror it and an integration test (`test_schema.py::test_models_match_the_migrated_schema`) fails if they
 drift.
@@ -1523,8 +1523,8 @@ ones). Actions are pinned by commit SHA.
 
 | Job | Steps |
 |---|---|
-| `backend` (ubuntu, 20 min, `postgres:17` service) | bootstrap SQL via `psql` (CI prelude creates the `extensions` schema; CI-only role passwords); `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy` (strict, over src, tests, migrations and scripts); `alembic -x schema=clinic_test upgrade head`; `pytest -q` (unit + integration; `live` and `eval` markers excluded by default); `pip_audit` |
-| `web` (ubuntu, 20 min, Node 24) | `npm ci` in the repository root; lint, type check and tests of `packages/*`; then in `apps/web` `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); the same in `apps/ops` (without `API_PORT`) with its Playwright tests; `npm audit --omit=dev --audit-level=high` |
+| `backend` (ubuntu, 20 min, `pgvector/pgvector:0.8.2-pg17` service) | bootstrap SQL via `psql` (CI prelude creates the `extensions` schema; CI-only role passwords); `uv sync --locked`; `ruff check`; `ruff format --check`; `mypy` (strict, over src, tests, migrations and scripts); `alembic -x schema=clinic_test upgrade head`; `pytest -q` (unit + integration; `live` and `eval` markers excluded by default); `pip_audit` |
+| `web` (ubuntu, 20 min, Node 24) | `npm ci` in the repository root; lint, type check and tests of `packages/*`; then in `apps/web` `npm run lint`; `npx tsc --noEmit`; `npm run test` (Vitest); `npm run build` (with `API_PORT=8000`); the same in `apps/ops` and `apps/patient` (without `API_PORT`) with their Playwright tests; `npm audit --omit=dev --audit-level=high` |
 
 CI uses placeholder secrets and `DB_SSL=disable`; it never reaches Telegram or Gemini.
 

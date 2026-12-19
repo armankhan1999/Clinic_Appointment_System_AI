@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { contentSecurityPolicy, securityHeaders } from "@slotsense/config/security-headers";
+import { contentSecurityPolicy, reportingEndpoints, securityHeaders } from "@slotsense/config/security-headers";
 
 function directives(policy: string): Map<string, string> {
   return new Map(
@@ -58,6 +58,19 @@ describe("contentSecurityPolicy with a nonce (apps/ops)", () => {
     const parsed = directives(contentSecurityPolicy({ nonce: "abc", development: true }));
     expect(parsed.get("style-src")).toBe("'self' 'unsafe-inline'");
     expect(parsed.get("script-src")).toBe("'self' 'nonce-abc' 'strict-dynamic' 'unsafe-eval'");
+  });
+});
+
+// P8-S01-AC2: browsers tell us about a violation.
+describe("violation reports", () => {
+  it("go to one path on the page's own origin, in the old and the new way", () => {
+    const parsed = directives(contentSecurityPolicy({ nonce: "abc", development: false, reportPath: "/api/patient/v1/csp-reports" }));
+    expect(parsed.get("report-uri")).toBe("/api/patient/v1/csp-reports");
+    expect(reportingEndpoints("/api/patient/v1/csp-reports")).toBe(`${parsed.get("report-to")}="/api/patient/v1/csp-reports"`);
+  });
+
+  it("are not asked for by an app without an endpoint", () => {
+    expect(contentSecurityPolicy({ nonce: "abc", development: false })).not.toContain("report-");
   });
 });
 
