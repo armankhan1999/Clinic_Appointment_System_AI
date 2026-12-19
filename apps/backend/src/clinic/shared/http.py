@@ -143,8 +143,21 @@ class CircuitOpenError(ProviderUnavailable):
         self.account = account
 
 
+@dataclass(frozen=True, slots=True)
+class Admission:
+    """Leave for one attempt. `probe` numbers a half-open breaker's probe; None for an attempt made while
+    closed."""
+
+    probe: int | None = None
+
+
 class CircuitBreaker:
-    """Closed, open or half open, from the outcomes of the attempts it is told about."""
+    """Closed, open or half open, from the outcomes of the attempts it admitted.
+
+    Every admitted attempt must be recorded, in a `finally`: a probe that ends without an outcome (cancelled,
+    or an error of ours) counts as failed, and a probe still out after its limit is given up for lost, so the
+    one probe slot is never held for good. A lost probe's late outcome decides nothing.
+    """
 
     def __init__(
         self,
@@ -162,47 +175,60 @@ class CircuitBreaker:
         self._outcomes: list[tuple[float, bool]] = []  # (time, failed) within the window
         self._state: BreakerState = "closed"
         self._opened_at = 0.0
-        self._probing = False
+        self._probes = 0  # probes admitted so far, to number them
+        self._probe: int | None = None  # the probe in flight
+        self._probe_lost_at = 0.0
 
     @property
     def state(self) -> BreakerState:
         return self._state
 
-    def admit(self) -> bool:
-        """Whether an attempt may go out now; the one probe of a half-open breaker is admitted once."""
-        if self._state == "closed":
-            return True
-        if self._state == "open" and self._clock() - self._opened_at >= self._policy.probe_s:
-            self._move("half_open")
-        if self._state == "half_open" and not self._probing:
-            self._probing = True
-            return True
-        return False
-
-    def record(self, *, failed: bool) -> None:
+    def admit(self, probe_limit_s: float) -> Admission | None:
+        """Leave for an attempt now, or None. A half-open breaker admits one probe at a time; a probe out for
+        longer than `probe_limit_s` (its attempt's own limit) is given up and the next one admitted."""
         now = self._clock()
-        if self._state == "half_open":
-            self._probing = False
-            if failed:
-                self._open(now)
-            else:
+        if self._state == "closed":
+            return Admission()
+        if self._state == "open":
+            if now - self._opened_at < self._policy.probe_s:
+                return None
+            self._move("half_open")
+        if self._probe is not None:
+            if now < self._probe_lost_at:
+                return None
+            log.warning("circuit_breaker_probe_lost", provider=self._provider, account=self._account or "")
+        self._probes += 1
+        self._probe = self._probes
+        self._probe_lost_at = now + probe_limit_s
+        return Admission(self._probe)
+
+    def record(self, admission: Admission, *, failed: bool | None) -> None:
+        """The attempt's outcome: None when it ended without one, cancelled or broken by an error of ours."""
+        now = self._clock()
+        if admission.probe is not None:
+            if self._state != "half_open" or admission.probe != self._probe:
+                return  # a probe given up for lost
+            self._probe = None
+            if failed is False:
                 self._outcomes.clear()
                 self._move("closed")
+            else:
+                self._open(now)
             return
-        if self._state == "open":
-            return  # an attempt admitted before the breaker opened
+        if self._state != "closed" or failed is None:
+            return  # admitted before the breaker opened, or nothing learnt about the provider
         self._outcomes.append((now, failed))
         start = now - self._policy.window_s
         self._outcomes = [each for each in self._outcomes if each[0] > start]
         failures = sum(1 for _, bad in self._outcomes if bad)
-        if len(self._outcomes) >= self._policy.min_calls and failures >= self._policy.failure_ratio * len(
-            self._outcomes
-        ):
+        calls = len(self._outcomes)
+        if calls >= self._policy.min_calls and failures >= self._policy.failure_ratio * calls:
             self._open(now)
 
     def _open(self, now: float) -> None:
         self._opened_at = now
         self._outcomes.clear()
+        self._probe = None
         self._move("open")
 
     def _move(self, state: BreakerState) -> None:
@@ -344,14 +370,19 @@ class ProviderHttp:
         deadline = self._clock() + policy.deadline_s
         attempt = 1
         while True:
-            if not breaker.admit():
+            admission = breaker.admit(policy.attempt_s)
+            if admission is None:
                 log.warning(
                     "provider_call_refused", provider=self._provider, operation=operation, state="open"
                 )
                 raise CircuitOpenError(self._provider, account)
             started = self._clock()
-            result = await self._attempt(request, operation, policy)
-            breaker.record(failed=_provider_down(result))
+            outcome: bool | None = None
+            try:
+                result = await self._attempt(request, operation, policy)
+                outcome = _provider_down(result)
+            finally:
+                breaker.record(admission, failed=outcome)
             fields: dict[str, str | int | None] = {
                 "provider": self._provider,
                 "operation": operation,
