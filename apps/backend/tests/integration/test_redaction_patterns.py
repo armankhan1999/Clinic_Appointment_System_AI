@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.testing import capture_logs
 
 from clinic.assistant.guards.redaction import IdentifierPattern
 from clinic.assistant.infra.presidio import TenantPatterns
@@ -75,3 +76,24 @@ async def test_an_approved_pattern_applies_within_60_seconds_for_its_tenant_only
     assert cached == first
     assert [each.label for each in later] == ["OPNO", "UHID"]
     assert [each.label for each in other] == ["IPNO"]
+
+
+async def test_an_evil_pattern_that_bypassed_the_save_check_is_caught_at_load(
+    test_engine: AsyncEngine, clean_db: None
+) -> None:
+    """Security review, 20 Dec: a row written straight to the table (or saved before the check existed)
+    never runs on a patient's message; its id, never its text, is logged."""
+    router = DbRouter(test_engine)
+    patterns = TenantPatterns()
+    await add_pattern(router, TENANT_1_ID, "UHID", r"\bAPL\d{8}\b", "active")
+    await add_pattern(router, TENANT_1_ID, "EVIL", r"(a|aa)+$", "active")
+
+    with capture_logs() as logs:
+        loaded = await active(router, patterns, TENANT_1_ID)
+
+    assert [each.label for each in loaded] == ["UHID"]
+    assert loaded[0].pattern_id is not None
+    refused = next(each for each in logs if each["event"] == "redaction.pattern_refused")
+    assert refused["tenant_id"] == str(TENANT_1_ID)
+    assert len(refused["pattern_ids"]) == 1
+    assert "(a|aa)" not in str(logs)

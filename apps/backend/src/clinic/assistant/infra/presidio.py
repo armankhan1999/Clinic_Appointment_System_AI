@@ -6,10 +6,15 @@ which must be installed as a package: the analyzer never downloads one at run ti
 
 The patterns cover English, Hindi and romanised Hindi messages; the labelled set in
 tests/unit/test_presidio_recognisers.py holds each entity type to recall 0.95 and precision 0.90 (NFR-PRIV-6).
+
+Tenant patterns are not Presidio PatternRecognizers. Presidio runs its patterns with the `regex` module and a
+timeout of REGEX_TIMEOUT_SECONDS (60 s unless set), and on a timeout it logs and skips the pattern, so the
+identifier would reach the model. Ours run under TENANT_MATCH_BUDGET_S, and a timeout fails the analysis.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import uuid
@@ -19,7 +24,16 @@ from typing import Final
 
 import spacy.util
 import structlog
-from presidio_analyzer import AnalyzerEngine, EntityRecognizer, Pattern, PatternRecognizer, RecognizerRegistry
+from presidio_analyzer import (
+    AnalysisExplanation,
+    AnalyzerEngine,
+    EntityRecognizer,
+    LocalRecognizer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerRegistry,
+    RecognizerResult,
+)
 from presidio_analyzer.nlp_engine import NerModelConfiguration, SpacyNlpEngine
 from presidio_analyzer.predefined_recognizers import (
     EmailRecognizer,
@@ -34,7 +48,17 @@ from presidio_analyzer.predefined_recognizers import (
 )
 from sqlalchemy import select
 
-from clinic.assistant.guards.redaction import AADHAAR, PERSON, Finding, IdentifierPattern, Redactor
+from clinic.assistant.guards.pattern_safety import usable_at_load
+from clinic.assistant.guards.redaction import (
+    AADHAAR,
+    MAX_CHARS,
+    PERSON,
+    Finding,
+    IdentifierPattern,
+    Redactor,
+    TenantPatternTimeoutError,
+)
+from clinic.assistant.guards.regex_engine import CompiledPattern, PatternError, compile_pattern
 from clinic.compliance.infra.models import TenantIdentifierPattern
 from clinic.shared.db import UnitOfWork
 from clinic.shared.observability import safe_exception_fields
@@ -76,6 +100,9 @@ _DATES: Final = (
 _MIN_SCORE: Final = {DOB: 0.4, PERSON: 0.85}
 _DEFAULT_MIN_SCORE: Final = 0.3
 _TENANT_SCORE: Final = 0.6
+# Per tenant pattern and text. Patterns that pass pattern_safety take microseconds on 2,000 characters; the
+# budget is wall-clock time, so it leaves room for other threads holding the interpreter meanwhile.
+TENANT_MATCH_BUDGET_S: Final = 0.1
 
 
 class AnalyzerUnavailableError(Exception):
@@ -116,13 +143,19 @@ class PresidioAnalyzer:
     def analyze(
         self, text: str, *, allow_names: bool, patterns: Sequence[IdentifierPattern] = ()
     ) -> list[Finding]:
+        """Raises TenantPatternTimeoutError, naming the pattern, if a tenant pattern runs past its budget."""
         tenant = _tenant_recognizers(tuple(patterns))
         entities = [*_ENTITIES, *(each.supported_entities[0] for each in tenant)]
         if not allow_names:
             entities.append(PERSON)
-        results = self._engine.analyze(
-            text=text, language=LANGUAGE, entities=entities, ad_hoc_recognizers=list(tenant) or None
-        )
+        try:
+            results = self._engine.analyze(
+                text=text, language=LANGUAGE, entities=entities, ad_hoc_recognizers=list(tenant) or None
+            )
+        except _PatternTimedOutError as exc:
+            # The recogniser is cached across tenants with the same pattern, so the id comes from this call.
+            pattern_id = next((each.pattern_id for each in patterns if each.regex == exc.regex), None)
+            raise TenantPatternTimeoutError(pattern_id) from None
         kept = [
             Finding(result.entity_type, result.start, result.end, result.score)
             for result in results
@@ -180,40 +213,87 @@ def _recognizers() -> list[EntityRecognizer]:
     ]
 
 
+class _PatternTimedOutError(Exception):
+    def __init__(self, regex: str) -> None:
+        super().__init__("tenant pattern ran past its budget")
+        self.regex = regex
+
+
+class _TenantRecognizer(LocalRecognizer):
+    """One tenant pattern, matched under TENANT_MATCH_BUDGET_S; Presidio's context words still raise its
+    score. Past the budget it raises, so the analysis fails closed instead of skipping the pattern."""
+
+    def __init__(self, pattern: IdentifierPattern, compiled: CompiledPattern) -> None:
+        label = placeholder_label(pattern.label)
+        self._name = f"Tenant{label}"
+        super().__init__(
+            supported_entities=[label],
+            name=self._name,
+            supported_language=LANGUAGE,
+            context=list(pattern.context),
+        )
+        self._label = label
+        self._regex = pattern.regex
+        self._compiled = compiled
+
+    def load(self) -> None:
+        """Nothing to load: the pattern is compiled when the recogniser is built."""
+
+    def analyze(self, text: str, entities: list[str], nlp_artifacts: object = None) -> list[RecognizerResult]:
+        results: list[RecognizerResult] = []
+        try:
+            for match in self._compiled.finditer(text, timeout=TENANT_MATCH_BUDGET_S):
+                start, end = match.span()
+                if start == end:
+                    continue
+                results.append(
+                    RecognizerResult(
+                        self._label,
+                        start,
+                        end,
+                        _TENANT_SCORE,
+                        analysis_explanation=AnalysisExplanation(self._name, _TENANT_SCORE, self._label),
+                        recognition_metadata={
+                            RecognizerResult.RECOGNIZER_NAME_KEY: self._name,
+                            RecognizerResult.RECOGNIZER_IDENTIFIER_KEY: self.id,
+                        },
+                    )
+                )
+        except TimeoutError:
+            raise _PatternTimedOutError(self._regex) from None
+        return results
+
+
 @lru_cache(maxsize=256)
-def _tenant_recognizers(patterns: tuple[IdentifierPattern, ...]) -> tuple[PatternRecognizer, ...]:
+def _tenant_recognizers(patterns: tuple[IdentifierPattern, ...]) -> tuple[_TenantRecognizer, ...]:
     """One recogniser per tenant pattern, cached; a regex that does not compile is left out."""
-    recognizers: list[PatternRecognizer] = []
+    recognizers: list[_TenantRecognizer] = []
     for each in patterns:
         try:
-            re.compile(each.regex)
-        except re.error:
+            compiled = compile_pattern(each.regex)
+        except PatternError:
             continue
-        label = placeholder_label(each.label)
-        recognizers.append(
-            PatternRecognizer(
-                supported_entity=label,
-                name=f"Tenant{label}",
-                patterns=[Pattern(label, each.regex, _TENANT_SCORE)],
-                context=list(each.context),
-            )
-        )
+        recognizers.append(_TenantRecognizer(each, compiled))
     return tuple(recognizers)
 
 
-def build_redactor(model_name: str) -> Redactor:
+def build_redactor(model_name: str, *, max_chars: int = MAX_CHARS) -> Redactor:
     """The process's redactor, built at start-up. Without the model it fails every call closed, never open."""
     try:
         analyzer = PresidioAnalyzer.load(model_name)
     except (AnalyzerUnavailableError, OSError) as exc:
         log.error("redaction_unavailable", model=model_name, **safe_exception_fields(exc))
-        return Redactor(None)
-    return Redactor(analyzer)
+        return Redactor(None, max_chars=max_chars)
+    return Redactor(analyzer, max_chars=max_chars)
 
 
 class TenantPatterns:
     """A tenant's active identifier patterns (tenant_identifier_patterns), read again after 60 s so that a
-    newly approved pattern applies without a deploy (P6-S03-AC4)."""
+    newly approved pattern applies without a deploy (P6-S03-AC4).
+
+    Each pattern is checked again here (pattern_safety.usable_at_load): one that bypassed the save check is
+    left out and logged with its id, so it never runs on a patient's message.
+    """
 
     TTL_S: Final = 60.0
 
@@ -230,6 +310,7 @@ class TenantPatterns:
             return cached[1]
         rows = await uow.session.execute(
             select(
+                TenantIdentifierPattern.id,
                 TenantIdentifierPattern.entity_label,
                 TenantIdentifierPattern.regex,
                 TenantIdentifierPattern.context_words,
@@ -237,6 +318,17 @@ class TenantPatterns:
             .where(TenantIdentifierPattern.status == "active")
             .order_by(TenantIdentifierPattern.entity_label)
         )
-        patterns = tuple(IdentifierPattern(label, regex, tuple(words)) for label, regex, words in rows)
+        loaded = tuple(
+            IdentifierPattern(label, regex, tuple(words), pattern_id=pattern_id)
+            for pattern_id, label, regex, words in rows
+        )
+        # The check runs each pattern on long strings (bounded by the regex module's timeout): off the loop.
+        patterns = await asyncio.to_thread(_usable, loaded)
+        if refused := [str(each.pattern_id) for each in loaded if each not in patterns]:
+            log.error("redaction.pattern_refused", tenant_id=str(tenant_id), pattern_ids=refused)
         self._cache[tenant_id] = (now + self.TTL_S, patterns)
         return patterns
+
+
+def _usable(patterns: tuple[IdentifierPattern, ...]) -> tuple[IdentifierPattern, ...]:
+    return tuple(each for each in patterns if usable_at_load(each.regex))

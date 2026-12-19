@@ -213,6 +213,9 @@ class AppRoleSettings(DatabaseSettings):
     redaction_spacy_model: str = Field(
         default="en_core_web_lg", pattern=r"^[a-z]{2}_core_web_(sm|md|lg|trf)$"
     )
+    # Longest text the redactor analyses; longer text makes no model call and goes to a person. Analysis
+    # cannot be stopped once it starts, so the cap bounds how long one text holds an analyzer thread (P6-S03).
+    redaction_max_chars: int = Field(default=2_000, ge=200, le=4_096)
 
 
 class GatewaySettings(DatabaseSettings):

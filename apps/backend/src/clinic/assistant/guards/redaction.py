@@ -5,9 +5,14 @@ maps each placeholder to its value. The vault stays on the server (in the conver
 that needs the real value resolves the placeholder there and never takes a value from model output. An
 Aadhaar number gets no vault entry: it becomes [AADHAAR] and is gone (NFR-PRIV-7).
 
-`Redactor` fails closed. If the analyzer is missing, raises, or takes longer than 300 ms, it raises
-`RedactionFailedError`; the caller then makes no model call and sends its fallback, and `redaction_failed` is
-counted per tenant (P6-S03-AC3). Its log lines carry entity counts and error types only, never text.
+`Redactor` fails closed. If the analyzer is missing, raises, or takes longer than 300 ms, or the text is
+longer than the configured cap, it raises `RedactionFailedError`; the caller then makes no model call and
+sends its fallback, and `redaction_failed` is counted per tenant (P6-S03-AC3). Its log lines carry entity
+counts, error types and ids only, never text.
+
+A thread running the analyzer cannot be stopped from outside: the await gives up after 300 ms, the thread
+does not. So each tenant has at most PER_TENANT calls on the pool at once, and a call keeps its tenant's slot
+until its thread really ends; one tenant's slow or hostile input can then only delay that tenant.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import asyncio
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, Literal, Protocol
@@ -36,13 +41,16 @@ _LABELS: Final = MappingProxyType({"PHONE_NUMBER": "PHONE", "EMAIL_ADDRESS": "EM
 _PLACEHOLDER: Final = re.compile(r"<([A-Z][A-Z0-9_]{0,40})_([1-9][0-9]{0,3})>")
 
 TIMEOUT_S: Final = 0.3  # backend LLD 9.8; the input guard's hard cap
-# Longer than any one message a channel delivers (WhatsApp: 4,096 characters); longer text is refused unread.
-MAX_CHARS: Final = 20_000
-# The analyzer is CPU-bound and cannot be cancelled. Its own small pool keeps a stuck call from taking threads
-# that the rest of the process needs; a call that waits for a free thread past the limit fails closed.
-_THREADS: Final = 4
+# The default of REDACTION_MAX_CHARS: about what the analyzer finishes within the limit here (2,000
+# characters took 0.1 to 0.4 s on this PC); longer text is refused unread and goes to a person.
+MAX_CHARS: Final = 2_000
+# The analyzer is CPU-bound and cannot be cancelled. Its own pool keeps a stuck call from taking threads that
+# the rest of the process needs, and PER_TENANT keeps one tenant from taking the whole pool.
+_THREADS: Final = 8
+PER_TENANT: Final = 2
 
 type FailureReason = Literal["unavailable", "too_long", "error", "timeout"]
+type _Slots = dict[uuid.UUID, asyncio.Semaphore]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +65,15 @@ class Finding:
 
 @dataclass(frozen=True, slots=True)
 class IdentifierPattern:
-    """A tenant's own identifier format, such as its UHID (tenant_identifier_patterns, status 'active')."""
+    """A tenant's own identifier format, such as its UHID (tenant_identifier_patterns, status 'active').
+
+    `pattern_id` is the row's id, for logs only: it takes no part in equality or the recogniser cache.
+    """
 
     label: str
     regex: str
     context: tuple[str, ...] = ()
+    pattern_id: uuid.UUID | None = field(default=None, compare=False)
 
 
 class Analyzer(Protocol):
@@ -70,6 +82,14 @@ class Analyzer(Protocol):
     def analyze(
         self, text: str, *, allow_names: bool, patterns: Sequence[IdentifierPattern] = ()
     ) -> Sequence[Finding]: ...
+
+
+class TenantPatternTimeoutError(Exception):
+    """A tenant pattern ran past its match budget; the analysis is abandoned, never finished without it."""
+
+    def __init__(self, pattern_id: uuid.UUID | None) -> None:
+        super().__init__("tenant identifier pattern ran past its budget")
+        self.pattern_id = pattern_id
 
 
 class RedactionFailedError(Exception):
@@ -162,11 +182,14 @@ class Redactor:
         analyzer: Analyzer | None,
         *,
         timeout_s: float = TIMEOUT_S,
+        max_chars: int = MAX_CHARS,
         failures: metrics.Counter | None = None,
     ) -> None:
         self._analyzer = analyzer
         self._timeout_s = timeout_s
+        self._max_chars = max_chars
         self._pool = ThreadPoolExecutor(max_workers=_THREADS, thread_name_prefix="redaction")
+        self._slots: _Slots = {}
         # Exported once an OpenTelemetry SDK is configured (P5-S01-T02); until then adding does nothing.
         self._failures = failures or metrics.get_meter(__name__).create_counter(
             "redaction_failed", unit="{call}", description="Texts that no model call could follow"
@@ -192,16 +215,23 @@ class Redactor:
         analyzer = self._analyzer
         if analyzer is None:
             raise self._failed("unavailable", tenant_id)
-        if len(text) > MAX_CHARS:
+        if len(text) > self._max_chars:
             raise self._failed("too_long", tenant_id)
-        loop = asyncio.get_running_loop()
-        call = loop.run_in_executor(
-            self._pool, lambda: analyzer.analyze(text, allow_names=allow_names, patterns=patterns)
-        )
+        slots = self._slots.setdefault(tenant_id, asyncio.Semaphore(PER_TENANT))
+        call: Future[Sequence[Finding]] | None = None
         try:
             async with asyncio.timeout(self._timeout_s):
-                findings = await call
+                await slots.acquire()
+                # No await between taking the slot and handing it to the call: the call gives it back.
+                call = self._submit(slots, analyzer, text, allow_names, patterns)
+                findings = await asyncio.wrap_future(call)
         except TimeoutError:
+            if call is not None:
+                call.cancel()  # still queued: it never runs; running: it keeps the slot until it ends
+            self._timed_out(tenant_id, patterns, stage="analysis" if call is not None else "queued")
+            raise self._failed("timeout", tenant_id) from None
+        except TenantPatternTimeoutError as exc:
+            self._timed_out(tenant_id, patterns, stage="tenant_pattern", pattern_id=exc.pattern_id)
             raise self._failed("timeout", tenant_id) from None
         except Exception as exc:
             raise self._failed("error", tenant_id, exc) from None
@@ -212,6 +242,44 @@ class Redactor:
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _submit(
+        self,
+        slots: asyncio.Semaphore,
+        analyzer: Analyzer,
+        text: str,
+        allow_names: bool,
+        patterns: Sequence[IdentifierPattern],
+    ) -> Future[Sequence[Finding]]:
+        loop = asyncio.get_running_loop()
+
+        def give_back(_: Future[Sequence[Finding]]) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(slots.release)
+
+        try:
+            call = self._pool.submit(analyzer.analyze, text, allow_names=allow_names, patterns=patterns)
+        except BaseException:
+            slots.release()
+            raise
+        call.add_done_callback(give_back)
+        return call
+
+    def _timed_out(
+        self,
+        tenant_id: uuid.UUID,
+        patterns: Sequence[IdentifierPattern],
+        *,
+        stage: str,
+        pattern_id: uuid.UUID | None = None,
+    ) -> None:
+        ids = [pattern_id] if pattern_id is not None else [each.pattern_id for each in patterns]
+        log.warning(
+            "redaction.timeout",
+            tenant_id=str(tenant_id),
+            stage=stage,
+            pattern_ids=[str(each) for each in ids if each is not None],
+        )
 
     def _failed(
         self, reason: FailureReason, tenant_id: uuid.UUID, exc: Exception | None = None

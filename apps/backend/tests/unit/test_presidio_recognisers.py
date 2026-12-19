@@ -7,6 +7,7 @@ Names (PERSON) are not in the gate, which lists identifiers only (backend LLD 9.
 that names become placeholders unless the flow allows them.
 """
 
+import time
 import uuid
 from collections import Counter
 
@@ -18,6 +19,7 @@ from clinic.assistant.guards.redaction import (
     IdentifierPattern,
     RedactionFailedError,
     Redactor,
+    TenantPatternTimeoutError,
     resolve_overlaps,
 )
 from clinic.assistant.infra.presidio import PresidioAnalyzer, build_redactor
@@ -132,6 +134,22 @@ def test_a_tenant_regex_that_does_not_compile_is_left_out(analyzer: PresidioAnal
     broken = IdentifierPattern("MRN", r"MRN(\d+")
 
     assert analyzer.analyze("MRN12345", allow_names=False, patterns=[broken]) == []
+
+
+def test_a_tenant_pattern_that_backtracks_stops_within_its_budget_and_names_itself(
+    analyzer: PresidioAnalyzer,
+) -> None:
+    """A pattern that slipped past the save and load checks still cannot hold the thread: the regex
+    module's match timeout stops it, and the analysis fails rather than skipping the pattern."""
+    pattern_id = uuid.uuid4()
+    evil = IdentifierPattern("EVIL", r"(a|aa)+$", pattern_id=pattern_id)
+    started = time.perf_counter()
+
+    with pytest.raises(TenantPatternTimeoutError) as raised:
+        analyzer.analyze("a" * 400 + "!", allow_names=False, patterns=[evil])
+
+    assert raised.value.pattern_id == pattern_id
+    assert time.perf_counter() - started < 1.0
 
 
 def test_dates_without_a_birth_word_stay(analyzer: PresidioAnalyzer) -> None:

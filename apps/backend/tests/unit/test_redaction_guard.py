@@ -13,13 +13,16 @@ import pytest
 from opentelemetry.context import Context
 from opentelemetry.metrics import Counter
 from opentelemetry.util.types import Attributes
+from structlog.testing import capture_logs
 
 from clinic.assistant.guards.redaction import (
     AADHAAR_MARK,
+    PER_TENANT,
     Finding,
     IdentifierPattern,
     RedactionFailedError,
     Redactor,
+    TenantPatternTimeoutError,
     apply_findings,
 )
 
@@ -224,13 +227,90 @@ async def test_the_tenant_patterns_reach_the_analyzer() -> None:
 
 
 async def test_text_longer_than_the_limit_is_refused_before_analysis() -> None:
+    """The cap comes from settings (REDACTION_MAX_CHARS): longer text would hold a thread for seconds."""
     analyzer = FixedAnalyzer()
-    redactor = Redactor(analyzer)
+    failed = RecordingCounter()
+    redactor = Redactor(analyzer, max_chars=500, failures=failed)
 
-    with pytest.raises(RedactionFailedError):
-        await redactor.redact("x" * 20_001, tenant_id=TENANT)
+    await redactor.redact("x" * 500, tenant_id=TENANT)
+    with pytest.raises(RedactionFailedError) as raised:
+        await redactor.redact("x" * 501, tenant_id=TENANT)
 
-    assert analyzer.calls == []
+    assert raised.value.reason == "too_long"
+    assert analyzer.calls == [("x" * 500, False)]
+
+
+class HangingAnalyzer:
+    """Hangs on texts that start with "hang" until released; answers anything else at once."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.hung = 0
+        self._lock = threading.Lock()
+
+    def analyze(
+        self, text: str, *, allow_names: bool, patterns: Sequence[IdentifierPattern] = ()
+    ) -> Sequence[Finding]:
+        if text.startswith("hang"):
+            with self._lock:
+                self.hung += 1
+            self.release.wait(5)
+        return ()
+
+
+async def test_one_tenants_hung_analysis_does_not_delay_another_tenants_redaction() -> None:
+    """Security review, 20 Dec: tenant A's stuck calls hold at most its own slots, never the whole pool."""
+    other = uuid.UUID("0190a5f2-0000-7000-8000-00000000000b")
+    analyzer = HangingAnalyzer()
+    failed = RecordingCounter()
+    redactor = Redactor(analyzer, failures=failed)
+    try:
+        stuck = await asyncio.gather(
+            *(redactor.redact(f"hang {n}", tenant_id=TENANT) for n in range(12)), return_exceptions=True
+        )
+        started = asyncio.get_running_loop().time()
+
+        redacted = await redactor.redact("my phone is 9876543210", tenant_id=other)
+
+        assert asyncio.get_running_loop().time() - started < 0.2
+        assert redacted.text == "my phone is 9876543210"
+        assert all(isinstance(each, RedactionFailedError) and each.reason == "timeout" for each in stuck)
+        assert analyzer.hung == PER_TENANT  # a call that timed out keeps its slot until its thread ends
+        assert {str(attributes["tenant_id"]) for attributes, _ in failed.added} == {str(TENANT)}
+    finally:
+        analyzer.release.set()
+        redactor.close()
+
+
+class TimingOutPatternAnalyzer:
+    def analyze(
+        self, text: str, *, allow_names: bool, patterns: Sequence[IdentifierPattern] = ()
+    ) -> Sequence[Finding]:
+        raise TenantPatternTimeoutError(patterns[0].pattern_id)
+
+
+async def test_a_tenant_pattern_that_runs_too_long_fails_closed_and_names_the_pattern() -> None:
+    failed = RecordingCounter()
+    pattern_id = uuid.UUID("0190a5f2-0000-7000-8000-0000000000ee")
+    evil = IdentifierPattern("EVIL", r"(a|aa)+$", pattern_id=pattern_id)
+    redactor = Redactor(TimingOutPatternAnalyzer(), failures=failed)
+
+    with capture_logs() as logs, pytest.raises(RedactionFailedError) as raised:
+        await redactor.redact("a" * 400 + "!", tenant_id=TENANT, patterns=[evil])
+
+    assert raised.value.reason == "timeout"
+    assert failed.added == [({"tenant_id": str(TENANT), "reason": "timeout"}, 1)]
+    timeout = next(each for each in logs if each["event"] == "redaction.timeout")
+    assert timeout["tenant_id"] == str(TENANT)
+    assert timeout["pattern_ids"] == [str(pattern_id)]
+    assert "aaaa" not in str(logs)
+
+
+def test_a_pattern_id_does_not_change_which_pattern_it_is() -> None:
+    """The id is for logs; two loads of one pattern compare equal and share the compiled recogniser."""
+    first = IdentifierPattern("UHID", r"\bAPL\d{8}\b", pattern_id=uuid.uuid4())
+
+    assert first == IdentifierPattern("UHID", r"\bAPL\d{8}\b")
 
 
 def test_a_later_turn_keeps_the_conversation_placeholders() -> None:
