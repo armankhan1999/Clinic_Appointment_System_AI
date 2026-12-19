@@ -29,7 +29,10 @@ P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
 P004_TABLES = {"unrouted_webhooks"}
 P005_TABLES = {"prompt_versions", "prompt_rollouts"}
 P006_TABLES = {"staff_identities", "staff_sign_in_locks", "staff_sign_in_attempts"}
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES | P006_TABLES
+P009_TABLES = {"specialties"}
+EXPECTED_PLATFORM_TABLES = (
+    P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES | P006_TABLES | P009_TABLES
+)
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
@@ -42,7 +45,9 @@ TENANT_READ_TABLES = {
     "operator_access_grants", "idp_connections", "idp_connection_domains", "tenant_entitlements",
 }  # fmt: skip
 # Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
-RUNTIME_READ_TABLES = {"role_templates", "features", "plans", "plan_features", "prompt_versions"}
+RUNTIME_READ_TABLES = {
+    "role_templates", "features", "plans", "plan_features", "prompt_versions", "specialties",
+}  # fmt: skip
 LOOKUP_FUNCTIONS = {
     "resolve_channel_route": {"app", "gateway"},
     "resolve_tenant_domain": {"app"},

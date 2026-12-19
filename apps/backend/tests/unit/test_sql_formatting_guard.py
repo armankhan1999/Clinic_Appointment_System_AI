@@ -151,6 +151,10 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             3, "module constant: the literal trigger arguments naming the audited override columns"
         ),
     },
+    "migrations/platform/versions/p009_plans_and_specialties.py": {
+        "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "readers": Checked(2, _SET_ROLES),
+    },
     "migrations/platform/versions/p004_channel_route_approval.py": {
         "', '.join(ROUTE_COLUMNS)": Checked(1, "the clauses of the constant tuple ROUTE_COLUMNS"),
         "name": Checked(2, "keys of the constant ROUTE_CONSTRAINTS mapping"),

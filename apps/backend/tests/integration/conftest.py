@@ -160,8 +160,10 @@ async def platform_engine(settings: Settings, platform_migrated: None) -> AsyncI
 
 
 async def seed_platform(engine: AsyncEngine, settings: Settings) -> None:
-    """The rows that p003 and p006 seed. Other tests empty every platform table, and the API needs these."""
+    """The rows that p003, p006 and p009 seed. Other tests empty every platform table, and the API needs
+    these."""
     p003, p006 = platform_revision("p003_entitlements"), platform_revision("p006_local_identity")
+    p009 = platform_revision("p009_plans_and_specialties")
     features = [
         {"id": uuid.uuid7(), "code": code, "kind": kind, "unit": unit, "name": name, "description": about}
         for code, kind, unit, name, about in p003.SEED_FEATURES
@@ -182,6 +184,10 @@ async def seed_platform(engine: AsyncEngine, settings: Settings) -> None:
                 "ON CONFLICT (code) DO UPDATE SET permissions = excluded.permissions"
             ),
             p006.role_templates(),
+        )
+        await conn.execute(
+            text("INSERT INTO specialties (code, name) VALUES (:code, :name) ON CONFLICT (code) DO NOTHING"),
+            [{"code": code, "name": name} for code, name in p009.SPECIALTIES],
         )
 
 
