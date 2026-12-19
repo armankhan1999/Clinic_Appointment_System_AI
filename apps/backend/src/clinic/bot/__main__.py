@@ -31,7 +31,12 @@ def main() -> None:
         ReminderService(runtime.session_factory, runtime.clinic_settings, sender),
         NotificationService(runtime.session_factory, runtime.clinic_settings, sender),
     )
-    log.info("bot_starting", mode="long_polling", model=settings.gemini_model)
+    log.info(
+        "bot_starting",
+        mode="long_polling",
+        model=runtime.routing.route("patient_turn", "default").model,
+        routing_version=runtime.routing.version,
+    )
     application.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
 
 

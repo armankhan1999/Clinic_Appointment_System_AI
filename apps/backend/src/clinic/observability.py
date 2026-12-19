@@ -12,6 +12,7 @@ from clinic.shared.observability import (
     new_request_id,
     request_id_var,
     safe_exception_fields,
+    tag_current_span,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "new_request_id",
     "request_id_var",
     "safe_exception_fields",
+    "tag_current_span",
 ]

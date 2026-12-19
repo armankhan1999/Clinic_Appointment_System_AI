@@ -32,10 +32,14 @@ request or job deadline so retries never exceed it; webhook handlers in `gateway
 ## Retries
 
 - Retry only idempotent operations, or operations protected by an idempotency key at the provider.
-- Exponential backoff with full jitter (in-process: base 200 ms, cap 5 s, 3 attempts, Proposed in LLD
-  6.7) and a total budget; honour the provider's `Retry-After`. Queue retries use the SQS policy instead
+- Outbound HTTP goes through `clinic.shared.http.ProviderHttp` (P4-S05-T01; LLD 6.7, 10.12), which does all
+  of this: up to 3 retries with full jitter over 1, 2 and 4 s, `Retry-After` honoured up to 30 s, a limit per
+  attempt and a deadline for the call. Each operation passes its own `CallPolicy`; mark a write
+  `provider_idempotent` only when the provider honours the key you send. Queue retries use the SQS policy
   (base 5 s, cap 15 min, LLD 8.7).
-- Retry transport errors, timeouts, 429 and 5xx. Never retry 4xx validation or auth failures.
+- Retry transport errors, timeouts, 408, 429 and 5xx. Never retry 4xx validation or auth failures.
+- A handler's calls must end within its queue's visibility timeout (30 s for `inbox-integration` and
+  `outbound-webhooks`): the default policy can take 48 s, so give those a shorter one.
 - Inside workers, prefer letting SQS redeliver (visibility timeout) over long in-process retry loops.
 - A timeout after the request was sent means **outcome unknown**: record it, and reconcile (status webhook,
   polling, daily reconciliation for payments) instead of blindly re-sending. The dashboard already treats
@@ -48,18 +52,17 @@ email providers.
 
 - Per provider and per tenant connection where credentials differ, so one hospital's broken HIS does not
   open the breaker for others.
-- States closed -> open (LLD 6.7, Proposed: after 5 consecutive failures or 50% failures over 20 calls)
-  -> half-open (one probe after 30 s) -> closed.
+- States closed -> open (P4-S05, LLD 6.7: when 50% of calls fail within 60 s) -> half-open (one probe every
+  30 s) -> closed.
 - When open, fail fast with a catalogued code and a user-facing fallback (for chat: the Phase 1 fallback
   reply pattern; for staff: "the hospital system is not answering, try again in a few minutes").
 - Emit a metric and a structured log on every state change; alert on open breakers.
-- LLD 6.7 puts retries and the breaker in `shared.http` (one implementation for every adapter). No
-  circuit-breaker or retry library is in `pyproject.toml` today; a small implementation in `shared` needs
-  no new dependency, a library does: ask first.
-- LLD 6.7 proposes one `httpx.AsyncClient` per provider. `httpx` is a dev dependency only today
-  (`pyproject.toml:69`); moving it to runtime dependencies is a dependency change to confirm with the
-  user. Request and response bodies are never logged: only provider, operation, status, latency and the
-  provider's request id.
+- LLD 6.7 puts retries and the breaker in `shared.http` (one implementation for every adapter). Retries are
+  built; the breaker is not (P4-S05-T02). No circuit-breaker library is in `pyproject.toml`; a small
+  implementation in `shared` needs no new dependency, a library does: ask first.
+- One `ProviderHttp` (one `httpx.AsyncClient`) per provider. Bodies, URLs and headers are never logged: only
+  provider, operation, status, latency, the provider's error code and its request id. The Phase 1 Gemini and
+  Telegram clients are not on it yet.
 
 ## Transactions and side effects
 

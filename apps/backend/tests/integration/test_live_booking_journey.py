@@ -16,6 +16,7 @@ from clinic.agent.llm import GeminiLLM
 from clinic.agent.loop import AgentLoop, AuditEntry
 from clinic.agent.memory import ConversationMemory
 from clinic.agent.tools import build_registry
+from clinic.assistant.prompts.routing import load_routing
 from clinic.config import Settings
 from clinic.conversation.service import ConversationService
 from clinic.db.models import Appointment
@@ -49,11 +50,12 @@ async def test_patient_books_through_the_real_model(settings: Settings, session_
     async def record(entry: AuditEntry) -> None:
         audit.append(entry)
 
-    llm = GeminiLLM(settings.gemini_api_key, settings.gemini_model, settings.llm_timeout_seconds)
+    llm = GeminiLLM(settings.gemini_api_key)
+    routing = load_routing(timeout_override=settings.llm_timeout_seconds)
     service = ConversationService(
         patients=PatientService(session_factory),
         settings=ClinicSettingsService(session_factory),
-        agent=AgentLoop(llm, build_registry(), record, actor_id=settings.gemini_model, budget_seconds=30),
+        agent=AgentLoop(llm, build_registry(), record, routing=routing, budget_seconds=30),
         memory=ConversationMemory(),
         services=agent_services(session_factory, clock=lambda: NOW),
         clock=lambda: NOW,

@@ -1,9 +1,11 @@
 """Checks an uploaded file before it is stored and keeps it in quarantine (P7-S10-AC5; ADR-211; CTL-55).
 
 Each feature declares an `UploadPolicy`: which types it takes and how large a file may be. The type the client
-declares, the type of the content and the size must all pass, otherwise the answer is a 422 and nothing is
-stored. An accepted file is stored under the tenant's quarantine prefix. There is no malware scanner yet, so
-nothing takes it out again: every object store refuses to read from quarantine (`ObjectStore.get`).
+declares, the type of the content and the size must all pass, otherwise nothing is stored. The answer is then
+415 for the type, 413 for a file that is too large and 422 for one that is empty or incomplete.
+
+An accepted file is stored under the tenant's quarantine prefix. There is no malware scanner yet, so nothing
+takes it out again: every object store refuses to read from quarantine (`ObjectStore.get`).
 
 A file name is not a parameter on purpose. It is often a patient's name and never a path: the object gets an
 id of its own.
@@ -21,13 +23,18 @@ import struct
 import uuid
 import zipfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 from xml.parsers import expat
 
-from clinic.shared.errors import FieldProblem, ValidationProblem
+from clinic.shared.errors import (
+    FieldProblem,
+    PayloadTooLargeError,
+    UnsupportedMediaTypeError,
+    ValidationProblem,
+)
 from clinic.shared.object_store import QUARANTINE, ObjectKey, ObjectStore
 from clinic.shared.tenancy import current_tenant
 
@@ -86,34 +93,46 @@ async def quarantine_upload(
     declared_type: str,
     declared_size: int | None = None,
 ) -> QuarantinedUpload:
-    """Stores the file for the current tenant, or raises `ValidationProblem` with nothing stored."""
+    """Stores the file for the current tenant.
+
+    Raises `UnsupportedMediaTypeError`, `PayloadTooLargeError` or `ValidationProblem` with nothing stored.
+    Each has the reason in `errors[]`, so a form can show it at the file field.
+    """
     tenant_id = current_tenant().tenant_id
     essence = declared_type.partition(";")[0].strip().lower()
     if essence not in policy.types:
-        raise _refused("type_not_allowed", f"Must be one of: {', '.join(sorted(policy.types))}.")
+        raise _wrong_type("type_not_allowed", f"Must be one of: {', '.join(sorted(policy.types))}.")
     if declared_size is not None and declared_size > policy.max_bytes:
         raise _too_large(policy)
     data = await _read(source, policy)
     if not data:
-        raise _refused("empty", "The file is empty.")
+        raise _incomplete("empty", "The file is empty.")
     if declared_size is not None and declared_size != len(data):
-        raise _refused(
+        raise _incomplete(
             "size_mismatch", "The file is not as large as it was said to be. Please send it again."
         )
     found, sha256 = await asyncio.to_thread(_inspect, data)
     if found is None or found != essence:
-        raise _refused("content_mismatch", "The file's content is not of the type it was sent as.")
+        raise _wrong_type("content_mismatch", "The file's content is not of the type it was sent as.")
     object_id = uuid.uuid7()
     await store.put(ObjectKey(tenant_id, QUARANTINE, object_id), data)
     return QuarantinedUpload(object_id, found, len(data), sha256)
 
 
-def _refused(code: str, message: str) -> ValidationProblem:
-    return ValidationProblem("The file was not accepted.", [FieldProblem("/file", code, message)])
+_REFUSED: Final = "The file was not accepted."
 
 
-def _too_large(policy: UploadPolicy) -> ValidationProblem:
-    return _refused("too_large", f"Must be at most {policy.max_bytes} bytes.")
+def _incomplete(code: str, message: str) -> ValidationProblem:
+    return ValidationProblem(_REFUSED, [FieldProblem("/file", code, message)])
+
+
+def _wrong_type(code: str, message: str) -> UnsupportedMediaTypeError:
+    return UnsupportedMediaTypeError(_REFUSED, errors=[asdict(FieldProblem("/file", code, message))])
+
+
+def _too_large(policy: UploadPolicy) -> PayloadTooLargeError:
+    message = f"Must be at most {policy.max_bytes} bytes."
+    return PayloadTooLargeError(_REFUSED, errors=[asdict(FieldProblem("/file", "too_large", message))])
 
 
 async def _read(source: ByteSource, policy: UploadPolicy) -> bytes:
@@ -284,14 +303,26 @@ def _content(data: bytes, part: _Part) -> bytes:
 
 
 # The records of APPNOTE.TXT 4.3.7, 4.3.12 and 4.3.16. Both headers: signature, flags, method, checksum,
-# packed size, size, length of the name and of the extra field; the listed one also: length of the comment,
+# packed size, size, length of the name and of the extra fields; the listed one also: length of the comment,
 # offset of the file. The end: signature, size and offset of the list, length of the comment.
 _FILE_HEADER: Final = struct.Struct("<4s2xHH4xIIIHH")
 _LISTED_FILE: Final = struct.Struct("<4s4xHH4xIIIHHH8xI")
 _END_OF_LIST: Final = struct.Struct("<4s8xIIH")
 _ZIP64_LOCATOR: Final = b"PK\x06\x07"
 _ZIP64_LOCATOR_BYTES: Final = 20
+_ENCRYPTED: Final = 1 << 0
 _SIZES_FOLLOW: Final = 1 << 3  # the flag for a record with checksum and sizes behind the file (4.3.9)
+
+_EXTRA_FIELD: Final = struct.Struct("<HH")
+# Padding (0xA220) and times (0x000A), as files of Office have them. Google Docs writes no field, and
+# LibreOffice only ZIP64 for files above 4 GB. Others can give a file a second name (0x7075) or size (0x0001).
+_EXTRA_FIELDS: Final = frozenset({0xA220, 0x000A})
+
+# A backslash, a control character, or an escape that is broken or never used: one of a letter, a digit,
+# - . _ ~ or a separator. Names are in lower case here.
+_SECOND_SPELLING: Final = re.compile(
+    r"[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})|%(?:[01].|2[def]|3[0-9]|[46][1-9a-f]|[57][0-9a]|5[cf]|7[ef])"
+)
 
 
 def _archive_parts(data: bytes) -> dict[str, _Part]:
@@ -299,7 +330,46 @@ def _archive_parts(data: bytes) -> dict[str, _Part]:
 
     The archive must be its files one behind the other from the first byte, then the list of them, then its
     end. Bytes anywhere else could be another file, which a program finds that reads the archive another way.
+    For the same reason both headers of a file must agree, and its name has one spelling only.
     """
+    list_at, listed = _file_list(data)
+    parts: dict[str, _Part] = {}
+    at = 0
+    for offset, name, flags, method, *sizes in sorted(listed):
+        signature, flags_here, method_here, *sizes_here, name_bytes, extra_bytes = _FILE_HEADER.unpack_from(
+            data, at
+        )
+        name_at = at + _FILE_HEADER.size
+        content_at = name_at + name_bytes + extra_bytes
+        if offset != at or signature != _ZIP or data[name_at : name_at + name_bytes] != name:
+            raise _DamagedPackageError
+        if (flags_here, method_here) != (flags, method) or flags & _ENCRYPTED:
+            raise _DamagedPackageError
+        _check_extra_fields(data[name_at + name_bytes : content_at])
+
+        checksum, packed_size, size = sizes
+        key = name.lower().decode("latin-1")  # any byte is a character; the names looked up are ASCII
+        if key in parts or not _has_one_spelling(key) or (key.endswith("/") and size):
+            raise _DamagedPackageError
+        if method == zipfile.ZIP_STORED and packed_size != size:
+            raise _DamagedPackageError
+        parts[key] = _Part(content_at, packed_size, size, method)
+
+        at = content_at + packed_size
+        if flags & _SIZES_FOLLOW:
+            if any(here not in (0, there) for here, there in zip(sizes_here, sizes, strict=True)):
+                raise _DamagedPackageError
+            at += _sizes_record_bytes(data, at, checksum, packed_size, size)
+        elif sizes_here != sizes:
+            raise _DamagedPackageError
+    if at != list_at:
+        raise _DamagedPackageError
+    return parts
+
+
+def _file_list(data: bytes) -> tuple[int, list[tuple[Any, ...]]]:
+    """Where the list of contents starts, and what it says of each file: offset, name, flags, method,
+    checksum, packed size and size."""
     end = len(data) - _END_OF_LIST.size
     signature, list_bytes, list_at, comment_bytes = _END_OF_LIST.unpack_from(data, end)
     if signature != b"PK\x05\x06" or comment_bytes or list_at + list_bytes != end:
@@ -309,37 +379,35 @@ def _archive_parts(data: bytes) -> dict[str, _Part]:
     listed = []
     at = list_at
     while at < end:
-        signature, _, *packing, name_bytes, extra_bytes, comment_bytes, offset = _LISTED_FILE.unpack_from(
+        signature, *packing, name_bytes, extra_bytes, comment_bytes, offset = _LISTED_FILE.unpack_from(
             data, at
         )
-        if signature != b"PK\x01\x02":
+        if signature != b"PK\x01\x02" or comment_bytes:
             raise _DamagedPackageError
-        at += _LISTED_FILE.size
-        listed.append((offset, data[at : at + name_bytes], packing))
-        at += name_bytes + extra_bytes + comment_bytes
+        name_at = at + _LISTED_FILE.size
+        at = name_at + name_bytes + extra_bytes
+        _check_extra_fields(data[name_at + name_bytes : at])
+        listed.append((offset, data[name_at : name_at + name_bytes], *packing))
     if at != end:
         raise _DamagedPackageError
+    return list_at, listed
 
-    parts: dict[str, _Part] = {}
+
+def _check_extra_fields(extra: bytes) -> None:
     at = 0
-    for offset, name, packing in sorted(listed):
-        signature, flags, *packing_here, name_bytes, extra_bytes = _FILE_HEADER.unpack_from(data, at)
-        name_at = at + _FILE_HEADER.size
-        if offset != at or signature != _ZIP or data[name_at : name_at + name_bytes] != name:
+    while at < len(extra):
+        kind, length = _EXTRA_FIELD.unpack_from(extra, at)
+        at += _EXTRA_FIELD.size + length
+        if kind not in _EXTRA_FIELDS or at > len(extra):
             raise _DamagedPackageError
-        key = name.lower().decode("latin-1")  # any byte is a character; the names looked up are ASCII
-        if key in parts or "\0" in key:
-            raise _DamagedPackageError
-        method, checksum, packed_size, size = packing
-        parts[key] = _Part(name_at + name_bytes + extra_bytes, packed_size, size, method)
-        at = parts[key].at + packed_size
-        if flags & _SIZES_FOLLOW:
-            at += _sizes_record_bytes(data, at, checksum, packed_size, size)
-        elif packing_here != packing:
-            raise _DamagedPackageError
-    if at != list_at:
-        raise _DamagedPackageError
-    return parts
+
+
+def _has_one_spelling(name: str) -> bool:
+    """A part name as Open Packaging Conventions allow it (ECMA-376 Part 2); a folder ends in a slash."""
+    segments = name.removesuffix("/").split("/")
+    return _SECOND_SPELLING.search(name) is None and all(
+        segment and not segment.endswith(".") for segment in segments
+    )
 
 
 def _sizes_record_bytes(data: bytes, at: int, *sizes: int) -> int:

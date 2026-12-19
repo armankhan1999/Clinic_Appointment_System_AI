@@ -7,10 +7,18 @@ write, so personal context never outlives an active conversation and memory stay
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from clinic.agent.llm import TranscriptItem
 
 DEFAULT_IDLE_TTL_SECONDS = 2 * 60 * 60
+
+
+@dataclass(slots=True)
+class _Failures:
+    last_at: float
+    tool_calls: int = 0
+    hard_turns: int = 0
 
 
 class ConversationMemory:
@@ -32,6 +40,7 @@ class ConversationMemory:
         self._clock = clock
         self._exchanges: dict[int, deque[list[TranscriptItem]]] = {}
         self._last_active: dict[int, float] = {}
+        self._failures: dict[int, _Failures] = {}
 
     def _expired(self, key: int, now: float) -> bool:
         return now - self._last_active.get(key, now) > self._ttl
@@ -43,10 +52,36 @@ class ConversationMemory:
 
     def append(self, key: int, exchange: list[TranscriptItem]) -> None:
         now = self._clock()
-        for idle in [user for user in self._last_active if self._expired(user, now)]:
-            self.clear(idle)
+        self._drop_idle(now)
         self._exchanges.setdefault(key, deque(maxlen=self._max)).append(list(exchange))
         self._last_active[key] = now
+
+    def _drop_idle(self, now: float) -> None:
+        for idle in [user for user in self._last_active if self._expired(user, now)]:
+            self.clear(idle)
+        for idle in [user for user, seen in self._failures.items() if now - seen.last_at > self._ttl]:
+            del self._failures[idle]
+
+    def note_failed_tool_call(self, key: int) -> None:
+        now = self._clock()
+        self._drop_idle(now)
+        failures = self._failures.setdefault(key, _Failures(now))
+        failures.tool_calls += 1
+        failures.last_at = now
+
+    def take_hard_turn(self, key: int, *, after_failed_tool_calls: int, limit: int) -> bool:
+        """True when this turn is hard: enough failures since the last hard turn and the limit not reached.
+
+        Taking one starts the count again, so a hard turn that fails too does not keep the conversation on
+        the larger model.
+        """
+        self._drop_idle(self._clock())
+        failures = self._failures.get(key)
+        if failures is None or failures.tool_calls < after_failed_tool_calls or failures.hard_turns >= limit:
+            return False
+        failures.tool_calls = 0
+        failures.hard_turns += 1
+        return True
 
     def has_history(self, key: int) -> bool:
         return bool(self.history(key))
@@ -54,6 +89,7 @@ class ConversationMemory:
     def clear(self, key: int) -> None:
         self._exchanges.pop(key, None)
         self._last_active.pop(key, None)
+        self._failures.pop(key, None)
 
     def user_count(self) -> int:
         return len(self._exchanges)

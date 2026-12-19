@@ -37,7 +37,7 @@ class OutgoingMessage:
     body: str
     attributes: Mapping[str, str]
     group_id: str | None = None  # FIFO MessageGroupId (LLD 8.3); standard queues do not order by it
-    deduplication_id: str | None = None  # FIFO MessageDeduplicationId: the event id
+    deduplication_id: str | None = None  # FIFO MessageDeduplicationId: the event id and the handler
 
 
 @dataclass(frozen=True, slots=True)

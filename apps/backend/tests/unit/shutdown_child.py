@@ -1,12 +1,13 @@
 """A process for test_graceful_shutdown.py (P1-S03-AC5): a real serving path with one request or unit of work
 in flight for HOLD_SECONDS, and SIGTERM delivered while it runs.
 
-    python shutdown_child.py <api|gateway|worker> <port> <self|parent>
+    python -m tests.unit.shutdown_child <api|gateway|worker|consumer> <port> <self|parent>
 
 api and gateway serve their real apps through `serve_http` (uvicorn), with a readiness probe that holds the
-request; worker runs `run_service` with one unit that holds. `self` raises SIGTERM inside this process as the
-request or unit starts: one process cannot send another a POSIX signal on Windows, where Popen.send_signal and
-terminate() call TerminateProcess. `parent` leaves the signal to the test (POSIX only).
+request; worker runs `run_service` with one unit that holds, consumer runs the worker's poll loops with one
+queued message whose handler holds. `self` raises SIGTERM inside this process as the request or unit starts:
+one process cannot send another a POSIX signal on Windows, where Popen.send_signal and terminate() call
+TerminateProcess. `parent` leaves the signal to the test (POSIX only).
 
 No database is reached: the probes never query one, and the api's engine is created but never connected.
 """
@@ -14,15 +15,25 @@ No database is reached: the probes never query one, and the api's engine is crea
 import asyncio
 import signal
 import sys
+from pathlib import Path
 
 import structlog
 from pydantic import SecretStr
 
 from clinic.api.app import create_app
 from clinic.config import Settings
-from clinic.entrypoints import api, gateway
+from clinic.entrypoints import api, gateway, worker
 from clinic.entrypoints.lifecycle import Drain, run_service, serve_http
+from clinic.entrypoints.polling import QueuePolls
+from clinic.entrypoints.relaying import RelayLoop
 from clinic.observability import configure_logging
+from clinic.shared.db import UnitOfWork
+from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.messaging.consumer import QueueConsumer
+from clinic.shared.messaging.envelope import Envelope, outbox_message
+from clinic.shared.messaging.local_queue import LocalQueue
+
+from .messaging_doubles import NothingDue, offline_sessions, outbox_row
 
 log = structlog.get_logger("shutdown_child")
 
@@ -44,7 +55,6 @@ def made_up_settings() -> Settings:
         db_test_app_password=SecretStr("made-up-test-app-password"),
         telegram_bot_token=SecretStr("0:made-up-bot-token"),
         gemini_api_key=SecretStr("made-up-gemini-key"),
-        gemini_model="gemini-3.5-flash-lite",
         clinic_timezone="Asia/Kolkata",
         auth_secret=SecretStr("made-up-auth-secret-of-at-least-32-characters"),
     )
@@ -56,6 +66,31 @@ async def hold(signal_from: str, what: str) -> None:
         signal.raise_signal(signal.SIGTERM)
     await asyncio.sleep(HOLD_SECONDS)
     log.info("child_work_finished", what=what)
+
+
+async def consume_one_message(port: int, signal_from: str) -> int:
+    queue = LocalQueue()
+    await queue.send("events-ordered", outbox_message(outbox_row()))
+
+    async def ready() -> bool:
+        return True
+
+    async def handler(envelope: Envelope, uow: UnitOfWork) -> None:
+        await hold(signal_from, "unit")
+
+    consumer = QueueConsumer(
+        name="tests.shutdown_child",
+        queue="events-ordered",
+        port=queue,
+        sessions=offline_sessions(),
+        objects=LocalObjectStore(Path.cwd()),  # never used: the message holds its whole envelope
+        handler=handler,
+    )
+    polls = QueuePolls([consumer], concurrency=2, wait_seconds=20, database=ready)
+    code = await worker.serve(polls, RelayLoop(NothingDue()), port=port)
+    left = await queue.receive("events-ordered", max_messages=1, wait_seconds=0)
+    log.info("child_messages_left", count=len(left) + len(queue.dead_letters("events-ordered")))
+    return code
 
 
 def main() -> int:
@@ -76,6 +111,9 @@ def main() -> int:
         app = gateway.create_gateway_app(readiness=held_readiness)
         serve_http("gateway", app, host="127.0.0.1", port=port, access_log=False, log_config=None)
         return 0
+
+    if kind == "consumer":
+        return asyncio.run(consume_one_message(port, signal_from))
 
     async def ready() -> bool:
         return True

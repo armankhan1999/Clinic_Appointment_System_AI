@@ -9,6 +9,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.162.0",
     "google-genai>=2.34.0",
+    "httpx>=0.28.1",
     "opentelemetry-api>=1.45.2",
     "phonenumbers>=9.0.42",
     "pydantic>=2.14.2",
@@ -54,7 +55,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "S", "SIM", "RUF", "ASY
 ignore = ["TRY003", "TRY400"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["clinic", "create_admin", "seed", "fingerprint", "batching", "lint_platform_schema"]
+known-first-party = ["clinic", "create_admin", "seed", "fingerprint", "batching", "lint_platform_schema", "log_prompt_change"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
@@ -68,7 +69,6 @@ files = ["src", "tests", "migrations", "scripts"]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",

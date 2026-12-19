@@ -14,11 +14,19 @@ import urllib.request
 from pathlib import Path
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
-SECRET_KEYS = ("DB_OWNER_PASSWORD", "DB_MIGRATOR_PASSWORD", "DB_APP_PASSWORD", "DB_TEST_APP_PASSWORD", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY")
+SECRET_KEYS = (
+    "DB_OWNER_PASSWORD", "DB_MIGRATOR_PASSWORD", "DB_APP_PASSWORD", "DB_TEST_APP_PASSWORD", "DB_GATEWAY_PASSWORD",
+    "DB_MAINTENANCE_PASSWORD", "DB_TEST_MAINTENANCE_PASSWORD", "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY",
+)
 DB_ROLES = (  # (role, password key, schema key)
     ("clinic_migrator", "DB_MIGRATOR_PASSWORD", "DB_SCHEMA"),
     ("clinic_app", "DB_APP_PASSWORD", "DB_SCHEMA"),
     ("clinic_test_app", "DB_TEST_APP_PASSWORD", "DB_TEST_SCHEMA"),
+)
+OPTIONAL_DB_ROLES = (  # checked only when the password is filled in: not every PC runs the gateway or the seed
+    ("clinic_gateway", "DB_GATEWAY_PASSWORD", "DB_SCHEMA"),
+    ("clinic_maintenance", "DB_MAINTENANCE_PASSWORD", "DB_SCHEMA"),
+    ("clinic_test_maintenance", "DB_TEST_MAINTENANCE_PASSWORD", "DB_TEST_SCHEMA"),
 )
 PLACEHOLDERS = ("change-me", "replace-with", "abcdefghijklmnopqrst", "aws-0-region", "123456789:")
 # DB_HOST must be the session pooler: the direct host is IPv6-only and unreachable from IPv4-only networks.
@@ -65,26 +73,35 @@ def check_telegram(env: dict[str, str]) -> bool:
     return bool(data.get("ok"))
 
 
+def routed_models() -> list[str]:
+    """The models the bot uses, the everyday one first, from its versioned routing table."""
+    sys.path.insert(0, str(ENV_PATH.parent / "apps" / "backend" / "src"))
+    from clinic.assistant.prompts.routing import load_routing
+
+    routing = load_routing()
+    return [routing.route("patient_turn", tier).model for tier in ("default", "hard")]
+
+
 def check_gemini(env: dict[str, str]) -> bool:
-    missing = require(env, "GEMINI_API_KEY", "GEMINI_MODEL")
+    missing = require(env, "GEMINI_API_KEY")
     if missing:
         print(f"  [SKIP] not filled in: {missing}")
         return False
     from google import genai
 
-    model = env["GEMINI_MODEL"]
+    models = routed_models()
     try:
         client = genai.Client(api_key=env["GEMINI_API_KEY"])
         names = {m.name.removeprefix("models/") for m in client.models.list()}
-        if model not in names:
+        if unavailable := [model for model in models if model not in names]:
             flash = sorted(n for n in names if "flash" in n)
-            print(f"  [FAIL] model '{model}' not available to this key. Flash models visible: {flash}")
+            print(f"  [FAIL] models {unavailable} not available to this key. Flash models visible: {flash}")
             return False
-        reply = client.models.generate_content(model=model, contents="Reply with the single word OK.")
+        reply = client.models.generate_content(model=models[0], contents="Reply with the single word OK.")
     except Exception as exc:
         print(f"  [FAIL] {type(exc).__name__}: {scrub(str(exc), env)[:300]}")
         return False
-    print(f"  [PASS] key valid; model '{model}' available; test reply: {(reply.text or '').strip()[:20]!r}")
+    print(f"  [PASS] key valid; models {models} available; test reply: {(reply.text or '').strip()[:20]!r}")
     return True
 
 
@@ -103,7 +120,8 @@ def check_db(env: dict[str, str]) -> bool:
     print(f"  TLS mode: {tls['sslmode']}" + ("" if root_cert else " (set DB_SSL_ROOT_CERT for verify-full)"))
     schemas = {env.get("DB_SCHEMA", ""), env.get("DB_TEST_SCHEMA", "")}
     ok = True
-    for role, password_key, schema_key in DB_ROLES:
+    optional = [entry for entry in OPTIONAL_DB_ROLES if not require(env, entry[1])]
+    for role, password_key, schema_key in (*DB_ROLES, *optional):
         schema = env.get(schema_key, "")
         other_schemas = sorted(schemas - {schema}) if role != "clinic_migrator" else []
         try:

@@ -24,6 +24,9 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
+from clinic.shared.messaging.queue import MAX_WAIT_SECONDS
+from clinic.shared.messaging.queue_table import queue_spec
+
 REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
 
 
@@ -207,9 +210,21 @@ class GatewaySettings(DatabaseSettings):
     webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
 
 
+def _known_queue(value: str) -> str:
+    return queue_spec(value).name
+
+
 class WorkerSettings(AppRoleSettings):
     """The worker: outbox relay and queue consumers (backend LLD 6.8, 8.4, 11.2 "worker")."""
 
+    # The queues this worker consumes; `--queues` replaces the list. Empty: none.
+    worker_queues: Annotated[
+        tuple[Annotated[str, AfterValidator(_known_queue)], ...], NoDecode, BeforeValidator(_comma_separated)
+    ] = ()
+    # Messages handled at the same time, shared out among the queues. Each one holds a database connection.
+    worker_concurrency: int = Field(default=16, ge=1, le=100)
+    # How long one poll waits for a message. 0 would ask the queue again and again without a pause.
+    sqs_wait_time_seconds: int = Field(default=20, ge=1, le=int(MAX_WAIT_SECONDS))
     # /healthz and /readyz on 127.0.0.1 for the container health check; the worker serves no other HTTP.
     worker_health_port: ListenPort = 8082
     # Where the local object store keeps what S3 will hold (decision D-69): the envelopes of events too large
@@ -238,28 +253,26 @@ class SchedulerSettings(AppRoleSettings):
 class Settings(AppRoleSettings):
     db_migrator_password: SecretStr
     db_test_app_password: SecretStr
+    # clinic_maintenance and its test twin create a tenant's root rows (scripts/seed.py); the API and the bot
+    # never log in with them, so they start without these.
+    db_maintenance_password: SecretStr | None = None
+    db_test_maintenance_password: SecretStr | None = None
 
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr
     # Keys the hashes of attempted staff usernames (never stored in the database). 32+ random characters.
     auth_secret: SecretStr = Field(min_length=MIN_SECRET_CHARS)
-    gemini_model: str
-    # One model call attempt. A call past it is sent once more (D-54); a provider that never answers gives
-    # the patient the fallback reply after two timeouts, about 16 s (E1-S1-AC3 was 10 s before D-54).
-    llm_timeout_seconds: float = 8.0
-    # A whole turn (several model calls, tools and audit writes) while the provider keeps answering.
+    # Overrides the per-call limits of the model routing table (assistant/prompts/routing.models) while the
+    # provider is slower than they expect; unset, the table's apply.
+    llm_timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # A whole turn (several model calls, tools and audit writes) while the provider keeps answering. The bot
+    # refuses to start with less than one model call's limit.
     agent_turn_budget_seconds: float = 25.0
 
     clinic_timezone: str
 
     # The staff API binds to 127.0.0.1 only; the dashboard reaches it through a same-origin rewrite.
     api_port: ListenPort = 8000
-
-    @model_validator(mode="after")
-    def _turn_fits_a_model_call(self) -> Settings:
-        if self.agent_turn_budget_seconds < self.llm_timeout_seconds:
-            raise ValueError("AGENT_TURN_BUDGET_SECONDS must be at least LLM_TIMEOUT_SECONDS")
-        return self
 
     @field_validator("auth_secret")
     @classmethod
@@ -296,6 +309,8 @@ class SchemaSet:
     gateway_role: str
     platform_ops_role: str
     maintenance_role: str
+    agent_state_role: str
+    analytics_ro_role: str
 
     @classmethod
     def named(cls, settings: Settings, name: str) -> SchemaSet:
@@ -303,12 +318,14 @@ class SchemaSet:
             return cls(
                 "dev", settings.db_schema, settings.db_platform_schema,
                 "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
+                "clinic_agent_state", "clinic_analytics_ro",
             )  # fmt: skip
         if name == "test":
             return cls(
                 "test", settings.db_test_schema, settings.db_test_platform_schema,
                 "clinic_test_app", "clinic_test_gateway",
                 "clinic_test_platform_ops", "clinic_test_maintenance",
+                "clinic_test_agent_state", "clinic_test_analytics_ro",
             )  # fmt: skip
         raise ValueError(f"schema set {name!r} is not one of ['dev', 'test']")
 
@@ -346,6 +363,17 @@ class DbTarget:
     def migrator(cls, settings: Settings, schema: str) -> DbTarget:
         cls.app_role_for_schema(settings, schema)
         return cls("clinic_migrator", schema, settings.db_migrator_password)
+
+    @classmethod
+    def maintenance(cls, settings: Settings, schema: str) -> DbTarget:
+        schema_set = SchemaSet.containing(settings, schema)
+        if schema_set.name == "dev":
+            variable, password = "DB_MAINTENANCE_PASSWORD", settings.db_maintenance_password
+        else:
+            variable, password = "DB_TEST_MAINTENANCE_PASSWORD", settings.db_test_maintenance_password
+        if not password:
+            raise ValueError(f"{variable} is not set: {schema_set.maintenance_role} cannot log in without it")
+        return cls(schema_set.maintenance_role, schema, password)
 
     @staticmethod
     def app_role_for_schema(settings: Settings, schema: str) -> str:
