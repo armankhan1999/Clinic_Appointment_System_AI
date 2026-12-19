@@ -30,6 +30,7 @@ from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, Staff
 from clinic.db.session import connect_args, make_session_factory
 from clinic.domain.results import ResultCode
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
+from clinic.org.infra.models import Branch
 from clinic.services.admin import AdminService
 from clinic.services.booking import (
     DOUBLE_BOOKING_CONSTRAINTS,
@@ -96,6 +97,7 @@ class Clinic:
     """One tenant's doctor (Monday to Friday, 9 to 5, 15-minute slots), patients, admin and services."""
 
     tenant_id: uuid.UUID
+    branch_id: uuid.UUID
     factory: Factory
     doctor: Doctor
     patients: Sequence[uuid.UUID]
@@ -134,8 +136,8 @@ class Clinic:
 
     def appointment(self, patient: int, start: datetime, ref: str) -> Appointment:
         return Appointment(
-            ref=ref, patient_id=self.patients[patient], doctor_id=self.doctor.id, start_time=start,
-            end_time=start + SLOT, source="bot",
+            ref=ref, patient_id=self.patients[patient], doctor_id=self.doctor.id,
+            branch_id=self.branch_id, start_time=start, end_time=start + SLOT, source="bot",
         )  # fmt: skip
 
     async def refs(self) -> list[str]:
@@ -165,6 +167,15 @@ class Clinic:
 async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1) -> Clinic:
     with tenant_scope(context(tenant_id)):
         async with tenant_session(factory) as session:
+            branch_id = await session.scalar(select(Branch.id))  # `clean_db` made tenant 1's
+            if branch_id is None:
+                branch = Branch(
+                    code="main", name="Main", kind="clinic", address="1 Road", city="Bengaluru",
+                    state_code="KA", pincode="560001", phone=fictional_phone(),
+                )  # fmt: skip
+                session.add(branch)
+                await session.flush()
+                branch_id = branch.id
             doctor = await make_doctor(session, name="Dr. Meera Iyer")
             for weekday in range(5):
                 await add_schedule(session, doctor, weekday, time(9), time(17))
@@ -181,7 +192,7 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             session.add_all([*rows, staff])
             await session.flush()
             admin = StaffPrincipal(staff.id, "leave.admin", staff.display_name, "admin", uuid.uuid4())
-            return Clinic(tenant_id, factory, doctor, [row.id for row in rows], admin)
+            return Clinic(tenant_id, branch_id, factory, doctor, [row.id for row in rows], admin)
 
 
 def series(first: int, last: int) -> list[str]:

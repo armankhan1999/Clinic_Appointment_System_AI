@@ -95,7 +95,7 @@ flowchart LR
     B --> TG[Telegram]
     B --> GM[Gemini]
     subgraph CI [GitHub Actions: ci.yml]
-        BE[backend: ruff check + format, mypy,<br/>alembic upgrade clinic_test, pytest unit + integration,<br/>pip-audit, postgres:17 service container]
+        BE[backend: ruff check + format, mypy,<br/>alembic upgrade clinic_test, pytest unit + integration,<br/>pip-audit, pgvector pg17 service container]
         FE[web: eslint, tsc, vitest, next build,<br/>npm audit --omit=dev]
     end
 ```
