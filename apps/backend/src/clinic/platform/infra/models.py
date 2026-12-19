@@ -111,6 +111,11 @@ class TranslationString(MutableRow, Base):
         ),
         CheckConstraint("status IN ('draft', 'machine_draft', 'approved', 'retired')", name="status"),
         CheckConstraint("status <> 'approved' OR approved_by IS NOT NULL", name="approval"),
+        # Revision 0027: an approved answer is approved by someone other than its author (E10-S12).
+        CheckConstraint(
+            "kind <> 'answer' OR status <> 'approved' OR approved_by IS DISTINCT FROM created_by",
+            name="answer_approver",
+        ),
         CheckConstraint(
             "char_length(message_key) BETWEEN 1 AND 200 AND char_length(locale) BETWEEN 2 AND 35 "
             "AND char_length(text_value) BETWEEN 1 AND 2000",

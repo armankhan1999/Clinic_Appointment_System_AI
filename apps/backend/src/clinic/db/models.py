@@ -521,6 +521,16 @@ class Appointment(Base):
             ),
         ),
         Index("ix_appointments_branch_start", "tenant_id", "branch_id", "start_time"),
+        # Revision 0027: the future bookings of a branch, counted before it is deactivated (E01-S02-AC4).
+        Index(
+            "ix_appointments_tenant_id_branch_id_start_time",
+            "tenant_id",
+            "branch_id",
+            "start_time",
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter')"
+            ),
+        ),
         Index(
             "ix_appointments_hold_expiry",
             "hold_expires_at",
