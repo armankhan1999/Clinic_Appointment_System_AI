@@ -7,7 +7,8 @@ from telegram import InlineKeyboardMarkup, ReplyKeyboardMarkup, ReplyKeyboardRem
 from telegram.constants import ChatType
 from telegram.error import NetworkError
 
-from clinic.bot.telegram_app import Sender, keep_typing, serves_chat, to_markup
+from clinic.bot.telegram_app import keep_typing, serves_chat
+from clinic.bot.telegram_send import Sender, to_markup
 from clinic.domain.messages import Button, Reply
 
 
@@ -60,7 +61,7 @@ def test_only_private_chats_are_served(chat_type: str, served: bool) -> None:
 
 
 def test_long_replies_are_split_at_telegrams_limit_on_line_breaks() -> None:
-    from clinic.bot.telegram_app import TELEGRAM_MAX_MESSAGE, split_message
+    from clinic.bot.telegram_send import TELEGRAM_MAX_MESSAGE, split_message
 
     text = "\n".join(f"line {i} " + "x" * 90 for i in range(100))
     parts = split_message(text)
@@ -96,7 +97,7 @@ class _RecordingBot:
 
 
 async def test_sender_maps_telegram_errors_to_delivery_errors() -> None:
-    from clinic.bot.telegram_app import TelegramSender
+    from clinic.bot.telegram_send import TelegramSender
     from clinic.services.reminders import DeliveryError
 
     with pytest.raises(DeliveryError):
@@ -106,10 +107,11 @@ async def test_sender_maps_telegram_errors_to_delivery_errors() -> None:
     assert recorder.sent == [(42, "hello")]
 
 
-def test_reminder_and_outbox_jobs_are_scheduled() -> None:
+def test_the_reminder_job_is_scheduled() -> None:
+    """Clinic notices are no longer sent by the bot but by the worker (P4-S01-T05)."""
     from clinic.bot.telegram_app import JOB_INTERVALS
 
-    assert JOB_INTERVALS == {"reminders": 300, "outbox": 60}, "E4-S1-AC1: reminders every 5 minutes"
+    assert JOB_INTERVALS == {"reminders": 300}, "E4-S1-AC1: reminders every 5 minutes"
 
 
 async def test_typing_status_is_refreshed_until_the_reply_is_ready() -> None:
@@ -158,30 +160,30 @@ async def test_a_reply_lost_to_a_telegram_timeout_is_sent_again_once() -> None:
     # Live 2026-11-05: send_message timed out once and the patient never got the answer.
     from telegram.error import TimedOut
 
-    from clinic.bot.telegram_app import _send
+    from clinic.bot.telegram_send import send_reply
 
     delivered, send = _flaky_sender(TimedOut())
-    await _send(send, Reply("Please see a doctor."), retry_delay=0)
+    await send_reply(send, Reply("Please see a doctor."), retry_delay=0)
     assert delivered == ["Please see a doctor."]
 
 
 async def test_a_bad_request_is_not_sent_again() -> None:
     from telegram.error import BadRequest
 
-    from clinic.bot.telegram_app import _send
+    from clinic.bot.telegram_send import send_reply
 
     delivered, send = _flaky_sender(BadRequest("message is malformed"))
     with pytest.raises(BadRequest):
-        await _send(send, Reply("text"), retry_delay=0)
+        await send_reply(send, Reply("text"), retry_delay=0)
     assert delivered == []
 
 
 async def test_a_reply_is_given_up_after_a_second_timeout() -> None:
     from telegram.error import TimedOut
 
-    from clinic.bot.telegram_app import _send
+    from clinic.bot.telegram_send import send_reply
 
     delivered, send = _flaky_sender(TimedOut(), TimedOut())
     with pytest.raises(TimedOut):
-        await _send(send, Reply("text"), retry_delay=0)
+        await send_reply(send, Reply("text"), retry_delay=0)
     assert delivered == []

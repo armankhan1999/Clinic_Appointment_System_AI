@@ -8,11 +8,15 @@ then it would only record a run per tenant every minute.
 from datetime import time
 from typing import Final
 
-from clinic.shared.jobs import Daily, Job, jobs
+from clinic.services.notifications import queue_due
+from clinic.shared.jobs import Daily, Every, Job, jobs
 from clinic.shared.messaging.purge import purge_consumed, purge_outbox
 from clinic.shared.timers import purge_ended
 
 JOBS: Final[tuple[Job, ...]] = jobs(
+    # Retries of clinic notices, and any whose message was lost (P4-S01-T05). They concern appointments that
+    # are already booked, so a suspended tenant keeps them (D-72).
+    Job("notifications.queue_due", Every(minutes=1), "reminder", queue_due),
     # At night in the tenant's zone, when the clinics are quiet; ten minutes apart, so they do not compete.
     Job("outbox.purge", Daily(time(2, 0)), "compliance", purge_outbox, role="maintenance"),
     Job("consumed_events.purge", Daily(time(2, 10)), "compliance", purge_consumed, role="maintenance"),

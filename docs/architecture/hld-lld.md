@@ -78,7 +78,7 @@ flowchart TB
         subgraph BOTIN[inside the bot process]
             CONV[ConversationService]
             AG[AgentLoop + 8 tools]
-            JOBS[JobQueue: reminders 300 s,<br/>outbox 60 s]
+            JOBS[JobQueue: reminders 300 s]
         end
     end
     WEB -->|rewrite /api/v1/* to 127.0.0.1:API_PORT| API
@@ -211,8 +211,8 @@ sequenceDiagram
 ### A6.2 Staff cancels; the patient is notified
 
 Dashboard `POST /api/v1/appointments/{id}/cancel` (cookie + CSRF) → `StaffOpsService.cancel` writes the
-cancellation, the outbox row and the audit row in one transaction → within about 60 s the bot's outbox job
-sends "Sorry, the clinic has cancelled your appointment ... Reason: ..." with a **Reschedule** button; after
+cancellation, the notice with its `notification.queued` event and the audit row in one transaction → within
+seconds the worker (P4-S01-T05) sends "Sorry, the clinic has cancelled your appointment ... Reason: ..." with a **Reschedule** button; after
 3 failed attempts the appointment is flagged on the dashboard (B7.2).
 
 ### A6.3 Reminders
@@ -1063,9 +1063,9 @@ cancelled]. Send /start if you want to register again."
 - Sending (`_send`): text split at **4,096** characters on line breaks (hard split for longer lines); the
   markup goes on the last chunk; a `NetworkError` is retried **once after 1 s**, a `BadRequest` is not (D-52).
 - `TelegramSender` (used by the jobs) turns every `TelegramError` into `DeliveryError`.
-- Jobs (`schedule_jobs`, PTB `JobQueue`): `reminders` every **300 s**, first run after 15 s; `outbox` every
-  **60 s**, first run after 20 s. Each run catches and logs its own exceptions (`reminder_job_failed`,
-  `outbox_job_failed`) so the scheduler keeps going; the reminder job logs `scheduler_heartbeat` every run.
+- Jobs (`schedule_jobs`, PTB `JobQueue`): `reminders` every **300 s**, first run after 15 s (clinic notices
+  moved to the worker in Phase 2, P4-S01-T05). Each run catches and logs its own exceptions
+  (`reminder_job_failed`) so the scheduler keeps going; the reminder job logs `scheduler_heartbeat` every run.
 - Contact handling passes `contact.user_id` and `contact.phone_number` to `handle_contact`.
 
 ## B7 Reminder and outbox algorithms
@@ -1106,14 +1106,17 @@ is today at {time}. Address: {address}" **without buttons** (`reminders.py:67-86
 
 ### B7.2 Clinic notices: transactional outbox (`services/notifications.py`)
 
-Writers (`StaffOpsService.cancel`, `AdminService.create_leave`) insert `notifications` rows in the same
-transaction as the change. The bot's outbox job drains them; delivery is **at least once**.
+Writers (`StaffOpsService.cancel`, `AdminService.create_leave`) insert `notifications` rows, each with a
+`notification.queued` event in the transactional outbox, in the same transaction as the change
+(`queue_notice`). Since Phase 2 (P4-S01-T05) the worker's `channels.send_clinic_notice` handler sends each one,
+and the job `notifications.queue_due` queues every minute the notices that are due again (retries, lost
+messages); the bot no longer drains them. Delivery is **at least once**.
 
 ```mermaid
 sequenceDiagram
     participant API as Staff API
     participant DB as PostgreSQL
-    participant Job as Bot outbox job (60 s)
+    participant Job as Worker (notification.queued)
     participant TG as Telegram
     API->>DB: cancel appointment + insert notification (one transaction)
     Job->>DB: lease up to 20 due rows FOR UPDATE SKIP LOCKED, push next_attempt_at +5 min
@@ -1581,9 +1584,9 @@ Info: `http_request`, `agent_tool_call`, `agent_turn`, `llm_call`, `bot_starting
 Warning: `agent_budget_exhausted`, `agent_empty_reply`, `agent_tool_limit`, `db_tls_unverified`,
 `emergency_redirected`, `grounding_failed`, `llm_empty_response`, `llm_retry`, `llm_unavailable`,
 `login_failure_purge_failed`, `notification_retry`, `readiness_failed`, `reminder_delivery_failed`,
-`reply_send_retry`.
+`reply_send_retry`; in the worker (Phase 2) `clinic_notices_not_sent`, `notice_without_channel`.
 Error: `audit_write_failed`, `conversation_failed`, `http_unhandled_error`, `notification_failed`,
-`outbox_job_failed`, `reminder_failed`, `reminder_job_failed`, `telegram_handler_error`, `tool_failed`.
+`reminder_failed`, `reminder_job_failed`, `telegram_handler_error`, `tool_failed`.
 
 ### B15.3 Constants that shape behaviour
 
@@ -1604,7 +1607,7 @@ Error: `audit_write_failed`, `conversation_failed`, `http_unhandled_error`, `not
 | Patient rate limit | 20 / 60 s, then 60 s mute | `agent/rate_limit.py:17-19` |
 | Repeated tool failures before handoff button | 3 | `conversation/service.py:50` |
 | Emergency alert de-duplication | 10 min | `services/alerts.py:12` |
-| Reminder job / outbox job interval | 300 s / 60 s | `bot/telegram_app.py:161` |
+| Reminder job interval | 300 s | `bot/telegram_app.py` (`JOB_INTERVALS`) |
 | Reminder delivery retries | after 2, 4, 8 s | `services/reminders.py:37` |
 | Outbox batch / lease / attempts / back-off | 20 / 5 min / 3 / 1 min then 5 min | `services/notifications.py:27-30` |
 | Typing refresh / message split / send retry | 4 s / 4,096 chars / once after 1 s | `bot/telegram_app.py` |

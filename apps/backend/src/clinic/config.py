@@ -237,6 +237,8 @@ class WorkerSettings(AppRoleSettings):
     local_object_dir: DirectoryPath | None = None
     # clinic_maintenance, for the jobs that run as it (clinic.entrypoints.jobs); required while there are any.
     db_maintenance_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    # Tenant 1's bot, which sends clinic notices (E4-S4, clinic.entrypoints.notices). Unset: none are sent.
+    telegram_bot_token: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
 
     @field_validator("local_object_dir")
     @classmethod

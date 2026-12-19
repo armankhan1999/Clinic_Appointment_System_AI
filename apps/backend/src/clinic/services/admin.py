@@ -22,7 +22,6 @@ from clinic.db.models import (
     Doctor,
     DoctorLeave,
     DoctorSchedule,
-    Notification,
     Patient,
     StaffUser,
 )
@@ -32,6 +31,7 @@ from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.notifications import queue_notice
 from clinic.services.staff_auth import (
     InvalidUsernameError,
     Role,
@@ -306,14 +306,13 @@ class AdminService:
                 appointment.cancel_reason = reason
                 patient = patients[appointment.patient_id]
                 if patient.telegram_user_id is not None and patient.deleted_at is None:
-                    session.add(
-                        Notification(
-                            appointment_id=appointment.id,
-                            patient_id=patient.id,
-                            kind="doctor_leave",
-                            reason=reason,
-                            next_attempt_at=now,
-                        )
+                    queue_notice(
+                        session,
+                        appointment_id=appointment.id,
+                        patient_id=patient.id,
+                        kind="doctor_leave",
+                        reason=reason,
+                        now=now,
                     )
             await session.flush()
             self._audit(

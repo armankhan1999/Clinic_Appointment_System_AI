@@ -1,14 +1,18 @@
-"""Clinic-side change notices from the outbox (FR-13, E4-S4).
+"""Clinic-side change notices (FR-13, E4-S4) through the transactional outbox (P4-S01-T05, P4-S01-AC5).
 
-The staff API writes `notifications` rows in the same transaction as a cancellation or leave; this drain
-(run by the bot, which owns the Telegram token) sends them. Rows are leased with `FOR UPDATE SKIP LOCKED`
-and a short `next_attempt_at` push, so no transaction is open during the network call and two drains
-never send the same row. Delivery is at least once: a crash after sending but before recording repeats
-the notice when the lease ends, which is preferable to a patient missing a cancellation.
+The staff API writes a `notifications` row and the event `notification.queued` in the same transaction as a
+cancellation or leave (`queue_notice`). The worker's handler sends that notice (`drain` with its id), and the
+job `notifications.queue_due` queues every minute the notices whose next attempt is due: retries after a
+failure, and any whose message was lost. Rows are leased with `FOR UPDATE SKIP LOCKED` and a short
+`next_attempt_at` push, so no transaction is open during the network call and two deliveries never send the
+same row. Delivery is at least once: a crash after sending but before recording repeats the notice when the
+lease ends, which is preferable to a patient missing a cancellation.
 """
 
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Final
 from uuid import UUID
 
 import structlog
@@ -21,7 +25,10 @@ from clinic.domain.slots import format_date_long, format_time_12h
 from clinic.services.availability import utc_now
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.reminders import DeliveryError, MessageSender
-from clinic.shared.db import tenant_session
+from clinic.shared.db import UnitOfWork, tenant_session
+from clinic.shared.events import NOTIFICATION_QUEUED
+from clinic.shared.outbox import DomainEvent, OutboxWriter
+from clinic.shared.tenancy import current_tenant
 
 log = structlog.get_logger(__name__)
 
@@ -30,6 +37,41 @@ LEASE = timedelta(minutes=5)
 BACKOFF = (timedelta(minutes=1), timedelta(minutes=5))  # waits after the first and second failure
 MAX_ATTEMPTS = 3
 REBOOK = "rebook"
+QUEUE_LIMIT: Final = 500  # per tenant and minute; the rest are queued a minute later
+
+
+def queue_notice(
+    session: AsyncSession, *, appointment_id: UUID, patient_id: UUID, kind: str, reason: str, now: datetime
+) -> None:
+    """Record a notice in the transaction of the change it reports, with the event that has it sent."""
+    notice_id = uuid.uuid7()
+    session.add(
+        Notification(
+            id=notice_id,
+            appointment_id=appointment_id,
+            patient_id=patient_id,
+            kind=kind,
+            reason=reason,
+            next_attempt_at=now,
+        )
+    )
+    event = DomainEvent.of(NOTIFICATION_QUEUED, notice_id, {"notification_id": notice_id})
+    OutboxWriter(session, current_tenant()).add(event)
+
+
+async def queue_due(uow: UnitOfWork, now: datetime) -> int:
+    """The job `notifications.queue_due`. A notice queued twice is sent once: the second finds it leased."""
+    due = await uow.session.scalars(
+        select(Notification.id)
+        .where(Notification.status == "pending", Notification.next_attempt_at <= now)
+        .order_by(Notification.next_attempt_at)
+        .limit(QUEUE_LIMIT)
+    )
+    queued = 0
+    for notice_id in due:
+        uow.outbox.add(DomainEvent.of(NOTIFICATION_QUEUED, notice_id, {"notification_id": notice_id}))
+        queued += 1
+    return queued
 
 
 class NotificationService:
@@ -46,21 +88,24 @@ class NotificationService:
         self._sender = sender
         self._clock = clock
 
-    async def drain(self) -> int:
-        """Send every due notice once. Returns how many were delivered."""
+    async def drain(self, only: UUID | None = None) -> int:
+        """Send every due notice once, or only the notice `only` if it is due. Returns how many were sent."""
         now = self._clock().astimezone(UTC)
         delivered = 0
-        for notification_id in await self._lease(now):
+        for notification_id in await self._lease(now, only):
             if await self._send_one(notification_id, now):
                 delivered += 1
         return delivered
 
-    async def _lease(self, now: datetime) -> list[UUID]:
+    async def _lease(self, now: datetime, only: UUID | None) -> list[UUID]:
+        due = [Notification.status == "pending", Notification.next_attempt_at <= now]
+        if only is not None:
+            due.append(Notification.id == only)
         async with tenant_session(self._session_factory) as session:
             rows = (
                 await session.scalars(
                     select(Notification)
-                    .where(Notification.status == "pending", Notification.next_attempt_at <= now)
+                    .where(*due)
                     .order_by(Notification.next_attempt_at)
                     .limit(BATCH_SIZE)
                     .with_for_update(skip_locked=True)

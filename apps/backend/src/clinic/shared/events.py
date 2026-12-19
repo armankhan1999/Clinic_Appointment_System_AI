@@ -130,7 +130,18 @@ TIMER_FIRED: Final = EventSchema(
     queues=("jobs",),
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED, JOB_RUN_STARTED, MAINTENANCE_RUN_STARTED, TIMER_FIRED)
+# A clinic notice (E4-S4) waits to be sent: its row in `notifications` holds the rest (P4-S01-T05).
+NOTIFICATION_QUEUED: Final = EventSchema(
+    type="notification.queued",
+    version=1,
+    aggregate_type="notification",
+    fields={"notification_id": "id"},
+    queues=("notifications",),
+)
+
+EVENTS: Final = registry(
+    APPOINTMENT_BOOKED, JOB_RUN_STARTED, MAINTENANCE_RUN_STARTED, TIMER_FIRED, NOTIFICATION_QUEUED
+)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

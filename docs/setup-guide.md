@@ -625,7 +625,9 @@ bot  ready after 18.4 s
 Stack up in 18.4 s.
   Dashboard: http://localhost:3000
   API:       http://127.0.0.1:8000 (health: /healthz, readiness: /readyz)
-  Bot:       long polling, reminder jobs every 5 min, outbox every 1 min
+  Bot:       long polling, reminder jobs every 5 min
+  Worker:    outbox relay and queue handlers, clinic notices (health: http://127.0.0.1:8082/readyz)
+  Scheduler: recurring jobs (health: http://127.0.0.1:8083/readyz)
   Stop with: pwsh scripts/stop.ps1
 ```
 

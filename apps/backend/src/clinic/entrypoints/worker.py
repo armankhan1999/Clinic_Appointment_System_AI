@@ -7,8 +7,9 @@ It publishes committed events from the outbox (`clinic.entrypoints.relaying`) an
 whose `/readyz` also reports the relay and the last successful poll of each queue. It exits 0 after SIGTERM.
 
 SUBSCRIPTIONS lists the handlers of this release; a feature adds its own. The runs of the recurring jobs
-(`clinic.entrypoints.jobs`) have theirs too. The worker refuses to start for a queue without a handler:
-configured and silently not consumed, it would look healthy.
+(`clinic.entrypoints.jobs`) have theirs too, and so do clinic notices when TELEGRAM_BOT_TOKEN is set
+(`clinic.entrypoints.notices`); without it they wait for a worker that has it. The worker refuses to start
+for a queue without a handler: configured and silently not consumed, it would look healthy.
 
 The only queue adapter is `LocalQueue` (decisions D-69, D-70), whose messages live in this process's memory.
 Two consequences until the SQS adapter exists. A worker must consume every queue that has a handler: the relay
@@ -21,8 +22,8 @@ only, so the container can be deployed and checked.
 import argparse
 import asyncio
 import sys
-from collections.abc import Sequence
-from typing import Final
+from collections.abc import Callable, Coroutine, Sequence
+from typing import Any, Final
 
 import structlog
 
@@ -36,6 +37,7 @@ from clinic.entrypoints.lifecycle import (
     run_process,
     run_service,
 )
+from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
@@ -75,9 +77,10 @@ async def relay_and_consume(
     handlers: Sequence[Subscription],
     router: DbRouter,
     maintenance: DbRouter | None = None,
+    closers: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
 ) -> int:
     """The worker's work, over the databases of `router` and, for the handlers that run as clinic_maintenance,
-    of `maintenance`; it closes both. Returns the process exit code.
+    of `maintenance`; it closes both, and then calls `closers`. Returns the process exit code.
 
     It relays to all `handlers` and reads `queues`.
     """
@@ -102,6 +105,8 @@ async def relay_and_consume(
         await dispose_within("worker", router.dispose())
         if maintenance is not None:
             await dispose_within("worker", maintenance.dispose())
+        for close in closers:
+            await dispose_within("worker", close())
 
 
 async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int) -> int:
@@ -149,11 +154,19 @@ def _maintenance(handlers: Sequence[Subscription]) -> list[Subscription]:
 def main(
     argv: Sequence[str] | None = None,
     *,
-    handlers: Sequence[Subscription] = SUBSCRIPTIONS,
+    handlers: Sequence[Subscription] | None = None,
     items: Sequence[Job] = JOBS,
 ) -> int:
+    """`handlers` replaces SUBSCRIPTIONS and the clinic notices."""
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
+    notices = None
+    defaults = handlers is None
+    if handlers is None:
+        handlers = SUBSCRIPTIONS
+        if settings.telegram_bot_token is not None:
+            notices = ClinicNotices()
+            handlers = (*handlers, notices.subscription)
     handlers = subscriptions(*handlers, *job_subscriptions(items, settings.db_platform_schema))
     queues = list(dict.fromkeys(args.queues or settings.worker_queues))
     has_work = bool(queues) or settings.local_object_dir is not None
@@ -183,7 +196,16 @@ def main(
     maintenance = None
     if _maintenance(handlers):
         maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))
-    return asyncio.run(relay_and_consume(settings, queues, handlers, router, maintenance))
+    closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
+    if notices is not None and settings.telegram_bot_token is not None:
+        telegram = telegram_notices(settings.telegram_bot_token, router)
+        notices.connect(telegram.service)
+        closers.append(telegram.close)
+    elif defaults:
+        log.warning(
+            "clinic_notices_not_sent", reason="TELEGRAM_BOT_TOKEN is not set; they wait for a worker with it"
+        )
+    return asyncio.run(relay_and_consume(settings, queues, handlers, router, maintenance, closers))
 
 
 if __name__ == "__main__":

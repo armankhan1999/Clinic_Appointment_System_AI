@@ -143,6 +143,7 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("job_run.started", 1): ("jobs",),
         ("maintenance_run.started", 1): ("jobs",),
         ("timer.fired", 1): ("jobs",),
+        ("notification.queued", 1): ("notifications",),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

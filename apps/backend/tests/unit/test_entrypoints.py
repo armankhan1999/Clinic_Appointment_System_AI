@@ -12,7 +12,7 @@ connection.
 import json
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -269,6 +269,7 @@ class RelayAndConsume:
         self.started: list[tuple[list[str], list[str]]] = []
         self.roles: list[str | None] = []
         self.maintenance: list[str | None] = []
+        self.closers: list[int] = []
 
     async def __call__(
         self,
@@ -277,7 +278,9 @@ class RelayAndConsume:
         handlers: Sequence[Subscription],
         router: DbRouter,
         maintenance: DbRouter | None = None,
+        closers: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
     ) -> int:
+        self.closers.append(len(closers))
         if maintenance is not None:
             self.maintenance.append(maintenance.engine_for(POOLED_ROUTE).url.username)
         self.started.append((list(queues), [each.name for each in handlers]))
@@ -517,3 +520,31 @@ def test_migrate_runs_as_a_module_and_prints_its_usage() -> None:
     )
     assert result.returncode == 0
     assert "--schema-set" in result.stdout
+
+
+def test_with_a_bot_token_the_worker_also_sends_clinic_notices(
+    relay_and_consume: RelayAndConsume, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P4-S01-T05: the notices that the bot sent until now."""
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
+    assert worker.main([]) == 0
+    [(queues, names)] = relay_and_consume.started
+    assert "notifications" in queues
+    assert "channels.send_clinic_notice" in names
+    assert relay_and_consume.closers == [1]  # the bot's HTTP client
+
+
+def test_without_a_bot_token_clinic_notices_wait_and_the_worker_says_so(
+    relay_and_consume: RelayAndConsume, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    assert worker.main([]) == 0
+    [(queues, names)] = relay_and_consume.started
+    assert "notifications" not in queues
+    assert "channels.send_clinic_notice" not in names
+    [line] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "clinic_notices_not_sent"]
+    assert line["level"] == "warning"

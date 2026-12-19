@@ -8,7 +8,7 @@ Requirements: [`docs/requirements/source/brd-prd-backlog.md`](docs/requirements/
 
 | Process | Command (from `apps/backend`) | What it does |
 |---|---|---|
-| Telegram bot | `uv run clinic-bot` | Long-polls Telegram; consent-first registration; Gemini tool-calling agent; reminder job (every 5 min) and clinic-notice outbox job (every minute) |
+| Telegram bot | `uv run clinic-bot` | Long-polls Telegram; consent-first registration; Gemini tool-calling agent; reminder job (every 5 min); clinic notices go through the worker (`python -m clinic.entrypoints.worker`) |
 | Staff API | `uv run clinic-api` | FastAPI on `127.0.0.1:%API_PORT%` (default 8000): `/healthz`, `/readyz`, `/api/v1/*` |
 | Dashboard | `npm run start` (from `apps/web`, after `npm run build`) | Next.js staff UI; `/api/v1/*` is rewritten to the API |
 | Operations console | `npm run start` (from `apps/ops`, after `npm run build`) | Next.js console for SlotSense AI operators on port 3000 (`PORT` changes it); closed until operator sign-in exists |
