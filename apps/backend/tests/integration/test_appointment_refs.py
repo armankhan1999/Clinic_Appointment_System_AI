@@ -178,7 +178,7 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             )
             session.add_all([*rows, staff])
             await session.flush()
-            admin = StaffPrincipal(staff.id, staff.username, staff.display_name, "admin", uuid.uuid4())
+            admin = StaffPrincipal(staff.id, "leave.admin", staff.display_name, "admin", uuid.uuid4())
             return Clinic(tenant_id, factory, doctor, [row.id for row in rows], admin)
 
 

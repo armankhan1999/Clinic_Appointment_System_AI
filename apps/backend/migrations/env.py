@@ -14,7 +14,7 @@ from alembic import context
 from sqlalchemy import Connection, text
 
 from clinic.config import DbTarget, SchemaSet, Settings, get_settings
-from clinic.db.models import Base
+from clinic.db.registry import metadata
 from clinic.db.session import make_engine
 from clinic.db.unfinished import alembic_command, read_mark, require_continuation
 
@@ -76,7 +76,7 @@ def _run(connection: Connection) -> None:
     context.configure(
         connection=connection,
         # The ORM models describe the tenant schema only; the platform history has no models yet.
-        target_metadata=Base.metadata if history == "tenant" else None,
+        target_metadata=metadata if history == "tenant" else None,
         version_table_schema=schema,
         # Data LLD 4.1 rule M-2: a failure rolls back one revision, and a re-run starts from it.
         transaction_per_migration=True,

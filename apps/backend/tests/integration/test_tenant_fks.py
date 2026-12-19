@@ -157,8 +157,22 @@ def phase1_shape() -> dict[str, dict[str, Any]]:
     }  # fmt: skip
 
 
+# Keys later revisions added to Phase 1 tables; test_schema_matches_models.py compares them with the models.
+LATER_KEYS = {
+    "fk_staff_users_doctor_id",
+    # Revision 0011
+    "fk_doctors_bio_approved_by", "fk_doctors_profile_submitted_by", "fk_doctors_profile_published_by",
+    "fk_doctors_registration_checked_by", "fk_doctor_schedules_branch_id",
+    "fk_doctor_schedules_department_id", "fk_doctor_schedules_doctor_branch",
+    "fk_doctor_leaves_branch_id", "fk_appointments_branch_id", "fk_handoff_tickets_branch_id",
+    "fk_emergency_alerts_branch_id",
+}  # fmt: skip
+
+
 def on_phase1_tables(keys: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    return {name: key for name, key in keys.items() if key["table"] in PHASE1_TABLES}
+    return {
+        name: key for name, key in keys.items() if key["table"] in PHASE1_TABLES and name not in LATER_KEYS
+    }
 
 
 async def test_ac1_every_foreign_key_to_a_tenant_table_includes_tenant_id(

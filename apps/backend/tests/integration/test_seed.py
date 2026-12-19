@@ -20,7 +20,8 @@ from clinic.db.models import (
     Organisation,
     Patient,
 )
-from clinic.shared.tenancy import TENANT_1_ID
+from clinic.org.infra.models import DoctorBranch
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
 from seed import run_seed
 
 from .conftest import BACKEND_DIR
@@ -42,6 +43,8 @@ async def test_seed_creates_the_demo_clinic(settings: Settings, session_factory:
         assert all(doctor.active for doctor in doctors)
         schedules = (await session.scalars(select(DoctorSchedule))).all()
         assert {s.doctor_id for s in schedules} == {d.id for d in doctors}
+        assert {s.branch_id for s in schedules} == {TENANT_1_MAIN_BRANCH_ID}
+        assert await _count(session, DoctorBranch) == len(doctors)
         rows_per_day = Counter((s.doctor_id, s.weekday) for s in schedules)
         assert max(rows_per_day.values()) >= 2, "lunch breaks are modelled as two rows per weekday"
         topics = set((await session.scalars(select(ClinicInfo.topic))).all())

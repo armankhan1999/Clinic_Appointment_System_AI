@@ -63,6 +63,8 @@ _FULLMATCH_ROLE = "{} from the SchemaSet, checked with _IDENTIFIER.fullmatch in 
 _CHECKED_BACKFILL = "run_backfill() checks it against _IDENTIFIER before any statement"
 _CHECKED_0005 = "_check_names(), which _schema() calls before any statement, checks it against _IDENTIFIER"
 _CHECKED_0006 = "_schema() checks it against _IDENTIFIER before any statement"
+_CHECKED_NEWTABLES = "target() checks every name of the SchemaSet with _IDENTIFIER.fullmatch"
+_CHECKED_STEPS = "checked with newtables.checked() (_IDENTIFIER.fullmatch) in the same method"
 _SET_ROLES = "the app, gateway and maintenance roles, each checked in _target(), joined with ', '"
 # Expressions that may be formatted into SQL text, per file (relative to apps/backend), with the number of
 # times the file formats each and the check that makes it a safe identifier. A new expression, an old one in
@@ -328,6 +330,53 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             2, "ALTER TABLE statements built in the same function from checked names"
         ),
         "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+    },
+    "migrations/tenant/newtables.py": {
+        "body": Checked(1, "statements a revision or this module built, frozen text and checked names"),
+        "where.schema": Checked(6, _CHECKED_NEWTABLES),
+        "where.policy_roles": Checked(1, _CHECKED_NEWTABLES + "; joined with the constant OWNER"),
+        "where.writers": Checked(3, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "APPEND_ONLY_FUNCTION": Checked(4, "module constant"),
+        "LOCK_TIMEOUT": Checked(2, "module constant '3s'"),
+        "table": Checked(10, "a name create_tables() or count_rows() passed to checked() first"),
+        "conditions[table]": Checked(1, "a revision's own condition text, without values from outside"),
+        "', '.join(tables)": Checked(1, "lock_tables() passes the names to checked() first"),
+        "', '.join(dropped)": Checked(1, "names lock_tables() passed to checked() just above"),
+    },
+    "migrations/tenant/steps.py": {
+        "value": Checked(1, "one of the constants LOCK_TIMEOUT and INDEX_LOCK_TIMEOUT"),
+        "name": Checked(5, _CHECKED_STEPS),
+        "table": Checked(6, _CHECKED_STEPS),
+        "check": Checked(1, "a revision's own CHECK text, without values from outside"),
+        "column": Checked(1, _CHECKED_STEPS),
+        "key.table": Checked(1, _CHECKED_STEPS),
+        "key.name": Checked(1, _CHECKED_STEPS),
+        "key.parent": Checked(1, _CHECKED_STEPS),
+        "', '.join(key.columns)": Checked(1, _CHECKED_STEPS),
+        "', '.join(key.parent_columns)": Checked(1, _CHECKED_STEPS),
+        "key.on_delete": Checked(1, "RESTRICT or CASCADE, checked in the same method"),
+        "VALIDATION_POLICY": Checked(2, "module constant"),
+        "OWNER": Checked(1, "constant of newtables: clinic_migrator"),
+    },
+    "migrations/tenant/versions/0010_identity.py": {
+        "', '.join(STAFF_CHANGES)": Checked(1, "module constant: the column clauses of staff_users"),
+        "', '.join(STAFF_REVERSAL)": Checked(1, "module constant: the DROP COLUMN clauses of staff_users"),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "{4}": Checked(1, "not a field: the digit count in the regex of ck_otp_challenges_destination_last4"),
+    },
+    "migrations/tenant/versions/0011_org.py": {
+        "MAIN_BRANCH_ID": Checked(1, "module constant: a UUID"),
+        "NO_UUID": Checked(3, "module constant: the zero UUID"),
+        "{6}": Checked(1, "not a field: the digit count in the colour regex of tenant_branding"),
+        "{s}": Checked(5, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
+        "table": Checked(7, "loops over the constants BRANCH_TABLES, ADD_COLUMNS and DROP_COLUMNS"),
+        "column": Checked(1, "'*' or 'branch_id', from _create_org()"),
+        "columns": Checked(2, "ADD_COLUMNS and DROP_COLUMNS, built from the constant COLUMNS"),
+        "default": Checked(1, "DEFAULT with the constant MAIN_BRANCH_ID, or nothing"),
+        "key.table": Checked(1, "the constant IDENTITY_KEYS"),
+        "key.name": Checked(1, "the constant IDENTITY_KEYS"),
+        "where.schema": Checked(1, _CHECKED_NEWTABLES),
+        "guard": Checked(1, "loop over the constant GUARDS"),
     },
     "scripts/db_move.py": {
         "schema": Checked(
