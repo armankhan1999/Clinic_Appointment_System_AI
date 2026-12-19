@@ -171,6 +171,12 @@ class Refund(MutableRow, Base):
         CheckConstraint(
             "approved_by IS NULL OR approved_by IS DISTINCT FROM requested_by", name="two_person"
         ),
+        CheckConstraint("(rule = 'staff_request') = (requested_by IS NOT NULL)", name="requester"),
+        CheckConstraint(
+            "approved_by IS NOT NULL OR status IN ('requested', 'rejected') OR "
+            "(NOT needs_approval AND status <> 'approved')",
+            name="approval",
+        ),
         CheckConstraint("rule IN ('auto_late_payment', 'auto_doctor_no_show', 'staff_request')", name="rule"),
         CheckConstraint("reason_code ~ '^[a-z0-9_]{1,40}$'", name="reason_code"),
         CheckConstraint(
@@ -199,6 +205,8 @@ class Refund(MutableRow, Base):
     reason_code: Mapped[str]
     requested_by: Mapped[uuid.UUID | None]
     approved_by: Mapped[uuid.UUID | None]
+    # Set by the refund service from the tenant's refund tiers when the request is made (E19-S07-AC2).
+    needs_approval: Mapped[bool] = mapped_column(server_default=text("true"))
     status: Mapped[str] = mapped_column(server_default=text("'requested'"))
     provider_refund_id: Mapped[str | None]
     idempotency_key: Mapped[str]

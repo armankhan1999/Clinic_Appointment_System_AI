@@ -5,11 +5,14 @@ What every table must have (columns, keys, checks, forced policies) is in test_s
 names and numbers here are synthetic.
 """
 
+import asyncio
 import subprocess
 import uuid
 
 import pytest
 from rollback_proof import schema_objects
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from clinic.config import Settings
@@ -51,8 +54,8 @@ ROWS = {
     "payments": "insert into payments (id, payment_intent_id, gateway_account_id, provider_payment_id, "
     "method, "
     "amount_paise, status, verified_via) values (:x, :x, :x, 'pay_1', 'upi', 50000, 'captured', 'webhook')",
-    "refunds": "insert into refunds (id, payment_id, amount_paise, rule, reason_code, idempotency_key) "
-    "values (:x, :x, 20000, 'auto_late_payment', 'slot_gone', 'refund-1')",
+    "refunds": "insert into refunds (id, payment_id, amount_paise, rule, reason_code, idempotency_key, "
+    "needs_approval) values (:x, :x, 20000, 'auto_late_payment', 'slot_gone', 'refund-1', false)",
     "payment_events": "insert into payment_events (payment_id, source, event_type, new_status, occurred_at) "
     "values (:x, 'webhook', 'payment.captured', 'captured', now())",
     "settlements": "insert into settlements (gateway_account_id, provider_settlement_id, settled_on, "
@@ -120,8 +123,8 @@ async def test_refunds_never_add_up_to_more_than_a_captured_payment(
     """refunds_total_guard (E19-S07): the payment of 500 rupees already has a refund of 200 from ROWS."""
     schema, x = settings.db_test_schema, uuid.uuid7()
     refund = (
-        "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key, status) "
-        "values (:x, {}, 'staff_request', 'goodwill', '{}', '{}')"
+        "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key, status, "
+        "requested_by, needs_approval) values (:x, {}, 'staff_request', 'goodwill', '{}', '{}', :x, false)"
     )
     authorized = (
         "insert into payments (id, payment_intent_id, gateway_account_id, provider_payment_id, method, "
@@ -138,8 +141,9 @@ async def test_refunds_never_add_up_to_more_than_a_captured_payment(
         "where idempotency_key = 'refund-1'",
         "processed": "update refunds set status = 'processed' where idempotency_key = 'refund-2'",
         "an authorized payment": authorized.format("gen_random_uuid()"),
-        "its refund": "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key) "
-        "select id, 100, 'staff_request', 'goodwill', 'refund-5' from payments where status = 'authorized'",
+        "its refund": "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key, "
+        "requested_by) select id, 100, 'staff_request', 'goodwill', 'refund-5', :x from payments "
+        "where status = 'authorized'",
     }
     async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
         assert await run_each(conn, with_id({**PARENTS, **ROWS}, x)) == every({**PARENTS, **ROWS}, 1)
@@ -154,6 +158,194 @@ async def test_refunds_never_add_up_to_more_than_a_captured_payment(
             "an authorized payment": 1,
             "its refund": NOT_CAPTURED,
         }
+
+
+STAFF_REFUND = (
+    "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key, requested_by, "
+    "needs_approval, status) values (:x, 100, 'staff_request', 'goodwill', '{}', {}, {}, '{}')"
+)
+KEPT = "23514 a refund keeps its rule, requester and approval need"
+
+
+def violates(check: str) -> str:
+    return f'23514 new row for relation "refunds" violates check constraint "{check}"'
+
+
+async def test_a_refund_outside_the_rule_waits_for_a_second_person(
+    settings: Settings, clean_db: None, test_engine: AsyncEngine
+) -> None:
+    """E19-S07-AC2: the service marks an exception needs_approval when it is requested; from then on only a
+    finance manager other than the requester moves it on. A refund inside the rule, or an automatic one, needs
+    no approver (AC1)."""
+    schema, x = settings.db_test_schema, uuid.uuid7()
+    steps = {
+        "a second staff user": "insert into staff_users (email, display_name) "
+        "values ('second@hospital.example', 'Second')",
+        "a staff request with no requester": STAFF_REFUND.format("r-a", "null", "false", "requested"),
+        "an automatic refund with a requester": "insert into refunds (payment_id, amount_paise, rule, "
+        "reason_code, idempotency_key, requested_by, needs_approval) "
+        "values (:x, 100, 'auto_doctor_no_show', 'no_join', 'r-b', :x, false)",
+        "an exception inserted as processed": STAFF_REFUND.format("r-c", ":x", "true", "processed"),
+        "an exception": STAFF_REFUND.format("r-d", ":x", "true", "requested"),
+        "its need dropped": "update refunds set needs_approval = false where idempotency_key = 'r-d'",
+        "its requester changed": "update refunds set requested_by = "
+        "(select id from staff_users where email = 'second@hospital.example') where idempotency_key = 'r-d'",
+        "made automatic": "update refunds set rule = 'auto_late_payment', requested_by = null "
+        "where idempotency_key = 'r-d'",
+        "processed with no approver": "update refunds set status = 'processed' where idempotency_key = 'r-d'",
+        "approved by its requester": "update refunds set approved_by = :x, status = 'approved' "
+        "where idempotency_key = 'r-d'",
+        "approved by a second person": "update refunds set status = 'approved', approved_by = "
+        "(select id from staff_users where email = 'second@hospital.example') where idempotency_key = 'r-d'",
+        "then processed": "update refunds set status = 'processed' where idempotency_key = 'r-d'",
+        "inside the rule": STAFF_REFUND.format("r-e", ":x", "false", "processed"),
+        "inside the rule but called approved": STAFF_REFUND.format("r-f", ":x", "false", "approved"),
+        "the automatic refund processed": "update refunds set status = 'processed' "
+        "where idempotency_key = 'refund-1'",
+    }
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        assert await run_each(conn, with_id({**PARENTS, **ROWS}, x)) == every({**PARENTS, **ROWS}, 1)
+        assert await run_each(conn, with_id(steps, x)) == {
+            "a second staff user": 1,
+            "a staff request with no requester": violates("ck_refunds_requester"),
+            "an automatic refund with a requester": violates("ck_refunds_requester"),
+            "an exception inserted as processed": violates("ck_refunds_approval"),
+            "an exception": 1,
+            "its need dropped": KEPT,
+            "its requester changed": KEPT,
+            "made automatic": KEPT,
+            "processed with no approver": violates("ck_refunds_approval"),
+            "approved by its requester": violates("ck_refunds_two_person"),
+            "approved by a second person": 1,
+            "then processed": 1,
+            "inside the rule": 1,
+            "inside the rule but called approved": violates("ck_refunds_approval"),
+            "the automatic refund processed": 1,
+        }
+
+
+STAYS = "23514 a payment with refunds stays captured"
+
+
+async def test_a_payment_never_drops_below_its_refunds(
+    settings: Settings, clean_db: None, test_engine: AsyncEngine
+) -> None:
+    """payments_refund_guard: the other side of refunds_total_guard. The payment of 500 rupees has a live
+    refund of 200 from ROWS."""
+    schema, x = settings.db_test_schema, uuid.uuid7()
+    steps = {
+        "below its refunds": "update payments set amount_paise = 19999",
+        "down to its refunds": "update payments set amount_paise = 20000",
+        "failed with a live refund": "update payments set status = 'failed'",
+        "back to authorized": "update payments set status = 'authorized'",
+        "partially refunded": "update payments set status = 'partially_refunded'",
+        "the refund failed": "update refunds set status = 'failed'",
+        "then the payment failed": "update payments set status = 'failed'",
+        "and shrank": "update payments set amount_paise = 1",
+    }
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        assert await run_each(conn, with_id({**PARENTS, **ROWS}, x)) == every({**PARENTS, **ROWS}, 1)
+        assert await run_each(conn, steps) == {
+            "below its refunds": ABOVE,
+            "down to its refunds": 1,
+            "failed with a live refund": STAYS,
+            "back to authorized": STAYS,
+            "partially refunded": 1,
+            "the refund failed": 1,
+            "then the payment failed": 1,
+            "and shrank": 1,
+        }
+
+
+# 200 rupees each: either fits in the 300 left of the payment, both together do not.
+AT_ONCE = (
+    "insert into refunds (payment_id, amount_paise, rule, reason_code, idempotency_key, needs_approval, "
+    "status) values (:x, 20000, 'auto_late_payment', 'slot_gone', '{}', false, 'processing')"
+)
+
+
+async def waits_for_a_lock(engine: AsyncEngine, marker: str) -> bool:
+    """True once a session of the app role waits for a lock in a statement whose text holds `marker`."""
+    seen = text(
+        "select exists (select from pg_stat_activity where wait_event_type = 'Lock' "
+        "and position(:marker in query) > 0)"
+    )
+    for _ in range(60):
+        async with engine.connect() as conn:
+            if await conn.scalar(seen, {"marker": marker}):
+                return True
+        await asyncio.sleep(0.5)
+    return False
+
+
+async def test_two_refunds_at_once_never_exceed_the_payment(
+    settings: Settings, clean_db: None, test_engine: AsyncEngine
+) -> None:
+    """E19-S07-AC3: the second refund waits for the payment's lock, then counts the first one."""
+    schema, x = settings.db_test_schema, uuid.uuid7()
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        assert await run_each(conn, with_id({**PARENTS, **ROWS}, x)) == every({**PARENTS, **ROWS}, 1)
+    first_holds, release = asyncio.Event(), asyncio.Event()
+
+    async def first() -> str:
+        async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+            await conn.execute(text(AT_ONCE.format("refund-a")), {"x": x})
+            first_holds.set()
+            await release.wait()
+        return "accepted"
+
+    async def second() -> str:
+        await first_holds.wait()
+        try:
+            async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+                await conn.execute(text(AT_ONCE.format("refund-b")), {"x": x})
+        except DBAPIError as error:
+            return str(getattr(error.orig, "sqlstate", None))
+        return "accepted"
+
+    both = asyncio.gather(first(), second())
+    try:
+        await asyncio.wait_for(first_holds.wait(), 60)
+        waited = await waits_for_a_lock(test_engine, "refund-b")
+    finally:
+        release.set()
+    assert list(await both) == ["accepted", "23514"]
+    assert waited
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        live = "select sum(amount_paise) from refunds where status not in ('failed', 'rejected')"
+        assert await conn.scalar(text(live)) == 40000
+
+
+async def test_the_refund_guards_refuse_a_stricter_isolation_level(
+    settings: Settings, clean_db: None, test_engine: AsyncEngine
+) -> None:
+    """There the sums would read a snapshot older than the payment's lock and let a refund through."""
+    schema, x = settings.db_test_schema, uuid.uuid7()
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        assert await run_each(conn, with_id({**PARENTS, **ROWS}, x)) == every({**PARENTS, **ROWS}, 1)
+    attempts = {
+        "a refund": AT_ONCE.format("refund-c"),
+        "a smaller payment": "update payments set amount_paise = 40000",
+        "a failed refund": "update refunds set status = 'failed'",
+    }
+    async with test_engine.connect() as raw:
+        conn = await raw.execution_options(isolation_level="REPEATABLE READ")
+        async with conn.begin():
+            await conn.execute(
+                text(
+                    "select set_config('search_path', :schema, true), "
+                    "set_config('app.tenant_id', :tenant, true)"
+                ),
+                {"schema": schema, "tenant": str(TENANT_1_ID)},
+            )
+            outcome = await run_each(conn, with_id(attempts, x))
+    only = "refunds are checked in a READ COMMITTED transaction only"
+    assert outcome == {
+        "a refund": f"25000 refunds_total_guard: {only}",
+        "a smaller payment": f"25000 payments_refund_guard: {only}",
+        # A refund that fails or is rejected takes nothing from the payment, so it needs no count.
+        "a failed refund": 1,
+    }
 
 
 async def test_round_trip_refuses_to_drop_payment_rows(

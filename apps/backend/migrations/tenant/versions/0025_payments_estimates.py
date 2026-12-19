@@ -11,14 +11,22 @@ Expand revision for release R2, run as clinic_migrator with search_path set to t
    or rejected never add up to more than the payment. It locks the payment row, so two refunds of one
    payment are checked one after the other. Besides the insert of data LLD 3.12, it checks an update of the
    payment, the amount or the status, so a failed refund cannot come back above the payment.
-3. The key of legal_holds.insurance_case_id (0022) to insurance_cases (rule M-15). The table is new and
+   payments_refund_guard is the other side: a payment with live refunds keeps its captured status and an
+   amount at least their total. In READ COMMITTED each query of the guards reads what the previous holder of
+   the payment's lock committed; a stricter isolation level would read an older snapshot, so both refuse to
+   run there (SQLSTATE 25000), as the slot guards of 0017 do.
+3. Two-person control (E19-S07): the refund service sets needs_approval when a staff request is outside the
+   tenant's refund rule; the database only enforces it. Such a refund moves past 'requested' only with an
+   approver other than its requester, and refunds_request_guard keeps its rule, requester and needs_approval
+   as they were inserted, so an exception cannot be turned into a refund that needs no approval.
+4. The key of legal_holds.insurance_case_id (0022) to insurance_cases (rule M-15). The table is new and
    empty, so a value in that column points nowhere and stops the upgrade at that key (the step and SQLSTATE
    only).
 
 Money is integer paise and stays with the hospital: SlotSense AI never holds funds (ADR-218).
 
 Downgrade: refuses, with counts only, while the new tables hold rows (rule M-12; -x allow_data_loss=0025
-overrides it), then drops the key, the tables and the guard function.
+overrides it), then drops the key, the tables and the guard functions.
 
 Revision ID: 0025
 Revises: 0024
@@ -486,6 +494,7 @@ CREATE TABLE refunds (
     reason_code text NOT NULL,
     requested_by uuid,
     approved_by uuid,
+    needs_approval boolean NOT NULL DEFAULT true,
     status text NOT NULL DEFAULT 'requested',
     provider_refund_id text,
     idempotency_key text NOT NULL,
@@ -499,6 +508,9 @@ CREATE TABLE refunds (
     CONSTRAINT uq_refunds_tenant_id_id UNIQUE (tenant_id, id),
     CONSTRAINT ck_refunds_two_person CHECK (approved_by IS NULL OR approved_by IS DISTINCT FROM
         requested_by),
+    CONSTRAINT ck_refunds_requester CHECK ((rule = 'staff_request') = (requested_by IS NOT NULL)),
+    CONSTRAINT ck_refunds_approval CHECK (approved_by IS NOT NULL OR status IN ('requested', 'rejected') OR
+        (NOT needs_approval AND status <> 'approved')),
     CONSTRAINT ck_refunds_rule CHECK (rule IN ('auto_late_payment', 'auto_doctor_no_show', 'staff_request')),
     CONSTRAINT ck_refunds_reason_code CHECK (reason_code ~ '^[a-z0-9_]{1,40}$'),
     CONSTRAINT ck_refunds_status CHECK (status IN ('requested', 'approved', 'processing', 'processed',
@@ -704,6 +716,10 @@ BEGIN
     IF NEW.status IN ('failed', 'rejected') THEN
         RETURN NEW;
     END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION USING ERRCODE = '25000',
+            MESSAGE = TG_NAME || ': refunds are checked in a READ COMMITTED transaction only';
+    END IF;
     SELECT p.amount_paise, p.status INTO paid_paise, paid_status FROM {s}.payments p
         WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.payment_id FOR UPDATE;
     IF NOT FOUND THEN
@@ -726,7 +742,55 @@ END $guard$
     "REVOKE ALL ON FUNCTION {s}.guard_refund_total() FROM PUBLIC",
     "CREATE TRIGGER refunds_total_guard BEFORE INSERT OR UPDATE OF payment_id, amount_paise, status "
     "ON refunds FOR EACH ROW EXECUTE FUNCTION {s}.guard_refund_total()",
+    """
+CREATE FUNCTION {s}.guard_payment_refunds() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $guard$
+DECLARE
+    refunded_paise bigint;
+BEGIN
+    IF NEW.amount_paise = OLD.amount_paise AND NEW.status = OLD.status THEN
+        RETURN NEW;
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION USING ERRCODE = '25000',
+            MESSAGE = TG_NAME || ': refunds are checked in a READ COMMITTED transaction only';
+    END IF;
+    PERFORM FROM {s}.payments p WHERE p.tenant_id = NEW.tenant_id AND p.id = NEW.id FOR UPDATE;
+    SELECT coalesce(sum(r.amount_paise), 0) INTO refunded_paise FROM {s}.refunds r
+        WHERE r.tenant_id = NEW.tenant_id AND r.payment_id = NEW.id
+            AND r.status NOT IN ('failed', 'rejected');
+    IF refunded_paise = 0 THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.status NOT IN ('captured', 'partially_refunded', 'refunded') THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'payments_refund_guard',
+            MESSAGE = 'a payment with refunds stays captured';
+    END IF;
+    IF refunded_paise > NEW.amount_paise THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'payments_refund_guard',
+            MESSAGE = 'the refunds of a payment do not exceed it';
+    END IF;
+    RETURN NEW;
+END $guard$
+""",
+    "REVOKE ALL ON FUNCTION {s}.guard_payment_refunds() FROM PUBLIC",
+    "CREATE TRIGGER payments_refund_guard BEFORE UPDATE OF amount_paise, status "
+    "ON payments FOR EACH ROW EXECUTE FUNCTION {s}.guard_payment_refunds()",
+    """
+CREATE FUNCTION {s}.guard_refund_request() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $guard$
+BEGIN
+    IF NEW.rule IS DISTINCT FROM OLD.rule OR NEW.requested_by IS DISTINCT FROM OLD.requested_by
+        OR NEW.needs_approval IS DISTINCT FROM OLD.needs_approval THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'refunds_request_guard',
+            MESSAGE = 'a refund keeps its rule, requester and approval need';
+    END IF;
+    RETURN NEW;
+END $guard$
+""",
+    "REVOKE ALL ON FUNCTION {s}.guard_refund_request() FROM PUBLIC",
+    "CREATE TRIGGER refunds_request_guard BEFORE UPDATE OF rule, requested_by, needs_approval "
+    "ON refunds FOR EACH ROW EXECUTE FUNCTION {s}.guard_refund_request()",
 )
+GUARD_FUNCTIONS = ("guard_refund_total", "guard_payment_refunds", "guard_refund_request")
 
 
 def upgrade() -> None:
@@ -743,4 +807,5 @@ def downgrade() -> None:
     op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.execute(f"ALTER TABLE {LEGAL_HOLD_KEY.table} DROP CONSTRAINT IF EXISTS {LEGAL_HOLD_KEY.name}")
     drop_tables(revision, TABLES)
-    op.execute(f"DROP FUNCTION IF EXISTS {where.schema}.guard_refund_total()")
+    for function in GUARD_FUNCTIONS:
+        op.execute(f"DROP FUNCTION IF EXISTS {where.schema}.{function}()")

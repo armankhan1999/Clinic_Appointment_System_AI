@@ -456,8 +456,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "name": Checked(1, "loop over the constant GUARD_FUNCTIONS"),
     },
     "migrations/tenant/versions/0025_payments_estimates.py": {
-        "{s}": Checked(3, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
+        "{s}": Checked(9, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
         "where.schema": Checked(1, _CHECKED_NEWTABLES),
+        "function": Checked(1, "loop over the constant GUARD_FUNCTIONS"),
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "LEGAL_HOLD_KEY.table": Checked(1, "the constant LEGAL_HOLD_KEY"),
         "LEGAL_HOLD_KEY.name": Checked(1, "the constant LEGAL_HOLD_KEY"),
