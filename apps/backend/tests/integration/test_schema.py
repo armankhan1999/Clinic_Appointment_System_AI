@@ -4,12 +4,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from alembic.autogenerate import compare_metadata
-from alembic.migration import MigrationContext
 from sqlalchemy import (
     BigInteger,
     Column,
-    Connection,
     Integer,
     MetaData,
     Table,
@@ -24,10 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.schema import CreateTable
 
 from clinic.config import Settings
-from clinic.db.models import AuditLog, Base, HandoffTicket, Patient, Reminder
+from clinic.db.models import AuditLog, HandoffTicket, Patient, Reminder
 from clinic.shared.tenancy import TENANT_1_ID
 
 from .factories import future_slot, make_appointment, make_doctor, make_patient
+from .test_schema_matches_models import schema_differences
 
 EXPECTED_TABLES = {
     "clinic_settings", "staff_users", "staff_sessions", "doctors", "doctor_schedules", "doctor_leaves",
@@ -43,7 +41,30 @@ EXPECTED_TABLES = {
     "branches", "departments", "branch_departments", "doctor_branches", "doctor_departments", "holidays",
     "fee_schedules", "branch_settings", "feature_switches", "tenant_branding", "translation_strings",
     "onboarding_checklists", "onboarding_imports", "tenant_identifier_patterns", "eval_cases",
+    # Revisions 0012 to 0015: consent ledger, patients, channels, voice (data LLD 3.5, 3.7, 3.15).
+    "notice_versions", "consent_records", "account_holders", "family_links",
+    "person_identifiers", "abdm_transactions", "identity_verifications", "merge_candidates",
+    "merge_decisions", "patient_change_requests", "abdm_counters", "scan_share_tokens",
+    "work_queues", "work_queue_members", "channel_accounts", "message_templates",
+    "conversations", "messages", "channel_opt_outs", "calls",
+    "outbound_cli_flags", "call_transfers", "callbacks", "interaction_summaries",
+    # Revision 0017: scheduling (data LLD 3.6).
+    "slot_holds", "his_slots", "queue_tokens", "queue_events", "doctor_delays", "waitlist_entries",
+    "waitlist_offers", "no_show_scores", "display_devices",
+    # Revisions 0019 and 0020: assistant and knowledge (data LLD 3.8, 3.9).
+    "agent_runs", "agent_interrupts", "ai_usage", "prediction_models", "reply_drafts",
+    "knowledge_documents", "knowledge_document_versions", "knowledge_chunks",
+    "knowledge_acknowledgements", "knowledge_assignments", "knowledge_gaps", "knowledge_questions",
+    "answer_feedback",
+    # Revisions 0022 and 0023: compliance and engagement (data LLD 3.15, 3.13).
+    "privacy_contacts", "rights_requests", "rights_request_events", "legal_holds",
+    "retention_policies", "retention_runs", "erasure_jobs", "erasure_steps", "breach_incidents",
+    "audit_chain", "redaction_counts", "surveys", "survey_invitations", "survey_responses",
+    "survey_response_exclusions", "capa_actions", "complaints", "complaint_events",
+    "complaint_tag_agreement", "enquiries", "enquiry_links", "referral_partners", "referrals",
 }  # fmt: skip
+
+HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")
 
 Factory = async_sessionmaker[AsyncSession]
 
@@ -60,7 +81,8 @@ async def test_every_table_exists_with_row_level_security(
             text(
                 "select c.relname, c.relrowsecurity from pg_class c "
                 "join pg_namespace n on n.oid = c.relnamespace "
-                "where n.nspname = :schema and c.relkind = 'r' and c.relname <> 'alembic_version'"
+                "where n.nspname = :schema and c.relkind in ('r', 'p') and not c.relispartition "
+                "and c.relname <> 'alembic_version'"
             ),
             {"schema": settings.db_test_schema},
         )
@@ -87,6 +109,11 @@ async def test_patients_store_only_identity_consent_and_bookkeeping(
         "consent_at", "consent_source", "registered_via",  # consent (E1-S3)
         "created_at", "updated_at", "deleted_at",  # bookkeeping and anonymisation (E1-S4)
         "tenant_id", "version",  # tenancy and row version (data LLD 1.2, 1.7; revision 0004)
+        # Revision 0013: the encrypted number and what the duplicate check compares (data LLD 3.5).
+        "phone_ct", "phone_bidx", "phone_last4", "enc_key_version", "bidx_key_version", "date_of_birth",
+        "sex", "pincode", "name_phonetic", "name_translit", "preferred_locale", "record_group",
+        "his_match_status", "abha_status", "merged_into_id", "merged_at", "consent_review_due_at",
+        "created_by", "updated_by",
     }  # fmt: skip
 
 
@@ -96,13 +123,15 @@ async def test_partial_unique_index_on_booked_slots_exists(
     async with session_factory() as session:
         indexdef = await session.scalar(
             text("select indexdef from pg_indexes where schemaname = :schema and indexname = :name"),
-            {"schema": settings.db_test_schema, "name": "ux_appt_doctor_start_booked"},
+            {"schema": settings.db_test_schema, "name": "ux_appointments_slot_active"},
         )
     assert indexdef is not None
     assert "CREATE UNIQUE INDEX" in indexdef
-    # Rebuilt by revision 0005 with tenant_id leading, same name and predicate (P2-S04-AC4).
+    # Built by revision 0018 over every status that holds a slot (data LLD 4.7).
     assert "(tenant_id, doctor_id, start_time)" in indexdef
-    assert "WHERE (status = 'booked'::text)" in indexdef
+    for status in HOLDS_A_SLOT:
+        assert f"'{status}'::text" in indexdef
+    assert "(NOT is_overbook)" in indexdef
 
 
 async def test_second_booking_for_same_doctor_and_start_is_rejected(session_factory: Factory) -> None:
@@ -265,17 +294,10 @@ async def test_one_reminder_per_appointment_and_type(session_factory: Factory) -
             await session.flush()
 
 
-def _diff(connection: Connection) -> list[Any]:
-    context = MigrationContext.configure(
-        connection, opts={"compare_type": True, "compare_server_default": False}
-    )
-    return list(compare_metadata(context, Base.metadata))
-
-
 async def test_models_match_the_migrated_schema(settings: Settings, migrator_engine: AsyncEngine) -> None:
     async with migrator_engine.connect() as conn:
         await conn.execute(text(f'set search_path to "{settings.db_test_schema}"'))
-        differences = await conn.run_sync(_diff)
+        differences = await conn.run_sync(schema_differences)
     assert differences == []
 
 

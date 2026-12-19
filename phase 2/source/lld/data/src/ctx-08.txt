@@ -426,8 +426,8 @@ c row_hash | bytea | N | |
 c sealed_at | timestamptz | N | now() |
 pk pk_audit_chain (tenant_id, chain_seq)
 uq uq_audit_chain_audit_log_id (audit_log_id)
-fk audit_log_id -> audit_log(id) restrict
-n The foreign key uses {{audit_log.id}} alone: it is a cluster-wide identity value, and the sealer checks that both rows carry the same tenant before hashing.
+fk tenant_id, audit_log_id -> audit_log(tenant_id, id) restrict
+n The foreign key carries the tenant, so a chain row can never name another tenant's audit row ({{uq_audit_log_tenant_id_id}}, 0005). {{audit_log_id}} alone is unique as well: the identity value is cluster-wide.
 
 T tenant_identifier_patterns | clinic | M | T1 | RC-CFG | none | New
 d The tenant's own identifier patterns (for example a UHID or MRN format) added to Presidio redaction (E02-S11, P6). A pattern is tested against samples before it is active; a pattern that is invalid or too complex is refused ({{pattern_invalid}}, {{pattern_too_complex}}). Created in {{0011}} (R0), not with the other compliance tables in {{0022}}, because the R0 redaction story P6-S03 loads approved patterns; the approval screen comes with E02-S11 in R1.
