@@ -63,9 +63,9 @@ _APPOINTMENTS = TypeAdapter(list[AppointmentOut])  # 409 details carry the same 
 
 # Rule M-10: Phase 1 and per-tenant key names mean the same refusal (data LLD 4.4). 0005 replaces the global
 # user-name key with ux_staff_users_tenant_username and keeps uq_clinic_info_topic's name for its
-# (tenant_id, topic) key.
+# (tenant_id, topic) key; while 0021 swaps that for one per branch and language, the new key is called _t.
 USERNAME_TAKEN_CONSTRAINTS = frozenset({"ux_staff_users_username_lower", "ux_staff_users_tenant_username"})
-TOPIC_TAKEN_CONSTRAINTS = frozenset({"uq_clinic_info_topic"})
+TOPIC_TAKEN_CONSTRAINTS = frozenset({"uq_clinic_info_topic", "uq_clinic_info_topic_t"})
 
 
 async def _page[M](

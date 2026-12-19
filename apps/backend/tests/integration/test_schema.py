@@ -48,7 +48,23 @@ EXPECTED_TABLES = {
     "work_queues", "work_queue_members", "channel_accounts", "message_templates",
     "conversations", "messages", "channel_opt_outs", "calls",
     "outbound_cli_flags", "call_transfers", "callbacks", "interaction_summaries",
+    # Revision 0017: scheduling (data LLD 3.6).
+    "slot_holds", "his_slots", "queue_tokens", "queue_events", "doctor_delays", "waitlist_entries",
+    "waitlist_offers", "no_show_scores", "display_devices",
+    # Revisions 0019 and 0020: assistant and knowledge (data LLD 3.8, 3.9).
+    "agent_runs", "agent_interrupts", "ai_usage", "prediction_models", "reply_drafts",
+    "knowledge_documents", "knowledge_document_versions", "knowledge_chunks",
+    "knowledge_acknowledgements", "knowledge_assignments", "knowledge_gaps", "knowledge_questions",
+    "answer_feedback",
+    # Revisions 0022 and 0023: compliance and engagement (data LLD 3.15, 3.13).
+    "privacy_contacts", "rights_requests", "rights_request_events", "legal_holds",
+    "retention_policies", "retention_runs", "erasure_jobs", "erasure_steps", "breach_incidents",
+    "audit_chain", "redaction_counts", "surveys", "survey_invitations", "survey_responses",
+    "survey_response_exclusions", "capa_actions", "complaints", "complaint_events",
+    "complaint_tag_agreement", "enquiries", "enquiry_links", "referral_partners", "referrals",
 }  # fmt: skip
+
+HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")
 
 Factory = async_sessionmaker[AsyncSession]
 
@@ -107,13 +123,15 @@ async def test_partial_unique_index_on_booked_slots_exists(
     async with session_factory() as session:
         indexdef = await session.scalar(
             text("select indexdef from pg_indexes where schemaname = :schema and indexname = :name"),
-            {"schema": settings.db_test_schema, "name": "ux_appt_doctor_start_booked"},
+            {"schema": settings.db_test_schema, "name": "ux_appointments_slot_active"},
         )
     assert indexdef is not None
     assert "CREATE UNIQUE INDEX" in indexdef
-    # Rebuilt by revision 0005 with tenant_id leading, same name and predicate (P2-S04-AC4).
+    # Built by revision 0018 over every status that holds a slot (data LLD 4.7).
     assert "(tenant_id, doctor_id, start_time)" in indexdef
-    assert "WHERE (status = 'booked'::text)" in indexdef
+    for status in HOLDS_A_SLOT:
+        assert f"'{status}'::text" in indexdef
+    assert "(NOT is_overbook)" in indexdef
 
 
 async def test_second_booking_for_same_doctor_and_start_is_rejected(session_factory: Factory) -> None:

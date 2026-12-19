@@ -12,6 +12,7 @@ Every tenant table has tenant_id (data LLD 1.2). The database fills it from the 
 import uuid
 from collections.abc import Callable
 from datetime import date, datetime, time
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -38,7 +39,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 
@@ -488,22 +489,50 @@ class Appointment(Base):
         UniqueConstraint("tenant_id", "id"),
         _tenant_fk("appointments", "patient_id", "patients", ondelete="RESTRICT"),
         _tenant_fk("appointments", "doctor_id", "doctors", ondelete="RESTRICT"),
-        _tenant_fk("appointments", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("appointments", "rescheduled_from", "appointments"),
         _tenant_fk("appointments", "created_by_staff_id", "staff_users"),
         _tenant_fk("appointments", "attendance_marked_by", "staff_users"),
+        _tenant_fk("appointments", "branch_id", "branches", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "department_id", "departments", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "booked_by_account_holder_id", "account_holders", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "fee_schedule_id", "fee_schedules", ondelete="RESTRICT"),
+        _tenant_fk("appointments", "overbook_approved_by", "staff_users", ondelete="RESTRICT"),
         Index("ux_appointments_tenant_ref", "tenant_id", "ref", unique=True),
+        # The double-booking guard, with the exclusion constraint ex_appointments_no_overlap (data LLD 4.7).
         Index(
-            "ux_appt_doctor_start_booked",
+            "ux_appointments_slot_active",
             "tenant_id",
             "doctor_id",
             "start_time",
             unique=True,
-            postgresql_where=text("status = 'booked'"),
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter') "
+                "AND NOT is_overbook"
+            ),
         ),
         Index("ix_appointments_patient_id_status_start_time", "patient_id", "status", "start_time"),
-        Index("ix_appointments_booked_start_time", "start_time", postgresql_where=text("status = 'booked'")),
         Index("ix_appointments_doctor_id_start_time", "doctor_id", "start_time"),
+        Index(
+            "ix_appointments_active_start",
+            "tenant_id",
+            "start_time",
+            postgresql_where=text(
+                "status IN ('pending_payment', 'pending_his', 'booked', 'booked_pay_at_counter')"
+            ),
+        ),
+        Index("ix_appointments_branch_start", "tenant_id", "branch_id", "start_time"),
+        Index(
+            "ix_appointments_hold_expiry",
+            "hold_expires_at",
+            postgresql_where=text("status = 'pending_payment'"),
+        ),
+        Index(
+            "ix_appointments_tenant_outcome",
+            "tenant_id",
+            "status",
+            "start_time",
+            postgresql_where=text("status IN ('completed', 'no_show')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -513,7 +542,6 @@ class Appointment(Base):
     )
     patient_id: Mapped[uuid.UUID]
     doctor_id: Mapped[uuid.UUID]
-    branch_id: Mapped[uuid.UUID | None]
     start_time: Mapped[datetime]
     end_time: Mapped[datetime]
     status: Mapped[str] = mapped_column(server_default=text("'booked'"))
@@ -528,6 +556,22 @@ class Appointment(Base):
     created_by_staff_id: Mapped[uuid.UUID | None]
     attendance_marked_by: Mapped[uuid.UUID | None]
     attendance_marked_at: Mapped[datetime | None]
+    branch_id: Mapped[uuid.UUID]
+    department_id: Mapped[uuid.UUID | None]
+    booked_by_account_holder_id: Mapped[uuid.UUID | None]
+    visit_type: Mapped[str] = mapped_column(server_default=text("'new'"))
+    consult_mode: Mapped[str] = mapped_column(server_default=text("'in_person'"))
+    hold_expires_at: Mapped[datetime | None]
+    fee_paise: Mapped[int | None] = mapped_column(BigInteger)
+    fee_schedule_id: Mapped[uuid.UUID | None]
+    is_overbook: Mapped[bool] = mapped_column(server_default=text("false"))
+    overbook_approved_by: Mapped[uuid.UUID | None]
+    overbook_reason: Mapped[str | None]
+    his_appointment_id: Mapped[str | None]
+    his_sync_status: Mapped[str] = mapped_column(server_default=text("'not_applicable'"))
+    his_error_code: Mapped[str | None]
+    booking_channel: Mapped[str | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     version: Mapped[int] = _version()
@@ -539,6 +583,8 @@ class Reminder(Base):
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("appointment_id", "type"),
         _tenant_fk("reminders", "appointment_id", "appointments", ondelete="RESTRICT"),
+        _tenant_fk("reminders", "notification_id", "notifications", ondelete="RESTRICT"),
+        Index("ix_reminders_tenant_created", "tenant_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -550,6 +596,10 @@ class Reminder(Base):
     last_error: Mapped[str | None]
     claimed_at: Mapped[datetime] = mapped_column(server_default=func.now())
     sent_at: Mapped[datetime | None]
+    channel: Mapped[str | None]
+    notification_id: Mapped[uuid.UUID | None]
+    patient_action: Mapped[str | None]
+    action_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -689,12 +739,21 @@ class EmergencyAlert(Base):
 
 class ClinicInfo(Base):
     __tablename__ = "clinic_info"
-    # The Phase 1 name, now per tenant: services/admin.py maps it to "topic taken" (rule M-10).
+    # The Phase 1 name, now per tenant, branch and language: services/admin.py maps it to "topic taken"
+    # (rule M-10). Two answers without a branch are equal here.
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        UniqueConstraint("tenant_id", "topic", name="uq_clinic_info_topic"),
+        UniqueConstraint(
+            "tenant_id",
+            "branch_id",
+            "topic",
+            "locale",
+            name="uq_clinic_info_topic",
+            postgresql_nulls_not_distinct=True,
+        ),
         _organisation_fk(),
         _tenant_fk("clinic_info", "updated_by", "staff_users"),
+        _tenant_fk("clinic_info", "branch_id", "branches", ondelete="RESTRICT"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -702,6 +761,8 @@ class ClinicInfo(Base):
     topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
+    branch_id: Mapped[uuid.UUID | None]
+    locale: Mapped[str] = mapped_column(server_default=text("'en'"))
     updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
@@ -712,8 +773,9 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        Index("ix_audit_log_ts", text("ts DESC")),
-        Index("ix_audit_log_patient_id_ts", "patient_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_ts", "tenant_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_patient_ts", "tenant_id", "patient_id", text("ts DESC")),
+        Index("ix_audit_log_tenant_entity", "tenant_id", "entity_type", "entity_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -727,6 +789,13 @@ class AuditLog(Base):
     result: Mapped[str]
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     request_id: Mapped[str | None]
+    entity_type: Mapped[str | None]
+    entity_id: Mapped[str | None]
+    branch_id: Mapped[uuid.UUID | None]
+    before_hash: Mapped[bytes | None]
+    after_hash: Mapped[bytes | None]
+    ip: Mapped[IPv4Address | IPv6Address | None] = mapped_column(INET)
+    user_agent: Mapped[str | None]
 
 
 class LoginFailure(Base):

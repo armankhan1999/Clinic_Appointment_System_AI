@@ -13,12 +13,14 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import CheckConstraint, Connection, Table, text
+from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from clinic.config import SchemaSet, Settings
 from clinic.db.models import Base
 from clinic.db.profiles import AppendOnlyRow
 from clinic.db.registry import metadata
+from clinic.knowledge.infra.models import HalfVec
 
 PHASE1_MODULE = "clinic.db.models"
 CONTEXT_TABLES: tuple[Table, ...] = tuple(
@@ -74,6 +76,8 @@ PARTITIONS = text(
 def schema_differences(connection: Connection) -> list[Any]:
     """Without the monthly partitions: a job creates them, and each has the shape of its parent."""
     partitions = set(connection.scalars(PARTITIONS))
+    # SQLAlchemy does not know pgvector's type: without this it warns and compares nothing.
+    ischema_names["extensions.halfvec"] = HalfVec
     context = MigrationContext.configure(
         connection,
         opts={

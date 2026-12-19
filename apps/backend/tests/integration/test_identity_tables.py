@@ -17,7 +17,13 @@ from clinic.shared.tenancy import TENANT_1_ID
 from fingerprint import TableFingerprint, fingerprint_tables
 
 from .conftest import run_alembic
-from .factories import future_slot, make_appointment, make_doctor, make_patient
+from .factories import (
+    future_slot,
+    make_appointment,
+    make_clinic_settings,
+    make_doctor,
+    make_patient,
+)
 from .isolation import ISOLATED, isolation_of
 from .test_tenant_foundation import TENANT_B_ID, reset_engines, schema_tx
 
@@ -147,6 +153,7 @@ async def test_round_trip_keeps_phase1_rows_and_refuses_to_drop_accounts(
 ) -> None:
     schema = settings.db_test_schema
     async with session_factory() as session:
+        await make_clinic_settings(session)  # 0011 makes the branch from them on the way back up
         doctor, patient = await make_doctor(session), await make_patient(session)
         await make_appointment(session, doctor=doctor, patient=patient, start=future_slot(10, 0))
         session.add(

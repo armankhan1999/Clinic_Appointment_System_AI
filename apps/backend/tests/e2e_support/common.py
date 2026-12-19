@@ -26,7 +26,7 @@ from clinic.db.session import make_engine, make_session_factory
 from clinic.domain.slots import format_time_12h
 from clinic.shared.db import install_context_guard
 from clinic.shared.db.counters import allocate_appointment_ref
-from clinic.shared.tenancy import Actor, tenant_one_scope
+from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID, Actor, tenant_one_scope
 
 MARKER = "Playwright "
 STAFF_MARKER = "e2e_tmp_"
@@ -144,6 +144,7 @@ async def add_appointments(
             ref=await allocate_appointment_ref(session),
             patient_id=patient.id,
             doctor_id=doctor.id,
+            branch_id=TENANT_1_MAIN_BRANCH_ID,
             start_time=start,
             end_time=start + length,
             status="booked",

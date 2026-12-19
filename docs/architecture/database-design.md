@@ -248,7 +248,7 @@ Single row (`id smallint PK CHECK (id = 1)`): `clinic_name`, `phone`, `address`,
 
 ## Migration and data safety
 
-- Every revision has a working `downgrade()`. `tests/integration/test_migrations.py` downgrades the test schema to base, upgrades to head, and repeats both; it is part of the default pytest run, so CI runs it against its `postgres:17` service container.
+- Every revision has a working `downgrade()`. `tests/integration/test_migrations.py` downgrades the test schema to base, upgrades to head, and repeats both; it is part of the default pytest run, so CI runs it against its `pgvector/pgvector:0.8.2-pg17` service container.
 - Migrations are applied per schema: `uv run alembic -x schema=clinic upgrade head` and `-x schema=clinic_test`.
 - The seed (`apps/backend/scripts/seed.py --target dev|test`) is separate from migrations, refuses to run when `ENV=production`, and is idempotent. It creates the clinic settings row, 3 doctors with weekly patterns (two blocks per working day, i.e. a lunch break), 5 FAQ entries, 8 synthetic patients (fictional `+1 202-555-01xx` numbers, no Telegram ID, verbal consent), and appointments for the past 7 days (completed or no-show) and the next 7 days (booked) (E7-S1-AC3, GAP-16).
 - Tests run in schema `clinic_test` as role `clinic_test_app`, which has no rights on `clinic` (D-17; `test_test_role_cannot_reach_the_dev_schema`).

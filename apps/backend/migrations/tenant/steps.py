@@ -127,8 +127,10 @@ class Steps:
         self._lock_timeout(LOCK_TIMEOUT)
 
     def replace_index(self, name: str, table: str, key: str, *, unique: bool = False) -> None:
-        """Give `name` a new definition: the new index is built beside it, then takes its name."""
+        """Give `name` a new definition: the new index is built beside it, then takes its name. A stand-in
+        that is there already may come from the other direction of an interrupted run, so it is rebuilt."""
         stand_in = f"{name}_next"
+        self.drop_index(stand_in)
         self.build_index(stand_in, table, key, unique=unique)
         self.run(
             f"replaced {name}",
@@ -159,8 +161,11 @@ class Steps:
 
     def replace_checks(self, checks: Mapping[str, tuple[str, str]]) -> None:
         """Give each check a new definition (arguments as in add_checks): the new one is validated beside it,
-        then takes its name, so the table is never without the rule."""
+        then takes its name, so the table is never without the rule. A stand-in that is there already may come
+        from the other direction of an interrupted run, so it is added again."""
         stand_ins = {f"{name}_next": check for name, check in checks.items()}
+        for name, (table, _) in stand_ins.items():
+            self.drop_constraint(table, name)
         self.add_checks(stand_ins)
         self.run(
             f"replaced {', '.join(checks)}",
