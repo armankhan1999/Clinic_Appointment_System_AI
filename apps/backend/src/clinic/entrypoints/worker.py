@@ -1,53 +1,159 @@
-"""`python -m clinic.entrypoints.worker --queues <list>`: outbox relay and queue consumers (LLD 6.8, 8.4).
+"""`python -m clinic.entrypoints.worker --queues <list>`: the outbox relay and the queue consumers (backend
+LLD 6.8, 8.3, 8.4; P4-S03-T01, P4-S01-T03).
 
-Neither the outbox relay (P4-S02) nor any queue consumer (P4-S03-T01 and later) is built yet. The worker
-validates its arguments and settings, says plainly at start that it has no work, and serves only its health
-port (WORKER_HEALTH_PORT, P1-S03-T02) until SIGTERM, so the container can be deployed and health-checked; it
-exits 0 after SIGTERM. It never serves HTTP except its health port.
+It publishes committed events from the outbox (`clinic.entrypoints.relaying`) and polls the queues named by
+`--queues` or WORKER_QUEUES, by default every queue that has a handler, WORKER_CONCURRENCY messages at a time
+(`clinic.entrypoints.polling`). It serves no HTTP except its health port (WORKER_HEALTH_PORT, P1-S03-T02),
+whose `/readyz` also reports the relay and the last successful poll of each queue. It exits 0 after SIGTERM.
+
+SUBSCRIPTIONS lists the handlers of this release; a feature adds its own. The worker refuses to start for a
+queue without one: configured and silently not consumed, it would look healthy.
+
+The only queue adapter is `LocalQueue` (decisions D-69, D-70), whose messages live in this process's memory.
+Two consequences until the SQS adapter exists. A worker must consume every queue that has a handler: the relay
+marks a row published once its messages are queued, and no other process would ever see them. And what is
+queued when the process ends is lost, so this is for development only: LOCAL_OBJECT_DIR, which the worker then
+needs, is refused in production. Without it and without a list of queues the worker serves the health port
+only, so the container can be deployed and checked.
 """
 
 import argparse
 import asyncio
-import re
 import sys
 from collections.abc import Sequence
+from typing import Final
 
 import structlog
 
-from clinic.config import WorkerSettings
-from clinic.entrypoints.lifecycle import no_work, run_process
-from clinic.entrypoints.startup import load_settings
+from clinic.config import DbTarget, WorkerSettings
+from clinic.entrypoints.lifecycle import (
+    Drain,
+    database_readiness,
+    dispose_within,
+    no_work,
+    run_process,
+    run_service,
+)
+from clinic.entrypoints.polling import QueuePolls
+from clinic.entrypoints.relaying import RelayLoop
+from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.shared.db import DbRouter
+from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.messaging.local_queue import LocalQueue
+from clinic.shared.messaging.producer import QueueProducer
+from clinic.shared.messaging.queue_table import QUEUES
+from clinic.shared.messaging.relay import OutboxRelay
+from clinic.shared.messaging.subscriptions import QueueHandlers, Subscription, subscriptions
 
 log = structlog.get_logger(__name__)
 
-_QUEUE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+SUBSCRIPTIONS: Final = subscriptions()
 
 
 def _queue_list(value: str) -> list[str]:
     names = value.split(",")
-    if not all(_QUEUE_NAME.fullmatch(name) for name in names):
-        raise argparse.ArgumentTypeError("expected comma-separated queue names such as inbox-messaging")
+    if not all(name in QUEUES for name in names):
+        raise argparse.ArgumentTypeError("expected comma-separated queue names of backend LLD 8.4")
     return names
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m clinic.entrypoints.worker")
-    parser.add_argument("--queues", type=_queue_list, default=[], help="queues to consume (backend LLD 8.4)")
+    parser.add_argument(
+        "--queues", type=_queue_list, help="queues to consume (backend LLD 8.4); replaces WORKER_QUEUES"
+    )
     return parser.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+async def relay_and_consume(
+    settings: WorkerSettings, queues: Sequence[str], handlers: Sequence[Subscription], router: DbRouter
+) -> int:
+    """The worker's work, over the databases of `router`, which it closes; returns the process exit code.
+
+    It relays to all `handlers` and reads `queues`.
+    """
+    port = LocalQueue()
+    objects = LocalObjectStore.from_settings(settings)
+    consumers = [
+        QueueHandlers(queue, handlers, port=port, sessions=router, objects=objects) for queue in queues
+    ]
+    producer = QueueProducer(port=port, objects=objects)
+    relay = OutboxRelay(producer=producer, subscriptions=handlers, router=router)
+    try:
+        async with database_readiness("worker", settings) as database:
+            polls = QueuePolls(
+                consumers,
+                concurrency=settings.worker_concurrency,
+                wait_seconds=settings.sqs_wait_time_seconds,
+                database=database,
+            )
+            return await serve(polls, RelayLoop(relay), port=settings.worker_health_port)
+    finally:
+        await dispose_within("worker", router.dispose())
+
+
+async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int) -> int:
+    """Relay and consume until SIGTERM, with the health port; returns the process exit code."""
+
+    async def work(drain: Drain) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(relay.run(drain))
+            tasks.create_task(polls.run(drain))
+
+    return await run_service(
+        "worker", port=port, probe=polls.ready, work=work, report=lambda: polls.report() | relay.report()
+    )
+
+
+def _refusal(
+    settings: WorkerSettings, queues: Sequence[str], subscribed: Sequence[str]
+) -> tuple[Sequence[str], str] | None:
+    """The queues this worker cannot start for, and why."""
+    if missing := [queue for queue in queues if queue not in subscribed]:
+        return missing, "no handler is built for these queues; take them out of --queues or WORKER_QUEUES"
+    if settings.worker_concurrency < len(queues):
+        return queues, "WORKER_CONCURRENCY must be at least the number of queues"
+    if settings.local_object_dir is None:
+        return queues, "LOCAL_OBJECT_DIR must name the folder that stands in for S3"
+    if unread := [queue for queue in subscribed if queue not in queues]:
+        return unread, (
+            "the local queue lives in this process: a worker must also consume every other queue that has a"
+            " handler, or its events are lost"
+        )
+    return None
+
+
+def main(argv: Sequence[str] | None = None, *, handlers: Sequence[Subscription] = SUBSCRIPTIONS) -> int:
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
-    log.info("process_started", process="worker", queues=args.queues, health_port=settings.worker_health_port)
-    log.warning(
-        "process_has_no_work",
+    subscribed = list(dict.fromkeys(each.queue for each in handlers))
+    queues = list(dict.fromkeys(args.queues or settings.worker_queues))
+    has_work = bool(queues) or settings.local_object_dir is not None
+    if has_work and not queues:
+        queues = subscribed
+    log.info(
+        "process_started",
         process="worker",
-        reason="no outbox relay or queue consumer is built yet; serving the health port only",
+        queues=queues,
+        concurrency=settings.worker_concurrency,
+        health_port=settings.worker_health_port,
     )
-    return asyncio.run(
-        run_process("worker", settings=settings, port=settings.worker_health_port, work=no_work)
-    )
+    if not has_work:
+        log.warning(
+            "process_has_no_work",
+            process="worker",
+            reason="LOCAL_OBJECT_DIR is not set, so there is no queue; serving the health port only",
+        )
+        return asyncio.run(
+            run_process("worker", settings=settings, port=settings.worker_health_port, work=no_work)
+        )
+    if refusal := _refusal(settings, queues, subscribed):
+        refused, reason = refusal
+        log.error("worker_refused", process="worker", queues=refused, reason=reason)
+        return EXIT_CONFIG
+    router = DbRouter.from_settings(settings, DbTarget.app(settings))
+    return asyncio.run(relay_and_consume(settings, queues, handlers, router))
 
 
 if __name__ == "__main__":

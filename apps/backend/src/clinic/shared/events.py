@@ -15,6 +15,8 @@ from types import MappingProxyType
 from typing import Final, Literal
 from uuid import UUID
 
+from clinic.shared.messaging.queue_table import queue_spec
+
 # id: a UUID; code: a short lower snake case code such as `bot` or `no_show`; time: a timezone-aware datetime,
 # stored in UTC (ADR-229). There is deliberately no kind for text.
 type FieldKind = Literal["id", "code", "time"]
@@ -38,6 +40,9 @@ class EventSchema:
     version: int
     aggregate_type: str
     fields: Mapping[str, FieldKind]  # every field is required
+    # Where the event's handlers may read it (LLD 8.2, last column). Part of the registration, so whether its
+    # events need a FIFO queue is decided once, not by each subscription (messaging/subscriptions.py).
+    queues: tuple[str, ...]
     # The payload id that, after the tenant, names the FIFO message group (`tenant_id:<id>`, LLD 8.3), for
     # events whose consumers must see one aggregate's changes in order.
     fifo_key: str | None = None
@@ -47,6 +52,12 @@ class EventSchema:
             raise ValueError(f"{self.type}: version must be 1 or more")
         if self.fifo_key is not None and self.fields.get(self.fifo_key) != "id":
             raise ValueError(f"{self.type}: fifo_key must name an id field of the payload")
+        if not self.queues:
+            raise ValueError(f"{self.type}: name at least one queue")
+        if len(set(self.queues)) != len(self.queues):
+            raise ValueError(f"{self.type}: a queue is named twice")
+        if self.fifo_key is None and any(queue_spec(queue).fifo for queue in self.queues):
+            raise ValueError(f"{self.type}: a FIFO queue needs a fifo_key for its message group")
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
 
     def serialise(self, payload: Mapping[str, object]) -> SerialisedPayload:
@@ -93,6 +104,7 @@ APPOINTMENT_BOOKED: Final = EventSchema(
         "start": "time",
         "source": "code",
     },
+    queues=("events-ordered",),
     fifo_key="appointment_id",
 )
 
