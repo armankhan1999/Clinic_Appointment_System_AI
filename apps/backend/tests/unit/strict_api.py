@@ -10,10 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.api.app import create_app
 from clinic.api.deps import SESSION_COOKIE, ApiServices
+from clinic.identity.app.staff_auth import StaffAuth, Workplace
+from clinic.platform.app.entitlements import Entitlements
 from clinic.services.admin import AdminService
 from clinic.services.staff_auth import Role, StaffAuthService, StaffPrincipal, csrf_token_for
 from clinic.services.staff_ops import StaffOpsService
+from clinic.shared.tenancy import TENANT_1_ID
 
+from ..phase1_roles import phase1_access
 from .test_config import make_settings
 
 TOKEN = "session-token-for-unit-test"
@@ -58,7 +62,9 @@ class RecordingSessions(RecordingService):
 class RecordingAuth(RecordingService):
     def __init__(self, role: Role) -> None:
         super().__init__()
-        self.principal = StaffPrincipal(uuid.UUID(ANY_ID), "asha", "Asha", role, uuid.uuid4())
+        self.principal = StaffPrincipal(
+            uuid.UUID(ANY_ID), "asha", "Asha", role, uuid.uuid4(), access=phase1_access(role)
+        )
 
     async def authenticate(self, token: str, *, touch: bool) -> StaffPrincipal | None:
         return self.principal if token == TOKEN else None
@@ -69,13 +75,14 @@ class StrictApi:
     app: FastAPI
     client: httpx.AsyncClient
     auth: RecordingAuth
+    staff: RecordingService
     ops: RecordingService
     admin: RecordingService
     sessions: RecordingSessions
 
     @property
     def calls(self) -> list[Call]:
-        return [*self.auth.calls, *self.ops.calls, *self.admin.calls, *self.sessions.calls]
+        return [*self.auth.calls, *self.staff.calls, *self.ops.calls, *self.admin.calls, *self.sessions.calls]
 
 
 async def _ready() -> bool:
@@ -87,9 +94,17 @@ def strict_api(*, role: Role = "admin", signed_in: bool = True, real_services: b
     sessions = RecordingSessions()
     factory = cast(async_sessionmaker[AsyncSession], sessions)
     app = create_app(make_settings(), readiness=_ready, session_factory=factory)
-    auth, ops, admin = RecordingAuth(role), RecordingService(), RecordingService()
+    auth, staff, ops, admin = RecordingAuth(role), RecordingService(), RecordingService(), RecordingService()
+    entitlements = RecordingService()
+    staff.answers["workplace"] = Workplace(TENANT_1_ID, "Demo Family Clinic", (), ())
+    entitlements.answers["enabled"] = []
     services: ApiServices = app.state.services
-    services = replace(services, auth=cast(StaffAuthService, auth))
+    services = replace(
+        services,
+        auth=cast(StaffAuthService, auth),
+        staff=cast(StaffAuth, staff),
+        entitlements=cast(Entitlements, entitlements),
+    )
     if not real_services:
         services = replace(services, ops=cast(StaffOpsService, ops), admin=cast(AdminService, admin))
     app.state.services = services
@@ -97,6 +112,6 @@ def strict_api(*, role: Role = "admin", signed_in: bool = True, real_services: b
         transport=httpx.ASGITransport(app=app),
         base_url="http://testserver",
         cookies={SESSION_COOKIE: TOKEN} if signed_in else {},
-        headers={"X-CSRF-Token": csrf_token_for(TOKEN)},
+        headers={"X-CSRF-Token": csrf_token_for(TOKEN), "If-Match": '"1"'},
     )
-    return StrictApi(app, client, auth, ops, admin, sessions)
+    return StrictApi(app, client, auth, staff, ops, admin, sessions)

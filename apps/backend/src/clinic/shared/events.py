@@ -108,7 +108,16 @@ APPOINTMENT_BOOKED: Final = EventSchema(
     fifo_key="appointment_id",
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED)
+# Backend LLD 8.2 evt-session_revoked. `extent` is all or one; with one, a consumer asks again which of the
+# person's sessions still live. `reason` is the session row's revoke_reason.
+SESSION_REVOKED: Final = EventSchema(
+    type="session.revoked",
+    version=1,
+    aggregate_type="staff_user",
+    fields={"staff_user_id": "id", "extent": "code", "reason": "code"},
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, SESSION_REVOKED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

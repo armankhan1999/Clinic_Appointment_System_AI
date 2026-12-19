@@ -26,6 +26,7 @@ from clinic.services.staff_ops import StaffOpsService
 from clinic.shared.db.counters import MissingCounterError, allocate_appointment_ref, format_reference
 from clinic.shared.errors import MissingTenantContext
 
+from ..phase1_roles import phase1_access
 from .test_config import make_settings
 from .test_session_settings_guard import string_literals
 
@@ -61,7 +62,9 @@ async def test_a_session_outside_a_unit_of_work_gets_no_reference() -> None:
 
 class SignedIn:
     async def authenticate(self, _token: str, *, touch: bool) -> StaffPrincipal:
-        return StaffPrincipal(uuid4(), "reception1", "Reception", "receptionist", uuid4())
+        return StaffPrincipal(
+            uuid4(), "reception1", "Reception", "receptionist", uuid4(), access=phase1_access("receptionist")
+        )
 
 
 class NoCounter:

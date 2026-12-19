@@ -17,20 +17,31 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from clinic.agent.rate_limit import RateLimiter
-from clinic.api import routes_admin, routes_auth, routes_staff
+from clinic.api import routes_admin, routes_staff
 from clinic.api.deps import ApiServices, tenant_one_request
 from clinic.api.errors import (
     ApiError,
     api_error_handler,
     error_response,
     refused_handler,
+    staff_problem_handler,
     validation_error_handler,
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
+from clinic.identity.api import staff as routes_auth
+from clinic.identity.api import staff_members
+from clinic.identity.app.staff_auth import StaffAuth
+from clinic.identity.app.staff_directory import StaffDirectory
+from clinic.identity.infra.local_identity import LocalIdentityProvider
+from clinic.identity.infra.staff_accounts import SqlStaffAccounts
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
+from clinic.identity.infra.tenant_roles import SqlTenantRoles
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
+from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfiles
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
@@ -41,7 +52,8 @@ from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
 from clinic.shared.health import Readiness, is_ready
-from clinic.shared.problems import database_error_handler, problem_handler, shown_path
+from clinic.shared.mail import MailSender, mail_sender
+from clinic.shared.problems import database_error_handler, shown_path
 
 log = structlog.get_logger(__name__)
 
@@ -82,20 +94,33 @@ def _probe(session_factory: async_sessionmaker[AsyncSession]) -> Readiness:
 
 
 def _services(
-    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: Callable[[], datetime],
+    mail: MailSender,
 ) -> ApiServices:
     clinic_settings = ClinicSettingsService(session_factory)
     booking = BookingService(session_factory, clinic_settings, clock=clock)
     availability = AvailabilityService(session_factory, clinic_settings, clock=clock)
-    auth = StaffAuthService(
-        session_factory, secret=settings.auth_secret.get_secret_value().encode(), clock=clock
-    )
+    secret = settings.auth_secret.get_secret_value().encode()
+    platform_schema = settings.db_platform_schema
+    accounts = SqlStaffAccounts(platform_schema)
+    sessions = SqlStaffSessions(session_factory, platform_schema)
+    auth = StaffAuthService(session_factory, secret=secret, clock=clock, accounts=accounts)
     return ApiServices(
         settings=settings,
         session_factory=session_factory,
         auth=auth,
+        staff=StaffAuth(
+            session_factory,
+            LocalIdentityProvider(session_factory, platform_schema, secret=secret, mail=mail),
+            sessions,
+            accounts,
+        ),
+        directory=StaffDirectory(session_factory, accounts, SqlTenantRoles(platform_schema), sessions),
+        entitlements=Entitlements(SqlEntitlementStore(session_factory, platform_schema)),
         ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
-        admin=AdminService(session_factory, clinic_settings, auth, clock=clock),
+        admin=AdminService(session_factory, clinic_settings, auth, sessions, clock=clock),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
     )
 
@@ -106,6 +131,7 @@ def create_app(
     readiness: Readiness | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     clock: Callable[[], datetime] = utc_now,
+    mail: MailSender | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     dispose: Callable[[], Awaitable[None]] | None = None
@@ -137,19 +163,20 @@ def create_app(
         openapi_url="/api/v1/openapi.json" if development else None,
         lifespan=lifespan,
     )
-    app.state.services = _services(settings, session_factory, clock)
+    app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
     app.add_exception_handler(OperationRefusedError, refused_handler)
     # Phase 2 problem details (backend LLD 6.5). Only a missing tenant context turns a database error into a
     # problem; every other database error still reaches the generic 500 in request_context below.
-    app.add_exception_handler(ProblemError, problem_handler)
+    app.add_exception_handler(ProblemError, staff_problem_handler)
     app.add_exception_handler(DBAPIError, database_error_handler)
-    as_tenant_one = [Depends(tenant_one_request)]
-    app.include_router(routes_auth.router, prefix="/api/v1", dependencies=as_tenant_one)
-    app.include_router(routes_staff.router, prefix="/api/v1", dependencies=as_tenant_one)
-    app.include_router(routes_admin.router, prefix="/api/v1", dependencies=as_tenant_one)
+    # The tenant of each request comes from its session (current_staff); without one these fail closed.
+    app.include_router(routes_auth.router, prefix="/api/v1")
+    app.include_router(staff_members.router, prefix="/api/v1")
+    app.include_router(routes_staff.router, prefix="/api/v1")
+    app.include_router(routes_admin.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")
@@ -186,7 +213,7 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", include_in_schema=False, dependencies=as_tenant_one)
+    @app.get("/readyz", include_in_schema=False, dependencies=[Depends(tenant_one_request)])
     async def readyz() -> JSONResponse:
         # The 5 s budget every process shares (clinic.shared.health.READINESS_TIMEOUT_S).
         if await is_ready(probe):

@@ -10,7 +10,7 @@ from fastapi import FastAPI
 
 from clinic.api.app import create_app
 
-from .test_config import make_settings
+from .test_config import PRODUCTION_MAIL, make_settings
 
 
 def client(app: FastAPI) -> httpx.AsyncClient:
@@ -86,7 +86,10 @@ async def test_api_docs_only_in_development() -> None:
         assert (await c.get("/api/v1/openapi.json")).status_code == 200
     test_ca = Path(__file__).with_name("fixtures") / "test-ca.pem"  # production requires verify-full TLS
     async with client(
-        create_app(make_settings(env="production", db_ssl_root_cert=test_ca), readiness=ready)
+        create_app(
+            make_settings(env="production", db_ssl_root_cert=test_ca, **PRODUCTION_MAIL),
+            readiness=ready,
+        )
     ) as c:
         assert (await c.get("/api/v1/openapi.json")).status_code == 404
         assert (await c.get("/api/v1/docs")).status_code == 404

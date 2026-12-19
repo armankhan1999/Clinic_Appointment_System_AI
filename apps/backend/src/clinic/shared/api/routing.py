@@ -61,3 +61,9 @@ class StrictRoute(APIRoute):
         if not set(methods or {"GET"}) <= METHODS_WITHOUT_BODY and not any(p.body_params for p in parts):
             own.append(Depends(_no_body))
         super().__init__(path, endpoint, dependencies=own, methods=methods, **options)
+
+
+class Phase1Route(StrictRoute):
+    """An endpoint of Phase 1. Its problem details also carry the `{"error": ...}` envelope, which the
+    dashboard reads until it parses problem details (frontend 12.13); an endpoint moves by leaving this class.
+    """

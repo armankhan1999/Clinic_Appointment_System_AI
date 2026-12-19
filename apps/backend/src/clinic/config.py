@@ -28,6 +28,7 @@ from clinic.shared.messaging.queue import MAX_WAIT_SECONDS
 from clinic.shared.messaging.queue_table import queue_spec
 
 REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
+LOCAL_MAIL_DIR = REPO_ROOT_ENV.with_name(".local-mail")  # ignored by git
 
 
 type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -35,6 +36,10 @@ type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 def _upper(value: object) -> object:
     return value.upper() if isinstance(value, str) else value
+
+
+def _blank_is_unset(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
 
 
 def _comma_separated(value: object) -> object:
@@ -283,6 +288,50 @@ class Settings(AppRoleSettings):
 
     # The staff API binds to 127.0.0.1 only; the dashboard reaches it through a same-origin rewrite.
     api_port: ListenPort = 8000
+
+    # Keeps the Phase 1 username sign-in for tenant 1 until every account there has a work email (P3-S03).
+    legacy_password_login: bool = True
+    # The mail server for staff sign-in codes and invitations. Without SMTP_HOST, development writes each mail
+    # to LOCAL_MAIL_DIR instead and every other environment refuses to send.
+    smtp_host: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    platform_email_from: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    local_mail_dir: Path = LOCAL_MAIL_DIR
+
+    @field_validator("local_mail_dir")
+    @classmethod
+    def _mail_folder_is_absolute(cls, value: Path) -> Path:
+        if not value.is_absolute():
+            raise ValueError("must be a full path, or each program would look in its own working folder")
+        return value
+
+    @field_validator("platform_email_from")
+    @classmethod
+    def _sender_is_one_address(cls, value: str | None) -> str | None:
+        if value is not None and (value.count("@") != 1 or not value.isprintable()):
+            raise ValueError("must be one address, such as SlotSense AI <no-reply@example.com>")
+        return value
+
+    @field_validator("smtp_password")
+    @classmethod
+    def _smtp_password_is_not_a_placeholder(cls, value: SecretStr | None) -> SecretStr | None:
+        return None if value is None else _not_a_placeholder(value)
+
+    @model_validator(mode="after")
+    def _mail_is_complete(self) -> Settings:
+        if (self.smtp_username is None) != (self.smtp_password is None):
+            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD are set together or not at all")
+        if self.smtp_host is not None and self.platform_email_from is None:
+            raise ValueError("SMTP_HOST needs PLATFORM_EMAIL_FROM, the sender address")
+        if self.env == "production" and self.smtp_host is None:
+            raise ValueError("SMTP_HOST is required when ENV=production: staff sign in with an emailed code")
+        if self.env == "production" and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY=none is refused when ENV=production: codes would travel in clear")
+        return self
 
     @field_validator("auth_secret")
     @classmethod

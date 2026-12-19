@@ -29,6 +29,7 @@ from clinic.config import DbTarget, Settings
 from clinic.db.models import Appointment, Doctor, EmergencyAlert, Patient, StaffUser, TenantCounter
 from clinic.db.session import connect_args, make_session_factory
 from clinic.domain.results import ResultCode
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.org.infra.models import Branch
 from clinic.services.admin import AdminService
 from clinic.services.booking import (
@@ -46,6 +47,7 @@ from clinic.shared.tenancy import TENANT_1_ID, Actor, TenantContext, tenant_scop
 from seed import run_seed
 from tests.e2e_support.common import add_appointments
 
+from ..phase1_roles import phase1_access
 from .factories import add_schedule, fictional_phone, make_appointment, make_doctor
 from .test_tenant_foundation import schema_tx
 from .test_tenant_keys import TENANT_B_ID, add_tenant_b_organisation
@@ -118,7 +120,8 @@ class Clinic:
     async def leave(self, day: date) -> list[str]:
         """Record the doctor's leave, confirmed; returns the references of the bookings it cancelled."""
         auth = StaffAuthService(self.factory, secret=bytes(32))
-        service = AdminService(self.factory, FixedSettings(self.factory), auth, clock=lambda: NOW)
+        sessions = SqlStaffSessions(self.factory, "platform")  # a leave ends no session
+        service = AdminService(self.factory, FixedSettings(self.factory), auth, sessions, clock=lambda: NOW)
         with tenant_scope(context(self.tenant_id)):
             _, cancelled = await service.create_leave(
                 self.admin, self.doctor.id, day, "Conference", confirm_affected=True
@@ -189,7 +192,14 @@ async def open_clinic(factory: Factory, tenant_id: uuid.UUID, patients: int = 1)
             )
             session.add_all([*rows, staff])
             await session.flush()
-            admin = StaffPrincipal(staff.id, "leave.admin", staff.display_name, "admin", uuid.uuid4())
+            admin = StaffPrincipal(
+                staff.id,
+                "leave.admin",
+                staff.display_name,
+                "admin",
+                uuid.uuid4(),
+                access=phase1_access("admin"),
+            )
             return Clinic(tenant_id, branch_id, factory, doctor, [row.id for row in rows], admin)
 
 

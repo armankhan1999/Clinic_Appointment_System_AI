@@ -10,7 +10,6 @@
 - The CSRF token is an HMAC of the session token, so it is bound to the session and needs no storage.
 """
 
-import asyncio
 import hashlib
 import hmac
 import re
@@ -18,12 +17,9 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
 from uuid import UUID
 
 import structlog
-from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,14 +27,22 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import LoginFailure, StaffSession, StaffUser
 from clinic.domain.results import ResultCode
+from clinic.identity.app.access import Access
+from clinic.identity.app.access import Role as Role
+from clinic.identity.app.access import StaffPrincipal as StaffPrincipal
+from clinic.identity.infra.staff_accounts import SqlStaffAccounts, StaffAccount
 from clinic.observability import safe_exception_fields
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
 from clinic.shared.db import tenant_session
+from clinic.shared.passwords import (
+    DUMMY_HASH,
+    hash_password,
+    needs_rehash,
+    verify_password,
+)
 
 log = structlog.get_logger(__name__)
-
-type Role = Literal["receptionist", "admin"]
 
 SESSION_ABSOLUTE = timedelta(hours=12)
 SESSION_IDLE = timedelta(minutes=60)
@@ -46,17 +50,9 @@ SEEN_WRITE_INTERVAL = timedelta(minutes=1)  # throttles last_seen_at writes
 LOCK_AFTER_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
 LOCK_DURATION = timedelta(minutes=15)
-MIN_PASSWORD_LENGTH = 12
 USERNAME_PATTERN = re.compile(r"^[a-z0-9._-]{3,40}$")
 MAX_USERNAME_LENGTH = 80
 FAILURE_RETENTION = timedelta(days=1)  # unknown-username rows older than this are purged
-
-_hasher = PasswordHasher()  # argon2id with the library's current recommended parameters
-_DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
-
-
-class WeakPasswordError(ValueError):
-    """The password is shorter than MIN_PASSWORD_LENGTH."""
 
 
 class InvalidUsernameError(ValueError):
@@ -81,15 +77,6 @@ def _register_failure(state: _Failures, now: datetime) -> None:
 
 
 @dataclass(frozen=True)
-class StaffPrincipal:
-    user_id: UUID
-    username: str
-    display_name: str
-    role: Role
-    session_id: UUID
-
-
-@dataclass(frozen=True)
 class LoginResult:
     code: ResultCode
     principal: StaffPrincipal | None = None
@@ -109,19 +96,6 @@ def csrf_matches(session_token: str, presented: str | None) -> bool:
     return presented is not None and hmac.compare_digest(csrf_token_for(session_token), presented)
 
 
-async def hash_password(password: str) -> str:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise WeakPasswordError(f"passwords need at least {MIN_PASSWORD_LENGTH} characters")
-    return await asyncio.to_thread(_hasher.hash, password)
-
-
-async def _verify(password_hash: str, password: str) -> bool:
-    try:
-        return await asyncio.to_thread(_hasher.verify, password_hash, password)
-    except VerifyMismatchError, VerificationError, InvalidHashError:
-        return False
-
-
 def normalise_username(username: str) -> str:
     value = username.strip().lower()
     if not USERNAME_PATTERN.fullmatch(value):
@@ -129,11 +103,11 @@ def normalise_username(username: str) -> str:
     return value
 
 
-def _principal(user: StaffUser, session_id: UUID) -> StaffPrincipal:
+def _principal(user: StaffUser, session_id: UUID, access: Access) -> StaffPrincipal:
     role: Role = "admin" if user.role == "admin" else "receptionist"
     # A password session belongs to an account with a username; the column is nullable for Cognito accounts.
     username = user.username or user.display_name
-    return StaffPrincipal(user.id, username, user.display_name, role, session_id)
+    return StaffPrincipal(user.id, username, user.display_name, role, session_id, access=access)
 
 
 class StaffAuthService:
@@ -143,12 +117,15 @@ class StaffAuthService:
         *,
         secret: bytes,
         clock: Callable[[], datetime] = utc_now,
+        accounts: SqlStaffAccounts | None = None,
     ) -> None:
+        """`accounts` reads what a signed-in person may do; scripts that only create accounts leave it out."""
         if len(secret) < 32:
             raise ValueError("the auth secret needs at least 32 bytes")
         self._session_factory = session_factory
         self._secret = secret
         self._clock = clock
+        self._accounts = accounts
 
     async def create_user(
         self, *, username: str, display_name: str, role: Role, password: str, actor_id: UUID | None
@@ -186,10 +163,10 @@ class StaffAuthService:
         self, session: AsyncSession, user: StaffUser, password_hash: str, password: str, now: datetime
     ) -> LoginResult:
         if user.locked_until is not None and user.locked_until > now:
-            await _verify(password_hash, password)  # same work as an unlocked attempt
+            await verify_password(password_hash, password)  # same work as an unlocked attempt
             self._audit(session, user.id, "staff.login", {}, ResultCode.ACCOUNT_LOCKED)
             return LoginResult(ResultCode.ACCOUNT_LOCKED, locked_until=user.locked_until)
-        if not await _verify(password_hash, password):
+        if not await verify_password(password_hash, password):
             state = _Failures(user.failed_attempts, user.first_failed_at, None)
             _register_failure(state, now)
             user.failed_attempts, user.first_failed_at = state.count, state.first_at
@@ -198,7 +175,7 @@ class StaffAuthService:
                 self._audit(session, user.id, "staff.lockout", {}, ResultCode.ACCOUNT_LOCKED)
             self._audit(session, user.id, "staff.login", {}, ResultCode.UNAUTHENTICATED)
             return LoginResult(ResultCode.UNAUTHENTICATED)
-        if _hasher.check_needs_rehash(password_hash):
+        if needs_rehash(password_hash):
             user.password_hash = await hash_password(password)
         user.failed_attempts, user.first_failed_at, user.locked_until = 0, None, None
         user.last_login_at = now
@@ -212,13 +189,14 @@ class StaffAuthService:
         session.add(staff_session)
         await session.flush()
         self._audit(session, user.id, "staff.login", {}, ResultCode.OK)
-        return LoginResult(ResultCode.OK, _principal(user, staff_session.id), token)
+        access = await self._access(session, user.id)
+        return LoginResult(ResultCode.OK, _principal(user, staff_session.id, access), token)
 
     async def _unknown_login(
         self, session: AsyncSession, username: str, password: str, now: datetime
     ) -> LoginResult:
         """Behaves exactly like a real account with a wrong password, lockout included."""
-        await _verify(_DUMMY_HASH, password)
+        await verify_password(DUMMY_HASH, password)
         key = username.strip().lower()
         if not key or len(key) > MAX_USERNAME_LENGTH:
             return LoginResult(ResultCode.UNAUTHENTICATED)  # cannot be a real username: nothing to track
@@ -282,7 +260,14 @@ class StaffAuthService:
                 return None
             if touch and now - staff_session.last_seen_at > SEEN_WRITE_INTERVAL:
                 staff_session.last_seen_at = now
-            return _principal(user, staff_session.id)
+            return _principal(user, staff_session.id, await self._access(session, user.id))
+
+    async def account(self, session: AsyncSession, staff_user_id: UUID) -> StaffAccount | None:
+        return await self._accounts.load(session, staff_user_id) if self._accounts else None
+
+    async def _access(self, session: AsyncSession, staff_user_id: UUID) -> Access:
+        account = await self.account(session, staff_user_id)
+        return account.access if account else Access()
 
     async def logout(self, session_id: UUID) -> None:
         async with tenant_session(self._session_factory) as session:

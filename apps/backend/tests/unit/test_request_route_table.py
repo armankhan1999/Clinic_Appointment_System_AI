@@ -209,10 +209,23 @@ def test_every_route_outside_the_strict_rules_is_listed_with_a_reason_and_still_
     assert all(reason.strip() for reason in NOT_STRICT_ROUTES.values())
 
 
-def test_the_walk_sees_all_35_phase1_endpoints_and_the_mounted_patient_api() -> None:
+# Added next to the 35 Phase 1 endpoints (backend LLD 7.8): each path and method.
+PHASE2_ENDPOINTS = {
+    "POST /api/v1/auth/login/resend",
+    "POST /api/v1/auth/login/verify",
+    "POST /api/v1/auth/session/tenant",
+    "GET /api/v1/roles",
+    "GET /api/v1/staff",
+    "GET /api/v1/staff/{staff_id}",
+    "PUT /api/v1/staff/{staff_id}/roles",
+}
+
+
+def test_the_walk_sees_all_35_phase1_endpoints_the_new_ones_and_the_mounted_patient_api() -> None:
     strict = [(p, c) for p, c in _routes(all_apps()["api"]) if isinstance(c.original_route, StrictRoute)]
-    phase1 = [context for path, context in strict if path.startswith("/api/v1/")]
-    assert sum(len(c.methods or ()) for c in phase1) == 35  # backend LLD 7.8
+    staff = {f"{m} {path}" for path, c in strict if path.startswith("/api/v1/") for m in c.methods or ()}
+    assert staff >= PHASE2_ENDPOINTS
+    assert len(staff - PHASE2_ENDPOINTS) == 35  # backend LLD 7.8
     assert [path for path, _ in strict if not path.startswith("/api/v1/")] == ["/api/patient/v1/tenant"]
 
 
@@ -234,7 +247,9 @@ async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_
                 errors = {e["pointer"]: e["code"] for e in answer.json()["errors"]}
                 assert errors["/nope"] == "unknown_field", f"{method} {context.path}"
             checked += len(answers)
-    assert checked == 35 + 22  # every endpoint, and a body on the 22 that are not a GET
+    new_writes = sum(not endpoint.startswith("GET ") for endpoint in PHASE2_ENDPOINTS)
+    # Every endpoint, and a body on the 22 Phase 1 ones and the new ones that are not a GET.
+    assert checked == 35 + 22 + len(PHASE2_ENDPOINTS) + new_writes
     assert api.calls == [], "nothing is written: no service method ran"
 
 

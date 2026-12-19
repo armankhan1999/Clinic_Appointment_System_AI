@@ -45,6 +45,7 @@ from .factories import add_schedule, make_clinic_settings, make_doctor, make_pat
 Factory = async_sessionmaker[AsyncSession]
 IST = ZoneInfo("Asia/Kolkata")
 NOW = datetime(2030, 1, 7, 11, 0, tzinfo=IST)  # Monday 11:00
+pytestmark = pytest.mark.usefixtures("seeded_platform")
 CONTEXT_QUERY = text("select current_setting('app.tenant_id', true), current_setting('app.actor', true)")
 
 

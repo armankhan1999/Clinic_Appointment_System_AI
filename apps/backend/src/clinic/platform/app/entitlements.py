@@ -116,6 +116,14 @@ class Entitlements:
         """The current tenant's ceiling for the limit `code`; 0 when it has none."""
         return (await self._answer(code, "limit")).limit
 
+    async def enabled(self) -> list[str]:
+        """Every switch the current tenant has, for a screen to show or hide what the plan includes. A route
+        still checks its own with `require`."""
+        slot = await self._current_slot(current_tenant())
+        features = slot.snapshot.features if slot.snapshot is not None else self._catalogue
+        switches = sorted(code for code, feature in features.items() if feature.kind == "switch")
+        return [code for code in switches if self._evaluate(slot, code, "switch").enabled]
+
     def invalidate(self, tenant_id: UUID) -> None:
         """Drop one tenant's cached rows: the handler of `tenant.entitlements_changed`, for this process.
 
@@ -124,7 +132,9 @@ class Entitlements:
         self._slots.pop(tenant_id, None)
 
     async def _answer(self, code: str, kind: FeatureKind) -> _Answer:
-        slot = await self._current_slot(current_tenant())
+        return self._evaluate(await self._current_slot(current_tenant()), code, kind)
+
+    def _evaluate(self, slot: _Slot, code: str, kind: FeatureKind) -> _Answer:
         now = self._clock()
         grant: Grant | None = None
         if slot.snapshot is not None:

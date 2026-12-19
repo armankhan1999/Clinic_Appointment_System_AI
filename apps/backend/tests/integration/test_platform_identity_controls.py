@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.config import SchemaSet, Settings
-from clinic.services.staff_auth import hash_password
+from clinic.shared.passwords import hash_password
 
 from .test_platform_identity import (
     BIND,
@@ -678,10 +678,12 @@ async def test_create_checks_every_argument_before_it_writes(owner: AsyncConnect
         {"absolute": timedelta(0)},
         {"tenant": None},
     )
-    refused = (
+    refused: tuple[dict[str, object], ...] = (
         {"tenant": closed},
         {"tenant": uuid.uuid7()},
         {"method": "password_legacy", "mfa_age": None},
+        # p006: an email-code session comes from a finished sign-in attempt, never from this function.
+        {},
     )
     for overrides, code in [(each, "22023") for each in invalid] + [(each, "42501") for each in refused]:
         async with app.connect() as conn:

@@ -28,14 +28,15 @@ P002_TABLES = {
 P003_TABLES = {"features", "plans", "plan_features", "tenant_entitlements"}
 P004_TABLES = {"unrouted_webhooks"}
 P005_TABLES = {"prompt_versions", "prompt_rollouts"}
-EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES
+P006_TABLES = {"staff_identities", "staff_sign_in_locks", "staff_sign_in_attempts"}
+EXPECTED_PLATFORM_TABLES = P001_TABLES | P002_TABLES | P003_TABLES | P004_TABLES | P005_TABLES | P006_TABLES
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
     "db_clusters", "tenants", "tenant_domains", "channel_routes", "staff_identity_index", "staff_sessions",
-    "oidc_login_states",
+    "oidc_login_states", *P006_TABLES,
 }  # fmt: skip
 # T6 tables without an ops_all policy: only the owner, through definer functions, reaches them.
-OWNER_ONLY_TABLES = {"oidc_login_states"}
+OWNER_ONLY_TABLES = {"oidc_login_states"} | P006_TABLES
 # Template T2 tenant_read (data LLD 2.5): the app role reads its own tenant's rows.
 TENANT_READ_TABLES = {
     "operator_access_grants", "idp_connections", "idp_connection_domains", "tenant_entitlements",
@@ -66,6 +67,22 @@ LOOKUP_FUNCTIONS = {
     "approve_entitlement_override": {"ops"},
     "withdraw_entitlement_request": {"ops"},
     "approve_prompt_version": {"ops"},
+    "begin_staff_sign_in": {"app"},
+    "open_staff_sign_in": {"app"},
+    "renew_staff_sign_in_code": {"app"},
+    "verify_staff_sign_in_code": {"app"},
+    "finish_staff_sign_in": {"app"},
+    "switch_staff_session": {"app"},
+    "list_staff_sessions": {"app"},
+    "list_staff_tenants": {"app"},
+    "link_staff_identity": {"app"},
+    "set_staff_identity_password": {"app"},
+    "disable_staff_identity": {"app"},
+    # Internal to the sign-in functions above.
+    "lock_staff_sign_in_key": set(),
+    "lock_staff_sign_in_attempt": set(),
+    "count_staff_sign_in_failure": set(),
+    "staff_identity_of": set(),
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 

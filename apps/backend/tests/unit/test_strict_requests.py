@@ -319,7 +319,7 @@ async def test_the_accepted_values_reach_the_service_with_their_types() -> None:
         {"morning_end": "12:00", "emergency_phrases": [" fits ", " ", "..."]},
     )
     await send(api, "GET", f"/api/v1/audit?from=2030-01-07&action=faq.save&patient_id={ANY_ID}&page=2")
-    [(_, _, booking), (_, (_, changes), _), (_, audit, _)] = api.calls
+    [(_, _, booking), (_, (_, changes), _), (_, (reader, *audit), _)] = api.calls
     assert booking == {
         "doctor_id": UUID(ANY_ID),
         "start": datetime(2030, 1, 9, 4, 0, tzinfo=UTC),
@@ -328,14 +328,16 @@ async def test_the_accepted_values_reach_the_service_with_their_types() -> None:
     }
     assert changes == {"morning_end": time(12), "emergency_phrases": ["fits"]}
     filters = {"from": date(2030, 1, 7), "to": None, "actor_type": None, "action": "faq.save"}
-    assert audit == (filters | {"patient_id": UUID(ANY_ID)}, 2, 50)
+    assert audit == [filters | {"patient_id": UUID(ANY_ID)}, 2, 50]
+    assert reader == api.auth.principal
 
 
 async def test_the_dates_at_the_edge_of_the_range_are_accepted() -> None:
     api = strict_api()
     for day in (MIN_DATE, MAX_DATE):
         await send(api, "GET", f"/api/v1/metrics/weekly?week_start={day.isoformat()}")
-    assert [args for _, args, _ in api.calls] == [(MIN_DATE,), (MAX_DATE,)]
+    principal = api.auth.principal
+    assert [args for _, args, _ in api.calls] == [(principal, MIN_DATE), (principal, MAX_DATE)]
 
 
 async def test_the_stored_schedule_is_answered_in_the_shape_it_is_saved_in() -> None:
@@ -525,3 +527,16 @@ async def test_sign_in_and_role_are_checked_before_the_request_is_validated() ->
         assert (await receptionist.client.get(path)).status_code == 403
     assert (await stranger.client.post("/api/v1/doctors", json={"nope": 1})).status_code == 401
     assert (await receptionist.client.post("/api/v1/doctors", json={"nope": 1})).status_code == 403
+
+
+async def test_a_refusal_on_a_phase1_endpoint_keeps_the_envelope_that_the_dashboard_reads() -> None:
+    """Until the dashboard reads problem details (frontend 12.13), a Phase 1 endpoint answers both shapes."""
+    receptionist = strict_api(role="receptionist")
+    phase1 = await receptionist.client.get("/api/v1/settings")
+    phase2 = await receptionist.client.get(f"/api/v1/staff/{ANY_ID}")
+    assert (phase1.status_code, phase2.status_code) == (403, 403)
+    old, new = phase1.json(), phase2.json()
+    assert set(old) == PROBLEM_KEYS - {"errors"} | {"error"}
+    assert old["error"] == {"code": "FORBIDDEN", "message": old["detail"], "request_id": old["request_id"]}
+    assert (new["code"], set(new)) == ("FORBIDDEN", PROBLEM_KEYS - {"errors"})
+    assert receptionist.calls == []

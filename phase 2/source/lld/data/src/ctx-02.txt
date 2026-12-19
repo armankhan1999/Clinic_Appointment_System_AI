@@ -130,19 +130,84 @@ c last_seen_at | timestamptz | N | now() | drives the idle timeout
 c created_ip | inet | Y | |
 c user_agent | text | Y | | at most 300 characters
 c revoked_at | timestamptz | Y | |
-c revoke_reason | text | Y | | {{logout}}, {{idle}}, {{admin}}, {{mfa_reset}}, {{offboarded}}, {{tenant_suspended}}
+c revoke_reason | text | Y | | {{logout}}, {{idle}}, {{admin}}, {{mfa_reset}}, {{offboarded}}, {{tenant_suspended}}; from {{p006}} also {{role_changed}} (P3-S06-AC3), {{tenant_switched}} (P2-S02-AC4), {{password_changed}}
+c sign_in_attempt_id | uuid | Y | | {{p006}}: the finished [[staff_sign_in_attempts]] row of a {{password_otp}} session; no foreign key, because attempts are deleted after a day
+c switched_from_id | uuid | Y | | {{p006}}: the session this one replaced when its holder switched tenant
 pk pk_staff_sessions (id)
 uq uq_staff_sessions_token_hash (token_hash)
 ix ix_staff_sessions_tenant_user (tenant_id, staff_user_id) WHERE revoked_at IS NULL -- list and revoke a user's sessions (P3-S06, P3-S07)
 ix ix_staff_sessions_expires_at (expires_at)
+uq ux_staff_sessions_sign_in_attempt (sign_in_attempt_id) WHERE switched_from_id IS NULL -- one session per finished sign-in
+uq ux_staff_sessions_switched_from (switched_from_id) -- a session is switched once
 fk tenant_id -> platform.tenants(id) restrict
 ck ck_staff_sessions_auth_method CHECK (auth_method IN ('cognito', 'cognito_federated', 'password_otp', 'password_legacy'))
 ck ck_staff_sessions_cognito_sub CHECK ((auth_method IN ('cognito', 'cognito_federated')) = (cognito_sub IS NOT NULL) AND char_length(cognito_sub) BETWEEN 1 AND 128)
 ck ck_staff_sessions_mfa CHECK (auth_method <> 'password_otp' OR mfa_at IS NOT NULL)
+ck ck_staff_sessions_sign_in_attempt CHECK ((auth_method = 'password_otp') = (sign_in_attempt_id IS NOT NULL))
 tr staff_sessions_guard BEFORE UPDATE EXECUTE FUNCTION guard_staff_session() -- a revoked session keeps its {{revoked_at}} and {{revoke_reason}}
 n Runtime roles have no table privilege. They call {{platform.resolve_staff_session(token_hash, idle_timeout, touch_after)}}, {{create_staff_session(...)}} and {{revoke_staff_session(...)}} (section <a href="#s2-5">2.5</a>, T6) and {{list_staff_sessions(staff_user_id)}}; revoke and list take the tenant from the caller's context, so an admin sees and revokes only their own tenant's sessions. An MFA reset or deprovisioning revokes every session of the user in the same request (P3-S02-AC3, P3-S07). Rows are deleted 30 days after expiry or revocation; sign-in and sign-out events stay in the tenant's [[audit_log]].
 n The idle limit and the activity interval are arguments, so they stay in service configuration as in Phase 1 ({{services/staff_auth.py:42-44}}). {{resolve_staff_session}} returns no row for a revoked session or one past {{expires_at}}. For a session idle longer than {{idle_timeout}} it also sets {{revoked_at}} with {{revoke_reason = 'idle'}} and returns no row (P3-S01-AC3). It moves {{last_seen_at}} only when that is older than {{touch_after}}, so activity is written at most once per interval; a NULL {{touch_after}} checks the session without counting as activity, so a background poll cannot keep an idle session alive. SQLSTATE 22023 is raised for an {{idle_timeout}} that is NULL, not positive or over 60 minutes, and for a {{touch_after}} that is given but not between zero and {{idle_timeout}}. {{create_staff_session}} checks every argument before it writes, with fixed messages: SQLSTATE 22023 for an unknown method, a token hash that is not 32 bytes, an MFA time in the future, {{password_otp}} without one, or an absolute limit outside (0, 12 hours]; SQLSTATE 42501 for a tenant that is not {{active}} in the catalog, {{password_legacy}} for any tenant but tenant 1, or a Cognito method without an active identity link. So a CHECK never puts the stored row in an error, and the backend also drops the driver's DETAIL text from logs ({{shared/observability.py}}). The ops role may update only {{revoked_at}} and {{revoke_reason}}. Created by platform revision {{p002}} (P3-S01-T02).
+n From {{p006}} on, {{create_staff_session}} refuses {{password_otp}} (SQLSTATE 42501): {{finish_staff_sign_in}} opens those sessions from a verified attempt. {{switch_staff_session(token_hash, session_id, staff_user_id, new_token_hash)}} revokes the caller's session and opens one in the tenant of the transaction context, only when one subject has an active link to both accounts; the new session keeps the old {{expires_at}}, so switching never lengthens a sign-in. {{revoke_staff_session}} without a session id also closes a sign-in that is waiting for its code. {{list_staff_sessions}} returns at most 100 live sessions and never a token hash; {{list_staff_tenants(staff_user_id)}} returns the tenants where the same subject has an active account, for the tenant switcher. All of these are executable by {{clinic_app}} only.
 n Phase 1's {{clinic.staff_sessions}} keeps serving legacy password sign-in until every staff member has moved to Cognito (P3-S03); contract migration {{0028}} then drops it. While both exist they share a name in two schemas, the one exception to the unique-name rule of section <a href="#s1-1">1.1</a>.
+
+T staff_identities | platform | M | T6 only, no {{ops_all}} | RC-ID | personal | New (D-77), until Cognito | identity
+d One person's sign-in across hospitals: work email and password hash. It is the local stand-in for a Cognito user while there is no cloud account (D-69, D-77). Its subject, {{local:<id>}}, goes where a Cognito subject goes ([[staff_identity_index]], [[staff_users]]), so callers do not change when Cognito takes over.
+c id | uuid | N | gen_random_uuid() |
+c email | text | N | | work email, lower case
+c password_hash | text | Y | | argon2id in PHC format; NULL until the invited person sets a password, and after the identity is disabled
+c password_set_at | timestamptz | Y | |
+c status | text | N | 'active' | {{active}}, {{disabled}}
+c created_at | timestamptz | N | now() |
+c updated_at | timestamptz | N | now() |
+pk pk_staff_identities (id)
+uq ux_staff_identities_email (email) WHERE status = 'active' -- a returning person gets a new identity
+ck ck_staff_identities_email CHECK (email = lower(email) AND char_length(email) BETWEEN 3 AND 254 AND position('@' IN email) > 1)
+ck ck_staff_identities_password_hash CHECK (char_length(password_hash) <= 255 AND password_hash ~ '<argon2id PHC pattern>')
+ck ck_staff_identities_password CHECK ((password_hash IS NULL) = (password_set_at IS NULL) AND (status = 'active' OR password_hash IS NULL))
+ck ck_staff_identities_status CHECK (status IN ('active', 'disabled'))
+n Platform revision {{p006}}. No role has a privilege or a policy on this table, the ops role included. The hash leaves it through {{begin_staff_sign_in}} only: PostgreSQL has no argon2id, so the API's verifier needs the hash, and compares a dummy hash when the function returns none. {{link_staff_identity(staff_user_id, email)}}, {{set_staff_identity_password(staff_user_id, password_hash)}} (revokes every session of the person) and {{disable_staff_identity(staff_user_id)}} act for the tenant of the transaction context; a person who still works at another hospital keeps the identity. EXECUTE on each: {{clinic_app}} only.
+
+T staff_sign_in_locks | platform | X | T6 only, no {{ops_all}} | RC-TMP | none | New (D-77), until Cognito | identity
+d Counts failed passwords and codes per typed email: five within 15 minutes lock sign-in for 15 minutes (P3-S02-AC2). The key is an HMAC of the email under {{AUTH_SECRET}}, written for known and unknown emails alike, so a lock tells nothing about which accounts exist.
+c lock_key | bytea | N | | HMAC-SHA-256 of the lower-case email
+c failures | smallint | N | 0 | 0 to 5
+c window_started_at | timestamptz | Y | | the first failure of the window
+c locked_until | timestamptz | Y | | set with the fifth failure
+c updated_at | timestamptz | N | now() |
+pk pk_staff_sign_in_locks (lock_key)
+ix ix_staff_sign_in_locks_updated_at (updated_at)
+ck ck_staff_sign_in_locks_lock_key CHECK (octet_length(lock_key) = 32)
+ck ck_staff_sign_in_locks_failures CHECK (failures BETWEEN 0 AND 5)
+ck ck_staff_sign_in_locks_window CHECK ((failures = 0) = (window_started_at IS NULL))
+ck ck_staff_sign_in_locks_locked_until CHECK ((failures = 5) = (locked_until IS NOT NULL) AND locked_until <= updated_at + interval '15 minutes')
+n Every sign-in function locks this row first, so requests for one email run one after the other. A try is counted before the password is checked, so parallel guesses cannot outrun the counter; a right password gets its try back, and only a finished sign-in clears the count. Rows older than a day are deleted 100 at a time by {{begin_staff_sign_in}}.
+
+T staff_sign_in_attempts | platform | X | T6 only, no {{ops_all}} | RC-TMP | none | New (D-77), until Cognito | identity
+d One sign-in between its password and its session: the keyed hash of the emailed code, its tries, and when it was verified and used.
+c id | uuid | N | | UUIDv7 from the app; the browser holds it while the person types the code
+c identity_id | uuid | N | |
+c lock_key | bytea | N | | as [[staff_sign_in_locks]]
+c code_hash | bytea | N | | HMAC-SHA-256 of the attempt id and the code under {{AUTH_SECRET}}; the code itself is never stored
+c tries | smallint | N | 0 | wrong codes, at most 5
+c codes_sent | smallint | N | 1 | at most 3, 30 seconds apart
+c code_sent_at | timestamptz | N | |
+c expires_at | timestamptz | N | | 10 minutes after the last code was sent
+c created_at | timestamptz | N | |
+c verified_at | timestamptz | Y | | the right code was entered; set once
+c consumed_at | timestamptz | Y | | the session was opened, within two minutes of {{verified_at}}; set once
+c closed_at | timestamptz | Y | | replaced by a newer sign-in, locked, or ended by an administrator
+pk pk_staff_sign_in_attempts (id)
+uq ux_staff_sign_in_attempts_live (identity_id) WHERE consumed_at IS NULL AND closed_at IS NULL -- one live attempt per identity
+ix ix_staff_sign_in_attempts_identity_id (identity_id, created_at)
+ix ix_staff_sign_in_attempts_created_at (created_at)
+fk identity_id -> platform.staff_identities(id) cascade
+ck ck_staff_sign_in_attempts_hashes CHECK (octet_length(lock_key) = 32 AND octet_length(code_hash) = 32)
+ck ck_staff_sign_in_attempts_tries CHECK (tries BETWEEN 0 AND 5)
+ck ck_staff_sign_in_attempts_codes_sent CHECK (codes_sent BETWEEN 1 AND 3)
+ck ck_staff_sign_in_attempts_expires_at CHECK (code_sent_at >= created_at AND expires_at > code_sent_at AND expires_at <= code_sent_at + interval '10 minutes')
+ck ck_staff_sign_in_attempts_verified_at CHECK (verified_at >= code_sent_at AND verified_at <= expires_at)
+ck ck_staff_sign_in_attempts_consumed_at CHECK (consumed_at IS NULL OR (verified_at IS NOT NULL AND closed_at IS NULL AND consumed_at >= verified_at AND consumed_at <= verified_at + interval '2 minutes'))
+n Four functions move an attempt, all executable by {{clinic_app}} only: {{begin_staff_sign_in(lock_key, email)}} counts the try and returns the lock or the password hash; {{open_staff_sign_in(attempt_id, identity_id, lock_key, code_hash)}} opens the attempt after a right password, at most ten codes per identity in 15 minutes; {{renew_staff_sign_in_code(attempt_id, code_hash)}} replaces the code; {{verify_staff_sign_in_code(attempt_id, code_hash)}} answers {{verified}}, {{wrong}}, {{locked}} or {{gone}}. {{finish_staff_sign_in(...)}} then uses the attempt and opens the [[staff_sessions]] row in the tenant of the transaction context. An unknown, used, replaced and expired attempt get one answer, {{gone}}. The helpers {{lock_staff_sign_in_key}}, {{lock_staff_sign_in_attempt}}, {{count_staff_sign_in_failure}} and {{staff_identity_of}} have no grant. Rows older than a day are deleted 100 at a time by {{begin_staff_sign_in}}.
 
 T login_failures | clinic | X | T1 | RC-TMP | none | Phase 1 ({{0003_login_failures.py:37-46}}), retired in contract {{0028}}
 d Lockout state for legacy password sign-in with unknown user names, keyed by an HMAC of the user name. Not used once every tenant signs in through Cognito.

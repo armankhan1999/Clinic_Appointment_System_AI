@@ -3,6 +3,7 @@
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,6 +17,7 @@ from .factories import add_schedule, make_appointment, make_clinic_settings, mak
 Factory = async_sessionmaker[AsyncSession]
 IST = ZoneInfo("Asia/Kolkata")
 NOW = datetime(2030, 1, 14, 8, 0, tzinfo=IST)  # Monday
+pytestmark = pytest.mark.usefixtures("seeded_platform")
 
 
 def at(day: int, hour: int, minute: int = 0) -> datetime:
@@ -293,6 +295,28 @@ async def test_a_taken_username_is_a_conflict_not_a_server_error(
     assert duplicate.status_code == 409, duplicate.text
     assert duplicate.json()["error"]["code"] == "CONFLICT"
     assert "already" in duplicate.json()["error"]["message"].lower()
+
+
+async def test_a_new_role_or_a_switched_off_account_ends_the_users_sessions(
+    settings: Settings, session_factory: Factory
+) -> None:
+    await _clinic(session_factory)
+    async with (
+        api_client(settings, session_factory, lambda: NOW) as admin,
+        api_client(settings, session_factory, lambda: NOW) as front_desk,
+    ):
+        csrf = await login(admin, "admin")
+        users = (await admin.get("/api/v1/staff-users")).json()["items"]
+        riya = f"/api/v1/staff-users/{next(u['id'] for u in users if u['username'] == 'riya')}"
+        seen = []
+        for changes in ({"role": "receptionist"}, {"role": "admin"}, {"active": False}):
+            await login(front_desk, "riya")
+            changed = await admin.patch(riya, json=changes, headers=csrf)
+            assert changed.status_code == 200, changed.text
+            if changes == {"active": False}:
+                await admin.patch(riya, json={"active": True}, headers=csrf)
+            seen.append((await front_desk.get("/api/v1/auth/me")).status_code)
+    assert seen == [200, 401, 401], "the same role changes nothing; the other two end the session for good"
 
 
 async def test_password_reset_ends_the_users_existing_sessions(

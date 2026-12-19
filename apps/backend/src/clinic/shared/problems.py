@@ -3,8 +3,8 @@
 Every body has `type` (urn:slotsense:problem:<code in kebab case>), `title`, `status`, `detail`, `instance`
 and the extensions `code`, `request_id` and `retryable`, plus the ones the error itself declares, such as
 `feature` or a VALIDATION_ERROR's `errors`; nothing else, so no data, SQL or stack trace can reach a client.
-Phase 1 endpoints keep their `{"error": ...}` envelope until they move (frontend 12.13); their 422 carries
-both shapes.
+Phase 1 endpoints (`Phase1Route`) keep their `{"error": ...}` envelope until they move (frontend 12.13): a
+problem they answer, their 422 included, carries both shapes.
 """
 
 from collections.abc import Collection
@@ -47,9 +47,14 @@ def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> 
 async def problem_handler(request: Request, exc: Exception) -> Response:
     if not isinstance(exc, ProblemError):
         raise exc
-    if isinstance(exc, MissingTenantContext):
-        _log_missing_context(request, exc.source, exc)
-    return problem_response(request, exc)
+    return answer_problem(request, exc)
+
+
+def answer_problem(request: Request, problem: ProblemError, **phase1: Any) -> JSONResponse:
+    """The answer to a raised problem; a missing tenant context is also logged, as the code bug it is."""
+    if isinstance(problem, MissingTenantContext):
+        _log_missing_context(request, problem.source, problem)
+    return problem_response(request, problem, **phase1)
 
 
 async def database_error_handler(request: Request, exc: Exception) -> Response:
