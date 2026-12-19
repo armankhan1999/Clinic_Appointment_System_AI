@@ -461,6 +461,15 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "names taken from the module constant REMINDER_COLUMNS"
         ),
     },
+    "migrations/tenant/versions/0028_agent_state_checkpoints.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "state": Checked(2, "the SchemaSet's agent_state schema, checked with newtables.checked() first"),
+        "where.schema": Checked(4, _CHECKED_NEWTABLES),
+        "table": Checked(6, "names from the module constants STATE_TABLES and TABLES"),
+        "roles.agent_state_role": Checked(5, _CHECKED_NEWTABLES),
+        "roles.maintenance_role": Checked(2, _CHECKED_NEWTABLES),
+        "TENANT_OF_THREAD": Checked(2, "module constant: template T4's condition on the thread id prefix"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
             2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"

@@ -13,9 +13,11 @@ EXPORT_COMMANDS = {
     "requirements-dev.txt": "uv export --locked --no-emit-project -o requirements-dev.txt",
 }
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
-# A package that is not on PyPI (the spaCy model, D-84) is pinned to one wheel file by URL; the wheel's file name
-# carries its version, and the hash below still covers the download.
-_WHEEL_PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) @ https://\S+/[A-Za-z0-9_.]+-([^-\s]+)-[^/\s]+\.whl(?:\s|$)")
+# A package that is not on PyPI (the spaCy model, D-84) is pinned to one wheel file by URL; the wheel's file
+# name carries its version, and the hash below still covers the download.
+_WHEEL_PIN = re.compile(
+    r"^([A-Za-z0-9][A-Za-z0-9._-]*) @ https://\S+/[A-Za-z0-9_.]+-([^-\s]+)-[^/\s]+\.whl(?:\s|$)"
+)
 
 
 def _entries(file_name: str) -> list[str]:
