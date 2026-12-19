@@ -22,7 +22,7 @@ flowchart LR
 |---|---|---|---|
 | `web` | Next.js 16 (App Router, TypeScript, Tailwind v4, shadcn/ui, TanStack Query, React Hook Form + Zod) | Staff UI. `next.config.ts` rewrites `/api/v1/*` to `http://127.0.0.1:${API_PORT}`; `proxy.ts` only redirects to `/login` when the session cookie is missing | none (only `API_PORT`) |
 | `api` | FastAPI + Pydantic + SQLAlchemy 2 (async) on uvicorn, bound to `127.0.0.1` (`api/__main__.py`) | Staff REST API, authentication, authorization, audit, `/healthz` and `/readyz` | `clinic_app` database password, `AUTH_SECRET` |
-| `bot` | python-telegram-bot 22.8 (async, long polling, private chats only) with its job queue (APScheduler) | Patient conversations and the agent loop; job `reminders` every 300 s (E4-S1-AC1) and job `outbox` every 60 s for clinic-side notices (E4-S4); logs `scheduler_heartbeat` on each reminder run | Telegram token, Gemini key, `clinic_app` database password |
+| `bot` | python-telegram-bot 22.8 (async, long polling, private chats only) with its job queue (APScheduler) | Patient conversations and the agent loop; job `reminders` every 300 s (E4-S1-AC1); since Phase 2 the worker sends clinic-side notices (E4-S4, P4-S01-T05); logs `scheduler_heartbeat` on each reminder run | Telegram token, Gemini key, `clinic_app` database password |
 | `db` | Supabase hosted Postgres 17 | Source of truth; constraints enforce double-booking and uniqueness rules | — |
 
 Both Python processes load the same `Settings` from the repository-root `.env` (`config.py`), and that class requires every secret, so the API process also has the Telegram token and Gemini key in its configuration. It never uses them: it makes no Telegram or Gemini call.
@@ -37,7 +37,7 @@ The scheduler runs **inside the bot process** because sending reminders needs th
 flowchart TB
     subgraph adapters [Adapters]
         api[api: app, routes_auth, routes_staff, routes_admin, deps, errors]
-        bot[bot: telegram_app - handlers, reminder and outbox jobs, typing status]
+        bot[bot: telegram_app - handlers, reminder job, typing status]
     end
     subgraph app [Application]
         conv[conversation: service, registration, appointment_actions]
@@ -87,7 +87,7 @@ flowchart LR
     subgraph Laptop
         S[scripts/start.ps1] --> W[web :3000 or -WebPort]
         S --> A[api 127.0.0.1:API_PORT<br/>default 8000, 8010 on the dev PC, D-27]
-        S --> B[bot + reminder and outbox jobs]
+        S --> B[bot + reminder job]
     end
     W --> A
     A --> SB[(Supabase project<br/>session pooler eu-west-3)]

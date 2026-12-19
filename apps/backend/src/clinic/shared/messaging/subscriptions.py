@@ -13,7 +13,7 @@ published to nobody.
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.events import EventSchema
@@ -24,6 +24,10 @@ from clinic.shared.object_store import ObjectStore
 
 # An SQS message group id holds 128 characters, and `<tenant id>:<aggregate id>:` takes 74 of them.
 _NAME: Final = re.compile(r"[a-z][a-z0-9_.-]{0,49}")
+
+# The database role of a handler's unit of work: clinic_app, or clinic_maintenance for the jobs of LLD 8.5
+# that delete or seal what the app role may not.
+type DatabaseRole = Literal["app", "maintenance"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +44,7 @@ class Subscription:
     queue: str
     events: tuple[EventSchema, ...]
     handler: Handler
+    role: DatabaseRole = "app"
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.name):
@@ -85,7 +90,9 @@ class QueueHandlers(QueueConsumer):
         port: QueuePort,
         sessions: SessionSource,
         objects: ObjectStore,
+        maintenance: SessionSource | None = None,
     ) -> None:
+        """`maintenance` logs in as clinic_maintenance; only handlers with that role need it."""
         super().__init__(
             name="unknown-handler",
             queue=queue,
@@ -94,12 +101,22 @@ class QueueHandlers(QueueConsumer):
             objects=objects,
             handler=_unknown_handler,
         )
+
+        def sessions_for(each: Subscription) -> SessionSource:
+            if each.role == "app":
+                return sessions
+            if maintenance is None:
+                raise ValueError(
+                    f"{each.name} runs as clinic_maintenance, which this worker cannot log in as"
+                )
+            return maintenance
+
         self._handlers = {
             each.name: QueueConsumer(
                 name=each.name,
                 queue=queue,
                 port=port,
-                sessions=sessions,
+                sessions=sessions_for(each),
                 objects=objects,
                 handler=each.handler,
                 accepts=frozenset((schema.type, schema.version) for schema in each.events),

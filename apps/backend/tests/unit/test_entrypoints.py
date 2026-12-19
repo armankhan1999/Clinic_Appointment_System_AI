@@ -3,15 +3,17 @@
 The api keeps the Phase 1 app factory. The gateway serves its health and readiness checks; its webhook routes
 come with P4-S04-T02. The worker refuses to start for a queue it cannot consume, or when events would be
 published where nobody reads them (P4-S03-T01, P4-S01-T03; test_worker_polling.py tests its poll loops,
-test_relay_loop.py its relay loop). Without queues it says plainly that it has no work, as the scheduler
-does (P4-S03-T02), and serves only its health port (P1-S03-T02). migrate upgrades the platform history, then
-the tenant one. Nothing here opens a database connection.
+test_relay_loop.py its relay loop). Without queues it says plainly that it has no work and serves only its
+health port (P1-S03-T02). The scheduler starts the runs of this release's jobs (P4-S03-T02; its loop is in
+test_scheduler.py). migrate upgrades the platform history, then the tenant one. Nothing here opens a database
+connection.
 """
 
 import json
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +21,12 @@ import httpx
 import pytest
 from alembic.script import ScriptDirectory
 
-from clinic.config import WorkerSettings
+from clinic.config import SchedulerSettings, WorkerSettings
 from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
 from clinic.shared.events import EventSchema
+from clinic.shared.jobs import Every, Job
 from clinic.shared.messaging.envelope import Envelope
 from clinic.shared.messaging.subscriptions import Subscription, subscriptions
 
@@ -265,6 +268,8 @@ class RelayAndConsume:
     def __init__(self) -> None:
         self.started: list[tuple[list[str], list[str]]] = []
         self.roles: list[str | None] = []
+        self.maintenance: list[str | None] = []
+        self.closers: list[int] = []
 
     async def __call__(
         self,
@@ -272,7 +277,12 @@ class RelayAndConsume:
         queues: Sequence[str],
         handlers: Sequence[Subscription],
         router: DbRouter,
+        maintenance: DbRouter | None = None,
+        closers: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
     ) -> int:
+        self.closers.append(len(closers))
+        if maintenance is not None:
+            self.maintenance.append(maintenance.engine_for(POOLED_ROUTE).url.username)
         self.started.append((list(queues), [each.name for each in handlers]))
         self.roles.append(router.engine_for(POOLED_ROUTE).url.username)
         return 0
@@ -284,6 +294,11 @@ def relay_and_consume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RelayA
     run = RelayAndConsume()
     monkeypatch.setattr(worker, "relay_and_consume", run)
     return run
+
+
+def start_worker(argv: list[str], handlers: Sequence[Subscription]) -> int:
+    """With these handlers only: the jobs of this release would bring their own."""
+    return worker.main(argv, handlers=handlers, items=())
 
 
 def refusals(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
@@ -305,8 +320,8 @@ def test_the_worker_refuses_to_start_for_a_queue_without_a_consumer(
 ) -> None:
     """Started, it would look healthy while nothing consumed the queue. --queues replaces WORKER_QUEUES."""
     monkeypatch.setenv("WORKER_QUEUES", variable)
-    assert worker.main(argv, handlers=()) == EXIT_CONFIG
-    assert worker.main(argv, handlers=subscribed("events-ordered")) == EXIT_CONFIG
+    assert start_worker(argv, ()) == EXIT_CONFIG
+    assert start_worker(argv, subscribed("events-ordered")) == EXIT_CONFIG
     refused = refusals(capsys)
     assert [e["queues"] for e in refused] == [["inbox-messaging", "events-ordered"], ["inbox-messaging"]]
     assert all("no handler" in e["reason"] for e in refused)
@@ -318,7 +333,7 @@ def test_the_worker_needs_a_poll_loop_for_every_queue(
 ) -> None:
     monkeypatch.setenv("WORKER_CONCURRENCY", "1")
     queues = ("events", "events-ordered")
-    assert worker.main(["--queues", ",".join(queues)], handlers=subscribed(*queues)) == EXIT_CONFIG
+    assert start_worker(["--queues", ",".join(queues)], subscribed(*queues)) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert "WORKER_CONCURRENCY" in refused["reason"]
     assert relay_and_consume.started == []
@@ -329,7 +344,7 @@ def test_the_worker_refuses_to_publish_events_into_a_memory_nobody_reads(
 ) -> None:
     """The relay would mark them published, and the local queue would take them with it when it ends."""
     handlers = subscribed("events", "events-ordered")
-    assert worker.main(["--queues", "events"], handlers=handlers) == EXIT_CONFIG
+    assert start_worker(["--queues", "events"], handlers) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert refused["queues"] == ["events-ordered"]
     assert "every other queue" in refused["reason"]
@@ -342,7 +357,7 @@ def test_the_worker_needs_the_folder_that_stands_in_for_s3(
     """Production refuses the setting (test_process_settings.py), and with it the in-memory queue."""
     monkeypatch.setenv("LOCAL_OBJECT_DIR", "")
     monkeypatch.delenv("LOCAL_OBJECT_DIR")
-    assert worker.main(["--queues", "events-ordered"], handlers=subscribed("events-ordered")) == EXIT_CONFIG
+    assert start_worker(["--queues", "events-ordered"], subscribed("events-ordered")) == EXIT_CONFIG
     [refused] = refusals(capsys)
     assert "LOCAL_OBJECT_DIR" in refused["reason"]
     assert relay_and_consume.started == []
@@ -358,7 +373,7 @@ def test_the_worker_relays_to_every_handler_and_consumes_its_queues_as_the_app_r
     """Without a list of queues it reads every queue that has a handler."""
     monkeypatch.delenv("WORKER_QUEUES", raising=False)
     handlers = subscribed("events-ordered", "events")
-    assert worker.main(argv, handlers=handlers) == 0
+    assert start_worker(argv, handlers) == 0
     queues = ["events-ordered", "events"]
     assert relay_and_consume.started == [(queues, ["tests.events-ordered", "tests.events"])]
     [role] = relay_and_consume.roles
@@ -370,24 +385,50 @@ def test_the_worker_relays_to_every_handler_and_consumes_its_queues_as_the_app_r
 
 def test_the_relay_runs_before_the_first_handler_exists(relay_and_consume: RelayAndConsume) -> None:
     """Otherwise every event since the first release would come at once with the first handler."""
-    assert worker.main([], handlers=()) == 0
+    assert start_worker([], ()) == 0
     assert relay_and_consume.started == [([], [])]
 
 
-def test_the_scheduler_says_it_has_no_schedule_and_serves_only_its_health_port(
+async def no_rows(_uow: UnitOfWork, _now: datetime) -> int:
+    return 0
+
+
+PURGE = Job("tests.purge", Every(minutes=1), "compliance", no_rows, role="maintenance")
+
+
+def test_the_runs_of_jobs_have_their_handlers_and_those_of_maintenance_its_login(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], relay_and_consume: RelayAndConsume
+) -> None:
+    """Without the password the worker would start and then dead-letter every run of such a job."""
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "")
+    assert worker.main([], handlers=(), items=(PURGE,)) == EXIT_CONFIG
+    [refused] = refusals(capsys)
+    assert (refused["queues"], "DB_MAINTENANCE_PASSWORD" in refused["reason"]) == (["jobs"], True)
+    assert relay_and_consume.started == []
+
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
+    assert worker.main([], handlers=subscribed("events"), items=(PURGE,)) == 0
+    assert relay_and_consume.started == [(["events", "jobs"], ["tests.events", "jobs.run_maintenance"])]
+    assert [role.split(".")[0] for role in relay_and_consume.maintenance if role] == ["clinic_maintenance"]
+
+
+def test_the_scheduler_names_its_jobs_and_starts_their_runs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run = RunProcess()
-    monkeypatch.setattr(scheduler, "run_process", run)
+    started: list[tuple[int, list[str]]] = []
+
+    async def schedule(settings: SchedulerSettings, items: Sequence[Job]) -> int:
+        started.append((settings.scheduler_health_port, [each.name for each in items]))
+        return 0
+
+    monkeypatch.setattr(scheduler, "schedule", schedule)
     monkeypatch.setenv("SCHEDULER_HEALTH_PORT", "8094")
-    assert scheduler.main([]) == 0
-    assert run.calls == [("scheduler", 8094, lifecycle.no_work)]
-    events = log_events(capsys.readouterr().out)
-    assert [(e["event"], e["process"], e["level"]) for e in events] == [
-        ("process_started", "scheduler", "info"),
-        ("process_has_no_work", "scheduler", "warning"),
-    ]
-    assert events[0]["health_port"] == 8094
+    assert scheduler.main([], items=(PURGE,)) == 0
+    assert started == [(8094, ["tests.purge"])]
+    [line] = log_events(capsys.readouterr().out)
+    assert (line["event"], line["process"]) == ("process_started", "scheduler")
+    assert (line["jobs"], line["health_port"]) == (["tests.purge"], 8094)
 
 
 @pytest.mark.parametrize(
@@ -479,3 +520,31 @@ def test_migrate_runs_as_a_module_and_prints_its_usage() -> None:
     )
     assert result.returncode == 0
     assert "--schema-set" in result.stdout
+
+
+def test_with_a_bot_token_the_worker_also_sends_clinic_notices(
+    relay_and_consume: RelayAndConsume, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P4-S01-T05: the notices that the bot sent until now."""
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
+    assert worker.main([]) == 0
+    [(queues, names)] = relay_and_consume.started
+    assert "notifications" in queues
+    assert "channels.send_clinic_notice" in names
+    assert relay_and_consume.closers == [1]  # the bot's HTTP client
+
+
+def test_without_a_bot_token_clinic_notices_wait_and_the_worker_says_so(
+    relay_and_consume: RelayAndConsume, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    assert worker.main([]) == 0
+    [(queues, names)] = relay_and_consume.started
+    assert "notifications" not in queues
+    assert "channels.send_clinic_notice" not in names
+    [line] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "clinic_notices_not_sent"]
+    assert line["level"] == "warning"

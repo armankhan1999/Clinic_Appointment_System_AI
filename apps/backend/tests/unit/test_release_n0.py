@@ -38,7 +38,6 @@ from clinic.observability import configure_logging
 from clinic.runtime import build_bot_runtime
 from clinic.services.admin import TOPIC_TAKEN_CONSTRAINTS, USERNAME_TAKEN_CONSTRAINTS
 from clinic.services.booking import DOUBLE_BOOKING_CONSTRAINTS, constraint_name
-from clinic.services.notifications import NotificationService
 from clinic.services.reminders import ReminderService
 from clinic.services.staff_auth import StaffAuthService, StaffPrincipal, csrf_token_for
 from clinic.shared.db import (
@@ -487,31 +486,21 @@ class FakeJob:
     async def run_once(self) -> None:
         self.seen.append(Seen(current_tenant(), entry_point_var.get()))
 
-    async def drain(self) -> int:
-        await self.run_once()
-        return 0
-
 
 async def test_scheduled_jobs_run_as_tenant_one() -> None:
     queue = FakeJobQueue()
-    reminders, outbox = FakeJob(), FakeJob()
-    schedule_jobs(
-        cast(BotApplication, FakeApplication(queue)),
-        cast(ReminderService, reminders),
-        cast(NotificationService, outbox),
-    )
+    reminders = FakeJob()
+    schedule_jobs(cast(BotApplication, FakeApplication(queue)), cast(ReminderService, reminders))
     job_context = cast(ContextTypes.DEFAULT_TYPE, None)
     await queue.jobs["reminders"](job_context)
-    await queue.jobs["outbox"](job_context)
-    for job, name in ((reminders, "reminders"), (outbox, "outbox")):
-        [one] = job.seen
-        assert one.ctx is not None
-        assert one.entry == f"job.{name}"
-        assert (one.ctx.tenant_id, one.ctx.source, one.ctx.actor.label) == (
-            TENANT_1_ID,
-            "job",
-            f"system:{name}",
-        )
+    [one] = reminders.seen
+    assert one.ctx is not None
+    assert one.entry == "job.reminders"
+    assert (one.ctx.tenant_id, one.ctx.source, one.ctx.actor.label) == (
+        TENANT_1_ID,
+        "job",
+        "system:reminders",
+    )
     with pytest.raises(MissingTenantContext):
         current_tenant()
 

@@ -117,7 +117,45 @@ SESSION_REVOKED: Final = EventSchema(
     fields={"staff_user_id": "id", "extent": "code", "reason": "code"},
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED, SESSION_REVOKED)
+# The scheduler recorded a run of a recurring job for this tenant: the worker does it as the app role, or for
+# maintenance_run as clinic_maintenance (LLD 8.5). `job_run_id` names the row of platform.job_runs.
+JOB_RUN_STARTED: Final = EventSchema(
+    type="job_run.started", version=1, aggregate_type="job_run", fields={"job_run_id": "id"}, queues=("jobs",)
+)
+MAINTENANCE_RUN_STARTED: Final = EventSchema(
+    type="maintenance_run.started",
+    version=1,
+    aggregate_type="job_run",
+    fields={"job_run_id": "id"},
+    queues=("jobs",),
+)
+
+# A one-off timer fell due (LLD 8.5, timers.py); its handler reads the row of `scheduled_jobs`.
+TIMER_FIRED: Final = EventSchema(
+    type="timer.fired",
+    version=1,
+    aggregate_type="scheduled_job",
+    fields={"scheduled_job_id": "id"},
+    queues=("jobs",),
+)
+
+# A clinic notice (E4-S4) waits to be sent: its row in `notifications` holds the rest (P4-S01-T05).
+NOTIFICATION_QUEUED: Final = EventSchema(
+    type="notification.queued",
+    version=1,
+    aggregate_type="notification",
+    fields={"notification_id": "id"},
+    queues=("notifications",),
+)
+
+EVENTS: Final = registry(
+    APPOINTMENT_BOOKED,
+    SESSION_REVOKED,
+    JOB_RUN_STARTED,
+    MAINTENANCE_RUN_STARTED,
+    TIMER_FIRED,
+    NOTIFICATION_QUEUED,
+)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:

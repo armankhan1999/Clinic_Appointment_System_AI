@@ -178,7 +178,7 @@ async def test_the_worker_and_the_scheduler_serve_a_health_port_and_report_an_un
             readiness = await client.get("/readyz")
     finally:
         await stop_if_running(child)
-    assert (readiness.status_code, readiness.json()) == (503, {"status": "unavailable"})
+    assert (readiness.status_code, readiness.json()["status"]) == (503, "unavailable")
 
 
 @POSIX_ONLY

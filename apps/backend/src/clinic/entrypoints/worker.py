@@ -6,8 +6,10 @@ It publishes committed events from the outbox (`clinic.entrypoints.relaying`) an
 (`clinic.entrypoints.polling`). It serves no HTTP except its health port (WORKER_HEALTH_PORT, P1-S03-T02),
 whose `/readyz` also reports the relay and the last successful poll of each queue. It exits 0 after SIGTERM.
 
-SUBSCRIPTIONS lists the handlers of this release; a feature adds its own. The worker refuses to start for a
-queue without one: configured and silently not consumed, it would look healthy.
+SUBSCRIPTIONS lists the handlers of this release; a feature adds its own. The runs of the recurring jobs
+(`clinic.entrypoints.jobs`) have theirs too, and so do clinic notices when TELEGRAM_BOT_TOKEN is set
+(`clinic.entrypoints.notices`); without it they wait for a worker that has it. The worker refuses to start
+for a queue without a handler: configured and silently not consumed, it would look healthy.
 
 The only queue adapter is `LocalQueue` (decisions D-69, D-70), whose messages live in this process's memory.
 Two consequences until the SQS adapter exists. A worker must consume every queue that has a handler: the relay
@@ -20,12 +22,13 @@ only, so the container can be deployed and checked.
 import argparse
 import asyncio
 import sys
-from collections.abc import Sequence
-from typing import Final
+from collections.abc import Callable, Coroutine, Sequence
+from typing import Any, Final
 
 import structlog
 
 from clinic.config import DbTarget, WorkerSettings
+from clinic.entrypoints.jobs import JOBS
 from clinic.entrypoints.lifecycle import (
     Drain,
     database_readiness,
@@ -34,10 +37,12 @@ from clinic.entrypoints.lifecycle import (
     run_process,
     run_service,
 )
+from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.shared.db import DbRouter
+from clinic.shared.jobs import Job, job_subscriptions
 from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.producer import QueueProducer
@@ -67,16 +72,23 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 async def relay_and_consume(
-    settings: WorkerSettings, queues: Sequence[str], handlers: Sequence[Subscription], router: DbRouter
+    settings: WorkerSettings,
+    queues: Sequence[str],
+    handlers: Sequence[Subscription],
+    router: DbRouter,
+    maintenance: DbRouter | None = None,
+    closers: Sequence[Callable[[], Coroutine[Any, Any, None]]] = (),
 ) -> int:
-    """The worker's work, over the databases of `router`, which it closes; returns the process exit code.
+    """The worker's work, over the databases of `router` and, for the handlers that run as clinic_maintenance,
+    of `maintenance`; it closes both, and then calls `closers`. Returns the process exit code.
 
     It relays to all `handlers` and reads `queues`.
     """
     port = LocalQueue()
     objects = LocalObjectStore.from_settings(settings)
     consumers = [
-        QueueHandlers(queue, handlers, port=port, sessions=router, objects=objects) for queue in queues
+        QueueHandlers(queue, handlers, port=port, sessions=router, objects=objects, maintenance=maintenance)
+        for queue in queues
     ]
     producer = QueueProducer(port=port, objects=objects)
     relay = OutboxRelay(producer=producer, subscriptions=handlers, router=router)
@@ -91,6 +103,10 @@ async def relay_and_consume(
             return await serve(polls, RelayLoop(relay), port=settings.worker_health_port)
     finally:
         await dispose_within("worker", router.dispose())
+        if maintenance is not None:
+            await dispose_within("worker", maintenance.dispose())
+        for close in closers:
+            await dispose_within("worker", close())
 
 
 async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int) -> int:
@@ -107,9 +123,10 @@ async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int) -> int:
 
 
 def _refusal(
-    settings: WorkerSettings, queues: Sequence[str], subscribed: Sequence[str]
+    settings: WorkerSettings, queues: Sequence[str], handlers: Sequence[Subscription]
 ) -> tuple[Sequence[str], str] | None:
     """The queues this worker cannot start for, and why."""
+    subscribed = _queues_of(handlers)
     if missing := [queue for queue in queues if queue not in subscribed]:
         return missing, "no handler is built for these queues; take them out of --queues or WORKER_QUEUES"
     if settings.worker_concurrency < len(queues):
@@ -121,17 +138,40 @@ def _refusal(
             "the local queue lives in this process: a worker must also consume every other queue that has a"
             " handler, or its events are lost"
         )
+    if settings.db_maintenance_password is None and (as_maintenance := _maintenance(handlers)):
+        return _queues_of(as_maintenance), "DB_MAINTENANCE_PASSWORD is not set, and jobs run as that role"
     return None
 
 
-def main(argv: Sequence[str] | None = None, *, handlers: Sequence[Subscription] = SUBSCRIPTIONS) -> int:
+def _queues_of(handlers: Sequence[Subscription]) -> list[str]:
+    return list(dict.fromkeys(each.queue for each in handlers))
+
+
+def _maintenance(handlers: Sequence[Subscription]) -> list[Subscription]:
+    return [each for each in handlers if each.role == "maintenance"]
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    handlers: Sequence[Subscription] | None = None,
+    items: Sequence[Job] = JOBS,
+) -> int:
+    """`handlers` replaces SUBSCRIPTIONS and the clinic notices."""
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
-    subscribed = list(dict.fromkeys(each.queue for each in handlers))
+    notices = None
+    defaults = handlers is None
+    if handlers is None:
+        handlers = SUBSCRIPTIONS
+        if settings.telegram_bot_token is not None:
+            notices = ClinicNotices()
+            handlers = (*handlers, notices.subscription)
+    handlers = subscriptions(*handlers, *job_subscriptions(items, settings.db_platform_schema))
     queues = list(dict.fromkeys(args.queues or settings.worker_queues))
     has_work = bool(queues) or settings.local_object_dir is not None
     if has_work and not queues:
-        queues = subscribed
+        queues = _queues_of(handlers)
     log.info(
         "process_started",
         process="worker",
@@ -148,12 +188,24 @@ def main(argv: Sequence[str] | None = None, *, handlers: Sequence[Subscription] 
         return asyncio.run(
             run_process("worker", settings=settings, port=settings.worker_health_port, work=no_work)
         )
-    if refusal := _refusal(settings, queues, subscribed):
+    if refusal := _refusal(settings, queues, handlers):
         refused, reason = refusal
         log.error("worker_refused", process="worker", queues=refused, reason=reason)
         return EXIT_CONFIG
     router = DbRouter.from_settings(settings, DbTarget.app(settings))
-    return asyncio.run(relay_and_consume(settings, queues, handlers, router))
+    maintenance = None
+    if _maintenance(handlers):
+        maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))
+    closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
+    if notices is not None and settings.telegram_bot_token is not None:
+        telegram = telegram_notices(settings.telegram_bot_token, router)
+        notices.connect(telegram.service)
+        closers.append(telegram.close)
+    elif defaults:
+        log.warning(
+            "clinic_notices_not_sent", reason="TELEGRAM_BOT_TOKEN is not set; they wait for a worker with it"
+        )
+    return asyncio.run(relay_and_consume(settings, queues, handlers, router, maintenance, closers))
 
 
 if __name__ == "__main__":

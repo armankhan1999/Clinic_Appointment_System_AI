@@ -53,6 +53,10 @@ class UnitOfWork:
             raise RuntimeError("the unit of work is not open; use it as 'async with UnitOfWork(...)'")
         return self._outbox
 
+    def separate(self) -> UnitOfWork:
+        """Another transaction for the same tenant and role, for what must stay when this one rolls back."""
+        return UnitOfWork(self._router, self._ctx)
+
     def _new_session(self) -> AsyncSession:
         if isinstance(self._router, DbRouter):
             return AsyncSession(self._router.engine_for(self._ctx.db_route), expire_on_commit=False)

@@ -249,7 +249,7 @@ pk pk_consumed_events (consumer, event_id)
 ck ck_consumed_events_consumer CHECK (char_length(consumer) BETWEEN 1 AND 100) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_consumed_events_consumed_at (consumed_at) -- {{0004}}
 ix ix_consumed_events_tenant_id_consumed_at (tenant_id, consumed_at) -- {{0005}}, built concurrently (rule M-4). {{0004}} created the table with no index that leads with {{tenant_id}}, which section <a href="#s2-8">2.8</a> requires of every T1 table; this one also serves the per-tenant purge
-n Deleted one day after the source queue's message retention period ends, when no redelivery can arrive.
+n Deleted one day after no redelivery can arrive: 23 days, because a second copy can spend 4 days in its source queue, 14 in the dead-letter queue and, sent back by an operator, 4 more in the source queue (backend LLD 8.4, 8.7; job {{consumed_events.purge}}).
 
 T idempotency_keys | clinic | X | T1 | RC-TMP | personal | New
 d Stored results of POST requests that carry an {{Idempotency-Key}} (ADR-222): bookings, payments and other creating calls. A repeat with the same key and the same request returns the stored response; the same key with a different request returns 409 {{idempotency_conflict}}.
@@ -290,7 +290,7 @@ uq uq_scheduled_jobs_tenant_id_id (tenant_id, id) -- {{0005}}: built concurrentl
 uq uq_scheduled_jobs_idempotency (tenant_id, idempotency_key)
 ck ck_scheduled_jobs_text CHECK (char_length(subject_type) BETWEEN 1 AND 100 AND char_length(idempotency_key) BETWEEN 1 AND 255 AND char_length(last_error) <= 2000) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_scheduled_jobs_due (due_at) WHERE status = 'scheduled'
-n The scheduler claims due rows per tenant with {{UPDATE ... SET status = 'claimed' WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED LIMIT n)}} in the same transaction that enqueues them, and publishes a queue message per row; {{done}} and {{cancelled}} rows are deleted after 7 days. Backlog P4-S08 also places reminder due times in "a {{scheduled_jobs}} table"; in this design a reminder's due time is computed at booking and claimed through [[reminders]] by the {{reminders.enqueue_due}} job, which gives the same once-only firing after downtime.
+n The job {{timers.fire_due}} claims due rows per tenant, oldest first, with {{SELECT ... FOR UPDATE SKIP LOCKED LIMIT 500}} and sets them {{claimed}} in the same transaction that writes one {{timer.fired}} outbox event per row (backend LLD 8.5); {{done}} and {{cancelled}} rows are deleted after 7 days. Backlog P4-S08 also places reminder due times in "a {{scheduled_jobs}} table"; in this design a reminder's due time is computed at booking and claimed through [[reminders]] by the {{reminders.enqueue_due}} job, which gives the same once-only firing after downtime.
 
 T dead_letters | clinic | M | T1 | RC-INT | sensitive health | New
 d Messages that failed after their retries: from an SQS dead-letter queue, an integration connector or the webhook inbox, kept for diagnosis and safe replay after a fix (P4-S06, E04-S09).

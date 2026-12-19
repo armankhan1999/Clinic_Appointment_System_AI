@@ -31,7 +31,6 @@ from clinic.db.session import make_engine
 from clinic.domain.messages import Reply
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.doctors import DoctorService
-from clinic.services.notifications import NotificationService
 from clinic.services.reminders import ReminderService
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.observability import bind_entry_point
@@ -125,12 +124,10 @@ async def test_phase1_paths_run_as_tenant_one_without_tenant_context_missing(
     schedule_jobs(
         cast(BotApplication, FakeApplication(queue)),
         ReminderService(session_factory, clinic_settings, sender, clock=lambda: NOW.astimezone(UTC)),
-        NotificationService(session_factory, clinic_settings, sender, clock=lambda: NOW.astimezone(UTC)),
     )
     job_context = cast(ContextTypes.DEFAULT_TYPE, None)
     with capture_logs() as logs:
-        for name in ("reminders", "outbox"):
-            await asyncio.create_task(queue.jobs[name](job_context), context=contextvars.Context())
+        await asyncio.create_task(queue.jobs["reminders"](job_context), context=contextvars.Context())
     assert doctors.status_code == 200
     assert faq.status_code == 200
     assert [e["event"] for e in logs if e["log_level"] == "error"] == []

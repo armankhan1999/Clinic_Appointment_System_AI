@@ -18,7 +18,6 @@ from clinic.db.models import (
     Doctor,
     EmergencyAlert,
     HandoffTicket,
-    Notification,
     Patient,
     Reminder,
 )
@@ -31,6 +30,8 @@ from clinic.services.audit import AuditService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
+from clinic.services.notifications import queue_notice
+from clinic.services.staff_auth import StaffPrincipal
 from clinic.services.staff_places import appointments_within, doctors_within, rosters_within
 from clinic.shared.db import tenant_session
 
@@ -432,14 +433,13 @@ class StaffOpsService:
             appointment.cancel_reason = reason
             patient = await session.get_one(Patient, appointment.patient_id)
             if patient.telegram_user_id is not None and patient.deleted_at is None:
-                session.add(
-                    Notification(
-                        appointment_id=appointment.id,
-                        patient_id=patient.id,
-                        kind="clinic_cancelled",
-                        reason=reason,
-                        next_attempt_at=now,
-                    )
+                queue_notice(
+                    session,
+                    appointment_id=appointment.id,
+                    patient_id=patient.id,
+                    kind="clinic_cancelled",
+                    reason=reason,
+                    now=now,
                 )
             self._audit(
                 session,

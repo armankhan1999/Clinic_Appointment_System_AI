@@ -102,6 +102,12 @@ class Drain:
     async def wait_requested(self) -> None:
         await self._requested.wait()
 
+    async def pause(self, seconds: float) -> None:
+        """Wait, but not through a shutdown."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                await self._requested.wait()
+
     @contextlib.contextmanager
     def unit(self) -> Iterator[None]:
         """One unit of work (a queue message, a job run), refused once a shutdown is requested."""

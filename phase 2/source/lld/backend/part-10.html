@@ -120,6 +120,10 @@
 <tr id="evt-erasure_step_completed"><td class="id">erasure.step_completed</td><td>every context</td><td>rights request, step, store</td><td>compliance: advance the cascade; close the request when all steps are done</td><td>erasure</td></tr>
 <tr id="evt-breach_opened"><td class="id">breach.opened</td><td>compliance</td><td>breach, severity</td><td>channels: page the DPO and SlotSense operations</td><td>events</td></tr>
 <tr id="evt-export_ready"><td class="id">export.ready</td><td>analytics</td><td>export job</td><td>channels: notify the requester</td><td>notifications</td></tr>
+<tr id="evt-job_run_started"><td class="id">job_run.started</td><td>shared (scheduler)</td><td>job run</td><td>shared: do the run as <code>clinic_app</code> (8.5)</td><td>jobs</td></tr>
+<tr id="evt-maintenance_run_started"><td class="id">maintenance_run.started</td><td>shared (scheduler)</td><td>job run</td><td>shared: do the run as <code>clinic_maintenance</code> (8.5)</td><td>jobs</td></tr>
+<tr id="evt-timer_fired"><td class="id">timer.fired</td><td>shared (scheduler)</td><td>scheduled job</td><td>shared: run the handler of the timer's kind and mark the row <code>done</code> in the same transaction (8.5)</td><td>jobs</td></tr>
+<tr id="evt-notification_queued"><td class="id">notification.queued</td><td>scheduling (Phase 1 clinic notices)</td><td>notification</td><td>channels: send the clinic notice with the tenant's bot (P4-S01-T05; E4-S4)</td><td>notifications</td></tr>
 </tbody></table></div>
 
 <h3 id="s8-3">8.3 The outbox relay publishes committed events in batches and marks them in the same transaction</h3>

@@ -215,6 +215,21 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "signature": Checked(4, "keys of the constant FUNCTIONS and INTERNAL_FUNCTIONS mappings"),
         "P002_REVOKED_CHECK": Checked(1, "module constant: p002's ck_staff_sessions_revoked"),
     },
+    "migrations/platform/versions/p007_job_runs.py": {
+        "schema": Checked(8, _FULLMATCH_SCHEMA_SET + "; 1 of them into the function templates (.format)"),
+        "app": Checked(3, _FULLMATCH_ROLE.format("roles.app_role")),
+        "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "maintenance": Checked(4, _FULLMATCH_ROLE.format("roles.maintenance_role")),
+        "roles.app_role": Checked(1, _FULLMATCH_ROLE.format("roles.app_role")),
+        "roles.maintenance_role": Checked(2, _FULLMATCH_ROLE.format("roles.maintenance_role")),
+        "SIGNATURE": Checked(3, "module constant: the signature of list_active_tenants"),
+        "{s}": Checked(
+            2, "NEW_FUNCTION and OLD_FUNCTION templates, formatted with s=schema, which _target() checks"
+        ),
+        "READ_COLUMNS": Checked(2, "module constant: the column names a runtime role reads"),
+        "START_COLUMNS": Checked(1, "module constant: the column names the scheduler writes"),
+        "END_COLUMNS": Checked(1, "module constant: the column names the worker writes"),
+    },
     "migrations/tenant/batching.py": {
         "backfill.key": Checked(3, _CHECKED_BACKFILL),
         "backfill.table": Checked(2, _CHECKED_BACKFILL),

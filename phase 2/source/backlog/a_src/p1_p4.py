@@ -1488,7 +1488,7 @@ P4 = epic(
                 ac(
                     "appointment events must stay in order per appointment",
                     "they are published",
-                    "they use a FIFO queue with message group `tenant_id:appointment_id`, and a consumer test shows two events for one appointment are never processed out of order",
+                    "they use a FIFO queue whose message group is `tenant_id:appointment_id` followed by the handler's name, so a failing handler does not hold up the others, and a consumer test shows that no handler processes two events of one appointment out of order",
                 ),
                 ac(
                     "a DLQ holds a message for more than 5 minutes",

@@ -62,7 +62,7 @@ story(
       "In `apps/backend/src/clinic/shared/messaging/`: every message carries `schema_version`; a consumer receiving an unknown version "
       "sends it to its DLQ at once with reason `unsupported_version`; on the last allowed receive the handler sends the message to the "
       "DLQ itself with attributes `tenant_id`, `event_type` and `last_error_class`; payloads above 256 KB are stored in S3 under "
-      "`<tenant_id>/` with SSE-KMS and the message carries only the object key; `events-ordered` uses group `tenant_id:appointment_id`. "
+      "`<tenant_id>/` with SSE-KMS and the message carries only the object key; `events-ordered` uses group `tenant_id:appointment_id` followed by the handler's name. "
       "Done when: P4-S02-AC1, AC2, AC4 and AC5 pass.",
       8, acs=[1, 2, 4, 5], deps=["T01", "P2-S03-T03"]),
     t("OPS", "Create the large-payload bucket with tenant prefixes and SSE-KMS",

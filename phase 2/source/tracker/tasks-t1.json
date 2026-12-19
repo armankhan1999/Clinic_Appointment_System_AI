@@ -4059,7 +4059,7 @@
       "story": "P4-S02",
       "layer": "BE",
       "title": "Build producer and consumer helpers for versions, dead-lettering and large payloads",
-      "detail": "In `apps/backend/src/clinic/shared/messaging/`: every message carries `schema_version`; a consumer receiving an unknown version sends it to its DLQ at once with reason `unsupported_version`; on the last allowed receive the handler sends the message to the DLQ itself with attributes `tenant_id`, `event_type` and `last_error_class`; payloads above 256 KB are stored in S3 under `<tenant_id>/` with SSE-KMS and the message carries only the object key; `events-ordered` uses group `tenant_id:appointment_id`. Done when: P4-S02-AC1, AC2, AC4 and AC5 pass.",
+      "detail": "In `apps/backend/src/clinic/shared/messaging/`: every message carries `schema_version`; a consumer receiving an unknown version sends it to its DLQ at once with reason `unsupported_version`; on the last allowed receive the handler sends the message to the DLQ itself with attributes `tenant_id`, `event_type` and `last_error_class`; payloads above 256 KB are stored in S3 under `<tenant_id>/` with SSE-KMS and the message carries only the object key; `events-ordered` uses group `tenant_id:appointment_id` followed by the handler's name. Done when: P4-S02-AC1, AC2, AC4 and AC5 pass.",
       "agent": "slotsense-backend-engineer",
       "estimate_h": 8,
       "depends_on": [

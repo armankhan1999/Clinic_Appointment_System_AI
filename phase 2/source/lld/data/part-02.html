@@ -101,7 +101,7 @@ GRANT EXECUTE ON FUNCTION clinic.current_tenant_id()
   <ul>
     <li><b>Why fail with an error rather than return NULL.</b> A NULL makes every policy false, so the query returns nothing and the screen looks empty. An error reaches the logs and the error budget, and an insert relying on the column default <code>clinic.current_tenant_id()</code> cannot slip through with a wrong or missing tenant.</li>
     <li><b>Parallel queries.</b> Postgres copies the leader's settings into parallel workers, so the helper is marked <code>PARALLEL SAFE</code>. The isolation suite forces a parallel plan once to prove it <span class="pill unverified">Not verified</span> until that test exists.</li>
-    <li><b>Jobs.</b> The scheduler lists active tenants through <code>platform.list_active_tenants()</code> (a definer function) and runs one transaction per tenant with that tenant's context. No job reads two tenants in one transaction.</li>
+    <li><b>Jobs.</b> The scheduler lists active and suspended tenants with their status through <code>platform.list_active_tenants()</code> (a definer function) and runs one transaction per tenant with that tenant's context. No job reads two tenants in one transaction.</li>
     <li><b>Platform operators</b> never get a cross-tenant SQL path. An approved grant makes the ops backend call the normal tenant API with <code>app.actor = 'operator:&lt;id&gt;'</code>, and every row it touches is audited into that tenant's own log (ADR-225).</li>
   </ul>
 
