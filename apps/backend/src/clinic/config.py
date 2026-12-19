@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import re
 from dataclasses import dataclass
@@ -151,9 +153,37 @@ _SQL_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 type ListenPort = Annotated[int, Field(ge=1024, le=65535)]
 
 
-class DatabaseSettings(ProcessSettings):
+LOCAL_KMS_KEY_BYTES = 32
+
+
+class LocalKeySettings(ProcessSettings):
+    """The key that stands in for the tenants' KMS keys until the cloud work (decision D-69; data LLD 5.5)."""
+
+    # Base64 of 32 random bytes. It wraps every tenant's data keys, so losing it makes their encrypted fields
+    # unreadable. Unset: encryption answers 503 until it is set (shared/crypto).
+    local_kms_key: SecretStr | None = None
+
+    @field_validator("local_kms_key")
+    @classmethod
+    def _local_key_is_32_bytes_outside_production(
+        cls, value: SecretStr | None, info: ValidationInfo
+    ) -> SecretStr | None:
+        if value is None:
+            return None
+        if info.data.get("env") == "production":
+            raise ValueError("a local key is refused when ENV=production; tenant keys come from KMS")
+        try:
+            decoded = base64.b64decode(value.get_secret_value(), validate=True)
+        except binascii.Error:
+            raise ValueError("must be base64") from None  # from None: the error would quote the value
+        if len(decoded) != LOCAL_KMS_KEY_BYTES:
+            raise ValueError(f"must be base64 of exactly {LOCAL_KMS_KEY_BYTES} bytes")
+        return value
+
+
+class DatabaseSettings(LocalKeySettings):
     """The database connection every process reads (backend LLD 11.2 "Every process"); each process adds the
-    password of the one role it logs in as."""
+    password of the one role it logs in as. Every process that reads tenant rows may open encrypted fields."""
 
     # Supabase pooler logins are `role.<project_ref>`; leave empty for a plain Postgres server (CI).
     supabase_project_ref: str = ""
