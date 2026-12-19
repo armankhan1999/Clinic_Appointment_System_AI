@@ -208,6 +208,11 @@ class AppRoleSettings(DatabaseSettings):
     """Processes that log in as clinic_app, the runtime role with DML rights only (api, worker, scheduler)."""
 
     db_app_password: SecretStr
+    # The spaCy model Presidio finds names with (backend LLD 9.8; D-84). A package name only, never a path:
+    # the redactor loads installed models and never downloads one, and without it the AI paths fail closed.
+    redaction_spacy_model: str = Field(
+        default="en_core_web_lg", pattern=r"^[a-z]{2}_core_web_(sm|md|lg|trf)$"
+    )
 
 
 class GatewaySettings(DatabaseSettings):
