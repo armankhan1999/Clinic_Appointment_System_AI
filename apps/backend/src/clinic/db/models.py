@@ -404,16 +404,78 @@ class Patient(Base):
             unique=True,
             postgresql_where=text("telegram_user_id IS NOT NULL"),
         ),
+        _tenant_fk("patients", "merged_into_id", "patients", ondelete="RESTRICT"),
+        # The duplicate guard, the search by number and the matcher's blocking keys (revision 0013).
+        Index(
+            "ix_patients_tenant_name_dob",
+            "tenant_id",
+            "record_group",
+            func.lower(text("full_name")),
+            "date_of_birth",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_patients_phone_bidx",
+            "tenant_id",
+            "phone_bidx",
+            postgresql_where=text("phone_bidx IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_match_dob",
+            "tenant_id",
+            "record_group",
+            "date_of_birth",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_patients_match_phonetic",
+            "tenant_id",
+            "record_group",
+            "name_phonetic",
+            postgresql_where=text("deleted_at IS NULL AND name_phonetic IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_match_pincode",
+            "tenant_id",
+            "record_group",
+            "pincode",
+            postgresql_where=text("deleted_at IS NULL AND pincode IS NOT NULL"),
+        ),
+        Index(
+            "ix_patients_consent_review",
+            "tenant_id",
+            postgresql_where=text("consent_review_due_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
     phone: Mapped[str | None]
+    # phone again, encrypted, with its blind index: written by the job backfill_account_holders (E06-S01-T03).
+    phone_ct: Mapped[bytes | None]
+    phone_bidx: Mapped[bytes | None]
+    phone_last4: Mapped[str | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    bidx_key_version: Mapped[int | None] = mapped_column(SmallInteger)
     full_name: Mapped[str | None]
+    name_phonetic: Mapped[str | None]
+    name_translit: Mapped[str | None]
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    sex: Mapped[str | None]
+    pincode: Mapped[str | None]
+    preferred_locale: Mapped[str | None]
     consent_at: Mapped[datetime | None]
     consent_source: Mapped[str | None]
+    consent_review_due_at: Mapped[datetime | None]
     registered_via: Mapped[str]
+    his_match_status: Mapped[str] = mapped_column(server_default=text("'none'"))
+    abha_status: Mapped[str] = mapped_column(server_default=text("'none'"))
+    record_group: Mapped[str] = mapped_column(server_default=text("'default'"))
+    merged_into_id: Mapped[uuid.UUID | None]
+    merged_at: Mapped[datetime | None]
+    created_by: Mapped[uuid.UUID | None]
+    updated_by: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     deleted_at: Mapped[datetime | None]
@@ -495,9 +557,27 @@ class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
-        UniqueConstraint("appointment_id", "kind"),
+        # Phase 1's rule of one cancellation notice per appointment; later kinds may repeat.
+        Index(
+            "ux_notifications_once",
+            "tenant_id",
+            "appointment_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("kind IN ('clinic_cancelled', 'doctor_leave')"),
+        ),
+        Index(
+            "ux_notifications_idempotency",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
         _tenant_fk("notifications", "appointment_id", "appointments", ondelete="RESTRICT"),
         _tenant_fk("notifications", "patient_id", "patients", ondelete="RESTRICT"),
+        _tenant_fk("notifications", "account_holder_id", "account_holders", ondelete="RESTRICT"),
+        _tenant_fk("notifications", "staff_user_id", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("notifications", "template_id", "message_templates", ondelete="RESTRICT"),
         Index(
             "ix_notifications_pending_next_attempt_at",
             "next_attempt_at",
@@ -507,8 +587,10 @@ class Notification(Base):
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
-    appointment_id: Mapped[uuid.UUID]
-    patient_id: Mapped[uuid.UUID]
+    appointment_id: Mapped[uuid.UUID | None]
+    patient_id: Mapped[uuid.UUID | None]
+    account_holder_id: Mapped[uuid.UUID | None]
+    staff_user_id: Mapped[uuid.UUID | None]
     kind: Mapped[str]
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'pending'"))
@@ -517,6 +599,15 @@ class Notification(Base):
     last_error: Mapped[str | None]
     created_at: Mapped[datetime] = _created_at()
     sent_at: Mapped[datetime | None]
+    channel: Mapped[str | None]
+    fallback_chain: Mapped[list[str]] = mapped_column(server_default=text("'{whatsapp,sms}'::text[]"))
+    template_id: Mapped[uuid.UUID | None]
+    variables_ct: Mapped[bytes | None]
+    enc_key_version: Mapped[int | None] = mapped_column(SmallInteger)
+    message_id: Mapped[uuid.UUID | None]  # no foreign key: messages is partitioned
+    idempotency_key: Mapped[str | None]
+    urgency: Mapped[str] = mapped_column(server_default=text("'normal'"))
+    not_before: Mapped[datetime | None]
 
 
 class HandoffTicket(Base):
@@ -528,18 +619,33 @@ class HandoffTicket(Base):
         _tenant_fk("handoff_tickets", "resolved_by", "staff_users"),
         Index(
             "ux_handoff_tickets_open_per_patient",
+            "tenant_id",
             "patient_id",
             unique=True,
-            postgresql_where=text("status = 'open'"),
+            postgresql_where=text("status IN ('open', 'claimed') AND patient_id IS NOT NULL"),
         ),
+        Index("ix_handoff_tickets_queue", "tenant_id", "work_queue_id", "status", "sla_due_at"),
+        Index("ix_handoff_tickets_branch", "tenant_id", "branch_id", "status"),
+        _tenant_fk("handoff_tickets", "conversation_id", "conversations", ondelete="RESTRICT"),
+        _tenant_fk("handoff_tickets", "work_queue_id", "work_queues", ondelete="RESTRICT"),
+        _tenant_fk("handoff_tickets", "assigned_staff_user_id", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("handoff_tickets", "summary_id", "interaction_summaries", ondelete="RESTRICT"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     tenant_id: Mapped[uuid.UUID] = _tenant_id()
-    patient_id: Mapped[uuid.UUID]
+    patient_id: Mapped[uuid.UUID | None]
+    conversation_id: Mapped[uuid.UUID | None]
+    work_queue_id: Mapped[uuid.UUID | None]
     branch_id: Mapped[uuid.UUID | None]
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=text("'open'"))
+    priority: Mapped[str] = mapped_column(server_default=text("'normal'"))
+    assigned_staff_user_id: Mapped[uuid.UUID | None]
+    claimed_at: Mapped[datetime | None]
+    sla_due_at: Mapped[datetime | None]
+    sla_breached_at: Mapped[datetime | None]
+    summary_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created_at()
     resolved_by: Mapped[uuid.UUID | None]
     resolved_at: Mapped[datetime | None]
@@ -553,8 +659,12 @@ class EmergencyAlert(Base):
         _tenant_fk("emergency_alerts", "patient_id", "patients", ondelete="RESTRICT"),
         _tenant_fk("emergency_alerts", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("emergency_alerts", "acknowledged_by", "staff_users"),
+        _tenant_fk("emergency_alerts", "account_holder_id", "account_holders", ondelete="RESTRICT"),
+        _tenant_fk("emergency_alerts", "conversation_id", "conversations", ondelete="RESTRICT"),
+        _tenant_fk("emergency_alerts", "call_id", "calls", ondelete="RESTRICT"),
         Index(
             "ix_emergency_alerts_unacknowledged",
+            "tenant_id",
             "created_at",
             postgresql_where=text("acknowledged_at IS NULL"),
         ),
@@ -568,6 +678,13 @@ class EmergencyAlert(Base):
     created_at: Mapped[datetime] = _created_at()
     acknowledged_by: Mapped[uuid.UUID | None]
     acknowledged_at: Mapped[datetime | None]
+    account_holder_id: Mapped[uuid.UUID | None]
+    conversation_id: Mapped[uuid.UUID | None]
+    call_id: Mapped[uuid.UUID | None]
+    trigger: Mapped[str] = mapped_column(server_default=text("'phrase_match'"))
+    matched_phrase_code: Mapped[str | None]
+    escalation_level: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    escalated_at: Mapped[datetime | None]
 
 
 class ClinicInfo(Base):

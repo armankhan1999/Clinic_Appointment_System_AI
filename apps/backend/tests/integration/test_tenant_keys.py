@@ -338,7 +338,9 @@ async def test_downgrade_restores_the_phase1_keys_without_changing_a_row(
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)
-    assert await fingerprints(migrator_engine, schema) == before
+    after = await fingerprints(migrator_engine, schema)
+    # Revision 0012 logs the consents it copies.
+    assert {**after, "audit_log": before["audit_log"]} == before
 
 
 async def test_downgrade_refuses_while_two_tenants_share_a_natural_key(
