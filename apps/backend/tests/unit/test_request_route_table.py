@@ -218,6 +218,17 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/staff",
     "GET /api/v1/staff/{staff_id}",
     "PUT /api/v1/staff/{staff_id}/roles",
+    "GET /api/v1/auth/sessions",
+    "DELETE /api/v1/auth/sessions/{session_id}",
+    "POST /api/v1/auth/sessions/revoke-all",
+    "POST /api/v1/auth/invitations/look",
+    "POST /api/v1/auth/invitations/accept",
+    "POST /api/v1/staff/invitations",
+    "POST /api/v1/staff/{staff_id}/invitations/resend",
+    "GET /api/v1/staff/{staff_id}/sessions",
+    "DELETE /api/v1/staff/{staff_id}/sessions",
+    "POST /api/v1/staff/{staff_id}/mfa-reset",
+    "POST /api/v1/staff/{staff_id}/deactivate",
 }
 
 

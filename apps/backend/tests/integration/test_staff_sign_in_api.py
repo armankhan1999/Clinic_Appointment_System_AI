@@ -96,9 +96,9 @@ class World:
             await conn.execute(SET_PASSWORD, {"user": user, "hash": await hash_password(PASSWORD)})
         return user
 
-    async def platform(self, sql: str) -> list[Any]:
+    async def platform(self, sql: str, **params: object) -> list[Any]:
         async with on_schema(self.owner, self.settings.db_test_platform_schema, autocommit=True) as conn:
-            result = await conn.execute(text(sql))
+            result = await conn.execute(text(sql), params)
             return list(result.all()) if result.returns_rows else []
 
     async def switch_off(self, tenant: uuid.UUID) -> None:
@@ -200,7 +200,8 @@ async def test_a_password_and_a_code_open_one_session_and_the_code_is_then_dead(
     ended = await client.get(ME)
     assert (ended.status_code, ended.json()["error"]["details"]) == (401, {"reason": "session_ended"})
     assert "Max-Age=0" in ended.headers["set-cookie"]  # P3-S01-AC3: the browser drops it
-    assert await world.audit(world.north) == ["auth.signed_in", "auth.signed_out"]
+    # The first code also makes email the second factor of an account that had none (P3-S02).
+    assert await world.audit(world.north) == ["auth.mfa_enrolled", "auth.signed_in", "auth.signed_out"]
 
 
 async def test_an_unknown_email_and_a_wrong_password_look_the_same_up_to_the_lock(world: World) -> None:

@@ -55,6 +55,7 @@ class StaffMemberOut:
     mfa_factor: str | None
     last_sign_in_at: datetime | None
     version: int
+    invitation_open: bool
     manageable: bool
 
 
@@ -84,6 +85,7 @@ def member_out(member: StaffMember) -> StaffMemberOut:
         member.mfa_factor,
         member.last_sign_in_at,
         member.version,
+        member.invitation_open,
         member.manageable,
     )
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -277,6 +278,23 @@ class Settings(AppRoleSettings):
     platform_email_from: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
     local_mail_dir: Path = LOCAL_MAIL_DIR
 
+    # Where staff open the dashboard; the link of an invitation starts with it.
+    staff_app_origin: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    # A change that takes somebody's access away needs a sign-in with a code this many seconds ago or less.
+    step_up_max_age_seconds: int = Field(default=300, ge=60, le=3600)
+
+    @field_validator("staff_app_origin")
+    @classmethod
+    def _staff_app_is_an_origin(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or value != f"{url.scheme}://{url.netloc}":
+            raise ValueError("must be a scheme, a host and no path, such as https://staff.example.com")
+        if "@" in url.netloc:
+            raise ValueError("must not hold a username")
+        return value
+
     @field_validator("local_mail_dir")
     @classmethod
     def _mail_folder_is_absolute(cls, value: Path) -> Path:
@@ -304,6 +322,10 @@ class Settings(AppRoleSettings):
             raise ValueError("SMTP_HOST needs PLATFORM_EMAIL_FROM, the sender address")
         if self.env == "production" and self.smtp_host is None:
             raise ValueError("SMTP_HOST is required when ENV=production: staff sign in with an emailed code")
+        if self.env == "production" and not (self.staff_app_origin or "").startswith("https://"):
+            raise ValueError(
+                "STAFF_APP_ORIGIN with https is required when ENV=production: invitations link to it"
+            )
         if self.env == "production" and self.smtp_security == "none":
             raise ValueError("SMTP_SECURITY=none is refused when ENV=production: codes would travel in clear")
         return self

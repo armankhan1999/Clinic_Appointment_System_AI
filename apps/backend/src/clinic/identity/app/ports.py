@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -61,6 +62,26 @@ class NewSession:
     token_hash: bytes = field(repr=False)
     ip: str | None
     user_agent: str | None
+
+
+class IdentityAccounts(Protocol):
+    """The identity behind a staff account, changed inside the caller's transaction and tenant."""
+
+    async def link(self, session: AsyncSession, staff_user_id: UUID, email: str) -> None:
+        """Connect the account to the person who reads `email`; the same person for every hospital."""
+        ...
+
+    def link_is_taken(self, exc: DBAPIError) -> bool:
+        """Whether `link` failed because the email or the account has another link in this hospital."""
+        ...
+
+    async def set_password(self, session: AsyncSession, staff_user_id: UUID, password_hash: str) -> None:
+        """Set the person's password, for every hospital, and end what the old one opened."""
+        ...
+
+    async def disable(self, session: AsyncSession, staff_user_id: UUID) -> None:
+        """Take the account's link away, and the identity with it when no other hospital uses it."""
+        ...
 
 
 class IdentityProvider(Protocol):

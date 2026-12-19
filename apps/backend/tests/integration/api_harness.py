@@ -35,7 +35,13 @@ async def api_client(
     mail: MailSender | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(
-        settings.model_copy(update={"env": "test", "db_platform_schema": settings.db_test_platform_schema}),
+        settings.model_copy(
+            update={
+                "env": "test",
+                "db_platform_schema": settings.db_test_platform_schema,
+                "staff_app_origin": "https://staff.example.test",
+            }
+        ),
         readiness=ready,
         session_factory=session_factory,
         clock=clock,

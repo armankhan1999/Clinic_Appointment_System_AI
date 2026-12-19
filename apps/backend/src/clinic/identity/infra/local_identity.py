@@ -30,6 +30,7 @@ from clinic.shared.passwords import DUMMY_HASH, verify_password
 
 UNAVAILABLE = "Sign-in is unavailable right now; please try again in a few minutes."
 _INSUFFICIENT_PRIVILEGE = "42501"
+_UNIQUE_VIOLATION = "23505"
 _TIME = DateTime(timezone=True)
 
 
@@ -143,3 +144,24 @@ class LocalIdentityProvider:
             await self._mail.send(Mail(email, "Your SlotSense AI sign-in code", text))
         except MailUnavailableError:
             raise ProviderUnavailable(UNAVAILABLE) from None
+
+
+class LocalIdentityAccounts:
+    """Implements `IdentityAccounts` over platform revision p006."""
+
+    def __init__(self, platform_schema: str) -> None:
+        self._functions: Any = getattr(func, platform_schema)
+
+    async def link(self, session: AsyncSession, staff_user_id: UUID, email: str) -> None:
+        await session.execute(select(self._functions.link_staff_identity(staff_user_id, email)))
+
+    def link_is_taken(self, exc: DBAPIError) -> bool:
+        return database_sqlstate(exc) == _UNIQUE_VIOLATION
+
+    async def set_password(self, session: AsyncSession, staff_user_id: UUID, password_hash: str) -> None:
+        await session.execute(
+            select(self._functions.set_staff_identity_password(staff_user_id, password_hash))
+        )
+
+    async def disable(self, session: AsyncSession, staff_user_id: UUID) -> None:
+        await session.execute(select(self._functions.disable_staff_identity(staff_user_id)))

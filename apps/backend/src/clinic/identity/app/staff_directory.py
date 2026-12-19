@@ -8,7 +8,7 @@ Both staff rows are locked, in id order, and the caller's own roles are read aga
 whose role is taken away at the same moment cannot still hand out roles.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -16,6 +16,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy import exists, func, literal, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import StaffUser
@@ -23,7 +24,7 @@ from clinic.identity.app.access import Access, Place, RoleGrant, StaffPrincipal
 from clinic.identity.app.account_rules import manages
 from clinic.identity.domain.grants import Assignment, is_chain_role
 from clinic.identity.domain.permissions import Permission
-from clinic.identity.infra.models import Membership
+from clinic.identity.infra.models import Membership, Role, StaffInvitation
 from clinic.identity.infra.scoping import within
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts, StaffAccount, live_membership
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
@@ -31,7 +32,14 @@ from clinic.identity.infra.tenant_roles import SqlTenantRoles, TenantRole
 from clinic.org import contracts as org
 from clinic.services.audit import AuditService
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import FieldProblem, Forbidden, NotFound, PreconditionFailed, ValidationProblem
+from clinic.shared.errors import (
+    Conflict,
+    FieldProblem,
+    Forbidden,
+    NotFound,
+    PreconditionFailed,
+    ValidationProblem,
+)
 from clinic.shared.events import SESSION_REVOKED
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.tenancy import current_tenant
@@ -50,6 +58,7 @@ class StaffMember:
     mfa_factor: str | None
     last_sign_in_at: datetime | None
     version: int
+    invitation_open: bool  # sent, and the person has not answered yet
     # Whether the caller may change the account itself; the screen disables what would be refused.
     manageable: bool
 
@@ -103,13 +112,17 @@ class StaffDirectory:
                 page = page.where(or_(name > last, (name == last) & (StaffUser.id > after)))
             ids = list(await uow.session.scalars(page))
             accounts = await self._accounts.load_many(uow.session, ids)
-        return [_member(accounts[staff_id], principal.access) for staff_id in ids]
+            invited = await _with_open_invitation(uow.session, ids)
+        return [_member(accounts[each], principal.access, invited) for each in ids]
 
     async def member(self, principal: StaffPrincipal, staff_id: UUID) -> StaffMember:
         principal.access.authorize(Permission.STAFF_READ)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
-            account = await self._accounts.load(uow.session, staff_id)
-        return _member(self._visible(principal.access, account), principal.access)
+            return await self.read(uow.session, principal, staff_id)
+
+    async def read(self, session: AsyncSession, principal: StaffPrincipal, staff_id: UUID) -> StaffMember:
+        account = self._visible(principal.access, await self._accounts.load(session, staff_id))
+        return _member(account, principal.access, await _with_open_invitation(session, [staff_id]))
 
     async def role_options(self, principal: StaffPrincipal) -> list[RoleOption]:
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
@@ -139,31 +152,99 @@ class StaffDirectory:
         if staff_id == principal.user_id:
             raise self._refused(Permission.STAFF_ROLES_GRANT, "You cannot change your own roles.")
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
-            actor, member = await self._lock(uow.session, principal, staff_id)
+            actor, member = await self.lock(uow.session, principal, staff_id)
             if member.version != version:
                 raise PreconditionFailed("This person was changed meanwhile. Please reload and try again.")
-            await self._roles.copy_templates(uow.session)
-            roles = {role.code: role for role in await self._roles.all(uow.session)}
+            roles = await self._tenant_roles(uow.session)
             await self._check_assignments(uow.session, actor.access, roles, wanted)
 
             before = {_assignment(grant) for grant in member.access.grants}
             after = set(wanted)
             added, removed = after - before, before - after
-            for each in (*added, *removed):
-                if not _reaches(actor.access, roles[each.role], each):
-                    raise self._refused(
-                        _needed(roles[each.role]),
-                        "You can give and take only roles of the branches you manage. "
-                        "A chain admin can change the others.",
-                    )
+            self._check_reach(actor.access, roles, (*added, *removed))
             if added or removed:
                 await self._write(uow, principal.user_id, member, roles, after, removed)
                 for action, changed in (("membership.granted", added), ("membership.revoked", removed)):
                     for each in sorted(changed, key=repr):
-                        self._audit(uow, principal, action, staff_id, _audited(each))
-                await self._end_sessions(uow, staff_id, "role_changed")
-            account = await self._accounts.load(uow.session, staff_id)
-        return _member(self._visible(principal.access, account), principal.access)
+                        self.audit(uow, principal, action, staff_id, _audited(each))
+                await self.end_sessions(uow, staff_id, "role_changed")
+            return await self.read(uow.session, principal, staff_id)
+
+    async def create(
+        self,
+        uow: UnitOfWork,
+        principal: StaffPrincipal,
+        email: str,
+        display_name: str,
+        wanted: Sequence[Assignment],
+    ) -> StaffAccount:
+        """A new account with its first roles, in the caller's transaction. Without a role nobody but a
+        hospital-wide admin could see it, so at least one is needed."""
+        await uow.session.execute(
+            select(StaffUser.id).where(StaffUser.id == principal.user_id).with_for_update()
+        )
+        actor = await self._accounts.load(uow.session, principal.user_id)
+        if actor is None or not actor.active:
+            raise self._refused(Permission.STAFF_MANAGE, "Your account was switched off.")
+        actor.access.authorize(Permission.STAFF_ROLES_GRANT)
+        roles = await self._tenant_roles(uow.session)
+        await self._check_assignments(uow.session, actor.access, roles, wanted)
+        self._check_reach(actor.access, roles, wanted)
+        person = StaffUser(display_name=display_name, email=email, created_by=principal.user_id)
+        try:
+            async with uow.session.begin_nested():
+                uow.session.add(person)
+                await uow.session.flush()
+        except IntegrityError as exc:
+            raise Conflict("Another staff member of this hospital has that email.") from exc
+        account = (await self._accounts.load_many(uow.session, [person.id]))[person.id]
+        await self._write(uow, principal.user_id, account, roles, set(wanted), set())
+        for each in sorted(set(wanted), key=repr):
+            self.audit(uow, principal, "membership.granted", person.id, _audited(each))
+        return (await self._accounts.load_many(uow.session, [person.id]))[person.id]
+
+    async def end_roles(self, uow: UnitOfWork, actor_id: UUID, member: StaffAccount) -> None:
+        roles = await self._tenant_roles(uow.session)
+        await self._write(uow, actor_id, member, roles, set(), {_assignment(g) for g in member.access.grants})
+
+    async def write_first_roles(
+        self, uow: UnitOfWork, account: StaffAccount, wanted: Sequence[Assignment]
+    ) -> None:
+        """For a job: give an account its first rows. No administrator is involved, so nothing is compared."""
+        await self._write(uow, None, account, await self._tenant_roles(uow.session), set(wanted), set())
+
+    async def lock_one(self, session: AsyncSession, staff_id: UUID) -> StaffAccount | None:
+        await session.execute(select(StaffUser.id).where(StaffUser.id == staff_id).with_for_update())
+        return await self._accounts.load(session, staff_id)
+
+    async def has_holder(self, session: AsyncSession, role: str) -> bool:
+        """Whether an active account holds the role."""
+        holder = (
+            select(Membership.id)
+            .join(Role, Role.id == Membership.role_id)
+            .join(StaffUser, StaffUser.id == Membership.staff_user_id)
+            .where(Role.code == role, live_membership(), StaffUser.active.is_(True))
+        )
+        return await session.scalar(holder.limit(1)) is not None
+
+    async def is_linked(self, session: AsyncSession, staff_id: UUID) -> bool:
+        """Whether the account signs in with a work email already."""
+        return bool(await self._store.tenants_of(session, staff_id))
+
+    async def _tenant_roles(self, session: AsyncSession) -> dict[str, TenantRole]:
+        await self._roles.copy_templates(session)
+        return {role.code: role for role in await self._roles.all(session)}
+
+    def _check_reach(
+        self, access: Access, roles: dict[str, TenantRole], changed: Iterable[Assignment]
+    ) -> None:
+        for each in changed:
+            if not _reaches(access, roles[each.role], each):
+                raise self._refused(
+                    _needed(roles[each.role]),
+                    "You can give and take only roles of the branches you manage. "
+                    "A chain admin can change the others.",
+                )
 
     async def _check_assignments(
         self,
@@ -200,7 +281,7 @@ class StaffDirectory:
     @staticmethod
     async def _write(
         uow: UnitOfWork,
-        actor_id: UUID,
+        actor_id: UUID | None,
         member: StaffAccount,
         roles: dict[str, TenantRole],
         after: set[Assignment],
@@ -264,7 +345,7 @@ class StaffDirectory:
 
     # --- shared by every change ---
 
-    async def _lock(
+    async def lock(
         self, session: AsyncSession, principal: StaffPrincipal, staff_id: UUID
     ) -> tuple[StaffAccount, StaffAccount]:
         pair = (principal.user_id, staff_id)
@@ -292,7 +373,7 @@ class StaffDirectory:
             raise NotFound("Staff member not found.")
         return account
 
-    async def _end_sessions(self, uow: UnitOfWork, staff_id: UUID, reason: str) -> int:
+    async def end_sessions(self, uow: UnitOfWork, staff_id: UUID, reason: str) -> int:
         ended = await self._store.revoke(uow.session, staff_id, reason)
         if ended:
             uow.outbox.add(
@@ -308,7 +389,7 @@ class StaffDirectory:
         return Forbidden(detail)
 
     @staticmethod
-    def _audit(
+    def audit(
         uow: UnitOfWork, principal: StaffPrincipal, action: str, staff_id: UUID, args: dict[str, str | None]
     ) -> None:
         AuditService.record(
@@ -345,7 +426,19 @@ def _audited(assignment: Assignment) -> dict[str, str | None]:
     }
 
 
-def _member(account: StaffAccount, access: Access) -> StaffMember:
+async def _with_open_invitation(session: AsyncSession, staff_ids: Sequence[UUID]) -> set[UUID]:
+    found = await session.scalars(
+        select(StaffInvitation.staff_user_id).where(
+            StaffInvitation.staff_user_id.in_(staff_ids),
+            StaffInvitation.consumed_at.is_(None),
+            StaffInvitation.revoked_at.is_(None),
+            StaffInvitation.expires_at > func.now(),
+        )
+    )
+    return set(found)
+
+
+def _member(account: StaffAccount, access: Access, invited: Collection[UUID]) -> StaffMember:
     return StaffMember(
         account.user_id,
         account.display_name,
@@ -356,5 +449,6 @@ def _member(account: StaffAccount, access: Access) -> StaffMember:
         account.mfa_factor,
         account.last_login_at,
         account.version,
+        account.user_id in invited,
         manages(access, account.access),
     )

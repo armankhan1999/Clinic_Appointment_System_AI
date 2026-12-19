@@ -133,6 +133,14 @@ class LoginStateInvalid(ProblemError):  # noqa: N818  # name fixed by backend LL
     title = "Start again"
 
 
+class InvitationInvalid(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
+    """An unknown, used, replaced or expired invitation link; one answer for all of them (P3-S03-AC2)."""
+
+    code = "INVITATION_INVALID"
+    status = 400
+    title = "This invitation has ended"
+
+
 class OtpInvalid(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     code = "OTP_INVALID"
     status = 400
