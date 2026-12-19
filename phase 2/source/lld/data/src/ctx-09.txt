@@ -254,9 +254,9 @@ n Deleted one day after the source queue's message retention period ends, when n
 T idempotency_keys | clinic | X | T1 | RC-TMP | personal | New
 d Stored results of POST requests that carry an {{Idempotency-Key}} (ADR-222): bookings, payments and other creating calls. A repeat with the same key and the same request returns the stored response; the same key with a different request returns 409 {{idempotency_conflict}}.
 c tenant_id | uuid | N | clinic.current_tenant_id() |
-c scope | text | N | | the operation, for example {{POST /v1/appointments}}
+c scope | text | N | | the caller and the operation, for example {{staff:<id>:POST /v1/appointments}} (backend LLD 6.6), so two callers' keys never meet and a key cannot be replayed on another endpoint
 c key | text | N | | at most 255 characters
-c actor | text | N | | {{staff:<id>}}, {{patient_session:<id>}}, {{agent}}
+c actor | text | N | | {{staff:<id>}}, {{patient_session:<id>}}, {{agent}}; checked on every repeat, so a row of another actor never replays
 c request_hash | bytea | N | | SHA-256 of the canonical request body
 c status | text | N | 'in_progress' | {{in_progress}}, {{completed}}
 c response_status | smallint | Y | |
@@ -269,7 +269,7 @@ c expires_at | timestamptz | N | | 24 hours after creation (Proposed)
 pk pk_idempotency_keys (tenant_id, scope, key)
 ck ck_idempotency_keys_text CHECK (char_length(scope) BETWEEN 1 AND 200 AND char_length(key) BETWEEN 1 AND 255 AND char_length(actor) BETWEEN 1 AND 100 AND char_length(resource_type) <= 100) -- length limits chosen by revision {{0004}} where section <a href="#s1-9">1.9</a> asks only for a length CHECK
 ix ix_idempotency_keys_expires_at (expires_at)
-n The first request inserts {{in_progress}} with {{ON CONFLICT DO NOTHING}}; a concurrent duplicate that finds {{in_progress}} gets 409 and retries later.
+n The first request inserts {{in_progress}}. A row past {{expires_at}} that the purge has not deleted yet is dead: the next request with its key replaces it in the same statement ({{ON CONFLICT DO UPDATE ... WHERE expires_at <= now()}}) and it never replays. A repeat from another actor, or with another body, gets 409 {{idempotency_conflict}} with reason {{key_reused}}, which says nothing about the first request; the first actor's repeat gets the stored result, or 409 with reason {{in_progress}} while the first request still runs.
 
 T scheduled_jobs | clinic | X | T1 | RC-TMP | none | New
 d One-off timers: work due at one moment for one item, with the due time in UTC computed from the branch's time zone (P4-S08, P2-S09). The row is written in the same transaction as the business change that starts the clock and cancelled when the subject is resolved; the {{timers.fire_due}} job fires due rows oldest first, so items that fell due while the scheduler was down fire once on recovery (backend LLD 8.5). Recurring work (reminders, hold expiry, waitlist batches, journeys, surveys, reconciliation and the other jobs of 8.5) is driven by those jobs and recorded in [[job_runs]], not here.
