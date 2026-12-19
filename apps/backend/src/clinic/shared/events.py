@@ -121,7 +121,16 @@ MAINTENANCE_RUN_STARTED: Final = EventSchema(
     queues=("jobs",),
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED, JOB_RUN_STARTED, MAINTENANCE_RUN_STARTED)
+# A one-off timer fell due (LLD 8.5, timers.py); its handler reads the row of `scheduled_jobs`.
+TIMER_FIRED: Final = EventSchema(
+    type="timer.fired",
+    version=1,
+    aggregate_type="scheduled_job",
+    fields={"scheduled_job_id": "id"},
+    queues=("jobs",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, JOB_RUN_STARTED, MAINTENANCE_RUN_STARTED, TIMER_FIRED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:
