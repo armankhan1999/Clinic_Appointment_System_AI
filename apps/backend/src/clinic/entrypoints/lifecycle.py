@@ -8,7 +8,8 @@ runs the app's shutdown, then re-raises the signal under the handler that was in
 
 worker and scheduler (`run_service`): no HTTP except a health port on 127.0.0.1 for the container health
 check. `/healthz` answers while the process lives; `/readyz` answers 200 while the process takes work and the
-database answers within 5 s, 503 `draining` once a shutdown is requested, 503 `unavailable` otherwise. On
+database answers within 5 s, 503 `draining` once a shutdown is requested, 503 `unavailable` otherwise, and
+adds what the process reports about its work (the worker: the last successful poll of each queue). On
 SIGTERM or SIGINT the process takes no new work (`Drain.unit` refuses it), lets the work in flight finish for
 up to GRACEFUL_SHUTDOWN_SECONDS and exits 0. Work still running then is cancelled (an unacknowledged queue
 message is delivered again) and the process exits 1, as it does when its work loop fails or ends on its own.
@@ -20,7 +21,7 @@ import asyncio
 import contextlib
 import signal
 import socket
-from collections.abc import Callable, Coroutine, Generator, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Generator, Iterator, Mapping
 from types import FrameType
 from typing import Any, Final
 
@@ -41,6 +42,8 @@ __all__ = [
     "HOST",
     "Drain",
     "DrainingError",
+    "database_readiness",
+    "dispose_within",
     "drain_on_signals",
     "health_app",
     "no_work",
@@ -62,6 +65,8 @@ _HEALTH_PORT_STOP_SECONDS: Final = 5
 _DISPOSE_SECONDS: Final = 5.0
 
 type Work = Callable[[Drain], Coroutine[Any, Any, None]]
+# Queue names, states and times only: whoever reaches the health port reads it.
+type Report = Callable[[], Mapping[str, object]]
 
 
 class DrainingError(RuntimeError):
@@ -148,24 +153,30 @@ def drain_on_signals(drain: Drain, loop: asyncio.AbstractEventLoop) -> Iterator[
             signal.signal(sig, handler_before)
 
 
-def health_app(drain: Drain, probe: Readiness) -> FastAPI:
-    """`/healthz` and `/readyz` for a process that serves no other HTTP. Answers carry a status word only."""
+def nothing_to_report() -> Mapping[str, object]:
+    return {}
+
+
+def health_app(drain: Drain, probe: Readiness, report: Report = nothing_to_report) -> FastAPI:
+    """`/healthz` and `/readyz` for a process that serves no other HTTP. `/readyz` answers a status word and
+    the process's `report`."""
     app = FastAPI(title="SlotSense AI health port", openapi_url=None, docs_url=None, redoc_url=None)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    def answer(status: str, status_code: int) -> JSONResponse:
+        return JSONResponse({"status": status, **report()}, status_code=status_code)
+
     @app.get("/readyz", include_in_schema=False)
     async def readyz() -> JSONResponse:
         if drain.requested:
-            return JSONResponse({"status": "draining"}, status_code=503)
+            return answer("draining", 503)
         ready = await is_ready(probe)
         if drain.requested:
-            return JSONResponse({"status": "draining"}, status_code=503)
-        if ready:
-            return JSONResponse({"status": "ready"})
-        return JSONResponse({"status": "unavailable"}, status_code=503)
+            return answer("draining", 503)
+        return answer("ready", 200) if ready else answer("unavailable", 503)
 
     return app
 
@@ -180,7 +191,13 @@ class _HealthServer(uvicorn.Server):
 
 
 async def run_service(
-    process: str, *, port: int, probe: Readiness, work: Work, grace_seconds: float = GRACEFUL_SHUTDOWN_SECONDS
+    process: str,
+    *,
+    port: int,
+    probe: Readiness,
+    work: Work,
+    report: Report = nothing_to_report,
+    grace_seconds: float = GRACEFUL_SHUTDOWN_SECONDS,
 ) -> int:
     """Serve the health port and run `work` until SIGTERM or SIGINT; returns the process exit code."""
     try:
@@ -191,7 +208,7 @@ async def run_service(
         return EXIT_FAILURE
     drain = Drain()
     config = uvicorn.Config(
-        health_app(drain, probe),
+        health_app(drain, probe, report),
         host=HOST,
         port=port,
         lifespan="off",
@@ -257,16 +274,28 @@ async def _stopped(process: str, health: asyncio.Task[None]) -> None:
 
 
 async def run_process(process: str, *, settings: AppRoleSettings, port: int, work: Work) -> int:
-    """`run_service`, with readiness probed on the database as clinic_app (backend LLD 11.2)."""
+    """`run_service`, ready while the database answers."""
+    async with database_readiness(process, settings) as probe:
+        return await run_service(process, port=port, probe=probe, work=work)
+
+
+@contextlib.asynccontextmanager
+async def database_readiness(process: str, settings: AppRoleSettings) -> AsyncIterator[Readiness]:
+    """Whether the database answers clinic_app (backend LLD 11.2), on an engine of its own."""
     engine = make_engine(DbTarget.app(settings), settings)
     try:
-        return await run_service(process, port=port, probe=database_probe(engine), work=work)
+        yield database_probe(engine)
     finally:
-        try:
-            async with asyncio.timeout(_DISPOSE_SECONDS):
-                await engine.dispose()
-        except TimeoutError:
-            log.warning("database_dispose_timeout", process=process, seconds=_DISPOSE_SECONDS)
+        await dispose_within(process, engine.dispose())
+
+
+async def dispose_within(process: str, disposal: Coroutine[Any, Any, None]) -> None:
+    """Close database connections, but not for longer than a stopping process can wait."""
+    try:
+        async with asyncio.timeout(_DISPOSE_SECONDS):
+            await disposal
+    except TimeoutError:
+        log.warning("database_dispose_timeout", process=process, seconds=_DISPOSE_SECONDS)
 
 
 class _Stopped(BaseException):

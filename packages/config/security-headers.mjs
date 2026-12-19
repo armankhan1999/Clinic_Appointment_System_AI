@@ -4,6 +4,9 @@
  * (CloudFront), because the laptop deployment serves plain HTTP (D-05).
  */
 
+/** Name that joins `report-to` in the policy to the address in the Reporting-Endpoints header. */
+const REPORT_GROUP = "csp";
+
 /**
  * @typedef {object} PolicyOptions
  * @property {boolean} development React needs eval for its development error overlays; production never allows it.
@@ -11,13 +14,21 @@
  *   prerendered pages, so script-src has to keep 'unsafe-inline'; with it every page must render per request.
  * @property {boolean} [blobImages] Allow blob: images, for previews of files the user picked.
  * @property {boolean} [upgradeInsecureRequests] Only for apps that are always served over HTTPS.
+ * @property {string} [reportPath] Path on the app's own origin that takes violation reports. Send
+ *   `reportingEndpoints` with it: newer browsers find the path there, older ones in `report-uri`.
  */
 
 /**
  * @param {PolicyOptions} options
  * @returns {string} the value of the Content-Security-Policy header
  */
-export function contentSecurityPolicy({ development, nonce, blobImages = false, upgradeInsecureRequests = false }) {
+export function contentSecurityPolicy({
+  development,
+  nonce,
+  blobImages = false,
+  upgradeInsecureRequests = false,
+  reportPath,
+}) {
   const scripts = nonce ? `'self' 'nonce-${nonce}' 'strict-dynamic'` : "'self' 'unsafe-inline'";
   // A nonce makes browsers ignore 'unsafe-inline', which the development error overlay needs for its styles.
   const styles = nonce && !development ? `'self' 'nonce-${nonce}'` : "'self' 'unsafe-inline'";
@@ -33,7 +44,16 @@ export function contentSecurityPolicy({ development, nonce, blobImages = false, 
     "form-action 'self'",
     "frame-ancestors 'none'",
     ...(upgradeInsecureRequests ? ["upgrade-insecure-requests"] : []),
+    ...(reportPath ? [`report-uri ${reportPath}`, `report-to ${REPORT_GROUP}`] : []),
   ].join("; ");
+}
+
+/**
+ * @param {string} reportPath the same path as in the policy
+ * @returns {string} the value of the Reporting-Endpoints header
+ */
+export function reportingEndpoints(reportPath) {
+  return `${REPORT_GROUP}="${reportPath}"`;
 }
 
 /**

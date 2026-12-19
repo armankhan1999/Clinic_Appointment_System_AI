@@ -31,6 +31,7 @@ from clinic.shared.object_store import ObjectKey
 from .messaging_doubles import TENANT_A, TENANT_B, large_payload, outbox_row
 
 QUEUE = "events-ordered"
+HANDLER = "tests.producer"
 
 
 @pytest.fixture
@@ -56,11 +57,11 @@ async def test_a_small_event_is_sent_whole_and_nothing_is_stored(
     queue: LocalQueue, objects: LocalObjectStore, tmp_path: Path
 ) -> None:
     row = outbox_row()
-    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row)
+    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row, HANDLER)
     received = await receive(queue)
     assert received.body == outbox_message(row).body
-    assert dict(received.attributes) == dict(outbox_message(row).attributes)
-    assert received.group_id == f"{TENANT_A}:{row.aggregate_id}"
+    assert dict(received.attributes) == {**outbox_message(row).attributes, "handler": HANDLER}
+    assert received.group_id == f"{TENANT_A}:{row.aggregate_id}:{HANDLER}"
     assert stored_files(tmp_path) == []
 
 
@@ -69,7 +70,7 @@ async def test_ac5_a_300_kb_payload_is_stored_under_the_tenants_prefix_and_the_m
     queue: LocalQueue, objects: LocalObjectStore, tmp_path: Path, tenant: UUID
 ) -> None:
     row = outbox_row(tenant, payload=large_payload(300))
-    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row)
+    await QueueProducer(port=queue, objects=objects).publish(QUEUE, row, HANDLER)
 
     received = await receive(queue)
     assert json.loads(received.body) == {
@@ -79,8 +80,10 @@ async def test_ac5_a_300_kb_payload_is_stored_under_the_tenants_prefix_and_the_m
         "tenant_id": str(tenant),
         "payload_object_key": f"{tenant}/messages/{row.id}",
     }
-    assert dict(received.attributes) == dict(outbox_message(row).attributes)
-    assert received.group_id == f"{tenant}:{row.aggregate_id}"  # a pointer keeps its place in the order
+    assert dict(received.attributes) == {**outbox_message(row).attributes, "handler": HANDLER}
+    assert (
+        received.group_id == f"{tenant}:{row.aggregate_id}:{HANDLER}"
+    )  # a pointer keeps its place in the order
     assert stored_files(tmp_path) == [f"{tenant}/messages/{row.id}"]
     stored = await objects.get(payload_key(tenant, row.id), max_bytes=MAX_STORED_ENVELOPE_BYTES)
     assert parse_envelope(stored.decode()) == parse_envelope(outbox_message(row).body)
@@ -100,7 +103,7 @@ async def test_the_largest_whole_message_still_fits_once_it_is_dead_lettered(
     padding = 0
     while not stored_files(tmp_path):  # grow the payload until the producer starts storing it
         row.payload = {"appointment_id": str(row.aggregate_id), "padding": "x" * (260_000 + padding)}
-        await producer.publish(QUEUE, row)
+        await producer.publish(QUEUE, row, HANDLER)
         received = await receive(queue)
         if not stored_files(tmp_path):
             largest = received
@@ -124,7 +127,7 @@ async def test_an_envelope_over_the_stored_limit_is_refused_before_anything_is_w
 ) -> None:
     row = outbox_row(payload={"padding": "x" * MAX_STORED_ENVELOPE_BYTES})
     with pytest.raises(MessageTooLargeError):
-        await QueueProducer(port=queue, objects=objects).publish(QUEUE, row)
+        await QueueProducer(port=queue, objects=objects).publish(QUEUE, row, HANDLER)
     assert stored_files(tmp_path) == []
     assert await queue.receive(QUEUE, max_messages=1, wait_seconds=0) == []
 
@@ -134,8 +137,8 @@ async def test_publishing_a_row_again_writes_the_same_object(
 ) -> None:
     row = outbox_row(payload=large_payload())
     producer = QueueProducer(port=queue, objects=objects)
-    await producer.publish(QUEUE, row)
-    await producer.publish("events", row)  # the same event for another queue, or after a relay crash
+    await producer.publish(QUEUE, row, HANDLER)
+    await producer.publish("events", row, "tests.other")  # for another handler, or after a relay crash
     assert stored_files(tmp_path) == [f"{TENANT_A}/messages/{row.id}"]
 
 
@@ -150,7 +153,7 @@ class FailingStore:
 async def test_no_pointer_is_sent_when_its_object_could_not_be_stored(queue: LocalQueue) -> None:
     producer = QueueProducer(port=queue, objects=FailingStore())
     with pytest.raises(OSError, match="disk unavailable"):
-        await producer.publish(QUEUE, outbox_row(payload=large_payload()))
+        await producer.publish(QUEUE, outbox_row(payload=large_payload()), HANDLER)
     assert await queue.receive(QUEUE, max_messages=1, wait_seconds=0) == []
 
 
@@ -160,7 +163,7 @@ async def test_an_event_without_a_group_is_not_sent_to_a_fifo_queue(
     row = outbox_row()
     row.fifo_group = None
     with pytest.raises(ValueError, match="group"):
-        await QueueProducer(port=queue, objects=objects).publish(QUEUE, row)
+        await QueueProducer(port=queue, objects=objects).publish(QUEUE, row, HANDLER)
 
 
 def test_message_bytes_counts_the_body_and_every_attributes_name_type_and_value_in_utf_8() -> None:

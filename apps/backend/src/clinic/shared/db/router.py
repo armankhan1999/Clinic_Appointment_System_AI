@@ -6,7 +6,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from clinic.config import DbTarget, Settings
+from clinic.config import DatabaseSettings, DbTarget
 from clinic.db.session import make_engine
 
 POOLED_ROUTE: Final = "pooled"
@@ -31,9 +31,14 @@ class DbRouter:
         self._engines: dict[str, AsyncEngine] = {POOLED_ROUTE: pooled}
 
     @classmethod
-    def from_settings(cls, settings: Settings, target: DbTarget) -> DbRouter:
+    def from_settings(cls, settings: DatabaseSettings, target: DbTarget) -> DbRouter:
         """The pooled engine with Phase 1's bounds and the statement cache from DB_STATEMENT_CACHE_SIZE."""
         return cls(make_engine(target, settings, statement_cache_size=settings.db_statement_cache_size))
+
+    @property
+    def routes(self) -> tuple[str, ...]:
+        """Every database this process can reach, for work that visits all tenants (the outbox relay)."""
+        return tuple(self._engines)
 
     def engine_for(self, route: str) -> AsyncEngine:
         try:

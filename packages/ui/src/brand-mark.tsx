@@ -23,6 +23,7 @@ export function BrandMark({ className }: { className?: string }) {
   );
 }
 
+/** The product name as text. The space is a real character, so screen readers and copy and paste get "SlotSense AI". */
 export function BrandWordmark({ tone = "light", className }: { tone?: "light" | "dark"; className?: string }) {
   return (
     <span
@@ -32,8 +33,7 @@ export function BrandWordmark({ tone = "light", className }: { tone?: "light" | 
         className,
       )}
     >
-      SlotSense
-      <span className={cn("ml-1", tone === "light" ? "text-lavender" : "text-violet")}>AI</span>
+      SlotSense <span className={tone === "light" ? "text-lavender" : "text-violet"}>AI</span>
     </span>
   );
 }

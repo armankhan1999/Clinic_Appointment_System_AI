@@ -1209,7 +1209,7 @@ P8 = epic(
                 ac(
                     "`apps/patient` built on Next.js 16 with the shared design-system package",
                     "a page loads",
-                    "the browser talks only to its own origin: in production CloudFront routes `/api/*` on the patient host to the patient API (frontend decision FE-01), and the Next.js rewrite of `/api` is used only in local development (ADR-221)",
+                    "the browser talks only to its own origin: in production the load balancer routes `/api/*` on the patient host to the patient API (frontend decision FE-01), and in local development a route handler of the app forwards `/api/*` with the visitor's Host, because a Next.js rewrite would change it (ADR-221)",
                 ),
                 ac(
                     "a strict Content-Security-Policy with nonces and no third-party origins",
@@ -1219,7 +1219,7 @@ P8 = epic(
                 ac(
                     "a mid-range Android phone on the Lighthouse CI mobile profile (frontend LLD 12.16: 1.6 Mbps down, 750 kbps up, 150 ms RTT, 4x CPU slowdown)",
                     "the booking page `/book` and a document link page `/d/[token]` load in Lighthouse CI",
-                    "LCP is under 2.5 s at p75 (NFR-PERF-6) and first-load JavaScript is at most 100 KB compressed on each (Proposed, frontend LLD 12.16)",
+                    "LCP is under 2.5 s at p75 (NFR-PERF-6) and first-load JavaScript is at most 160 KB gzip on each (D-83, frontend LLD 12.16)",
                 ),
                 ac(
                     "English and Hindi message catalogues",
