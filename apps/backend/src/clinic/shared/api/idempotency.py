@@ -4,6 +4,10 @@ The key row is written in the same transaction as the business write. A concurre
 primary key until the first transaction ends, then finds the stored result and replays it; if the first one
 rolled back, its row went with it and the retry runs normally. The row keeps the status code and a reference
 to the created resource, never the response body, so it holds no personal data.
+
+A replay goes only to the actor who made the first request: anyone else gets the same 409 as a reused key, so
+the answer says nothing about the first request. A row past `expires_at` that the purge has not deleted yet is
+dead: the next request with its key claims it afresh (data LLD 3.17: keys live 24 hours).
 """
 
 import hashlib
@@ -46,32 +50,47 @@ def request_hash(body: Mapping[str, Any]) -> bytes:
 async def claim(
     session: AsyncSession, *, scope: str, key: str, actor: str, body: Mapping[str, Any]
 ) -> Replay | None:
-    """None when this request is the first with `key` in `scope`; otherwise the stored outcome.
+    """None when this request is the first with `key` in `scope`, or the key's earlier row has expired;
+    otherwise the stored outcome.
 
-    The same key with another body is 409 IDEMPOTENCY_CONFLICT (reason key_reused).
+    The same key from another actor, or with another body, is 409 IDEMPOTENCY_CONFLICT (reason key_reused).
     """
     fingerprint = request_hash(body)
-    inserted = await session.scalar(
-        insert(IdempotencyKey)
-        .values(
-            scope=scope,
-            key=key,
-            actor=actor,
-            request_hash=fingerprint,
-            status="in_progress",
-            expires_at=func.now() + LIFETIME,
-        )
-        .on_conflict_do_nothing(index_elements=["tenant_id", "scope", "key"])
-        .returning(IdempotencyKey.key)
+    fresh = insert(IdempotencyKey).values(
+        scope=scope,
+        key=key,
+        actor=actor,
+        request_hash=fingerprint,
+        status="in_progress",
+        created_at=func.now(),
+        expires_at=func.now() + LIFETIME,
     )
-    if inserted is not None:
+    claimed = await session.scalar(
+        fresh.on_conflict_do_update(
+            index_elements=["tenant_id", "scope", "key"],
+            set_={
+                "actor": fresh.excluded.actor,
+                "request_hash": fresh.excluded.request_hash,
+                "status": fresh.excluded.status,
+                "response_status": None,
+                "response_ct": None,
+                "enc_key_version": None,
+                "resource_type": None,
+                "resource_id": None,
+                "created_at": fresh.excluded.created_at,
+                "expires_at": fresh.excluded.expires_at,
+            },
+            where=IdempotencyKey.expires_at <= func.now(),
+        ).returning(IdempotencyKey.key)
+    )
+    if claimed is not None:
         return None
     prior = (
         await session.execute(
             select(IdempotencyKey).where(IdempotencyKey.scope == scope, IdempotencyKey.key == key)
         )
     ).scalar_one()
-    if prior.request_hash != fingerprint:
+    if prior.actor != actor or prior.request_hash != fingerprint:
         raise IdempotencyConflict(
             "This Idempotency-Key was already used for a different request.", reason="key_reused"
         )
