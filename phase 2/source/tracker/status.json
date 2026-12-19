@@ -1363,40 +1363,40 @@
    "note": "Prompts are versioned files with a content hash, author and evaluation run; a changed tool needs a new version."
   },
   "P3-S01-T03": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "E01-S01-T01": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "E01-S03-T01": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "P2-S06-T01": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "P4-S08-T06": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "P6-S06-T07": {
-   "status": "doing",
-   "date": "17 Dec 2026",
-   "commit": "",
-   "note": "Being built on a short branch since 17 Dec 2026."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "P8-S01-T01": {
    "status": "done",
@@ -1453,244 +1453,244 @@
    "note": "Queues, dead letters and redrive described."
   },
   "E13-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E13-S02-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E13-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E13-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E13-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E13-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S08-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S04-T08": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E14-S04-T09": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E04-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E04-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E08-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "P6-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E10-S11-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E10-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E21-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E21-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E21-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E21-S08-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E21-S10-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E10-S12-T10": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E02-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S06-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S09-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S11-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S08-T02": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E18-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E18-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E18-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E18-S09-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E12-S06-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E12-S08-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables and models written and tested on p2-schema-c (set b); merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E01-S08-T01": {
-   "status": "doing",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "E10-S01-T01": {
    "status": "doing",
@@ -1699,214 +1699,292 @@
    "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
   },
   "E02-S02-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E02-S02-T02": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S01-T02": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S02-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S06-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S08-T07": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S09-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E06-S10-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E07-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E07-S05-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E07-S06-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E07-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E08-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E15-S08-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E03-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E03-S02-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E03-S06-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E11-S11-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E12-S01-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E12-S03-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E12-S12-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E10-S07-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E11-S01-T03": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E11-S08-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E12-S02-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E12-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E03-S04-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E13-S10-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E14-S10-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E15-S12-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "E17-S09-T01": {
-   "status": "review",
-   "date": "19 Dec 2026",
-   "commit": "2a96639",
-   "note": "Tables and models (0012 to 0016) written and tested on p2-schema-b; merge into dev after the foundation checks."
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
   },
   "P8-S01-T09": {
    "status": "doing",
    "date": "20 Dec 2026",
    "commit": "21756be",
    "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
+  },
+  "E01-S04-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E01-S05-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E05-S01-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E05-S02-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E05-S06-T02": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E09-S01-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E09-S02-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E13-S09-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E14-S09-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E16-S08-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "E19-S09-T01": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "P3-S04-T02": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  "P2-S05-T06": {
+   "status": "done",
+   "date": "20 Dec 2026",
+   "commit": "226e87a",
+   "note": "Tenancy migration runbook for R0.1 to R0.3: docs/operations/runbooks/tenancy-migration.md."
   }
  },
  "log": [
@@ -2823,6 +2901,131 @@
    "status": "done",
    "commit": "b4deb6a",
    "note": "0008 drops app_access, 0009 forces RLS on the owner and defaults tenant_id from the context; 126 DB tests on set d, round trip ends on 0006's catalog; refuses downgrade with a second tenant."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "E01-S01-T01",
+    "E01-S03-T01",
+    "E01-S04-T01",
+    "E01-S05-T01",
+    "E01-S08-T01",
+    "E05-S01-T01",
+    "E05-S02-T01",
+    "E05-S06-T02",
+    "E09-S01-T01",
+    "E09-S02-T01",
+    "E13-S09-T01",
+    "E14-S09-T01",
+    "E16-S08-T01",
+    "E19-S09-T01",
+    "P2-S06-T01",
+    "P3-S01-T03",
+    "P3-S04-T02",
+    "P4-S08-T06",
+    "P6-S06-T07"
+   ],
+   "status": "done",
+   "commit": "20df0e2",
+   "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "E02-S01-T01",
+    "E02-S02-T01",
+    "E02-S02-T02",
+    "E03-S01-T01",
+    "E03-S02-T01",
+    "E03-S04-T01",
+    "E03-S06-T01",
+    "E06-S01-T01",
+    "E06-S01-T02",
+    "E06-S02-T01",
+    "E06-S05-T01",
+    "E06-S06-T01",
+    "E06-S07-T01",
+    "E06-S08-T07",
+    "E06-S09-T01",
+    "E06-S10-T01",
+    "E07-S03-T01",
+    "E07-S05-T01",
+    "E07-S06-T01",
+    "E07-S07-T01",
+    "E08-S01-T01",
+    "E10-S07-T01",
+    "E11-S01-T03",
+    "E11-S08-T01",
+    "E11-S11-T01",
+    "E12-S01-T01",
+    "E12-S02-T01",
+    "E12-S03-T01",
+    "E12-S04-T01",
+    "E12-S12-T01",
+    "E13-S10-T01",
+    "E14-S10-T01",
+    "E15-S08-T01",
+    "E15-S12-T01",
+    "E17-S09-T01"
+   ],
+   "status": "done",
+   "commit": "51e97dd",
+   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "E02-S04-T01",
+    "E02-S05-T01",
+    "E02-S06-T01",
+    "E02-S08-T02",
+    "E02-S09-T01",
+    "E02-S11-T01",
+    "E04-S03-T01",
+    "E04-S04-T01",
+    "E08-S04-T01",
+    "E10-S04-T01",
+    "E10-S11-T01",
+    "E10-S12-T10",
+    "E12-S06-T01",
+    "E12-S08-T01",
+    "E13-S01-T01",
+    "E13-S02-T01",
+    "E13-S03-T01",
+    "E13-S04-T01",
+    "E13-S05-T01",
+    "E13-S07-T01",
+    "E14-S01-T01",
+    "E14-S03-T01",
+    "E14-S04-T01",
+    "E14-S04-T08",
+    "E14-S04-T09",
+    "E14-S05-T01",
+    "E14-S07-T01",
+    "E14-S08-T01",
+    "E18-S01-T01",
+    "E18-S04-T01",
+    "E18-S05-T01",
+    "E18-S09-T01",
+    "E21-S01-T01",
+    "E21-S03-T01",
+    "E21-S05-T01",
+    "E21-S08-T01",
+    "E21-S10-T01",
+    "P6-S07-T01"
+   ],
+   "status": "done",
+   "commit": "2577ad5",
+   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
+  },
+  {
+   "date": "20 Dec 2026",
+   "tasks": [
+    "P2-S05-T06"
+   ],
+   "status": "done",
+   "commit": "226e87a",
+   "note": "Tenancy migration runbook for R0.1 to R0.3: docs/operations/runbooks/tenancy-migration.md."
   }
  ]
 }
