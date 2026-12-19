@@ -219,6 +219,13 @@ PHASE2_ENDPOINTS = {
     "PATCH /api/v1/tenant/settings",
     "GET /api/v1/branches/{branch_id}/settings",
     "PATCH /api/v1/branches/{branch_id}/settings",
+    # E01-S01, E01-S02: branches
+    "GET /api/v1/branches",
+    "GET /api/v1/branches/{branch_id}",
+    "PATCH /api/v1/branches/{branch_id}",
+    "POST /api/v1/branches",
+    "POST /api/v1/branches/{branch_id}/activate",
+    "POST /api/v1/branches/{branch_id}/deactivate",
 }
 
 

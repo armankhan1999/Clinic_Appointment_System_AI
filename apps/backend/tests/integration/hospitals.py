@@ -7,8 +7,9 @@ the role-assignment API arrives with P3-S05.
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.identity.app.access import Access, RoleGrant, StaffPrincipal
+from clinic.org.app.branches import Branches
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.platform.infra.entitlements import SqlEntitlementStore
@@ -87,6 +89,15 @@ class Hospitals:
     def service(self) -> TenantSettings:
         return TenantSettings(
             self.factory, ClinicSettingsService(self.factory), self.entitlements(), SqlQueuedMessages()
+        )
+
+    def branches(self, security_log: Callable[..., Any] | None = None) -> Branches:
+        return Branches(
+            self.factory,
+            ClinicSettingsService(self.factory),
+            self.entitlements(),
+            clock=lambda: datetime.now(UTC),
+            security_log=security_log,
         )
 
     async def audit(self, tenant: uuid.UUID, action: str) -> list[dict[str, Any]]:

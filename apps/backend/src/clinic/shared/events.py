@@ -118,7 +118,24 @@ TENANT_SETTINGS_CHANGED: Final = EventSchema(
     queues=("events",),
 )
 
-EVENTS: Final = registry(APPOINTMENT_BOOKED, TENANT_SETTINGS_CHANGED)
+# Backend LLD 8.2 evt-branch_went_live and evt-branch_deactivated: the facility meter starts or stops
+# (E01-S11), channel routes open or close. `actor_id` is the staff user who approved it.
+BRANCH_WENT_LIVE: Final = EventSchema(
+    type="branch.went_live",
+    version=1,
+    aggregate_type="branch",
+    fields={"branch_id": "id", "effective_at": "time", "actor_id": "id"},
+    queues=("events",),
+)
+BRANCH_DEACTIVATED: Final = EventSchema(
+    type="branch.deactivated",
+    version=1,
+    aggregate_type="branch",
+    fields={"branch_id": "id", "effective_at": "time", "actor_id": "id"},
+    queues=("events",),
+)
+
+EVENTS: Final = registry(APPOINTMENT_BOOKED, TENANT_SETTINGS_CHANGED, BRANCH_WENT_LIVE, BRANCH_DEACTIVATED)
 
 
 def event_schema(event_type: str, version: int) -> EventSchema:
