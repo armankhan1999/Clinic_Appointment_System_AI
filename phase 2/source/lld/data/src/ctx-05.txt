@@ -114,7 +114,7 @@ fk tenant_id, teleconsult_id -> teleconsults(tenant_id, id) restrict
 fk tenant_id, pdf_document_id -> documents(tenant_id, id) restrict
 fk tenant_id, replaces_prescription_id -> prescriptions(tenant_id, id) restrict
 fk tenant_id, cancelled_by -> staff_users(tenant_id, id) restrict
-tr prescriptions_sign_guard -- BEFORE UPDATE OF status; moving to {{signed}} fails unless every line has {{checked_at}} and {{signed_at}}, and an issued row rejects any change other than the move to {{cancelled}} with its three cancellation columns
+tr prescriptions_sign_guard -- BEFORE INSERT OR UPDATE OR DELETE; a row is written as {{draft}} or {{ready_to_sign}}; moving to {{signed}} or {{issued}} fails unless every line has {{checked_at}} and {{signed_at}}; from {{signed}} on the content is fixed and the row is never deleted: it moves only from {{signed}} to {{issued}} (setting {{pdf_document_id}} and {{issued_at}}) or to {{cancelled}} with its three cancellation columns, which then stay as they are; {{his_writeback_status}}, {{abha_linked_at}} and the row bookkeeping stay writable, because the HIS write-back and the ABHA link come after issue (E15-S03, E15-S10)
 n The verify page runs before any tenant context exists, so it calls a T6-style definer function {{clinic.verify_prescription(code)}} that returns only validity (including Cancelled and the cancellation date), issue date, doctor name and registration number, never patient data.
 
 T prescription_lines | clinic | M | T1 | RC-CLIN | sensitive health | New
@@ -140,6 +140,7 @@ c guard_override_reason_ct | bytea | Y | | the doctor's reason for a drug outsid
 uq uq_prescription_lines_no (tenant_id, prescription_id, line_no)
 ck ck_prescription_lines_signed CHECK (signed_at IS NULL OR checked_at IS NOT NULL)
 fk tenant_id, prescription_id -> prescriptions(tenant_id, id) cascade
+tr prescription_lines_sign_guard -- BEFORE INSERT OR UPDATE OR DELETE; locks the prescription row (FOR SHARE) and rejects any change to the lines of a {{signed}}, {{issued}} or {{cancelled}} prescription, so a line written during the signing is either seen by it or refused after it
 
 T prescription_signatures | clinic | A | T1 + T5 | RC-CLIN | personal | New
 d Evidence of each signing: who signed, after which re-authentication, with which tier, over which content hash (E15-S02).

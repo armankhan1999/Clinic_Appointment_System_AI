@@ -343,6 +343,7 @@ class ErasureJob(MutableRow, Base):
         tenant_fk("patient_id", "patients"),
         tenant_fk("account_holder_id", "account_holders"),
         tenant_fk("approved_by", "staff_users"),
+        tenant_fk("certificate_document_id", "documents"),
         CheckConstraint("patient_id IS NOT NULL OR account_holder_id IS NOT NULL", name="subject"),
         CheckConstraint("status <> 'completed' OR certificate_document_id IS NOT NULL", name="certificate"),
         CheckConstraint(

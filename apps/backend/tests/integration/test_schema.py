@@ -62,6 +62,10 @@ EXPECTED_TABLES = {
     "audit_chain", "redaction_counts", "surveys", "survey_invitations", "survey_responses",
     "survey_response_exclusions", "capa_actions", "complaints", "complaint_events",
     "complaint_tag_agreement", "enquiries", "enquiry_links", "referral_partners", "referrals",
+    # Revision 0024: care (data LLD 3.10).
+    "documents", "prescription_templates", "partner_pharmacies", "result_hold_rules", "teleconsults",
+    "teleconsult_events", "prescriptions", "prescription_lines", "prescription_signatures", "reports",
+    "document_deliveries", "journey_templates", "journeys", "journey_steps", "journey_flags",
 }  # fmt: skip
 
 HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")

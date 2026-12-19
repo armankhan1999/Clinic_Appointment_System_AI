@@ -91,6 +91,7 @@ class ChannelAccount(MutableRow, Base):
     __table_args__ = (
         *mutable_keys(),
         UniqueConstraint("tenant_id", "channel", "external_account_id", name="uq_channel_accounts_external"),
+        tenant_fk("dlt_evidence_document_id", "documents"),
         CheckConstraint("status IN ('setup', 'active', 'suspended', 'disabled')", name="status"),
         CheckConstraint(
             "channel = 'voice' OR (call_hours_doc IS NULL AND failover_number IS NULL AND "
@@ -299,6 +300,7 @@ class Message(Base):
         tenant_fk("conversation_id", "conversations"),
         tenant_fk("template_id", "message_templates"),
         tenant_fk("sender_staff_user_id", "staff_users"),
+        tenant_fk("media_document_id", "documents"),
         Index(
             "ix_messages_provider_id",
             "tenant_id",

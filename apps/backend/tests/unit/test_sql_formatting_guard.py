@@ -437,6 +437,21 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "names taken from the module constant REMINDER_COLUMNS"
         ),
     },
+    "migrations/tenant/versions/0024_care.py": {
+        "{s}": Checked(5, _CHECKED_NEWTABLES + "; the schema, formatted into the constant GUARD_DDL"),
+        "where.schema": Checked(1, _CHECKED_NEWTABLES),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "OWNER": Checked(1, "constant of newtables: 'clinic_migrator'"),
+        "VALIDATION_POLICY": Checked(2, "constant of steps: 'migration_check'"),
+        "table": Checked(2, "messages, documents and the catalog's partitions of messages, checked in the loop"),
+        "key.table": Checked(2, "the constants DOCUMENT_KEYS and MESSAGE_KEY"),
+        "key.name": Checked(2, "the constants DOCUMENT_KEYS and MESSAGE_KEY"),
+        "key.parent": Checked(1, "the constant MESSAGE_KEY"),
+        "', '.join(key.columns)": Checked(1, "the constant MESSAGE_KEY"),
+        "', '.join(key.parent_columns)": Checked(1, "the constant MESSAGE_KEY"),
+        "key.on_delete": Checked(1, "the constant MESSAGE_KEY: RESTRICT"),
+        "name": Checked(1, "loop over the constant GUARD_FUNCTIONS"),
+    },
     "scripts/db_move.py": {
         "schema": Checked(
             2, "take_fingerprint() checks it with _IDENTIFIER.fullmatch before connecting; quoted"

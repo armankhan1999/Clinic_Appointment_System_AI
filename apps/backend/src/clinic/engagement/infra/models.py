@@ -1,7 +1,6 @@
 """Tables of the engagement context (data LLD 3.11), created by tenant revision 0023. The reminder itself
-is Phase 1's `clinic.db.models.Reminder`.
-
-The key of `Referral.letter_document_id` comes with revision 0024, which creates documents (rule M-15).
+is Phase 1's `clinic.db.models.Reminder`. The key of `Referral.letter_document_id` comes with revision
+0024, which creates documents (rule M-15).
 """
 
 import uuid
@@ -423,6 +422,7 @@ class Referral(MutableRow, Base):
         tenant_fk("appointment_id", "appointments"),
         tenant_fk("consent_record_id", "consent_records"),
         tenant_fk("enquiry_id", "enquiries"),
+        tenant_fk("letter_document_id", "documents"),
         CheckConstraint("referrer_updated_at IS NULL OR consent_record_id IS NOT NULL", name="update"),
         CheckConstraint(
             "(consent_requested_at IS NULL) = (consent_deadline_at IS NULL) AND "
