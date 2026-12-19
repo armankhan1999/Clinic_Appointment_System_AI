@@ -168,8 +168,8 @@
 <ul>
   <li><b>Primary key:</b> <code>pk_audit_chain (tenant_id, chain_seq)</code></li>
   <li><b>Unique:</b> <code>uq_audit_chain_audit_log_id (audit_log_id)</code></li>
-  <li><b>Foreign key:</b> <code>(audit_log_id)</code> &rarr; <a href="#tbl-audit_log"><code>audit_log</code></a> <code>(id)</code> ON DELETE RESTRICT</li>
-  <li><b>Note:</b> The foreign key uses <code>audit_log.id</code> alone: it is a cluster-wide identity value, and the sealer checks that both rows carry the same tenant before hashing.</li>
+  <li><b>Foreign key:</b> <code>(tenant_id, audit_log_id)</code> &rarr; <a href="#tbl-audit_log"><code>audit_log</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
+  <li><b>Note:</b> The foreign key carries the tenant, so a chain row can never name another tenant's audit row (<code>uq_audit_log_tenant_id_id</code>, 0005). <code>audit_log_id</code> alone is unique as well: the identity value is cluster-wide.</li>
 </ul>
 <h4 id="tbl-tenant_identifier_patterns"><code>clinic.tenant_identifier_patterns</code></h4>
 <p>The tenant's own identifier patterns (for example a UHID or MRN format) added to Presidio redaction (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S11">E02-S11</a>, P6). A pattern is tested against samples before it is active; a pattern that is invalid or too complex is refused (<code>pattern_invalid</code>, <code>pattern_too_complex</code>). Created in <code>0011</code> (R0), not with the other compliance tables in <code>0022</code>, because the R0 redaction story <a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S03">P6-S03</a> loads approved patterns; the approval screen comes with <a href="SlotSense-AI-Phase-2-Product-Backlog.html#E02-S11">E02-S11</a> in R1.</p>

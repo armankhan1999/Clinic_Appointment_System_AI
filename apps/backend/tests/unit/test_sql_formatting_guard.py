@@ -369,8 +369,9 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     },
     "migrations/tenant/steps.py": {
         "value": Checked(1, "one of the constants LOCK_TIMEOUT and INDEX_LOCK_TIMEOUT"),
-        "name": Checked(5, _CHECKED_STEPS),
-        "table": Checked(6, _CHECKED_STEPS),
+        "name": Checked(10, _CHECKED_STEPS),
+        "table": Checked(8, _CHECKED_STEPS),
+        "stand_in": Checked(1, "a checked name with the suffix _next"),
         "check": Checked(1, "a revision's own CHECK text, without values from outside"),
         "column": Checked(1, _CHECKED_STEPS),
         "key.table": Checked(1, _CHECKED_STEPS),
@@ -401,6 +402,64 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "key.name": Checked(1, "the constant IDENTITY_KEYS"),
         "where.schema": Checked(1, _CHECKED_NEWTABLES),
         "guard": Checked(1, "loop over the constant GUARDS"),
+    },
+    "migrations/tenant/versions/0013_patients_context.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "key.table": Checked(1, "a key of the module constant FOREIGN_KEYS"),
+        "key.name": Checked(1, "a key of the module constant FOREIGN_KEYS"),
+        "{4}": Checked(1, "not a field: the digit count in the regex of the last four digits"),
+    },
+    "migrations/tenant/versions/0014_channels.py": {
+        "where.schema": Checked(5, _CHECKED_NEWTABLES),
+        "where.policy_roles": Checked(1, _CHECKED_NEWTABLES + "; joined with the constant OWNER"),
+        "where.writers": Checked(1, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "where.roles.maintenance_role": Checked(1, _CHECKED_NEWTABLES),
+        "tenant": Checked(2, "the policy expression, built in the same function from a checked schema name"),
+        "{10}": Checked(1, "not a field: the digit count in the regex of ck_channel_accounts_failover"),
+    },
+    "migrations/tenant/versions/0016_phase1_channel_tables.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "where.writers": Checked(2, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "ONE_PER_APPOINTMENT": Checked(2, "module constant: the name of the Phase 1 unique key"),
+    },
+    "migrations/tenant/versions/0017_scheduling.py": {
+        "where.schema": Checked(8, _CHECKED_NEWTABLES),
+        "doctor_lock": Checked(2, "constant text in the same function: both guards open with it"),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "', '.join(APPOINTMENT_COLUMNS)": Checked(1, "module constant: the column clauses of appointments"),
+        "', '.join((f'DROP COLUMN IF EXISTS {column}' for column in NEW_COLUMNS))": Checked(
+            1, "names taken from the module constant APPOINTMENT_COLUMNS"
+        ),
+    },
+    "migrations/tenant/versions/0018_double_booking_guard.py": {
+        "name": Checked(1, "a constraint name the revision passes to _add_exclusion() as a literal"),
+        "definition": Checked(1, "one of the module constants NO_OVERLAP and OLD_NO_OVERLAP"),
+    },
+    "migrations/tenant/versions/0020_knowledge.py": {
+        "where.schema": Checked(17, _CHECKED_NEWTABLES),
+        "where.policy_roles": Checked(1, _CHECKED_NEWTABLES + "; joined with the constant OWNER"),
+        "where.writers": Checked(1, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "where.roles.maintenance_role": Checked(1, _CHECKED_NEWTABLES),
+    },
+    "migrations/tenant/versions/0021_clinic_info_branches.py": {
+        "KEY": Checked(2, "module constant 'uq_clinic_info_topic'"),
+        "STAND_IN": Checked(1, "module constant 'uq_clinic_info_topic_t'"),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+    },
+    "migrations/tenant/versions/0022_compliance.py": {
+        "where.roles.app_role": Checked(1, _CHECKED_NEWTABLES),
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "', '.join(AUDIT_COLUMNS)": Checked(1, "module constant: the column clauses of audit_log"),
+        "', '.join((f'DROP COLUMN IF EXISTS {column}' for column in NEW_AUDIT_COLUMNS))": Checked(
+            1, "names taken from the module constant AUDIT_COLUMNS"
+        ),
+    },
+    "migrations/tenant/versions/0023_engagement.py": {
+        "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
+        "', '.join(REMINDER_COLUMNS)": Checked(1, "module constant: the column clauses of reminders"),
+        "', '.join((f'DROP COLUMN IF EXISTS {column}' for column in NEW_REMINDER_COLUMNS))": Checked(
+            1, "names taken from the module constant REMINDER_COLUMNS"
+        ),
     },
     "scripts/db_move.py": {
         "schema": Checked(
