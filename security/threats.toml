@@ -650,7 +650,7 @@ planned = ["P2-S11-T08", "E07-S03-T06", "P1-S01-T07"]
 owners = ["Platform engineering lead"]
 controls = ["CTL-71", "CTL-38", "CTL-04", "CTL-61"]
 evidence = [
-  "apps/backend/tests/integration/test_db_roles.py::test_platform_schemas_are_reachable_only_by_their_own_roles",
+  "apps/backend/tests/integration/test_db_roles.py::test_each_schema_is_reachable_only_by_its_own_roles",
 ]
 planned = ["P1-S05-T06", "P1-S02-T05", "P7-S01-T06"]
 
