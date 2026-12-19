@@ -154,9 +154,12 @@ class Admission:
 class CircuitBreaker:
     """Closed, open or half open, from the outcomes of the attempts it admitted.
 
-    Every admitted attempt must be recorded, in a `finally`: a probe that ends without an outcome (cancelled,
-    or an error of ours) counts as failed, and a probe still out after its limit is given up for lost, so the
-    one probe slot is never held for good. A lost probe's late outcome decides nothing.
+    Every admitted attempt must be recorded, in a `finally`, so the one probe slot is never held for good.
+    Only the provider decides a probe: down (no answer or 5xx) reopens the breaker, any other answer closes
+    it. A probe that ends without an outcome (its caller cancelled it, or an error of ours) frees the slot and
+    the breaker stays half open: counting it as down would let anyone who starts calls and hangs up keep the
+    provider shut for every tenant. A probe still out after its limit is given up for lost, and its late
+    outcome decides nothing.
     """
 
     def __init__(
@@ -209,11 +212,13 @@ class CircuitBreaker:
             if self._state != "half_open" or admission.probe != self._probe:
                 return  # a probe given up for lost
             self._probe = None
-            if failed is False:
+            if failed is None:
+                return  # nothing learnt: the next caller probes
+            if failed:
+                self._open(now)
+            else:
                 self._outcomes.clear()
                 self._move("closed")
-            else:
-                self._open(now)
             return
         if self._state != "closed" or failed is None:
             return  # admitted before the breaker opened, or nothing learnt about the provider

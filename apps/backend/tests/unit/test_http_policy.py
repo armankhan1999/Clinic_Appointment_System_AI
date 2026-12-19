@@ -779,12 +779,6 @@ async def half_open(http: ProviderHttp, clock: FakeClock, provider: Held) -> Non
     clock.now += BREAKER_PROBE_S
 
 
-async def probe_admitted_after_the_interval(http: ProviderHttp, clock: FakeClock) -> None:
-    await refused(http.request("GET", "/", operation="acme.templates", policy=ONCE))
-    clock.now += BREAKER_PROBE_S
-    assert http.breaker().admit(ONCE.attempt_s) is not None
-
-
 async def test_two_concurrent_callers_in_half_open_let_exactly_one_probe_through(
     client: Callable[..., ProviderHttp], clock: FakeClock
 ) -> None:
@@ -796,7 +790,8 @@ async def test_two_concurrent_callers_in_half_open_let_exactly_one_probe_through
         asyncio.create_task(http.request("GET", "/", operation="acme.templates", policy=ONCE))
         for _ in range(2)
     ]
-    await provider.arrived.wait()
+    async with asyncio.timeout(5):
+        await provider.arrived.wait()
     provider.release.set()
     outcomes = await asyncio.gather(*calls, return_exceptions=True)
 
@@ -805,24 +800,49 @@ async def test_two_concurrent_callers_in_half_open_let_exactly_one_probe_through
     assert http.breaker().state == "closed"
 
 
-async def test_a_cancelled_probe_counts_as_failed_and_the_next_probe_can_go_out(
+async def cancelled_probe(http: ProviderHttp, provider: Held) -> None:
+    provider.arrived.clear()
+    probe = asyncio.create_task(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    async with asyncio.timeout(5):  # a refused probe never arrives: fail, do not hang
+        await provider.arrived.wait()
+    probe.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await probe
+
+
+async def test_a_cancelled_probe_frees_the_slot_and_the_next_call_is_the_probe(
     client: Callable[..., ProviderHttp], clock: FakeClock
 ) -> None:
     provider = Held(httpx.Response(200))
     http = client(provider, transitions=Transitions())
     await half_open(http, clock, provider)
-    probe = asyncio.create_task(http.request("GET", "/", operation="acme.templates", policy=ONCE))
-    await provider.arrived.wait()
 
-    probe.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await probe
+    await cancelled_probe(http, provider)
 
-    assert http.breaker().state == "open"
-    await probe_admitted_after_the_interval(http, clock)
+    assert http.breaker().state == "half_open"
+    provider.release.set()
+    response = await http.request("GET", "/", operation="acme.templates", policy=ONCE)  # no wait for it
+    assert response.status_code == 200
+    assert http.breaker().state == "closed"
 
 
-async def test_a_probe_that_raises_counts_as_failed_and_the_next_probe_can_go_out(
+async def test_callers_that_keep_cancelling_their_probe_never_reopen_the_breaker(
+    client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    transitions = Transitions()
+    provider = Held(httpx.Response(200))
+    http = client(provider, transitions=transitions)
+    await half_open(http, clock, provider)
+
+    for _ in range(50):
+        await cancelled_probe(http, provider)
+
+    assert http.breaker().state == "half_open"
+    assert [point["state"] for point in transitions.points] == ["open", "half_open"]
+    assert len(provider.requests) == 5 + 50
+
+
+async def test_a_probe_broken_by_an_error_of_ours_frees_the_slot_without_reopening(
     client: Callable[..., ProviderHttp], clock: FakeClock
 ) -> None:
     provider = Held(RuntimeError("made-up bug in a transport"))
@@ -833,8 +853,27 @@ async def test_a_probe_that_raises_counts_as_failed_and_the_next_probe_can_go_ou
     with pytest.raises(RuntimeError):
         await http.request("GET", "/", operation="acme.templates", policy=ONCE)
 
+    assert http.breaker().state == "half_open"
+    assert http.breaker().admit(ONCE.attempt_s) is not None
+
+
+@pytest.mark.parametrize(
+    "down", [httpx.ReadTimeout("made-up"), httpx.ConnectError("made-up"), httpx.Response(503)], ids=str
+)
+async def test_a_probe_that_finds_the_provider_down_reopens_the_breaker(
+    down: Answer, client: Callable[..., ProviderHttp], clock: FakeClock
+) -> None:
+    provider = Held(down)
+    provider.release.set()
+    http = client(provider, transitions=Transitions())
+    await half_open(http, clock, provider)
+
+    await failed(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+
     assert http.breaker().state == "open"
-    await probe_admitted_after_the_interval(http, clock)
+    await refused(http.request("GET", "/", operation="acme.templates", policy=ONCE))
+    clock.now += BREAKER_PROBE_S
+    assert http.breaker().admit(ONCE.attempt_s) is not None
 
 
 async def test_a_hung_probe_frees_the_slot_after_its_attempt_limit_and_its_late_outcome_is_ignored(
