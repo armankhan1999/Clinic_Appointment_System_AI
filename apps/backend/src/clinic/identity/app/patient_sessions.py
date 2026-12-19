@@ -47,6 +47,7 @@ from clinic.identity.domain.patient_otp import (
     session_token_hash,
 )
 from clinic.identity.infra.models import OtpChallenge, PatientSession
+from clinic.patients.infra.models import AccountHolder
 from clinic.shared.api.client import ip_or_none
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -388,7 +389,10 @@ class PatientSessions:
                         PatientSession.expires_at,
                         PatientSession.last_seen_at,
                         func.now(),
-                    ).where(
+                        AccountHolder.status == "active",
+                    )
+                    .join(AccountHolder, AccountHolder.id == PatientSession.account_holder_id)
+                    .where(
                         PatientSession.token_hash == session_token_hash(token),
                         PatientSession.revoked_at.is_(None),
                     )
@@ -396,8 +400,9 @@ class PatientSessions:
             ).one_or_none()
             if row is None:
                 return None
-            session_id, holder_id, expires_at, last_seen_at, now = row
-            if expires_at <= now or last_seen_at <= now - SESSION_IDLE:
+            session_id, holder_id, expires_at, last_seen_at, now, active = row
+            # A holder blocked or erased since sign-in has no session, even if nothing revoked it.
+            if not active or expires_at <= now or last_seen_at <= now - SESSION_IDLE:
                 await session.execute(
                     update(PatientSession).where(PatientSession.id == session_id).values(revoked_at=now)
                 )

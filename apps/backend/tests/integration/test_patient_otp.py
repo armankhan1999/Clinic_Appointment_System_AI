@@ -18,10 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from clinic.api.app import create_app
+from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import Settings
 from clinic.identity.app.patient_ports import NotConnectedOtpSender, OtpSender
+from clinic.identity.infra.patient_access import SqlPatientAccess
+from clinic.patients.app.holders import HolderLifecycle
 from clinic.shared.crypto import Crypto, Field, UnconfiguredKeyWrapper
-from clinic.shared.tenancy import Actor, TenantContext
+from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
 
 from ..unit.test_crypto import FakeKeyStore
 from .factories import fictional_phone
@@ -290,6 +293,68 @@ async def test_sms_carries_the_code_when_whatsapp_fails_and_when_no_channel_does
     assert (no_keys.status_code, no_keys.json()["code"]) == (503, "SERVICE_UNAVAILABLE")
     assert (not_a_number.status_code, not_a_number.json()["code"]) == (422, "VALIDATION_ERROR")
     assert "12345" not in not_a_number.text
+
+
+async def sign_in(client: httpx.AsyncClient, sender: RecordingSender, number: str) -> None:
+    sent = await outside(client.post(CHALLENGES, json={"phone": number}))
+    verify = f"{CHALLENGES}/{sent.json()['challenge_id']}/verify"
+    answer = await outside(client.post(verify, json={"phone": number, "code": sender.last_code()}))
+    assert answer.status_code == 200, answer.text
+
+
+async def test_a_blocked_or_erased_holder_loses_every_session_and_open_code_at_that_hospital_only(
+    hospitals: Hospitals,
+) -> None:
+    number, sender = fictional_phone(), RecordingSender()
+    phone, laptop, dawn = (
+        httpx.AsyncClient(transport=hospitals.app(sender), base_url=f"https://{host}")
+        for host in (SUNRISE, SUNRISE, DAWN)
+    )
+    async with phone, laptop, dawn:
+        for client in (phone, laptop, dawn):
+            await sign_in(client, sender, number)
+        pending = await outside(phone.post(CHALLENGES, json={"phone": number}))
+        [holder] = await hospitals.rows(SUNRISE, "select id from account_holders")
+        staff = TenantContext(
+            hospitals.ids[SUNRISE], Actor(kind="staff", audit_id="desk"), "staff", "block-1"
+        )
+        lifecycle = HolderLifecycle(
+            hospitals.session_factory, SqlPatientAccess(), SqlAuditWriter(b"audit-key")
+        )
+        with tenant_scope(staff):
+            await lifecycle.block(holder.id)
+
+        answers = [await outside(client.get(SESSION)) for client in (phone, laptop, dawn)]
+        assert [answer.status_code for answer in answers] == [401, 401, 200], "Dawn's holder is another one"
+        late = await outside(
+            phone.post(
+                f"{CHALLENGES}/{pending.json()['challenge_id']}/verify",
+                json={"phone": number, "code": sender.last_code()},
+            )
+        )
+        assert (late.status_code, late.json()["code"]) == (400, "OTP_EXPIRED")
+        again = await outside(phone.post(CHALLENGES, json={"phone": number}))
+        refused = await outside(
+            phone.post(
+                f"{CHALLENGES}/{again.json()['challenge_id']}/verify",
+                json={"phone": number, "code": sender.last_code()},
+            )
+        )
+        assert refused.status_code == 403, "a blocked holder gets no new session"
+
+        # An erasure that ends access through the database alone is still refused at the next request.
+        await hospitals.rows(
+            DAWN,
+            "update account_holders set status = 'erased', erased_at = now() where status = 'active' "
+            "returning id",
+        )
+        assert (await outside(dawn.get(SESSION))).status_code == 401
+    [counts] = await hospitals.rows(
+        SUNRISE,
+        "select (select count(*) from patient_sessions where revoked_at is not null), "
+        "(select count(*) from audit_log where action = 'patients.holder_blocked')",
+    )
+    assert tuple(counts) == (2, 1)
 
 
 async def test_a_session_ends_after_30_idle_minutes_or_2_hours(

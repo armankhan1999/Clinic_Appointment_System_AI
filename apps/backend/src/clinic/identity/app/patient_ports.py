@@ -73,3 +73,9 @@ class AccountHolders(Protocol):
         ...
 
     async def summary(self, session: AsyncSession, holder_id: UUID) -> HolderSummary: ...
+
+
+class PatientAccess(Protocol):
+    async def end_holder_access(self, session: AsyncSession, holder_id: UUID) -> int:
+        """In the caller's transaction: end the holder's sessions and every code not yet used."""
+        ...
