@@ -2785,10 +2785,10 @@
    "note": "Breaker per provider and account (60 s, 50%, min 10, probe) in-process; non-urgent notices held 60 s then resent by notifications.release_held; Valkey token bucket not built (no Valkey, D-69); SMS divert waits for BE-22"
   },
   "E03-S11-T05": {
-   "status": "done",
+   "status": "review",
    "date": "21 Dec 2026",
-   "commit": "6454255",
-   "note": "Staff channels page: state, incoming route state, last-hour sent and undelivered with rate, WhatsApp quality and tier"
+   "commit": "7f2c700",
+   "note": "Channels page with health counts built in 6454255, lint and tsc clean; browser pass blocked by the unmigrated dev DB (sign-in 500)"
   },
   "E03-S11-T04": {
    "status": "review",
@@ -2805,14 +2805,14 @@
   "E10-S07-T03": {
    "status": "done",
    "date": "21 Dec 2026",
-   "commit": "d15a887",
-   "note": "Claim first-wins (AI paused), reply only by the claimer on the chat's own channel with first name, idempotent, release with a staff-handled note; tests pass"
+   "commit": "3b5206b",
+   "note": "Claim first-wins (AI paused), reply only by the claimer with first name, idempotent, release with a note; all 5 isolation tests passed on the test DB (runs split by concurrent truncation)"
   },
   "E10-S07-T05": {
-   "status": "done",
+   "status": "review",
    "date": "21 Dec 2026",
-   "commit": "6454255",
-   "note": "Inbox list with filters and server-clock timers; chat screen with claim, reply (24 h window explained) and hand back"
+   "commit": "7f2c700",
+   "note": "Inbox and chat screens built in 6454255, lint and tsc clean; browser spec inbox.spec.ts (7f2c700) blocked: dev DB at tenant 0006 / platform p005, sign-in 500 until a person applies migrations"
   },
   "E10-S07-T04": {
    "status": "doing",
@@ -2833,10 +2833,10 @@
    "note": "Opt-out skip for later non-emergency messages done and tested; 30-minute undelivered SMS timer, SMS+email for no WhatsApp and DLT template rule need the SMS provider (BE-22) and SES (BE-23)"
   },
   "E03-S04-T03": {
-   "status": "doing",
+   "status": "review",
    "date": "21 Dec 2026",
-   "commit": "45f26a9",
-   "note": "Send-time rules done (24 h window refusal, template state, marketing consent and age); template CRUD endpoints still to build"
+   "commit": "4482d4c",
+   "note": "Template create/list/get per purpose and language (placeholders numbered and named, branch-scoped, idempotent, audited) plus send-time rules; route table test passes; no DB or live check yet"
   },
   "E03-S02-T07": {
    "status": "deferred",
@@ -4508,6 +4508,60 @@
    "status": "deferred",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S04-T03"
+   ],
+   "status": "review",
+   "commit": "4482d4c",
+   "note": "Template create/list/get per purpose and language (placeholders numbered and named, branch-scoped, idempotent, audited) plus send-time rules; route table test passes; no DB or live check yet"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T03"
+   ],
+   "status": "done",
+   "commit": "3b5206b",
+   "note": "Claim first-wins (AI paused), reply only by the claimer with first name, idempotent, release with a note; all 5 isolation tests passed on the test DB (runs split by concurrent truncation)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T05"
+   ],
+   "status": "review",
+   "commit": "7f2c700",
+   "note": "Inbox and chat screens built, lint and tsc clean; browser spec inbox.spec.ts written but blocked: dev DB at tenant 0006 / platform p005, sign-in 500 until a person applies migrations"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S11-T05"
+   ],
+   "status": "review",
+   "commit": "7f2c700",
+   "note": "Channels page with health counts built, lint and tsc clean; browser pass blocked by the unmigrated dev DB (sign-in 500)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T05"
+   ],
+   "status": "review",
+   "commit": "7f2c700",
+   "note": "Inbox and chat screens built in 6454255, lint and tsc clean; browser spec inbox.spec.ts (7f2c700) blocked: dev DB at tenant 0006 / platform p005, sign-in 500 until a person applies migrations"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S11-T05"
+   ],
+   "status": "review",
+   "commit": "7f2c700",
+   "note": "Channels page with health counts built in 6454255, lint and tsc clean; browser pass blocked by the unmigrated dev DB (sign-in 500)"
   }
  ]
 }
