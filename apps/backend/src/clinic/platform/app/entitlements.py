@@ -18,10 +18,10 @@ query plus the time since. The process's own wall clock is never used, so a wron
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 from uuid import UUID
 
 import structlog
@@ -44,6 +44,9 @@ REFRESH_TIMEOUT_SECONDS: Final = 5.0
 # Five times the tenants the pooled database is sized for (NFR-SCAL-1: 200).
 MAX_TENANTS: Final = 1000
 MAX_LOGGED_CODE: Final = 64  # the longest code the catalogue can hold (ck_features_code)
+
+# P2-S07-AC2: a feature in the plan that the hospital's admin turned off, told apart from one the plan lacks.
+type FeatureState = Literal["on", "not_in_plan", "off_by_admin"]
 
 
 class EntitlementStore(Protocol):
@@ -123,6 +126,20 @@ class Entitlements:
         features = slot.snapshot.features if slot.snapshot is not None else self._catalogue
         switches = sorted(code for code, feature in features.items() if feature.kind == "switch")
         return [code for code in switches if self._evaluate(slot, code, "switch").enabled]
+
+    async def states(self, switched_off: Collection[str] = ()) -> dict[str, FeatureState]:
+        """Every switch of the catalogue for the current tenant: `on`, `not_in_plan`, or `off_by_admin` when
+        the plan includes it but `switched_off` (the hospital's own switches, off for every branch) names it
+        (P2-S07-AC2). A screen shows these; a route still checks its own with `require`."""
+        slot = await self._current_slot(current_tenant())
+        features = slot.snapshot.features if slot.snapshot is not None else self._catalogue
+        states: dict[str, FeatureState] = {}
+        for code in sorted(code for code, feature in features.items() if feature.kind == "switch"):
+            if not self._evaluate(slot, code, "switch").enabled:
+                states[code] = "not_in_plan"
+            else:
+                states[code] = "off_by_admin" if code in switched_off else "on"
+        return states
 
     def invalidate(self, tenant_id: UUID) -> None:
         """Drop one tenant's cached rows: the handler of `tenant.entitlements_changed`, for this process.

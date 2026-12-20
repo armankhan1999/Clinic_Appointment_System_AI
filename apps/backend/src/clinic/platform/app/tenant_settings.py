@@ -23,7 +23,7 @@ from clinic.db.models import ClinicSettings
 from clinic.identity.app.access import HOSPITAL, Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.org.infra.models import Branch
-from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.app.entitlements import Entitlements, FeatureState
 from clinic.platform.contracts import ProfileVisibility
 from clinic.platform.domain.settings import (
     BY_NAME,
@@ -41,7 +41,7 @@ from clinic.platform.domain.settings import (
     set_path,
     tenant_values,
 )
-from clinic.platform.infra.models import BranchSettings
+from clinic.platform.infra.models import BranchSettings, FeatureSwitch
 from clinic.services.audit import record_change
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView, columns_of
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -110,6 +110,21 @@ class TenantSettings:
         """The values a branch works with and where each comes from (`sources`); the hospital's without
         a branch."""
         return await self._cache.get(branch_id)
+
+    async def feature_states(self) -> dict[str, FeatureState]:
+        """Each feature switch of the plan: on, not in the plan, or turned off by the hospital's admin for
+        every branch (P2-S07-AC2). A branch's own switch is not the hospital's state."""
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            off = set(
+                (
+                    await uow.session.scalars(
+                        select(FeatureSwitch.feature_code).where(
+                            FeatureSwitch.branch_id.is_(None), FeatureSwitch.enabled.is_(False)
+                        )
+                    )
+                ).all()
+            )
+        return await self._entitlements.states(off)
 
     async def profile_visibility(self) -> ProfileVisibility:
         view = await self._cache.get()

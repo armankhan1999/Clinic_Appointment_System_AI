@@ -197,6 +197,20 @@ async def test_ac1_the_api_answers_403_problem_json_with_the_code_and_the_featur
     assert (answered.status_code, answered.json()) == (200, {"answered": True})
 
 
+async def test_ac2_a_feature_the_admin_switched_off_is_told_apart_from_one_outside_the_plan(
+    entitlements: Entitlements,
+) -> None:
+    """P2-S07-AC2: voice in the plan but switched off by the hospital reads off_by_admin, not not_in_plan."""
+    with tenant_scope(context(TENANT_B)):
+        switched_off = await entitlements.states({VOICE})
+        plain = await entitlements.states()
+    with tenant_scope(context(TENANT_A)):
+        outside = await entitlements.states({VOICE})
+    assert (switched_off[VOICE], plain[VOICE], outside[VOICE]) == ("off_by_admin", "on", "not_in_plan")
+    assert switched_off[FAMILY] == "on"
+    assert BRANCHES not in switched_off, "limits are not switches"
+
+
 async def test_an_extension_never_replaces_a_standard_member_of_the_problem_body() -> None:
     class QuotaReachedError(ProblemError):
         code, status, title = "PLAN_LIMIT_REACHED", 409, "Plan limit reached"

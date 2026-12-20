@@ -183,6 +183,7 @@ async def test_a_password_and_a_code_open_one_session_and_the_code_is_then_dead(
     assert {each["id"] for each in body["tenants"]} == {str(world.north), str(world.south)}
     assert "settings.write" in body["permissions"]
     assert body["scopes"] == [{"role": "branch_admin", "branch_id": None, "department_id": None}]
+    assert set(body["features"].values()) <= {"on", "not_in_plan", "off_by_admin"}  # P2-S07-AC2
     assert (await client.get(ME)).json() == body
 
     refused = await client.post("/api/v1/auth/logout")  # no CSRF token

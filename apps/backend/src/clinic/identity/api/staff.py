@@ -134,6 +134,8 @@ class SessionOut:
     permissions: list[str]
     scopes: list[ScopeOut]
     entitlements: list[str]
+    # P2-S07-AC2: every plan switch as on, not_in_plan or off_by_admin
+    features: dict[str, str]
 
 
 def session_items(sessions: list[OpenSession], principal: StaffPrincipal) -> list[SessionItemOut]:
@@ -171,6 +173,7 @@ async def _session(api: ApiServices, principal: StaffPrincipal, token: str) -> S
     with tenant_scope(staff_context(principal.tenant_id, principal.user_id)):
         workplace = await api.staff.workplace(principal)
         entitlements = await api.entitlements.enabled()
+        features = await api.tenant_settings.feature_states()
     here = TenantOut(workplace.tenant_id, workplace.name)
     return SessionOut(
         user=StaffUserOut(
@@ -188,6 +191,7 @@ async def _session(api: ApiServices, principal: StaffPrincipal, token: str) -> S
             ScopeOut(grant.role, grant.branch_id, grant.department_id) for grant in principal.access.grants
         ],
         entitlements=entitlements,
+        features=dict(features),
     )
 
 

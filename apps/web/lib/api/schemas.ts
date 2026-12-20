@@ -44,6 +44,8 @@ export const sessionSchema = z.object({
   /** One entry per role; null means every branch, or every department. */
   scopes: z.array(z.object({ role: z.string(), branch_id: z.string().nullable(), department_id: z.string().nullable() })),
   entitlements: z.array(z.string()),
+  /** Each plan switch: on, not in the plan, or switched off by the hospital's admin (P2-S07-AC2). */
+  features: z.record(z.string(), z.enum(["on", "not_in_plan", "off_by_admin"])).default({}),
 });
 export type Session = z.infer<typeof sessionSchema>;
 
