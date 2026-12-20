@@ -9,7 +9,7 @@ from datetime import time
 from typing import Final
 
 from clinic.services.notifications import queue_due
-from clinic.shared.jobs import Daily, Every, Job, jobs
+from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
 from clinic.shared.messaging.purge import purge_consumed, purge_outbox
 from clinic.shared.timers import purge_ended
 
@@ -21,4 +21,5 @@ JOBS: Final[tuple[Job, ...]] = jobs(
     Job("outbox.purge", Daily(time(2, 0)), "compliance", purge_outbox, role="maintenance"),
     Job("consumed_events.purge", Daily(time(2, 10)), "compliance", purge_consumed, role="maintenance"),
     Job("timers.purge", Daily(time(2, 20)), "compliance", purge_ended, role="maintenance"),
+    Job("job_runs.purge", Daily(time(2, 30)), "compliance", OnPlatform(purge_runs), role="maintenance"),
 )

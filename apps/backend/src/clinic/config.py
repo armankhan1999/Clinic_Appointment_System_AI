@@ -302,6 +302,8 @@ class WorkerSettings(AppRoleSettings):
     ] = ()
     # Messages handled at the same time, shared out among the queues. Each one holds a database connection.
     worker_concurrency: int = Field(default=16, ge=1, le=100)
+    # How long a claimed timer may wait for its run before `timers.fire_due` claims it again (revision 0031).
+    timer_lease_seconds: int = Field(default=900, ge=60, le=86_400)
     # How long one poll waits for a message. 0 would ask the queue again and again without a pause.
     sqs_wait_time_seconds: int = Field(default=20, ge=1, le=int(MAX_WAIT_SECONDS))
     # /healthz and /readyz on 127.0.0.1 for the container health check; the worker serves no other HTTP.

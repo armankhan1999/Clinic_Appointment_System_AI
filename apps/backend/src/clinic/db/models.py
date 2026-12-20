@@ -961,6 +961,7 @@ class ScheduledJob(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "idempotency_key", name="uq_scheduled_jobs_idempotency"),
         Index("ix_scheduled_jobs_due", "due_at", postgresql_where=text("status = 'scheduled'")),
+        Index("ix_scheduled_jobs_claimed", "claimed_at", postgresql_where=text("status = 'claimed'")),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()

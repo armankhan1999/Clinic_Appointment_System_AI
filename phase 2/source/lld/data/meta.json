@@ -181,9 +181,12 @@
       "role_permissions",
       "role_templates",
       "roles",
+      "staff_identities",
       "staff_identity_index",
       "staff_invitations",
       "staff_sessions",
+      "staff_sign_in_attempts",
+      "staff_sign_in_locks",
       "staff_users",
       "tenant_assignments"
     ],
@@ -384,7 +387,7 @@
       "webhook_inbox"
     ]
   },
-  "table_count": 226,
+  "table_count": 229,
   "table_aliases": {
     "agent_checkpoints": "checkpoints",
     "persons": "patients",

@@ -208,6 +208,7 @@
   <li><b>Primary key:</b> <code>pk_translation_strings (id)</code>; composite target <code>uq_translation_strings_tenant_id_id (tenant_id, id)</code></li>
   <li><b>Unique:</b> <code>ux_translation_strings_approved (tenant_id, kind, message_key, locale) WHERE status = 'approved'</code></li>
   <li><b>Check:</b> <code>ck_translation_strings_approval CHECK (status &lt;&gt; 'approved' OR approved_by IS NOT NULL)</code></li>
+  <li><b>Check:</b> <code>ck_translation_strings_answer_approver CHECK (kind &lt;&gt; 'answer' OR status &lt;&gt; 'approved' OR approved_by IS DISTINCT FROM created_by)</code> &mdash; <code>0027</code>, added <code>NOT VALID</code> then validated (rule M-5); an approved answer has a second approver (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#E10-S12">E10-S12</a>)</li>
   <li><b>Foreign key:</b> <code>(tenant_id)</code> &rarr; <a href="#tbl-organisations"><code>organisations</code></a> <code>(tenant_id)</code> ON DELETE RESTRICT</li>
 </ul>
 <h4 id="tbl-onboarding_checklists"><code>clinic.onboarding_checklists</code></h4>

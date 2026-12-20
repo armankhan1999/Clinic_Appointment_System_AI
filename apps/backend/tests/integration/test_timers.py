@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from clinic.db.models import ConsumedEvent, OutboxEvent, ScheduledJob
+from clinic.shared import timers as timers_module
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.db import purge as purge_module
 from clinic.shared.messaging.purge import CONSUMED_KEPT, PUBLISHED_KEPT, purge_consumed, purge_outbox
@@ -137,6 +138,38 @@ async def test_a_timer_that_failed_is_tried_again_and_one_cancelled_after_it_fir
         assert not await cancel_timer(uow, f"handoff:{failing}")  # too late: its work is done
     [skipped] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "timer_not_run"]
     assert (skipped["kind"], skipped["status"]) == ("handoff_sla", "cancelled")
+
+
+async def test_a_claim_whose_run_never_finished_is_claimed_again_oldest_first_and_fails_after_three(
+    router: DbRouter, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 0031: the event of a claim can be lost, and then only the lease brings the timer back."""
+    desk = Desk()
+    lease, minute = timedelta(minutes=15), timedelta(minutes=1)
+    timers = Timers({"handoff_sla": desk.work}, lease=lease)
+    older = await start_clock(router, -2 * DAY)
+    assert await fire(router, timers, NOW) == 1
+    newer = await start_clock(router, -DAY)
+    assert await fire(router, timers, NOW + minute) == 1
+    assert await fire(router, timers, NOW + lease - timedelta(seconds=1)) == 0, "the lease has not run out"
+
+    at = NOW + lease + minute
+    monkeypatch.setattr(timers_module, "FIRE_LIMIT", 1)
+    assert await fire(router, timers, at) == 1
+    assert await statuses(router) == {older: ("claimed", 2), newer: ("claimed", 1)}, "the oldest claim first"
+    monkeypatch.undo()
+    at += minute
+    assert await fire(router, timers, at) == 1
+    at += lease
+    assert await fire(router, timers, at) == 2
+    at += lease
+    fresh = await start_clock(router, at - NOW)
+    assert await fire(router, timers, at) == 1, "new due timers still fire beside the expired claims"
+    assert await statuses(router) == {older: ("failed", 3), newer: ("failed", 3), fresh: ("claimed", 1)}
+
+    await worker([timers.subscription])
+    assert desk.did == [fresh], "a late copy of an earlier event does not run a failed timer"
+    assert (await statuses(router))[fresh] == ("done", 1)
 
 
 async def published(router: DbRouter, tenant_id: UUID, ages: Sequence[timedelta | None]) -> list[UUID]:

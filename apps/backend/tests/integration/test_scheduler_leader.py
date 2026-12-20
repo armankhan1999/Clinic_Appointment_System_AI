@@ -252,3 +252,41 @@ async def test_a_tenant_neither_sees_nor_starts_nor_ends_another_tenants_runs(
                 await runs.start(uow.session, other, {"tests.remind": NOW}, owner="host-1:1")
         assert sqlstate(caught.value) == "42501"
     assert await recorded(platform) == [(other, "tests.purge", NOW, "running")]
+
+
+async def test_the_purge_keeps_a_month_of_runs_and_the_newest_of_each_job_for_its_own_tenant_only(
+    settings: Settings, platform: AsyncConnection, router: DbRouter, maintenance: DbRouter
+) -> None:
+    """`job_runs.purge` (platform revision p011) as the maintenance role; the app role may not delete."""
+    cluster = await add_cluster(platform)
+    mine, other = [await add_tenant(platform, cluster, slug, status="active") for slug in ("sunrise", "dawn")]
+    days = [40, 35, 1]
+    rows = [(mine, "tests.remind", "succeeded", ago) for ago in days]
+    rows += [(mine, "tests.alone", "failed", 60), (mine, "tests.stuck", "running", 50)]
+    rows += [(mine, "tests.stuck", "succeeded", 2), (other, "tests.remind", "succeeded", 40)]
+    rows += [(other, "tests.remind", "succeeded", 1)]
+    for tenant, job, status, ago in rows:
+        await platform.execute(
+            text(
+                "insert into job_runs (job_name, tenant_id, window_start, status, finished_at, lease_owner) "
+                "values (:job, :tenant, :window, :status, "
+                "case when :status = 'running' then null else now() end, 'host-1:1')"
+            ),
+            {"job": job, "tenant": tenant, "window": NOW - timedelta(days=ago), "status": status},
+        )
+    purge = JobRuns(settings.db_test_platform_schema)
+    with pytest.raises(DBAPIError) as caught:
+        async with UnitOfWork(router, context(mine)) as uow:
+            await purge.purge(uow.session, NOW - timedelta(days=30))
+    assert sqlstate(caught.value) == "42501"
+    async with UnitOfWork(maintenance, context(mine)) as uow:
+        assert await purge.purge(uow.session, NOW - timedelta(days=30)) == 2
+    kept = {(tenant, job, (NOW - window).days) for tenant, job, window, _ in await recorded(platform)}
+    assert kept == {
+        (mine, "tests.remind", 1),
+        (mine, "tests.alone", 60),
+        (mine, "tests.stuck", 50),
+        (mine, "tests.stuck", 2),
+        (other, "tests.remind", 40),
+        (other, "tests.remind", 1),
+    }

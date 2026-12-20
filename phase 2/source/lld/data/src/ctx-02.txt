@@ -687,6 +687,7 @@ c approved_by | uuid | Y | |
 c approved_at | timestamptz | Y | |
 uq ux_translation_strings_approved (tenant_id, kind, message_key, locale) WHERE status = 'approved'
 ck ck_translation_strings_approval CHECK (status <> 'approved' OR approved_by IS NOT NULL)
+ck ck_translation_strings_answer_approver CHECK (kind <> 'answer' OR status <> 'approved' OR approved_by IS DISTINCT FROM created_by) -- {{0027}}, added {{NOT VALID}} then validated (rule M-5); an approved answer has a second approver (E10-S12)
 fk tenant_id -> organisations(tenant_id) restrict
 
 T onboarding_checklists | clinic | M | T1 | RC-CFG | none | New | platform

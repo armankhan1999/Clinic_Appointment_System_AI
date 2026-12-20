@@ -495,6 +495,13 @@
    "anchor": "tbl-roles"
   },
   {
+   "name": "staff_identities",
+   "schema": "platform",
+   "owner": "identity",
+   "section": "s3-3",
+   "anchor": "tbl-staff_identities"
+  },
+  {
    "name": "staff_invitations",
    "schema": "clinic",
    "owner": "identity",
@@ -507,6 +514,20 @@
    "owner": "identity",
    "section": "s3-3",
    "anchor": "tbl-staff_sessions"
+  },
+  {
+   "name": "staff_sign_in_attempts",
+   "schema": "platform",
+   "owner": "identity",
+   "section": "s3-3",
+   "anchor": "tbl-staff_sign_in_attempts"
+  },
+  {
+   "name": "staff_sign_in_locks",
+   "schema": "platform",
+   "owner": "identity",
+   "section": "s3-3",
+   "anchor": "tbl-staff_sign_in_locks"
   },
   {
    "name": "staff_users",
@@ -1643,7 +1664,7 @@
    "anchor": "tbl-webhook_inbox"
   }
  ],
- "table_count": 226,
+ "table_count": 229,
  "aliases": {
   "agent_checkpoints": "checkpoints",
   "persons": "patients",

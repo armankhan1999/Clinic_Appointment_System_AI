@@ -6,6 +6,11 @@ first: it claims each row and writes the event that carries it to its handler in
 that fell due while nothing ran fires once when the scheduler is back. The handler's work and the row's
 `done` commit together, and a timer cancelled after it fired is not run.
 
+A claim is a lease (revision 0031): when the event is lost or its message ends in the dead-letter queue, the
+row would stay `claimed` for ever. fire_due claims such a row again once its lease (TIMER_LEASE_SECONDS) has
+run out, the oldest claim first and before new due timers, and marks it `failed` for a person to look at
+after MAX_TRIES claims. A late copy of an earlier event finds the row `done` and does nothing.
+
 Only kinds with a handler are fired. A due timer of another kind stays due and fires with the release that
 brings its handler.
 """
@@ -34,6 +39,8 @@ log = structlog.get_logger(__name__)
 # Fired per tenant and minute at most; after a long downtime the rest follow a minute later, oldest first.
 FIRE_LIMIT: Final = 500
 ENDED_KEPT: Final = timedelta(days=7)  # data LLD 3.17
+MAX_TRIES: Final = 3
+DEFAULT_LEASE: Final = timedelta(seconds=900)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +102,10 @@ class UnknownTimerError(Exception):
 class Timers:
     """The handlers of each timer kind, the job that fires due timers and the subscription that runs them."""
 
-    def __init__(self, handlers: Mapping[str, TimerWork]) -> None:
+    def __init__(self, handlers: Mapping[str, TimerWork], *, lease: timedelta = DEFAULT_LEASE) -> None:
+        """`lease` comes from TIMER_LEASE_SECONDS (WorkerSettings.timer_lease_seconds)."""
         self._handlers = dict(handlers)
+        self._lease = lease
 
     @property
     def job(self) -> Job:
@@ -112,6 +121,29 @@ class Timers:
         """Two runs at once share the rows out: each skips the rows that the other holds."""
         if not self._handlers:
             return 0
+        expired = (
+            await uow.session.scalars(
+                select(ScheduledJob)
+                .where(
+                    ScheduledJob.status == "claimed",
+                    ScheduledJob.claimed_at <= now - self._lease,
+                    ScheduledJob.job_kind.in_(self._handlers),
+                )
+                .order_by(ScheduledJob.claimed_at, ScheduledJob.id)
+                .limit(FIRE_LIMIT)
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+        claimed = 0
+        for row in expired:
+            if row.attempts >= MAX_TRIES:
+                row.status, row.last_error = "failed", f"no run finished after {row.attempts} claims"
+                log.warning("timer_failed", kind=row.job_kind, attempts=row.attempts)
+            else:
+                self._claim(uow, row, now)
+                claimed += 1
+        if len(expired) == FIRE_LIMIT:
+            return claimed
         due = (
             await uow.session.scalars(
                 select(ScheduledJob)
@@ -121,15 +153,19 @@ class Timers:
                     ScheduledJob.job_kind.in_(self._handlers),
                 )
                 .order_by(ScheduledJob.due_at, ScheduledJob.id)
-                .limit(FIRE_LIMIT)
+                .limit(FIRE_LIMIT - len(expired))
                 .with_for_update(skip_locked=True)
             )
         ).all()
         for row in due:
-            row.status, row.claimed_at = "claimed", now
-            row.attempts += 1
-            uow.outbox.add(DomainEvent.of(TIMER_FIRED, row.id, {"scheduled_job_id": row.id}))
-        return len(due)
+            self._claim(uow, row, now)
+        return claimed + len(due)
+
+    @staticmethod
+    def _claim(uow: UnitOfWork, row: ScheduledJob, now: datetime) -> None:
+        row.status, row.claimed_at = "claimed", now
+        row.attempts += 1
+        uow.outbox.add(DomainEvent.of(TIMER_FIRED, row.id, {"scheduled_job_id": row.id}))
 
     async def run(self, envelope: Envelope, uow: UnitOfWork) -> None:
         """The handler of `timer.fired`. It raises when the work fails, and the queue tries it again."""

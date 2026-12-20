@@ -80,11 +80,19 @@ class Daily:
 
 
 @dataclass(frozen=True, slots=True)
+class OnPlatform:
+    """Work on a table of the platform schema, whose name the worker knows only from its settings: `make`
+    builds the work for that schema."""
+
+    make: Callable[[str], JobWork]
+
+
+@dataclass(frozen=True, slots=True)
 class Job:
     name: str
     schedule: Schedule
     category: JobCategory
-    work: JobWork
+    work: JobWork | OnPlatform
     role: DatabaseRole = "app"
 
     def __post_init__(self) -> None:
@@ -181,6 +189,10 @@ class JobRunner:
 
     def __init__(self, items: Iterable[Job], platform_schema: str) -> None:
         self._jobs = {each.name: each for each in items}
+        self._work = {
+            name: job.work.make(platform_schema) if isinstance(job.work, OnPlatform) else job.work
+            for name, job in self._jobs.items()
+        }
         self._runs = JobRuns(platform_schema)
 
     async def __call__(self, envelope: Envelope, uow: UnitOfWork) -> None:
@@ -191,7 +203,8 @@ class JobRunner:
             raise UnknownJobRunError
         with structlog.contextvars.bound_contextvars(job=job.name, job_run_id=str(run_id)):
             try:
-                rows = await job.work(uow, (await uow.session.execute(select(func.now()))).scalar_one())
+                now = (await uow.session.execute(select(func.now()))).scalar_one()
+                rows = await self._work[job.name](uow, now)
                 await self._runs.succeeded(uow.session, run_id, rows)
             except Exception as exc:
                 async with uow.separate() as record:
@@ -208,3 +221,16 @@ def job_subscriptions(items: Sequence[Job], platform_schema: str) -> tuple[Subsc
         for role, (event, handler) in _RUN_BY.items()
         if by_role[role]
     )
+
+
+JOB_RUNS_KEPT: Final = timedelta(days=30)
+
+
+def purge_runs(platform_schema: str) -> JobWork:
+    """The job `job_runs.purge`: the evidence that the other jobs ran is kept 30 days (revision p011)."""
+    runs = JobRuns(platform_schema)
+
+    async def purge(uow: UnitOfWork, now: datetime) -> int:
+        return await runs.purge(uow.session, now - JOB_RUNS_KEPT)
+
+    return purge
