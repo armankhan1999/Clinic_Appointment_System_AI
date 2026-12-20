@@ -1,0 +1,68 @@
+"""The emergency filter: the first input-guard step on every message (E10-S02-T01; backend LLD 9.4 step 1).
+
+Phase 1's `normalise` and `is_emergency` (D-10, E5-S3), moved here unchanged; `clinic.agent.guardrails`
+re-exports them for the Phase 1 chat. It runs before any model call, even when AI is switched off, staff own
+the chat or the sender is rate limited, and a hit never reaches a model.
+"""
+
+import hashlib
+import unicodedata
+from collections.abc import Iterable
+from typing import Final
+
+_APOSTROPHES = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
+# Punctuation, symbols, separators and control characters split words. Letters and combining marks in
+# any script are kept, so phrases configured in Hindi or other languages still match.
+_SEPARATOR_CATEGORIES = ("P", "S", "Z", "C")
+
+# The national emergency numbers every reply names besides the hospital's casualty desk (E10-S02-AC1).
+NATIONAL_NUMBERS: Final = ("108", "112")
+
+_REPLIES: Final = {
+    "en": (
+        "This sounds like an emergency. Please call {number} now, or call 108 or 112, or go to the nearest "
+        "emergency department. This chat cannot help with emergencies. We have also told the hospital staff."
+    ),
+    "hi": (
+        "यह आपातकालीन स्थिति लगती है। कृपया अभी {number} पर कॉल करें, या 108 या 112 पर कॉल करें, या नज़दीकी "
+        "आपातकालीन विभाग में जाएँ। यह चैट आपात स्थिति में मदद नहीं कर सकती। हमने अस्पताल के कर्मचारियों को भी बता "
+        "दिया है।"
+    ),
+}
+
+
+def normalise(text: str) -> str:
+    """Case-folded, apostrophes removed ("can't" == "cant"), other punctuation and spacing → one space."""
+    characters = []
+    for character in text.casefold():
+        if character in _APOSTROPHES:
+            continue
+        separator = unicodedata.category(character).startswith(_SEPARATOR_CATEGORIES)
+        characters.append(" " if separator else character)
+    return " ".join("".join(characters).split())
+
+
+def is_emergency(text: str, phrases: Iterable[str]) -> bool:
+    """True when any configured phrase appears as whole words in the message (E5-S3-AC1)."""
+    return matched_phrase(text, phrases) is not None
+
+
+def matched_phrase(text: str, phrases: Iterable[str]) -> str | None:
+    """The first configured phrase found as whole words in the message, normalised; None when none is."""
+    padded = f" {normalise(text)} "
+    return next((phrase for phrase in map(normalise, phrases) if phrase and f" {phrase} " in padded), None)
+
+
+def phrase_code(phrase: str) -> str:
+    """The id an alert and its audit row carry instead of any words (`matched_phrase_code`).
+
+    The phrase is the hospital's configured text, never the patient's; a digest keeps the audit row free of
+    text and stays the same while the phrase does.
+    """
+    return "phrase." + hashlib.sha256(normalise(phrase).encode()).hexdigest()[:16]
+
+
+def emergency_reply(casualty_number: str, language: str) -> str:
+    """The approved emergency text with the branch's casualty number, in the conversation's language when
+    an approved text exists in it, else in English."""
+    return _REPLIES.get(language, _REPLIES["en"]).format(number=casualty_number)

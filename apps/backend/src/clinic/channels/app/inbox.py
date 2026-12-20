@@ -364,59 +364,9 @@ class Inbox:
         sla: timedelta = DEFAULT_SLA,
     ) -> uuid.UUID:
         """A ticket for staff and the AI paused in the chat (E03-S05-AC1), unless one is open already."""
-        session = uow.session
-        found = await session.scalar(
-            select(HandoffTicket.id).where(
-                HandoffTicket.conversation_id == conversation_id, HandoffTicket.status.in_(OPEN)
-            )
+        return await open_handoff(
+            uow, self._audit, conversation_id, reason, now=self._clock(), patient_id=patient_id, sla=sla
         )
-        if found is not None:
-            return found
-        conversation = await session.get(Conversation, conversation_id, with_for_update=True)
-        if conversation is None:
-            raise LookupError("no such conversation")
-        now = self._clock()
-        ticket_id = uuid.uuid7()
-        session.add(
-            HandoffTicket(
-                id=ticket_id,
-                patient_id=patient_id or conversation.patient_id,
-                conversation_id=conversation_id,
-                branch_id=conversation.branch_id,
-                reason=reason,
-                sla_due_at=now + sla,
-            )
-        )
-        conversation.ai_active = False
-        await session.flush()
-        await set_timer(
-            uow,
-            kind="handoff_sla",
-            subject_type="handoff_ticket",
-            subject_id=ticket_id,
-            due_at=now + sla,
-            key=_sla_key(ticket_id),
-            branch_id=conversation.branch_id,
-        )
-        uow.outbox.add(
-            DomainEvent.of(
-                HANDOFF_REQUESTED,
-                ticket_id,
-                {"conversation_id": conversation_id, "reason": reason, "priority": "normal"},
-            )
-        )
-        self._audit.write(
-            session,
-            AuditEntry(
-                action="handoff.opened",
-                entity_type="handoff_ticket",
-                entity_id=str(ticket_id),
-                branch_id=conversation.branch_id,
-                args={"conversation_id": str(conversation_id), "reason": reason},
-            ),
-        )
-        log.info("handoff_opened", ticket_id=str(ticket_id), reason=reason)
-        return ticket_id
 
     # --- helpers ---
 
@@ -511,3 +461,69 @@ async def staff_first_names(uow: UnitOfWork, ids: set[uuid.UUID]) -> dict[uuid.U
         select(StaffUser.id, StaffUser.display_name).where(StaffUser.id.in_(ids))
     )
     return {row.id: (row.display_name or "Staff").split()[0] for row in rows}
+
+
+async def open_handoff(
+    uow: UnitOfWork,
+    audit: AuditWriter,
+    conversation_id: uuid.UUID,
+    reason: str,
+    *,
+    now: datetime,
+    patient_id: uuid.UUID | None = None,
+    sla: timedelta = DEFAULT_SLA,
+) -> uuid.UUID:
+    """A ticket for staff and the AI paused in the chat (E03-S05-AC1), unless one is open already. The staff
+    inbox and the assistant's handoff (E10-S02, E10-S07) both open tickets here."""
+    session = uow.session
+    found = await session.scalar(
+        select(HandoffTicket.id).where(
+            HandoffTicket.conversation_id == conversation_id, HandoffTicket.status.in_(OPEN)
+        )
+    )
+    if found is not None:
+        return found
+    conversation = await session.get(Conversation, conversation_id, with_for_update=True)
+    if conversation is None:
+        raise LookupError("no such conversation")
+    ticket_id = uuid.uuid7()
+    session.add(
+        HandoffTicket(
+            id=ticket_id,
+            patient_id=patient_id or conversation.patient_id,
+            conversation_id=conversation_id,
+            branch_id=conversation.branch_id,
+            reason=reason,
+            sla_due_at=now + sla,
+        )
+    )
+    conversation.ai_active = False
+    await session.flush()
+    await set_timer(
+        uow,
+        kind="handoff_sla",
+        subject_type="handoff_ticket",
+        subject_id=ticket_id,
+        due_at=now + sla,
+        key=_sla_key(ticket_id),
+        branch_id=conversation.branch_id,
+    )
+    uow.outbox.add(
+        DomainEvent.of(
+            HANDOFF_REQUESTED,
+            ticket_id,
+            {"conversation_id": conversation_id, "reason": reason, "priority": "normal"},
+        )
+    )
+    audit.write(
+        session,
+        AuditEntry(
+            action="handoff.opened",
+            entity_type="handoff_ticket",
+            entity_id=str(ticket_id),
+            branch_id=conversation.branch_id,
+            args={"conversation_id": str(conversation_id), "reason": reason},
+        ),
+    )
+    log.info("handoff_opened", ticket_id=str(ticket_id), reason=reason)
+    return ticket_id

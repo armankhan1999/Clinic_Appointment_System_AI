@@ -254,6 +254,26 @@ AI_USAGE_RECORDED: Final = EventSchema(
     queues=("metering",),
 )
 
+# Backend LLD 8.2 evt-emergency_detected: an emergency phrase in a chat (E10-S02). The staff alert is the
+# `emergency_alerts` row; ids only, never the patient's words.
+EMERGENCY_DETECTED: Final = EventSchema(
+    type="emergency.detected",
+    version=1,
+    aggregate_type="emergency_alert",
+    fields={"alert_id": "id", "conversation_id": "id"},
+    queues=("events",),
+)
+
+# Backend LLD 8.2 evt-agent_turn_completed: one assistant turn ended (E10-S01). Its model, tokens and timing
+# are in its `agent_runs` row.
+AGENT_TURN_COMPLETED: Final = EventSchema(
+    type="agent.turn_completed",
+    version=1,
+    aggregate_type="agent_run",
+    fields={"agent_run_id": "id", "conversation_id": "id", "outcome": "code"},
+    queues=("events",),
+)
+
 # Backend LLD 8.2 evt-person_registered: a person joined a number (E06-S02). `source` is how: `patient_web`,
 # `desk` or a channel. Integration pushes it to the HIS or MPI; compliance checks its consent.
 PERSON_REGISTERED: Final = EventSchema(
@@ -283,6 +303,8 @@ EVENTS: Final = registry(
     LEAVE_ADDED,
     AI_USAGE_RECORDED,
     PERSON_REGISTERED,
+    EMERGENCY_DETECTED,
+    AGENT_TURN_COMPLETED,
 )
 
 
