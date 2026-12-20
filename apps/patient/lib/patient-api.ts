@@ -2,7 +2,7 @@ import http from "node:http";
 
 import { localApiOrigin } from "@slotsense/config/local-api";
 
-export const API_PREFIX = "/api/patient/v1";
+export { API_PREFIX } from "@/lib/api-prefix";
 
 export interface ApiTarget {
   origin: URL;
