@@ -7,8 +7,10 @@ WhatsApp (Meta's Cloud API webhook payload pages, read 19 Dec 2026): one deliver
 carry changes for several of our numbers, so it is split into one inbox row per message and per status, each
 routed by `value.metadata.phone_number_id` and deduplicated by the message id (`wamid`), or `wamid:status` for
 a status, since one message moves through sent, delivered and read. Each row keeps that change's metadata, the
-sender's contact entry and the one message or status. Changes for other fields (template, quality and account
-updates) are routed by the business account id, which no route holds yet: they are counted, not stored.
+sender's contact entry and the one message or status. A template's status change (`message_template_status_
+update`, E03-S04-T02) is routed by the entry's id, the business account, whose route operations approve as
+they approve a number's (Graph ids do not collide), and deduplicated by template id, event and time. Changes
+for other fields (quality and account updates, E03-S11) are counted, not stored.
 
 Telegram: the update is stored whole; `{bot_id}:{update_id}` is its event id (E03-S08-AC3).
 
@@ -33,6 +35,8 @@ _WAMID: Final = re.compile(r"[\x21-\x7e]{1,200}")  # printable ASCII, no spaces
 _STATUS: Final = re.compile(r"[a-z_]{1,30}")
 _BOT_ID: Final = re.compile(r"[0-9]{1,20}")
 _UPDATE_KINDS: Final = re.compile(r"[a-z_]{1,40}")
+_TEMPLATE_EVENT: Final = re.compile(r"[A-Z_]{1,40}")
+TEMPLATE_FIELD: Final = "message_template_status_update"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +76,13 @@ def split_whatsapp(body: bytes) -> WhatsAppDelivery:
     for entry in _dicts(delivery.get("entry")):
         for change in _dicts(entry.get("changes")):
             value = change.get("value")
+            if change.get("field") == TEMPLATE_FIELD and isinstance(value, dict):
+                routed = _template_event(entry, value)
+                if routed is None:
+                    skipped += 1
+                else:
+                    events.append(routed)
+                continue
             if change.get("field") != "messages" or not isinstance(value, dict):
                 skipped += 1
                 continue
@@ -84,6 +95,25 @@ def split_whatsapp(body: bytes) -> WhatsAppDelivery:
     if skipped:
         log.info("webhook_changes_skipped", provider="whatsapp", count=skipped)
     return WhatsAppDelivery(tuple(events), skipped)
+
+
+def _template_event(entry: dict[str, Any], value: dict[str, Any]) -> RoutedEvent | None:
+    account, event, template_id = entry.get("id"), value.get("event"), value.get("message_template_id")
+    if isinstance(template_id, int) and not isinstance(template_id, bool):
+        template_id = str(template_id)
+    if not (
+        isinstance(account, str)
+        and _PHONE_NUMBER_ID.fullmatch(account)
+        and isinstance(event, str)
+        and _TEMPLATE_EVENT.fullmatch(event)
+        and isinstance(template_id, str)
+        and _PHONE_NUMBER_ID.fullmatch(template_id)
+    ):
+        log.warning("webhook_event_unreadable", provider="whatsapp", event_type="template_status")
+        return None
+    body = _compact({"business_account_id": account, "template_status": value})
+    event_id = f"{template_id}:{event}:{entry.get('time')}"[:200]
+    return RoutedEvent(account, InboundEvent("whatsapp", event_id, "template_status", body))
 
 
 def _change_events(number_id: str, metadata: dict[str, Any], value: dict[str, Any]) -> Iterator[RoutedEvent]:

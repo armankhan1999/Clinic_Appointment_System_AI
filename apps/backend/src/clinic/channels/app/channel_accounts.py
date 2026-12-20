@@ -333,6 +333,7 @@ class ChannelAccounts:
                         status="setup",
                     )
                     uow.session.add(row)
+                row.business_account_id = signup.waba_id  # templates are submitted to it (revision 0033)
                 account_id = row.id
         if in_use is not None or account_id is None:
             raise in_use or NotFound()  # after the refusal's audit row committed

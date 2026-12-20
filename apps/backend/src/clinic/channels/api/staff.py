@@ -107,6 +107,12 @@ class TemplateIn(RequestBody):
     versions: list[TemplateVersionIn] = Field(min_length=1, max_length=2)
 
 
+class TemplateVersionPatch(RequestBody):
+    locale: Literal["en", "hi"]
+    body_text: PlainText = Field(min_length=1, max_length=1024)
+    variables: list[VariableName] = Field(default_factory=list, max_length=20)
+
+
 class TemplateParams(QueryParams):
     channel_account_id: UUID | None = None
 
@@ -123,6 +129,7 @@ class TemplateOut:
     approval_status: str
     rejected_reason: str | None
     updated_at: datetime
+    version: int
 
 
 @dataclass(frozen=True)
@@ -433,9 +440,37 @@ async def list_message_templates(
 @router.get("/message-templates/{template_id}")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_message_template(
-    template_id: UUID, request: Request, principal: ChannelReader, channels: Channels
+    template_id: UUID, request: Request, response: Response, principal: ChannelReader, channels: Channels
 ) -> TemplateOut:
-    return template_out(await channels.templates.get(principal, template_id, origin_of(request)))
+    view = await channels.templates.get(principal, template_id, origin_of(request))
+    response.headers["ETag"] = etag(view.version)
+    return template_out(view)
+
+
+@router.patch("/message-templates/{template_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
+async def patch_message_template(
+    template_id: UUID,
+    body: TemplateVersionPatch,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: ChannelManager,
+    channels: Channels,
+) -> TemplateOut:
+    edited = Version(body.locale, body.body_text, tuple(body.variables))
+    view = await channels.templates.update(principal, template_id, edited, origin_of(request), version)
+    response.headers["ETag"] = etag(view.version)
+    return template_out(view)
+
+
+@router.post("/message-templates/{template_id}/submit")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def submit_message_template(
+    template_id: UUID, request: Request, principal: ChannelManager, channels: Channels
+) -> TemplatesOut:
+    views = await channels.templates.submit(principal, template_id, origin_of(request))
+    return TemplatesOut([template_out(view) for view in views])
 
 
 @router.post("/message-templates", status_code=201)

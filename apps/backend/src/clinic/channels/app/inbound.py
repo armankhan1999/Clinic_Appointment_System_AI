@@ -9,9 +9,10 @@ gateway routed to that tenant by the receiving account alone (P2-S03-AC1). For a
 - the message is stored with its body encrypted, kept 365 days (data LLD retention: bodies 365 days after the
   conversation's last message), and `message.received` is staged for the assistant;
 - a WhatsApp message opens the 24-hour customer service window from the time it was sent.
-For a status, the outbound message with that provider id moves forward only, `failed` being terminal; each
-state's time is kept even when it arrives out of order, and `message.status_changed` is staged when the
-status moves.
+A template's status change (E03-S04-AC3) moves the template with that Meta id on the business account that
+sent it (`templates.apply_status`). For a status, the outbound message with that provider id moves forward
+only, `failed` being terminal; each state's time is kept even when it arrives out of order, and
+`message.status_changed` is staged when the status moves.
 
 Logs carry ids only: never the contact, the name or the text (E03-S02-AC6).
 """
@@ -27,9 +28,11 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from clinic.channels.app.conversations import BODY, open_conversation
+from clinic.channels.app.templates import apply_status
 from clinic.channels.domain.messages import InboundMessage, StatusUpdate, moves_forward
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.parsing import telegram_event, whatsapp_event
+from clinic.channels.infra.whatsapp.templates import template_status_body
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import MESSAGE_RECEIVED, MESSAGE_STATUS_CHANGED
@@ -56,6 +59,14 @@ class InboundProcessor:
         return {"whatsapp": self.whatsapp, "telegram": self.telegram}
 
     async def whatsapp(self, uow: UnitOfWork, item: InboxItem) -> Outcome:
+        if item.event_type == "template_status":
+            change = template_status_body(item.body)
+            account = json.loads(item.body).get("business_account_id") if change is not None else None
+            if change is None or not isinstance(account, str):
+                return self._ignore("whatsapp", "unreadable")
+            if not await apply_status(uow, account, change):
+                return self._ignore("whatsapp", "unknown_template")
+            return "processed"
         event = whatsapp_event(item.body)
         if isinstance(event, StatusUpdate):
             return await self._status(uow, event)

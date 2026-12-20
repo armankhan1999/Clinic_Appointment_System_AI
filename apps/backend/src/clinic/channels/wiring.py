@@ -16,6 +16,7 @@ from clinic.channels.app.ports import ChannelSender, NotConnectedSender
 from clinic.channels.app.templates import Templates
 from clinic.channels.infra.telegram import TelegramBotApi, TelegramSender
 from clinic.channels.infra.whatsapp.cloud import WhatsAppCloudSender
+from clinic.channels.infra.whatsapp.templates import WhatsAppTemplateApi
 from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import AppRoleSettings
 from clinic.services.availability import utc_now
@@ -87,4 +88,6 @@ def staff_channels(
         clock=clock,
     )
     inbox = Inbox(sessions, crypto, outbound, audit, cursor_secret, clock=clock)
-    return StaffChannels(accounts, inbox, Templates(sessions, audit), (telegram.aclose,))
+    meta = WhatsAppTemplateApi(settings.meta_graph_base_url, settings.meta_graph_api_version)
+    templates = Templates(sessions, audit, crypto=crypto, meta=meta, clock=clock)
+    return StaffChannels(accounts, inbox, templates, (telegram.aclose, meta.aclose))
