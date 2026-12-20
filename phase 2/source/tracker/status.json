@@ -2143,10 +2143,10 @@
    "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
   },
   "E01-S04-T02": {
-   "status": "doing",
+   "status": "done",
    "date": "21 Dec 2026",
-   "commit": "7222bed",
-   "note": "Roster service done; HTTP routes replacing Phase 1 schedule handlers still to do."
+   "commit": "5330714",
+   "note": "Roster GET/PUT/preview routes replace the Phase 1 handlers; overlap, buffer, HIS and scope rules in the service; API test passes on the test schemas."
   },
   "P4-S04-T02": {
    "status": "done",
@@ -2477,6 +2477,444 @@
    "date": "21 Dec 2026",
    "commit": "e340b6b",
    "note": "Screens written; browser check pending."
+  },
+  "E01-S04-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "964f44b",
+   "note": "Roster client: getRoster with ETag, previewRoster, saveRoster with If-Match and confirm_affected; 412 mapped."
+  },
+  "E01-S04-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "4fc90fd",
+   "note": "Leave per branch or all branches; every calendar consumer branch-aware; duplicates refused under the doctor lock; 0032 key; cross-branch test passed"
+  },
+  "E01-S01-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S01-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S02-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S02-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S03-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S03-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S04-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  "E01-S05-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "a0556bd",
+   "note": "Fee client (paise display, server rupee rule) and price list with branch overrides and read-only HIS rows"
+  },
+  "E01-S05-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "a0556bd",
+   "note": "Fee client (paise display, server rupee rule) and price list with branch overrides and read-only HIS rows"
+  },
+  "E01-S01-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  "E01-S02-T07": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  "E01-S03-T08": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  "E01-S04-T07": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  "E01-S05-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  "E01-S04-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "229babe",
+   "note": "Review: scope checks on schedule, preview and leave; doctor-wide overlap guard proven by a two-branch race test"
+  },
+  "E01-S03-T09": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E01-S04-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E01-S11-T01": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T02": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T03": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T04": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T05": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T06": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S11-T07": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  "E01-S10-T01": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T02": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T03": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T04": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T05": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T06": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S10-T07": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  "E01-S08-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "2c26e67",
+   "note": "Earliest-times search on Book appointment (F1.chain), neutral order, accessible slot names; review found no change needed; endpoint documented"
+  },
+  "E01-S08-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "2c26e67",
+   "note": "Earliest-times search on Book appointment (F1.chain), neutral order, accessible slot names; review found no change needed; endpoint documented"
+  },
+  "E01-S08-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "2c26e67",
+   "note": "Earliest-times search on Book appointment (F1.chain), neutral order, accessible slot names; review found no change needed; endpoint documented"
+  },
+  "E01-S08-T07": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "2c26e67",
+   "note": "Earliest-times search on Book appointment (F1.chain), neutral order, accessible slot names; review found no change needed; endpoint documented"
+  },
+  "E01-S08-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E01-S05-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "P4-S07-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "45f26a9",
+   "note": "notify(): consent (marketing age at send), branch switches, opt-outs, quiet hours 21:00-08:00 in the branch zone, template per purpose and locale; render refuses a missing variable naming template and variable; unit tests pass"
+  },
+  "P4-S07-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "45f26a9",
+   "note": "notify(): consent (marketing age at send), branch switches, opt-outs, quiet hours 21:00-08:00 in the branch zone, template per purpose and locale; render refuses a missing variable naming template and variable; unit tests pass"
+  },
+  "P4-S07-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "f8dc7d1",
+   "note": "Review findings fixed: consent and opt-out re-checked at send and on fall-back, fall-back keeps the first urgency; 7 DB tests pass"
+  },
+  "P4-S07-T02": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "f8dc7d1",
+   "note": "Fall-back once along the chain on a permanent failure, tested to Telegram on the DB; the SMS leg waits for the DLT provider (BE-22): SMS sender answers provider_not_connected"
+  },
+  "P4-S07-T03": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "45f26a9",
+   "note": "Status webhooks mark delivered/read/failed on the notice (channels.track_status); metering waits for E05 usage_events and record_usage, which do not exist yet"
+  },
+  "E03-S01-T03": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "d15a887",
+   "note": "Connect API: fresh sign-in, setup before Meta, number in use refused unnamed (audited), non-INR stays setup, token encrypted, branch-scoped reads; Meta onboarding port answers CHANNEL_NOT_CONFIGURED until E03-S01-T02; not verified live"
+  },
+  "E03-S01-T02": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Needs a Meta app, its secret and an Embedded Signup config id: no Meta account yet (stop rule: outside provider key)"
+  },
+  "E03-S01-T04": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Needs a Meta app, its secret and an Embedded Signup config id: no Meta account yet (stop rule: outside provider key)"
+  },
+  "E03-S01-T06": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Needs a Meta app, its secret and an Embedded Signup config id: no Meta account yet (stop rule: outside provider key)"
+  },
+  "E03-S08-T01": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "8e3b178",
+   "note": "Enable/disable API: getMe, setWebhook to /v1/telegram/{bot_id} with the derived secret, token encrypted, deleteWebhook and channel.telegram.disabled audit; not verified live: TELEGRAM_WEBHOOK_KEYS and HOOKS_BASE_URL are not set in dev"
+  },
+  "E03-S10-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "2d52b8f",
+   "note": "Already met by P2-S06: channels.whatsapp/sms/email/telegram/web_chat and default_language with branch overrides in platform/domain/settings.py; no revision needed"
+  },
+  "E03-S11-T02": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "45f26a9",
+   "note": "Breaker per provider and account (60 s, 50%, min 10, probe) in-process; non-urgent notices held 60 s then resent by notifications.release_held; Valkey token bucket not built (no Valkey, D-69); SMS divert waits for BE-22"
+  },
+  "E03-S11-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "6454255",
+   "note": "Staff channels page: state, incoming route state, last-hour sent and undelivered with rate, WhatsApp quality and tier"
+  },
+  "E03-S11-T04": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "6454255",
+   "note": "Staff console client done (GET /channel-accounts with health counts); ops console view not built"
+  },
+  "E10-S07-T02": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "d15a887",
+   "note": "Inbox API with SLA due time, breach flag and server time, branch-scoped; isolation tests pass; holder grouping not built; handoff_sla timer handler written but Timers is not yet wired into scheduler and worker"
+  },
+  "E10-S07-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d15a887",
+   "note": "Claim first-wins (AI paused), reply only by the claimer on the chat's own channel with first name, idempotent, release with a staff-handled note; tests pass"
+  },
+  "E10-S07-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "6454255",
+   "note": "Inbox list with filters and server-clock timers; chat screen with claim, reply (24 h window explained) and hand back"
+  },
+  "E10-S07-T04": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "6454255",
+   "note": "Server-time timers done; the SSE stream is not built (list refreshes every 30 s)"
+  },
+  "E03-S05-T03": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "8e3b178",
+   "note": "open_handoff with SLA timer, handoff.requested event and audit; AI silent while claimed; after-hours message and last-20 context in the ticket not built"
+  },
+  "E03-S06-T04": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "f8dc7d1",
+   "note": "Opt-out skip for later non-emergency messages done and tested; 30-minute undelivered SMS timer, SMS+email for no WhatsApp and DLT template rule need the SMS provider (BE-22) and SES (BE-23)"
+  },
+  "E03-S04-T03": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "45f26a9",
+   "note": "Send-time rules done (24 h window refusal, template state, marketing consent and age); template CRUD endpoints still to build"
+  },
+  "E03-S02-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S03-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S04-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S05-T06": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S06-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S07-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S08-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S09-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S10-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S11-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E03-S01-T08": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "P4-S07-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E10-S07-T07": {
+   "status": "deferred",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
   }
  },
  "log": [
@@ -3748,6 +4186,328 @@
    "status": "done",
    "commit": "02a51a0",
    "note": "0027 migrated on the test schemas; index used by the deactivation count, four-eyes check and round trip pass (test_follow_ups.py)."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S04-T02"
+   ],
+   "status": "done",
+   "commit": "5330714",
+   "note": "Roster GET/PUT/preview routes replace the Phase 1 handlers; overlap, buffer, HIS and scope rules in the service; API test passes on the test schemas."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S04-T04"
+   ],
+   "status": "done",
+   "commit": "964f44b",
+   "note": "Roster client: getRoster with ETag, previewRoster, saveRoster with If-Match and confirm_affected; 412 mapped."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S04-T03"
+   ],
+   "status": "done",
+   "commit": "4fc90fd",
+   "note": "Leave per branch or all branches; every calendar consumer branch-aware; duplicates refused under the doctor lock; 0032 key; cross-branch test passed"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S01-T03",
+    "E01-S01-T04",
+    "E01-S02-T04",
+    "E01-S02-T05",
+    "E01-S03-T05",
+    "E01-S03-T06",
+    "E01-S04-T05"
+   ],
+   "status": "done",
+   "commit": "cdd581c",
+   "note": "Settings > Branches and departments: branch list/details (If-Match, 412), lifecycle with problem mapping, departments and mapping review, holidays; roster HIS read-only"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S05-T03",
+    "E01-S05-T04"
+   ],
+   "status": "done",
+   "commit": "a0556bd",
+   "note": "Fee client (paise display, server rupee rule) and price list with branch overrides and read-only HIS rows"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S01-T06",
+    "E01-S02-T07",
+    "E01-S03-T08",
+    "E01-S04-T07",
+    "E01-S05-T06"
+   ],
+   "status": "done",
+   "commit": "d2ef700",
+   "note": "docs/api/staff-api.md organisation section: branches, departments, holidays, fees, roster codes and travel buffer"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S04-T06"
+   ],
+   "status": "done",
+   "commit": "229babe",
+   "note": "Review: scope checks on schedule, preview and leave; doctor-wide overlap guard proven by a two-branch race test"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S03-T09",
+    "E01-S04-T08"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S11-T01",
+    "E01-S11-T02",
+    "E01-S11-T03",
+    "E01-S11-T04",
+    "E01-S11-T05",
+    "E01-S11-T06",
+    "E01-S11-T07"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for E05-S07 (metering: Metering.record_usage, price book proration), not built yet"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S10-T01",
+    "E01-S10-T02",
+    "E01-S10-T03",
+    "E01-S10-T04",
+    "E01-S10-T05",
+    "E01-S10-T06",
+    "E01-S10-T07"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for P6-S05-T02 (assistant subgraph base, builder B), not built yet"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S08-T04",
+    "E01-S08-T05",
+    "E01-S08-T06",
+    "E01-S08-T07"
+   ],
+   "status": "done",
+   "commit": "2c26e67",
+   "note": "Earliest-times search on Book appointment (F1.chain), neutral order, accessible slot names; review found no change needed; endpoint documented"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S08-T08",
+    "E01-S05-T07"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S07-T01",
+    "P4-S07-T04"
+   ],
+   "status": "done",
+   "commit": "45f26a9",
+   "note": "notify(): consent (marketing age at send), branch switches, opt-outs, quiet hours 21:00-08:00 in the branch zone, template per purpose and locale; render refuses a missing variable naming template and variable; unit tests pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S07-T05"
+   ],
+   "status": "done",
+   "commit": "f8dc7d1",
+   "note": "Review findings fixed: consent and opt-out re-checked at send and on fall-back, fall-back keeps the first urgency; 7 DB tests pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S07-T02"
+   ],
+   "status": "review",
+   "commit": "f8dc7d1",
+   "note": "Fall-back once along the chain on a permanent failure, tested to Telegram on the DB; the SMS leg waits for the DLT provider (BE-22): SMS sender answers provider_not_connected"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S07-T03"
+   ],
+   "status": "blocked",
+   "commit": "45f26a9",
+   "note": "Status webhooks mark delivered/read/failed on the notice (channels.track_status); metering waits for E05 usage_events and record_usage, which do not exist yet"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S01-T03"
+   ],
+   "status": "review",
+   "commit": "d15a887",
+   "note": "Connect API: fresh sign-in, setup before Meta, number in use refused unnamed (audited), non-INR stays setup, token encrypted, branch-scoped reads; Meta onboarding port answers CHANNEL_NOT_CONFIGURED until E03-S01-T02; not verified live"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S01-T02",
+    "E03-S01-T04",
+    "E03-S01-T06"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs a Meta app, its secret and an Embedded Signup config id: no Meta account yet (stop rule: outside provider key)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S08-T01"
+   ],
+   "status": "review",
+   "commit": "8e3b178",
+   "note": "Enable/disable API: getMe, setWebhook to /v1/telegram/{bot_id} with the derived secret, token encrypted, deleteWebhook and channel.telegram.disabled audit; not verified live: TELEGRAM_WEBHOOK_KEYS and HOOKS_BASE_URL are not set in dev"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S10-T01"
+   ],
+   "status": "done",
+   "commit": "2d52b8f",
+   "note": "Already met by P2-S06: channels.whatsapp/sms/email/telegram/web_chat and default_language with branch overrides in platform/domain/settings.py; no revision needed"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S11-T02"
+   ],
+   "status": "review",
+   "commit": "45f26a9",
+   "note": "Breaker per provider and account (60 s, 50%, min 10, probe) in-process; non-urgent notices held 60 s then resent by notifications.release_held; Valkey token bucket not built (no Valkey, D-69); SMS divert waits for BE-22"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S11-T05"
+   ],
+   "status": "done",
+   "commit": "6454255",
+   "note": "Staff channels page: state, incoming route state, last-hour sent and undelivered with rate, WhatsApp quality and tier"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S11-T04"
+   ],
+   "status": "review",
+   "commit": "6454255",
+   "note": "Staff console client done (GET /channel-accounts with health counts); ops console view not built"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T02"
+   ],
+   "status": "review",
+   "commit": "d15a887",
+   "note": "Inbox API with SLA due time, breach flag and server time, branch-scoped; isolation tests pass; holder grouping not built; handoff_sla timer handler written but Timers is not yet wired into scheduler and worker"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T03"
+   ],
+   "status": "done",
+   "commit": "d15a887",
+   "note": "Claim first-wins (AI paused), reply only by the claimer on the chat's own channel with first name, idempotent, release with a staff-handled note; tests pass"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T05"
+   ],
+   "status": "done",
+   "commit": "6454255",
+   "note": "Inbox list with filters and server-clock timers; chat screen with claim, reply (24 h window explained) and hand back"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T04"
+   ],
+   "status": "doing",
+   "commit": "6454255",
+   "note": "Server-time timers done; the SSE stream is not built (list refreshes every 30 s)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S05-T03"
+   ],
+   "status": "review",
+   "commit": "8e3b178",
+   "note": "open_handoff with SLA timer, handoff.requested event and audit; AI silent while claimed; after-hours message and last-20 context in the ticket not built"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S06-T04"
+   ],
+   "status": "blocked",
+   "commit": "f8dc7d1",
+   "note": "Opt-out skip for later non-emergency messages done and tested; 30-minute undelivered SMS timer, SMS+email for no WhatsApp and DLT template rule need the SMS provider (BE-22) and SES (BE-23)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S04-T03"
+   ],
+   "status": "doing",
+   "commit": "45f26a9",
+   "note": "Send-time rules done (24 h window refusal, template state, marketing consent and age); template CRUD endpoints still to build"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S02-T07",
+    "E03-S03-T08",
+    "E03-S04-T08",
+    "E03-S05-T06",
+    "E03-S06-T07",
+    "E03-S07-T08",
+    "E03-S08-T07",
+    "E03-S09-T07",
+    "E03-S10-T08",
+    "E03-S11-T08",
+    "E03-S01-T08",
+    "P4-S07-T07",
+    "E10-S07-T07"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
   }
  ]
 }
