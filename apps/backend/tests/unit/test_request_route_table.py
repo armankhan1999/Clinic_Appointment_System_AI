@@ -237,6 +237,10 @@ PHASE2_ENDPOINTS = {
     "PATCH /api/v1/departments/{department_id}",
     "DELETE /api/v1/departments/{department_id}",
     "POST /api/v1/departments/{department_id}/doctors",
+    "GET /api/v1/availability/earliest",
+    "GET /api/v1/fee-items",
+    "POST /api/v1/fee-items",
+    "PATCH /api/v1/fee-items/{fee_item_id}",
 }
 
 

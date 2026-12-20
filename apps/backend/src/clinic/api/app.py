@@ -28,6 +28,7 @@ from clinic.api.errors import (
     validation_error_handler,
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
+from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
@@ -39,9 +40,12 @@ from clinic.identity.infra.staff_accounts import SqlStaffAccounts
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.identity.infra.tenant_roles import SqlTenantRoles
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.org.api import fees as routes_fees
 from clinic.org.api import staff as org_staff
+from clinic.org.api.deps import DoctorServices, build_doctor_services
 from clinic.org.app.branches import Branches
 from clinic.org.app.departments import Departments
+from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
@@ -49,6 +53,9 @@ from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfiles
 from clinic.platform.infra.queued_messages import SqlQueuedMessages
+from clinic.scheduling.api import staff as routes_scheduling
+from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
+from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -135,6 +142,23 @@ def _services(
     )
 
 
+def _scheduling(
+    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+) -> SchedulingServices:
+    audit = SqlAuditWriter(settings.auth_secret.get_secret_value().encode())
+    fees = FeeMaster(last_visit=last_completed_visit)
+    return build_scheduling(session_factory, ClinicSettingsService(session_factory), fees, audit, clock=clock)
+
+
+def _doctor_services(
+    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+) -> DoctorServices:
+    secret = settings.auth_secret.get_secret_value().encode()
+    return build_doctor_services(
+        session_factory, ClinicSettingsService(session_factory), SqlAuditWriter(secret), secret, clock=clock
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -174,6 +198,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
+    app.state.scheduling = _scheduling(settings, session_factory, clock)
+    app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -189,6 +215,8 @@ def create_app(
     app.include_router(routes_admin.router, prefix="/api/v1")
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(org_staff.router, prefix="/api/v1")
+    app.include_router(routes_scheduling.router, prefix="/api/v1")
+    app.include_router(routes_fees.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")

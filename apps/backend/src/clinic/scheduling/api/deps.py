@@ -1,0 +1,41 @@
+"""The scheduling services of one app, built once at start-up (backend LLD 6.9)."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from clinic.org.contracts import Fees
+from clinic.scheduling.app.availability import Availability
+from clinic.scheduling.app.booking import Booking
+from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.db.unit_of_work import SessionSource
+from clinic.shared.ports import AuditWriter
+
+
+@dataclass(frozen=True)
+class SchedulingServices:
+    availability: Availability
+    booking: Booking
+
+
+def build_scheduling(
+    router: SessionSource,
+    settings: ClinicSettingsService,
+    fees: Fees,
+    audit: AuditWriter,
+    *,
+    clock: Callable[[], datetime],
+) -> SchedulingServices:
+    availability = Availability(router, settings, clock=clock)
+    return SchedulingServices(availability, Booking(router, settings, availability, fees, audit))
+
+
+def scheduling_services(request: Request) -> SchedulingServices:
+    services: SchedulingServices = request.app.state.scheduling
+    return services
+
+
+Scheduling = Annotated[SchedulingServices, Depends(scheduling_services)]

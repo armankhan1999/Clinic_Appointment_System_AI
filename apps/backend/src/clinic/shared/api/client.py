@@ -22,3 +22,13 @@ def client_key(request: HTTPConnection) -> str:
 
 def origin_of(request: HTTPConnection) -> Origin:
     return Origin(client_key(request), request.headers.get("User-Agent", "")[:300] or None)
+
+
+def ip_or_none(value: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """For an INET column: what `client_key` gives may be "unknown" or a header's text."""
+    if value is None:
+        return None
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None

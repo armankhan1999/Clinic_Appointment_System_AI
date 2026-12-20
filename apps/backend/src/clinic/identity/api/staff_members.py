@@ -16,6 +16,7 @@ from clinic.identity.app.staff_directory import StaffMember
 from clinic.identity.domain.grants import Assignment
 from clinic.identity.domain.permissions import Permission
 from clinic.shared.api.concurrency import ExpectedVersion, etag
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.pagination import CursorPage, CursorQuery, Cursors
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, RequestBody
@@ -96,6 +97,7 @@ StaffReader = Annotated[StaffPrincipal, requires(Permission.STAFF_READ)]
 
 
 @router.get("/staff")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def list_staff(
     principal: StaffReader, api: Api, query: Annotated[CursorQuery, Query()]
 ) -> CursorPage[StaffMemberOut]:
@@ -106,6 +108,7 @@ async def list_staff(
 
 
 @router.get("/staff/{staff_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_staff(staff_id: UUID, response: Response, principal: StaffReader, api: Api) -> StaffMemberOut:
     member = await api.directory.member(principal, staff_id)
     response.headers["ETag"] = etag(member.version)
@@ -113,6 +116,7 @@ async def get_staff(staff_id: UUID, response: Response, principal: StaffReader, 
 
 
 @router.put("/staff/{staff_id}/roles")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
 async def set_staff_roles(
     staff_id: UUID,
     body: RolesIn,
@@ -128,6 +132,7 @@ async def set_staff_roles(
 
 
 @router.get("/roles")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def list_roles(principal: StaffReader, api: Api) -> RolesOut:
     options = await api.directory.role_options(principal)
     return RolesOut(
