@@ -1538,9 +1538,9 @@
   },
   "E04-S03-T01": {
    "status": "done",
-   "date": "20 Dec 2026",
-   "commit": "2577ad5",
-   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
   },
   "E04-S04-T01": {
    "status": "done",
@@ -1693,10 +1693,10 @@
    "note": "Tables in revisions 0010 and 0011, merged to dev 20 Dec 2026; policies and grants tested on the schema branch."
   },
   "E10-S01-T01": {
-   "status": "doing",
-   "date": "19 Dec 2026",
-   "commit": "7152838",
-   "note": "Tables on p2-schema-c. E10-S01-T01 waits for LangGraph checkpoint tables (D-81); E01-S08-T01 is partly done."
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Presidio redaction (recall >= 0.97 on 647 messages), tenant pattern safety, checkpoint tables 0028; merged to dev 21 Dec."
   },
   "E02-S02-T01": {
    "status": "done",
@@ -1985,6 +1985,498 @@
    "date": "20 Dec 2026",
    "commit": "226e87a",
    "note": "Tenancy migration runbook for R0.1 to R0.3: docs/operations/runbooks/tenancy-migration.md."
+  },
+  "P4-S08-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  "P4-S03-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  "P2-S09-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  "P4-S08-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  "P4-S01-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  "E19-S02-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E19-S08-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E20-S01-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E20-S06-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E20-S09-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E04-S01-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E04-S02-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E04-S07-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E04-S08-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E12-S07-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E13-S08-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E22-S01-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E22-S10-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  "E01-S02-T01": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Revision 0027 written and merged; not yet migrated or catalog-checked."
+  },
+  "E10-S12-T01": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Revision 0027 written and merged; not yet migrated or catalog-checked."
+  },
+  "E04-S12-T01": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "d813b25",
+   "note": "Partly in 0026."
+  },
+  "E01-S08-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  "E01-S08-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  "E09-S02-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  "E09-S02-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  "E01-S05-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  "E01-S04-T02": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "7222bed",
+   "note": "Roster service done; HTTP routes replacing Phase 1 schedule handlers still to do."
+  },
+  "P4-S04-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "P4-S04-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "P4-S04-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "P4-S04-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "E03-S02-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "E03-S08-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "P4-S05-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  "E03-S02-T03": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "248ab16",
+   "note": "Inbound processing into conversations merged; its integration tests not yet green on the slow test DB."
+  },
+  "P6-S03-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Presidio redaction (recall >= 0.97 on 647 messages), tenant pattern safety, checkpoint tables 0028; merged to dev 21 Dec."
+  },
+  "P6-S03-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Presidio redaction (recall >= 0.97 on 647 messages), tenant pattern safety, checkpoint tables 0028; merged to dev 21 Dec."
+  },
+  "P6-S07-T02": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "E10-S11-T02": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "P6-S08-T01": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "E10-S12-T02": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "E10-S05-T01": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "E10-S06-T02": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  "P2-S06-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "P2-S06-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "P2-S06-T08": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E09-S08-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E03-S10-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S01-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S01-T07": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S02-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S02-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S02-T08": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "P2-S07-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  "E01-S03-T02": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Departments merged; their DB tests not re-run after the last fix."
+  },
+  "E01-S03-T03": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Departments merged; their DB tests not re-run after the last fix."
+  },
+  "E01-S03-T04": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "Departments merged; their DB tests not re-run after the last fix."
+  },
+  "P8-S03-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S02-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S03-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S07-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S09-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S09-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S10-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  "E06-S03-T04": {
+   "status": "doing",
+   "date": "21 Dec 2026",
+   "commit": "0631df4",
+   "note": "Person picker step built; doctor and time steps wait for the patient booking route."
+  },
+  "P3-S05-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S05-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S05-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S05-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S03-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S03-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S06-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S06-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S07-T01": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S02-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S02-T03": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S02-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  "P3-S01-T06": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
+  },
+  "P3-S01-T07": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
+  },
+  "P3-S05-T05": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
+  },
+  "P3-S06-T04": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
+  },
+  "P2-S02-T07": {
+   "status": "review",
+   "date": "21 Dec 2026",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
   }
  },
  "log": [
@@ -3026,6 +3518,227 @@
    "status": "done",
    "commit": "226e87a",
    "note": "Tenancy migration runbook for R0.1 to R0.3: docs/operations/runbooks/tenancy-migration.md."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S08-T01",
+    "P4-S03-T02",
+    "P2-S09-T01",
+    "P4-S08-T02",
+    "P4-S01-T05"
+   ],
+   "status": "done",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E19-S02-T01",
+    "E19-S08-T01",
+    "E20-S01-T01",
+    "E20-S06-T01",
+    "E20-S09-T01",
+    "E04-S01-T01",
+    "E04-S02-T01",
+    "E04-S03-T01",
+    "E04-S07-T01",
+    "E04-S08-T01",
+    "E12-S07-T01",
+    "E13-S08-T01",
+    "E22-S01-T01",
+    "E22-S10-T01"
+   ],
+   "status": "done",
+   "commit": "d813b25",
+   "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S02-T01",
+    "E10-S12-T01"
+   ],
+   "status": "review",
+   "commit": "d813b25",
+   "note": "Revision 0027 written and merged; not yet migrated or catalog-checked."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E04-S12-T01"
+   ],
+   "status": "doing",
+   "commit": "d813b25",
+   "note": "Partly in 0026."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S08-T02",
+    "E01-S08-T03",
+    "E09-S02-T02",
+    "E09-S02-T03",
+    "E01-S05-T02"
+   ],
+   "status": "done",
+   "commit": "7222bed",
+   "note": "Earliest-slot search, booking with fee version, fee items API; merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S04-T02"
+   ],
+   "status": "doing",
+   "commit": "7222bed",
+   "note": "Roster service done; HTTP routes replacing Phase 1 schedule handlers still to do."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S04-T02",
+    "P4-S04-T03",
+    "P4-S04-T04",
+    "P4-S04-T05",
+    "E03-S02-T02",
+    "E03-S08-T02",
+    "P4-S05-T02"
+   ],
+   "status": "done",
+   "commit": "248ab16",
+   "note": "Per-tenant data keys (p008), gateway verify and store-once, inbox pump (0029), circuit breaker; merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S02-T03"
+   ],
+   "status": "review",
+   "commit": "248ab16",
+   "note": "Inbound processing into conversations merged; its integration tests not yet green on the slow test DB."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P6-S03-T01",
+    "P6-S03-T02",
+    "E10-S01-T01"
+   ],
+   "status": "done",
+   "commit": "fa07c01",
+   "note": "Presidio redaction (recall >= 0.97 on 647 messages), tenant pattern safety, checkpoint tables 0028; merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P6-S07-T02",
+    "E10-S11-T02",
+    "P6-S08-T01",
+    "E10-S12-T02",
+    "E10-S05-T01",
+    "E10-S06-T02"
+   ],
+   "status": "doing",
+   "commit": "fa07c01",
+   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P2-S06-T02",
+    "P2-S06-T03",
+    "P2-S06-T08",
+    "E09-S08-T02",
+    "E03-S10-T02",
+    "E01-S01-T02",
+    "E01-S01-T07",
+    "E01-S02-T02",
+    "E01-S02-T03",
+    "E01-S02-T08",
+    "P2-S07-T03"
+   ],
+   "status": "done",
+   "commit": "8b0b1b7",
+   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S03-T02",
+    "E01-S03-T03",
+    "E01-S03-T04"
+   ],
+   "status": "review",
+   "commit": "8b0b1b7",
+   "note": "Departments merged; their DB tests not re-run after the last fix."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P8-S03-T02",
+    "E06-S02-T02",
+    "E06-S03-T01",
+    "E06-S07-T02",
+    "E06-S09-T02",
+    "E06-S09-T03",
+    "E06-S10-T02"
+   ],
+   "status": "done",
+   "commit": "0631df4",
+   "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E06-S03-T04"
+   ],
+   "status": "doing",
+   "commit": "0631df4",
+   "note": "Person picker step built; doctor and time steps wait for the patient booking route."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P3-S05-T01",
+    "P3-S05-T02",
+    "P3-S05-T03",
+    "P3-S05-T04",
+    "P3-S03-T01",
+    "P3-S03-T02",
+    "P3-S06-T01",
+    "P3-S06-T03",
+    "P3-S07-T01",
+    "P3-S02-T02",
+    "P3-S02-T03",
+    "P3-S02-T04"
+   ],
+   "status": "done",
+   "commit": "e340b6b",
+   "note": "Staff access, roles, invitations, sessions, lockout; merged to dev 21 Dec."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P3-S01-T06",
+    "P3-S01-T07",
+    "P3-S05-T05",
+    "P3-S06-T04",
+    "P2-S02-T07"
+   ],
+   "status": "review",
+   "commit": "e340b6b",
+   "note": "Screens written; browser check pending."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P4-S01-T05"
+   ],
+   "status": "done",
+   "commit": "88ab02d",
+   "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
   }
  ]
 }
