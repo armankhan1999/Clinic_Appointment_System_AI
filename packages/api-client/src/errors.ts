@@ -68,6 +68,12 @@ export class ApiError extends Error {
     return Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string") : [];
   }
 
+  /** Each refused field of an RFC 9457 VALIDATION_ERROR (its `errors`): JSON Pointer, code and message. */
+  get fieldProblems(): FieldProblem[] {
+    const problems = this.details.field_problems;
+    return Array.isArray(problems) ? problems.filter(isFieldProblem) : [];
+  }
+
   /** ISO timestamp from ACCOUNT_LOCKED `details.locked_until`. */
   get lockedUntil(): string | null {
     const value = this.details.locked_until;
@@ -77,6 +83,26 @@ export class ApiError extends Error {
   get isClientError(): boolean {
     return this.status >= 400 && this.status < 500;
   }
+}
+
+/** One entry of an RFC 9457 problem's `errors`: where (a JSON Pointer into the request body), why, and in words. */
+export interface FieldProblem {
+  pointer: string;
+  code: string;
+  message: string;
+}
+
+function isFieldProblem(value: unknown): value is FieldProblem {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "pointer" in value &&
+    typeof value.pointer === "string" &&
+    "code" in value &&
+    typeof value.code === "string" &&
+    "message" in value &&
+    typeof value.message === "string"
+  );
 }
 
 export function isApiError(value: unknown): value is ApiError {
