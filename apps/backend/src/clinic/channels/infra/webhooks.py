@@ -1,0 +1,128 @@
+"""What the gateway stores from a verified WhatsApp or Telegram delivery (P4-S04-T02; backend LLD 7.6, 10.2,
+10.3).
+
+Only the shape is read here, never the meaning: the worker's processors do that.
+
+WhatsApp (Meta's Cloud API webhook payload pages, read 19 Dec 2026): one delivery can
+carry changes for several of our numbers, so it is split into one inbox row per message and per status, each
+routed by `value.metadata.phone_number_id` and deduplicated by the message id (`wamid`), or `wamid:status` for
+a status, since one message moves through sent, delivered and read. Each row keeps that change's metadata, the
+sender's contact entry and the one message or status. Changes for other fields (template, quality and account
+updates) are routed by the business account id, which no route holds yet: they are counted, not stored.
+
+Telegram: the update is stored whole; `{bot_id}:{update_id}` is its event id (E03-S08-AC3).
+
+A delivery that verifies but cannot be read is acknowledged and logged without its content: Meta and
+Telegram would send the same bytes again, which cannot help.
+"""
+
+import json
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import structlog
+
+from clinic.shared.webhooks.inbox import InboundEvent
+
+log = structlog.get_logger(__name__)
+
+_PHONE_NUMBER_ID: Final = re.compile(r"[0-9]{1,32}")
+_WAMID: Final = re.compile(r"[\x21-\x7e]{1,200}")  # printable ASCII, no spaces
+_STATUS: Final = re.compile(r"[a-z_]{1,30}")
+_BOT_ID: Final = re.compile(r"[0-9]{1,20}")
+_UPDATE_KINDS: Final = re.compile(r"[a-z_]{1,40}")
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedEvent:
+    """One event and the identity of our account that received it, for `InboundChannels`."""
+
+    external_key: str
+    event: InboundEvent
+
+
+@dataclass(frozen=True, slots=True)
+class WhatsAppDelivery:
+    events: Sequence[RoutedEvent]
+    skipped_changes: int  # other fields, or entries that could not be read
+
+
+def _compact(value: Mapping[str, Any]) -> bytes:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _dicts(value: object) -> Iterator[dict[str, Any]]:
+    if isinstance(value, list):
+        yield from (each for each in value if isinstance(each, dict))
+
+
+def split_whatsapp(body: bytes) -> WhatsAppDelivery:
+    try:
+        delivery = json.loads(body)
+    except ValueError:
+        log.warning("webhook_unreadable", provider="whatsapp")
+        return WhatsAppDelivery((), 0)
+    if not isinstance(delivery, dict) or delivery.get("object") != "whatsapp_business_account":
+        log.warning("webhook_unreadable", provider="whatsapp")
+        return WhatsAppDelivery((), 0)
+    events: list[RoutedEvent] = []
+    skipped = 0
+    for entry in _dicts(delivery.get("entry")):
+        for change in _dicts(entry.get("changes")):
+            value = change.get("value")
+            if change.get("field") != "messages" or not isinstance(value, dict):
+                skipped += 1
+                continue
+            metadata = value.get("metadata")
+            number_id = metadata.get("phone_number_id") if isinstance(metadata, dict) else None
+            if not isinstance(number_id, str) or not _PHONE_NUMBER_ID.fullmatch(number_id):
+                skipped += 1
+            elif isinstance(metadata, dict):
+                events.extend(_change_events(number_id, metadata, value))
+    if skipped:
+        log.info("webhook_changes_skipped", provider="whatsapp", count=skipped)
+    return WhatsAppDelivery(tuple(events), skipped)
+
+
+def _change_events(number_id: str, metadata: dict[str, Any], value: dict[str, Any]) -> Iterator[RoutedEvent]:
+    contacts = list(_dicts(value.get("contacts")))
+    for message in _dicts(value.get("messages")):
+        wamid = message.get("id")
+        if not isinstance(wamid, str) or not _WAMID.fullmatch(wamid):
+            log.warning("webhook_event_unreadable", provider="whatsapp", event_type="message")
+            continue
+        sender = [each for each in contacts if each.get("wa_id") == message.get("from")]
+        body = _compact({"metadata": metadata, "contacts": sender, "message": message})
+        yield RoutedEvent(number_id, InboundEvent("whatsapp", wamid, "message", body))
+    for status in _dicts(value.get("statuses")):
+        wamid, state = status.get("id"), status.get("status")
+        if not (isinstance(wamid, str) and _WAMID.fullmatch(wamid)) or not (
+            isinstance(state, str) and _STATUS.fullmatch(state)
+        ):
+            log.warning("webhook_event_unreadable", provider="whatsapp", event_type="status")
+            continue
+        body = _compact({"metadata": metadata, "status": status})
+        yield RoutedEvent(number_id, InboundEvent("whatsapp", f"{wamid}:{state}", "status", body))
+
+
+def is_bot_id(value: str) -> bool:
+    return _BOT_ID.fullmatch(value) is not None
+
+
+def telegram_event(bot_id: str, body: bytes) -> InboundEvent | None:
+    """The update as one inbox event, or None when it cannot be read."""
+    try:
+        update = json.loads(body)
+    except ValueError:
+        update = None
+    if not isinstance(update, dict):
+        log.warning("webhook_unreadable", provider="telegram")
+        return None
+    update_id = update.get("update_id")
+    if not isinstance(update_id, int) or isinstance(update_id, bool) or update_id < 0:
+        log.warning("webhook_unreadable", provider="telegram")
+        return None
+    kinds = [key for key in update if key != "update_id" and _UPDATE_KINDS.fullmatch(key)]
+    return InboundEvent("telegram", f"{bot_id}:{update_id}", kinds[0] if kinds else None, body)

@@ -148,6 +148,36 @@ NOTIFICATION_QUEUED: Final = EventSchema(
     queues=("notifications",),
 )
 
+# A verified webhook stored in webhook_inbox and due for processing (P4-S04-T04; backend LLD 7.6, 8.4). The
+# provider says which inbox queue's handler owns it; the body stays encrypted in the row.
+WEBHOOK_RECEIVED: Final = EventSchema(
+    type="webhook.received",
+    version=1,
+    aggregate_type="webhook_inbox",
+    fields={"inbox_id": "id", "provider": "code"},
+    queues=("inbox-messaging", "inbox-payments", "inbox-integration"),
+)
+
+# A contact's message stored for its conversation (E03-S02-T03; backend LLD 10.1). The assistant answers it
+# (agent-turns); other handlers see it in order per conversation.
+MESSAGE_RECEIVED: Final = EventSchema(
+    type="message.received",
+    version=1,
+    aggregate_type="conversation",
+    fields={"message_id": "id", "conversation_id": "id", "channel": "code", "sent_at": "time"},
+    queues=("agent-turns", "events-ordered"),
+    fifo_key="conversation_id",
+)
+
+# An outbound message moved forward (E03-S02-T03, P4-S07): `failed` starts the channel fallback.
+MESSAGE_STATUS_CHANGED: Final = EventSchema(
+    type="message.status_changed",
+    version=1,
+    aggregate_type="message",
+    fields={"message_id": "id", "conversation_id": "id", "status": "code"},
+    queues=("notifications", "events"),
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -155,6 +185,9 @@ EVENTS: Final = registry(
     MAINTENANCE_RUN_STARTED,
     TIMER_FIRED,
     NOTIFICATION_QUEUED,
+    WEBHOOK_RECEIVED,
+    MESSAGE_RECEIVED,
+    MESSAGE_STATUS_CHANGED,
 )
 
 

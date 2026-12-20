@@ -144,6 +144,9 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("maintenance_run.started", 1): ("jobs",),
         ("timer.fired", 1): ("jobs",),
         ("notification.queued", 1): ("notifications",),
+        ("webhook.received", 1): ("inbox-messaging", "inbox-payments", "inbox-integration"),
+        ("message.received", 1): ("agent-turns", "events-ordered"),
+        ("message.status_changed", 1): ("notifications", "events"),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

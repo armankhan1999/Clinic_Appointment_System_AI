@@ -22,8 +22,15 @@ rightmost `X-Forwarded-For` entry that is not itself trusted. It is only as trus
 client cannot choose it unless the list trusts an address the client controls (`*` is refused outside
 development). It is logged only when it parses as an IP address, otherwise as `invalid`.
 
-Other providers (Telegram, ABDM, LiveKit, HIS, SMS) add their schemes with their stories; their signing
-details are Not verified in the backlog.
+Telegram signs nothing: it repeats the secret we registered with setWebhook in
+`X-Telegram-Bot-Api-Secret-Token` (core.telegram.org/bots/api, fetched 12 Dec 2026). Each bot's secret is
+derived, HMAC-SHA256 of the bot id under a platform key (`derived_secret`), so the gateway checks it in
+constant time without reading the database. A missing or wrong one answers 403, stores nothing and logs
+`security.webhook_secret_invalid` (E03-S08-AC2). Meta's one-off check of the webhook address
+(`hub.verify_token`) is refused the same way.
+
+Other providers (ABDM, LiveKit, HIS, SMS) add their schemes with their stories; their signing details are
+Not verified in the backlog.
 """
 
 from __future__ import annotations
@@ -45,6 +52,7 @@ from starlette.responses import Response
 log = structlog.get_logger(__name__)
 
 SECURITY_EVENT = "security.webhook_signature_invalid"
+SENDER_CHECK_EVENT = "security.webhook_secret_invalid"
 _LOWER_HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -141,6 +149,19 @@ async def _read_capped(request: Request, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+def derived_secret(key: SecretStr, scope: str) -> str:
+    """The webhook secret of one account (`scope`, such as `telegram|<bot id>`): 64 lowercase hex characters,
+    which Telegram's 1-256 characters of A-Z, a-z, 0-9, _ and - allow."""
+    message = f"slotsense:webhook-secret:v1|{scope}".encode()
+    return hmac.new(key.get_secret_value().encode(), message, hashlib.sha256).hexdigest()
+
+
+def secret_matches(sent: str, expected: Sequence[str]) -> bool:
+    """Whether `sent` is one of `expected`, comparing every one in constant time."""
+    matches = [hmac.compare_digest(sent.encode(), each.encode()) for each in expected if each]
+    return any(matches)
+
+
 @dataclass(frozen=True, slots=True)
 class WebhookVerifier:
     """Secrets per provider (current first, previous during rotation) and the raw-body cap."""
@@ -160,8 +181,37 @@ class WebhookVerifier:
         early = Rejection.PROVIDER_NOT_CONFIGURED if not secrets else scheme.received_signature(header_values)
         if isinstance(early, Rejection):
             raise self._signature_invalid(request, provider, early)
+        body = await self.capped_body(request, provider)
+        reason = scheme.check(body, header_values, secrets)
+        if reason is not None:
+            raise self._signature_invalid(request, provider, reason)
+        return body
+
+    async def body_with_secret(
+        self, request: Request, provider: str, header: str, expected: Sequence[str]
+    ) -> bytes:
+        """The raw body once `header` holds one of the `expected` secrets; raises WebhookRejectedError, 403
+        before the body is read, or 413."""
+        values = request.headers.getlist(header)
+        if not any(expected):
+            reason = "provider_not_configured"
+        elif not values:
+            reason = "missing_secret"
+        elif len(values) != 1 or not secret_matches(values[0], expected):
+            reason = "secret_mismatch"
+        else:
+            return await self.capped_body(request, provider)
+        log.warning(SENDER_CHECK_EVENT, provider=provider, source_ip=_source_ip(request), reason=reason)
+        raise WebhookRejectedError(provider, 403)
+
+    def refuse_secret(self, request: Request, provider: str, reason: str) -> WebhookRejectedError:
+        """403 for a check that is not a header, such as Meta's verify token, logged as a wrong secret."""
+        log.warning(SENDER_CHECK_EVENT, provider=provider, source_ip=_source_ip(request), reason=reason)
+        return WebhookRejectedError(provider, 403)
+
+    async def capped_body(self, request: Request, provider: str) -> bytes:
         try:
-            body = await _read_capped(request, self.max_body_bytes)
+            return await _read_capped(request, self.max_body_bytes)
         except _BodyTooLargeError:
             log.warning(
                 "webhook_body_too_large",
@@ -170,10 +220,6 @@ class WebhookVerifier:
                 max_bytes=self.max_body_bytes,
             )
             raise WebhookRejectedError(provider, 413) from None
-        reason = scheme.check(body, header_values, secrets)
-        if reason is not None:
-            raise self._signature_invalid(request, provider, reason)
-        return body
 
     @staticmethod
     def _signature_invalid(request: Request, provider: str, reason: Rejection) -> WebhookRejectedError:

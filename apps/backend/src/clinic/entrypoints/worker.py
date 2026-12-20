@@ -6,10 +6,11 @@ It publishes committed events from the outbox (`clinic.entrypoints.relaying`) an
 (`clinic.entrypoints.polling`). It serves no HTTP except its health port (WORKER_HEALTH_PORT, P1-S03-T02),
 whose `/readyz` also reports the relay and the last successful poll of each queue. It exits 0 after SIGTERM.
 
-SUBSCRIPTIONS lists the handlers of this release; a feature adds its own. The runs of the recurring jobs
-(`clinic.entrypoints.jobs`) have theirs too, and so do clinic notices when TELEGRAM_BOT_TOKEN is set
+`release_subscriptions` lists the handlers of this release; a feature adds its own. The runs of the recurring
+jobs (`clinic.entrypoints.jobs`) have theirs too, and so do clinic notices when TELEGRAM_BOT_TOKEN is set
 (`clinic.entrypoints.notices`); without it they wait for a worker that has it. The worker refuses to start
-for a queue without a handler: configured and silently not consumed, it would look healthy.
+for a queue without a handler: configured and silently not consumed, it would look healthy. A worker that
+consumes inbox-messaging also runs the inbox pump (P4-S04-T04), which announces stored webhooks.
 
 The only queue adapter is `LocalQueue` (decisions D-69, D-70), whose messages live in this process's memory.
 Two consequences until the SQS adapter exists. A worker must consume every queue that has a handler: the relay
@@ -27,6 +28,7 @@ from typing import Any, Final
 
 import structlog
 
+from clinic.channels.app.inbound import InboundProcessor
 from clinic.config import DbTarget, WorkerSettings
 from clinic.entrypoints.jobs import JOBS
 from clinic.entrypoints.lifecycle import (
@@ -41,7 +43,9 @@ from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.shared.crypto import build_crypto
 from clinic.shared.db import DbRouter
+from clinic.shared.events import WEBHOOK_RECEIVED
 from clinic.shared.jobs import Job, job_subscriptions
 from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.messaging.local_queue import LocalQueue
@@ -49,11 +53,26 @@ from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.queue_table import QUEUES
 from clinic.shared.messaging.relay import OutboxRelay
 from clinic.shared.messaging.subscriptions import QueueHandlers, Subscription, subscriptions
+from clinic.shared.webhooks.inbox import InboxHandler
+from clinic.shared.webhooks.pump import InboxPump
 
 log = structlog.get_logger(__name__)
 
 
-SUBSCRIPTIONS: Final = subscriptions()
+INBOX_QUEUE: Final = "inbox-messaging"
+# The queues `release_subscriptions` reads, known before any database engine is made.
+RELEASE_QUEUES: Final = (INBOX_QUEUE,)
+
+
+def release_subscriptions(settings: WorkerSettings, router: DbRouter) -> tuple[Subscription, ...]:
+    """The handlers of this release, over the databases of `router`."""
+    crypto = build_crypto(settings, router, settings.db_platform_schema)
+    inbound = InboundProcessor(crypto)
+    return subscriptions(
+        Subscription(
+            "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
+        ),
+    )
 
 
 def _queue_list(value: str) -> list[str]:
@@ -100,7 +119,8 @@ async def relay_and_consume(
                 wait_seconds=settings.sqs_wait_time_seconds,
                 database=database,
             )
-            return await serve(polls, RelayLoop(relay), port=settings.worker_health_port)
+            pump = InboxPump(router) if INBOX_QUEUE in queues else None
+            return await serve(polls, RelayLoop(relay), port=settings.worker_health_port, pump=pump)
     finally:
         await dispose_within("worker", router.dispose())
         if maintenance is not None:
@@ -109,13 +129,16 @@ async def relay_and_consume(
             await dispose_within("worker", close())
 
 
-async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int) -> int:
-    """Relay and consume until SIGTERM, with the health port; returns the process exit code."""
+async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int, pump: InboxPump | None = None) -> int:
+    """Relay and consume, and pump the webhook inbox, until SIGTERM, with the health port; returns the process
+    exit code."""
 
     async def work(drain: Drain) -> None:
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(relay.run(drain))
             tasks.create_task(polls.run(drain))
+            if pump is not None:
+                tasks.create_task(pump.run(lambda: drain.requested, sleep=drain.pause))
 
     return await run_service(
         "worker", port=port, probe=polls.ready, work=work, report=lambda: polls.report() | relay.report()
@@ -157,13 +180,15 @@ def main(
     handlers: Sequence[Subscription] | None = None,
     items: Sequence[Job] = JOBS,
 ) -> int:
-    """`handlers` replaces SUBSCRIPTIONS and the clinic notices."""
+    """`handlers` replaces this release's handlers and the clinic notices, for tests."""
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
+    # Engines connect on first use, so building the router before the refusals below opens nothing.
+    router = DbRouter.from_settings(settings, DbTarget.app(settings))
     notices = None
     defaults = handlers is None
     if handlers is None:
-        handlers = SUBSCRIPTIONS
+        handlers = release_subscriptions(settings, router)
         if settings.telegram_bot_token is not None:
             notices = ClinicNotices()
             handlers = (*handlers, notices.subscription)
@@ -192,7 +217,6 @@ def main(
         refused, reason = refusal
         log.error("worker_refused", process="worker", queues=refused, reason=reason)
         return EXIT_CONFIG
-    router = DbRouter.from_settings(settings, DbTarget.app(settings))
     maintenance = None
     if _maintenance(handlers):
         maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))

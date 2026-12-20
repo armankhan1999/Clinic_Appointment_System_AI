@@ -42,3 +42,23 @@ async def scheduled_tenants(engine: AsyncEngine, platform_schema: str) -> Sequen
     async with engine.connect() as connection:
         rows = await connection.execute(select(tenants.c.tenant_id, tenants.c.status, tenants.c.timezone))
         return [ScheduledTenant(*row) for row in rows]
+
+
+async def inbox_due_tenants(engine: AsyncEngine, *, behind: timedelta, limit: int) -> Sequence[UUID]:
+    """Tenants with webhook events still to announce that arrived at least `behind` ago, the oldest first
+    (revision 0029). Suspended and offboarding tenants are included."""
+    lookup = getattr(func, schema_of(engine)).inbox_due_tenants(func.now() - behind, limit, type_=Uuid())
+    async with engine.connect() as connection:
+        return (await connection.scalars(select(lookup.column_valued("tenant_id")))).all()
+
+
+async def inbox_purge_tenants(
+    engine: AsyncEngine, *, clear_after: timedelta, delete_after: timedelta, limit: int
+) -> Sequence[UUID]:
+    """Tenants with an ended webhook event whose payload is `clear_after` past its `purge_after`, or that
+    arrived more than `delete_after` ago (revision 0029, RC-INT)."""
+    lookup = getattr(func, schema_of(engine)).inbox_purge_tenants(
+        func.now() - clear_after, func.now() - delete_after, limit, type_=Uuid()
+    )
+    async with engine.connect() as connection:
+        return (await connection.scalars(select(lookup.column_valued("tenant_id")))).all()
