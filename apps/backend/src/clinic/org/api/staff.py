@@ -9,7 +9,10 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response
 from pydantic import Field
 
-from clinic.api.deps import Api, Staff
+from clinic.api.deps import Api
+from clinic.identity.api.deps import requires
+from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.domain.permissions import Permission
 from clinic.org.app.departments import DepartmentView
 from clinic.org.contracts import BranchView
 from clinic.shared.api.client import origin_of
@@ -20,6 +23,12 @@ from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody
 
 router = APIRouter(tags=["organisation"], route_class=StrictRoute)
+
+# Route-level checks answer 403 before any data is read; the services still check each place.
+OrgReader = Annotated[StaffPrincipal, requires(Permission.ORGANISATION_READ)]
+BranchManager = Annotated[StaffPrincipal, requires(Permission.BRANCHES_MANAGE)]
+OrgManager = Annotated[StaffPrincipal, requires(Permission.ORGANISATION_MANAGE)]
+DepartmentManager = Annotated[StaffPrincipal, requires(Permission.DEPARTMENTS_MANAGE)]
 
 Kind = Literal["hospital", "clinic", "satellite", "diagnostic_centre"]
 Code = Annotated[str, Field(min_length=2, max_length=20, pattern=r"^[a-z0-9_]+$")]
@@ -89,14 +98,14 @@ def branch_out(branch: BranchView) -> BranchOut:
 
 @router.get("/branches")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
-async def list_branches(principal: Staff, api: Api) -> BranchesOut:
+async def list_branches(principal: OrgReader, api: Api) -> BranchesOut:
     return BranchesOut([branch_out(each) for each in await api.branches.list(principal)])
 
 
 @router.get("/branches/{branch_id}")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_branch(
-    branch_id: UUID, request: Request, response: Response, principal: Staff, api: Api
+    branch_id: UUID, request: Request, response: Response, principal: OrgReader, api: Api
 ) -> BranchOut:
     branch = await api.branches.get(principal, branch_id, origin_of(request))
     response.headers["ETag"] = etag(branch.version)
@@ -111,7 +120,7 @@ async def patch_branch(
     version: ExpectedVersion,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: BranchManager,
     api: Api,
 ) -> BranchOut:
     changes = {name: getattr(body, name) for name in body.model_fields_set}
@@ -127,7 +136,7 @@ async def create_branch(
     key: IdempotencyKeyHeader,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: OrgManager,
     api: Api,
 ) -> BranchOut:
     details = body.model_dump(exclude_none=True)
@@ -141,7 +150,7 @@ async def create_branch(
 @router.post("/branches/{branch_id}/activate")
 @endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
 async def activate_branch(
-    branch_id: UUID, request: Request, response: Response, principal: Staff, api: Api
+    branch_id: UUID, request: Request, response: Response, principal: OrgManager, api: Api
 ) -> BranchOut:
     branch = await api.branches.activate(principal, branch_id, origin_of(request))
     response.headers["ETag"] = etag(branch.version)
@@ -151,7 +160,7 @@ async def activate_branch(
 @router.post("/branches/{branch_id}/deactivate")
 @endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
 async def deactivate_branch(
-    branch_id: UUID, request: Request, response: Response, principal: Staff, api: Api
+    branch_id: UUID, request: Request, response: Response, principal: OrgManager, api: Api
 ) -> BranchOut:
     branch = await api.branches.deactivate(principal, branch_id, origin_of(request))
     response.headers["ETag"] = etag(branch.version)
@@ -251,7 +260,7 @@ def department_out(department: DepartmentView) -> DepartmentOut:
 
 @router.get("/departments")
 @endpoint(auth="staff", entitlement="F1.departments", idempotency="none", rate_limit="R")
-async def list_departments(principal: Staff, api: Api) -> DepartmentsOut:
+async def list_departments(principal: OrgReader, api: Api) -> DepartmentsOut:
     catalogue = await api.departments.catalogue(principal)
     return DepartmentsOut(
         [department_out(each) for each in catalogue.departments],
@@ -261,7 +270,7 @@ async def list_departments(principal: Staff, api: Api) -> DepartmentsOut:
 
 @router.get("/departments/mapping-review")
 @endpoint(auth="staff", entitlement="F1.departments", idempotency="none", rate_limit="R")
-async def department_mapping_review(principal: Staff, api: Api) -> MappingReviewOut:
+async def department_mapping_review(principal: OrgReader, api: Api) -> MappingReviewOut:
     rows = await api.departments.mapping_review(principal)
     return MappingReviewOut([UnmatchedOut(each.doctor_id, each.doctor_name, each.specialty) for each in rows])
 
@@ -273,7 +282,7 @@ async def create_department(
     key: IdempotencyKeyHeader,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: DepartmentManager,
     api: Api,
 ) -> DepartmentOut:
     details = body.model_dump(exclude_none=True)
@@ -292,7 +301,7 @@ async def patch_department(
     version: ExpectedVersion,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: DepartmentManager,
     api: Api,
 ) -> DepartmentOut:
     changes: dict[str, object] = {name: getattr(body, name) for name in body.model_fields_set}
@@ -305,7 +314,9 @@ async def patch_department(
 
 @router.delete("/departments/{department_id}", status_code=204)
 @endpoint(auth="staff", entitlement="F1.departments", idempotency="natural", rate_limit="W")
-async def delete_department(department_id: UUID, request: Request, principal: Staff, api: Api) -> Response:
+async def delete_department(
+    department_id: UUID, request: Request, principal: DepartmentManager, api: Api
+) -> Response:
     await api.departments.delete(principal, department_id, origin_of(request))
     return Response(status_code=204)
 
@@ -313,7 +324,12 @@ async def delete_department(department_id: UUID, request: Request, principal: St
 @router.post("/departments/{department_id}/doctors")
 @endpoint(auth="staff", entitlement="F1.departments", idempotency="natural", rate_limit="W")
 async def link_department_doctor(
-    department_id: UUID, body: DoctorLink, request: Request, response: Response, principal: Staff, api: Api
+    department_id: UUID,
+    body: DoctorLink,
+    request: Request,
+    response: Response,
+    principal: DepartmentManager,
+    api: Api,
 ) -> DepartmentOut:
     """The mapping review's decision: this doctor belongs to this department (E01-S03-AC2)."""
     department = await api.departments.link_doctor(

@@ -13,6 +13,9 @@ const PER_CONNECTION = new Set([
   "transfer-encoding", "upgrade",
 ]);
 const NO_BODY = new Set([204, 205, 304]);
+// Who the client is, as the client claims it. Forwarded, they would let one browser pose as many addresses and slip
+// past the API's per-address limits (the one-time-code limits among them), so the API sees this server instead.
+const CLIENT_CLAIMS = new Set(["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"]);
 
 async function forward(request: Request): Promise<Response> {
   const target = apiTarget();
@@ -24,7 +27,9 @@ async function forward(request: Request): Promise<Response> {
     const answer = await callApi(target, {
       path: `${pathname}${search}`,
       method: request.method,
-      headers: Object.fromEntries([...request.headers].filter(([name]) => !PER_CONNECTION.has(name))),
+      headers: Object.fromEntries(
+        [...request.headers].filter(([name]) => !PER_CONNECTION.has(name) && !CLIENT_CLAIMS.has(name)),
+      ),
       body: body.length > 0 ? body : undefined,
       timeoutMs: TIMEOUT_MS,
     });

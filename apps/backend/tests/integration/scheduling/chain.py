@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.db.models import Doctor, DoctorSchedule, Patient
+from clinic.integration.infra.models import Connector
 from clinic.org.app.fee_master import FeeMaster
 from clinic.org.infra.models import Branch, BranchDepartment, Department, DoctorBranch, DoctorDepartment
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
@@ -126,6 +127,14 @@ async def build_chain(
                 for d, dept in ((rao, ortho), (mehta, ortho), (iyer, ortho), (kumar, cardio))
             ]
         )
+        # Indiranagar's slots come from its hospital system; his_slots names its connector (revision 0026).
+        his = Connector(
+            connector_type_code="hl7_v2",
+            adapter_version="1.0.0",
+            name="Indiranagar HIS",
+            environment="sandbox",
+        )
+        session.add(his)
         await session.flush()
         session.add_all(
             [
@@ -134,7 +143,7 @@ async def build_chain(
                 _session(mehta.id, kor.id, ortho.id, 0, 9),
                 _session(kumar.id, heb.id, cardio.id, 0, 8),
                 HisSlot(
-                    connector_id=uuid.uuid7(),
+                    connector_id=his.id,
                     branch_id=ind.id,
                     doctor_id=iyer.id,
                     start_time=at(MONDAY, 8),

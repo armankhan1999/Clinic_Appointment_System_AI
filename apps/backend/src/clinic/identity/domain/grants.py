@@ -68,3 +68,13 @@ CHAIN_PERMISSIONS: Final = frozenset(
 
 def is_chain_role(permissions: Collection[str]) -> bool:
     return not CHAIN_PERMISSIONS.isdisjoint(permissions)
+
+
+# A role with one of these administers people or settings: giving it needs a fresh sign-in.
+ADMIN_PERMISSIONS: Final = frozenset(
+    {Permission.STAFF_MANAGE, Permission.STAFF_ROLES_GRANT, Permission.SETTINGS_WRITE}
+)
+
+
+def is_admin_role(permissions: Collection[str]) -> bool:
+    return is_chain_role(permissions) or not ADMIN_PERMISSIONS.isdisjoint(permissions)

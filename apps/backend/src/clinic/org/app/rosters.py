@@ -4,9 +4,10 @@ A save replaces the doctor's in-person sessions at one branch. In order: the doc
 under way finish first), the caller's reach is checked for every branch and department the change touches
 (another branch's roster is 404), an HIS-mastered branch refuses with MANAGED_BY_HIS, the sessions are checked
 on their own (422), against each other (422, as in Phase 1) and against the doctor's sessions elsewhere
-(409 ROSTER_OVERLAP or TRAVEL_BUFFER_TOO_SHORT). Upcoming bookings the new hours no longer hold are never
-cancelled: without `confirm_affected` the save is refused with their list, with it they are flagged for the
-front desk to reschedule. The audit row and the `roster.changed` event commit with the change.
+(409 ROSTER_OVERLAP or TRAVEL_BUFFER_TOO_SHORT; only ROSTER_OVERLAP when the other session is hidden).
+Upcoming bookings the new hours no longer hold are never cancelled: without `confirm_affected` the save is
+refused with their list, with it they are flagged for the front desk to reschedule. The audit row and the
+`roster.changed` event commit with the change.
 """
 
 from collections.abc import Callable, Iterable
@@ -301,13 +302,15 @@ def _at_its_branch(change: RosterChange) -> RosterChange:
 
 def _clash(principal: StaffPrincipal, problem: RosterProblem, buffer: int) -> ProblemError:
     """The clashing session is described only to a caller who may read its branch and department; anyone
-    else learns only that the doctor is busy, not where or when (AC7)."""
+    else learns only that the doctor is busy, not where or when (AC7). For them an overlap and a short travel
+    buffer are the same answer: a different code would tell that the other session is close, not on top."""
     other = problem.other
-    shown = {"session": describe(other)} if _can_read(principal, other) else {}
+    if not _can_read(principal, other):
+        return RosterOverlapError(HIDDEN_CLASH)
+    shown = {"session": describe(other)}
     if problem.kind == "roster_overlap":
-        detail = "The doctor already has a session at that time." if shown else HIDDEN_CLASH
-        return RosterOverlapError(detail, **shown)
-    detail = "The doctor needs more time to travel between these branches." if shown else HIDDEN_CLASH
+        return RosterOverlapError("The doctor already has a session at that time.", **shown)
+    detail = "The doctor needs more time to travel between these branches."
     return TravelBufferTooShortError(detail, buffer_minutes=buffer, **shown)
 
 

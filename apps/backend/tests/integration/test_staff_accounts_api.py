@@ -187,3 +187,29 @@ async def test_a_reset_factor_and_a_leaver_lose_every_session_at_once(hospital: 
         neha=neha,
     )
     assert tuple(identity) == ("disabled", None, "disabled")
+
+
+async def test_giving_admin_access_or_sending_an_invitation_elsewhere_needs_a_fresh_sign_in(
+    hospital: Hospital,
+) -> None:
+    """An unattended screen must not create an administrator or send someone's access to another mailbox.
+    Ordinary roles and the address on file need no fresh sign-in."""
+    world, admin = hospital.world, hospital.world.client
+    neha = await hospital.hire("neha", hospital.role("front_desk_executive", WHITEFIELD))
+    lead = {
+        "email": "lead@sunrise.example",
+        "display_name": "Lead Admin",
+        "roles": [hospital.role("branch_admin", WHITEFIELD)],
+    }
+    desk = {**lead, "email": "desk2@sunrise.example", "roles": [hospital.role("front_desk_executive", MAIN)]}
+    await world.platform("update staff_sessions set mfa_at = mfa_at - interval '6 minutes'")
+    stale = await admin.post(f"{STAFF}/invitations", json=lead)
+    moved = {"email": "other@sunrise.example"}
+    elsewhere = await admin.post(f"{STAFF}/{neha}/invitations/resend", json=moved)
+    plain = await admin.post(f"{STAFF}/invitations", json=desk)
+    await world.sign_in()
+    fresh = await admin.post(f"{STAFF}/invitations", json=lead)
+    assert codes(stale, elsewhere) == [(401, "STEP_UP_REQUIRED")] * 2
+    assert (plain.status_code, fresh.status_code) == (201, 201), (plain.text, fresh.text)
+    [(invited,)] = await hospital.run("select count(*) from staff_users where email = 'lead@sunrise.example'")
+    assert invited == 1

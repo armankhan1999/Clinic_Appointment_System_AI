@@ -6,10 +6,10 @@ transaction with its audit row, its event and the end of the sessions.
 """
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 
 from clinic.db.models import StaffUser
 from clinic.identity.app.access import StaffPrincipal
@@ -63,8 +63,8 @@ class StaffLifecycle:
 
     async def reset_mfa(self, principal: StaffPrincipal, staff_id: UUID) -> StaffMember:
         """Forget the second factor, so that the next sign-in enrols one again (P3-S02-AC3)."""
-        self._require_fresh_sign_in(principal)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            await self._require_fresh_sign_in(uow, principal)
             await self._lock(uow, principal, staff_id)
             await self._change(uow, principal, staff_id, mfa_factor=None, mfa_enrolled_at=None)
             await self._directory.end_sessions(uow, staff_id, "mfa_reset")
@@ -76,8 +76,8 @@ class StaffLifecycle:
     async def deactivate(self, principal: StaffPrincipal, staff_id: UUID) -> StaffMember:
         """End every role, session and open invitation of a leaver, and the identity itself when no other
         hospital uses it (P3-S07-AC1). A repeated call changes nothing more."""
-        self._require_fresh_sign_in(principal)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            await self._require_fresh_sign_in(uow, principal)
             member = await self._lock(uow, principal, staff_id)
             shown = await self._directory.read(uow.session, principal, staff_id)
             if not member.active:
@@ -112,6 +112,9 @@ class StaffLifecycle:
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             member = await self._lock(uow, principal, staff_id)
             address = email or member.email
+            if email is not None and email.casefold() != (member.email or "").casefold():
+                # Sending someone's access to another mailbox is as strong as granting it.
+                await self._require_fresh_sign_in(uow, principal)
             if address is None:
                 raise ValidationProblem(
                     "Please enter the person's work email.",
@@ -128,7 +131,9 @@ class StaffLifecycle:
         """A new account with its first roles. The same rules as a role change decide who may give them."""
         principal.access.authorize(Permission.STAFF_MANAGE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
-            account = await self._directory.create(uow, principal, email, display_name, roles)
+            account = await self._directory.create(
+                uow, principal, email, display_name, roles, step_up=self._require_fresh_sign_in
+            )
             pending = await self._invitations.prepare(uow, account, email, actor_id=principal.user_id)
             self._directory.audit(uow, principal, "staff.invited", account.user_id, {})
         await self._invitations.send(pending)
@@ -158,9 +163,12 @@ class StaffLifecycle:
             .values(**values, version=StaffUser.version + 1, updated_by=principal.user_id)
         )
 
-    def _require_fresh_sign_in(self, principal: StaffPrincipal) -> None:
-        """Both factors within the last minutes: an unattended screen cannot remove a colleague's access."""
+    async def _require_fresh_sign_in(self, uow: UnitOfWork, principal: StaffPrincipal) -> None:
+        """Both factors within the last minutes: an unattended screen cannot remove a colleague's access, or
+        give one. Measured on the database clock, which stamped the proofs, so the app host's drift cannot
+        stretch the window."""
         facts = principal.session
         proofs = [at for at in (facts.mfa_at, facts.reauth_at) if at] if facts else []
-        if not proofs or datetime.now(UTC) - max(proofs) > self._step_up_max_age:
+        now: datetime | None = await uow.session.scalar(select(func.now())) if proofs else None
+        if not proofs or now is None or now - max(proofs) > self._step_up_max_age:
             raise StepUpRequired("Please sign in again to confirm this change.")

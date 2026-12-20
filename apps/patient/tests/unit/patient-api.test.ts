@@ -84,6 +84,21 @@ describe("the local way to the API", () => {
     expect(response.headers.getSetCookie()).toEqual(["a=1", "b=2"]);
   });
 
+  it("drops the addresses a browser claims, so it cannot pose as many and slip past per-address limits", async () => {
+    const seen = await apiServer(() => ({ body: SUNRISE }));
+    const claims = {
+      forwarded: "for=203.0.113.9",
+      "x-forwarded-for": "203.0.113.9",
+      "x-forwarded-host": "other.example",
+      "x-forwarded-proto": "https",
+      "x-real-ip": "203.0.113.9",
+    };
+    await GET(new Request("http://demo.localhost:3400/api/patient/v1/tenant", { headers: { host: "demo.localhost:3400", ...claims } }));
+
+    expect(seen[0].headers).toMatchObject({ host: "demo.localhost:3400" });
+    for (const name of Object.keys(claims)) expect(seen[0].headers).not.toHaveProperty(name);
+  });
+
   it("passes a body and its type on unchanged, and an empty answer back", async () => {
     const seen = await apiServer(() => ({ status: 204 }));
     const body = JSON.stringify({ "csp-report": { "document-uri": "http://demo.localhost/", "violated-directive": "img-src" } });

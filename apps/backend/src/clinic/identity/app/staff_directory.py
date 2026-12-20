@@ -8,7 +8,7 @@ Both staff rows are locked, in id order, and the caller's own roles are read aga
 whose role is taken away at the same moment cannot still hand out roles.
 """
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clinic.db.models import StaffUser
 from clinic.identity.app.access import Access, Place, RoleGrant, StaffPrincipal
 from clinic.identity.app.account_rules import manages
-from clinic.identity.domain.grants import Assignment, is_chain_role
+from clinic.identity.domain.grants import Assignment, is_admin_role, is_chain_role
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.models import Membership, Role, StaffInvitation
 from clinic.identity.infra.scoping import within
@@ -177,9 +177,12 @@ class StaffDirectory:
         email: str,
         display_name: str,
         wanted: Sequence[Assignment],
+        *,
+        step_up: Callable[[UnitOfWork, StaffPrincipal], Awaitable[None]] | None = None,
     ) -> StaffAccount:
         """A new account with its first roles, in the caller's transaction. Without a role nobody but a
-        hospital-wide admin could see it, so at least one is needed."""
+        hospital-wide admin could see it, so at least one is needed. `step_up` runs when one of the roles
+        administers staff or settings, or works for the whole chain."""
         await uow.session.execute(
             select(StaffUser.id).where(StaffUser.id == principal.user_id).with_for_update()
         )
@@ -190,6 +193,8 @@ class StaffDirectory:
         roles = await self._tenant_roles(uow.session)
         await self._check_assignments(uow.session, actor.access, roles, wanted)
         self._check_reach(actor.access, roles, wanted)
+        if step_up is not None and any(is_admin_role(roles[each.role].permissions) for each in wanted):
+            await step_up(uow, principal)
         person = StaffUser(display_name=display_name, email=email, created_by=principal.user_id)
         try:
             async with uow.session.begin_nested():

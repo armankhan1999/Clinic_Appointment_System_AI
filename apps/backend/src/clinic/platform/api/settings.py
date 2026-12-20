@@ -11,8 +11,11 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 from clinic.agent.guardrails import normalise
-from clinic.api.deps import Api, Staff
+from clinic.api.deps import Api
 from clinic.domain.messages import MAX_MESSAGE_CHARS
+from clinic.identity.api.deps import requires
+from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.domain.permissions import Permission
 from clinic.platform.app.tenant_settings import SettingsPage
 from clinic.platform.domain.settings import (
     BRANCH_KEYS,
@@ -31,6 +34,10 @@ from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import ClockTime, PatchBody, PlainText, RequestBody
 
 router = APIRouter(tags=["settings"], route_class=StrictRoute)
+
+# Route-level checks answer 403 before any data is read; the service still checks each place.
+SettingsReader = Annotated[StaffPrincipal, requires(Permission.SETTINGS_READ)]
+SettingsWriter = Annotated[StaffPrincipal, requires(Permission.SETTINGS_WRITE)]
 
 Language = Literal["en", "hi", "bn", "gu", "kn", "ml", "mr", "or", "pa", "ta", "te"]
 ProfileField = Literal[
@@ -215,7 +222,7 @@ def settings_out(page: SettingsPage) -> SettingsOut:
 
 @router.get("/tenant/settings")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
-async def get_tenant_settings(principal: Staff, api: Api, response: Response) -> SettingsOut:
+async def get_tenant_settings(principal: SettingsReader, api: Api, response: Response) -> SettingsOut:
     page = await api.tenant_settings.tenant(principal)
     response.headers["ETag"] = etag(page.version)
     return settings_out(page)
@@ -228,7 +235,7 @@ async def patch_tenant_settings(
     version: ExpectedVersion,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: SettingsWriter,
     api: Api,
 ) -> SettingsOut:
     page = await api.tenant_settings.update_tenant(
@@ -245,7 +252,7 @@ async def patch_tenant_settings(
 @router.get("/branches/{branch_id}/settings")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_branch_settings(
-    branch_id: UUID, request: Request, response: Response, principal: Staff, api: Api
+    branch_id: UUID, request: Request, response: Response, principal: SettingsReader, api: Api
 ) -> SettingsOut:
     page = await api.tenant_settings.branch(principal, branch_id, origin_of(request))
     response.headers["ETag"] = etag(page.version)
@@ -260,7 +267,7 @@ async def patch_branch_settings(
     version: ExpectedVersion,
     request: Request,
     response: Response,
-    principal: Staff,
+    principal: SettingsWriter,
     api: Api,
 ) -> SettingsOut:
     page = await api.tenant_settings.update_branch(

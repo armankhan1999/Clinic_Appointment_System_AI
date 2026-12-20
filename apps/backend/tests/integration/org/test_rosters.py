@@ -87,13 +87,17 @@ async def test_overlap_buffer_his_scope_and_version_rules(session_factory: Facto
         await service.save(
             koramangala_only, at_koramangala(monday(chain, chain.koramangala, (9, 30), (12, 0))), 1
         )
-    with pytest.raises(TravelBufferTooShortError) as hidden_buffer:
+    with pytest.raises(RosterOverlapError) as hidden_buffer:
         await service.save(
             koramangala_only, at_koramangala(monday(chain, chain.koramangala, (10, 15), (12, 0))), 1
         )
     for refused in (hidden_overlap.value, hidden_buffer.value):
         assert "session" not in refused.extensions, "AC7: a clash at a branch out of reach is not described"
         assert refused.detail == "The doctor has another commitment at that time."
+    assert (hidden_buffer.value.code, hidden_buffer.value.extensions) == (
+        hidden_overlap.value.code,
+        hidden_overlap.value.extensions,
+    ), "a hidden overlap and a hidden short buffer are the same answer"
 
     with pytest.raises(ValidationProblem) as elsewhere:
         await service.save(everywhere, at_koramangala(monday(chain, chain.whitefield, (14, 0), (15, 0))), 1)
