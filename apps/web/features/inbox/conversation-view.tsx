@@ -24,7 +24,7 @@ import { Button } from "@slotsense/ui/button";
 import { Textarea } from "@slotsense/ui/textarea";
 import { cn } from "@slotsense/ui/utils";
 
-import { useServerNow } from "./inbox-list";
+import { useServerNow } from "./use-inbox";
 
 const MAX_REPLY = 4000;
 

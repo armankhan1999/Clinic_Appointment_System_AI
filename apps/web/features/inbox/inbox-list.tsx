@@ -1,9 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Inbox as InboxIcon, TriangleAlert, UserCheck } from "lucide-react";
+import { Clock, Inbox as InboxIcon, Radio, RefreshCw, TriangleAlert, UserCheck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState, RefetchNotice } from "@/components/states";
@@ -11,6 +11,8 @@ import { getInbox, type InboxFilter, type InboxItem } from "@/lib/api/channels";
 import { formatRelative } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
 import { cn } from "@slotsense/ui/utils";
+
+import { FALLBACK_REFRESH_MS, isOverdue, useInboxLive, useServerNow } from "./use-inbox";
 
 const REASONS: Record<string, string> = {
   patient_requested: "Asked for a person",
@@ -25,26 +27,13 @@ const FILTERS: { label: string; value: InboxFilter }[] = [
   { label: "Mine", value: { status: "claimed", mine: true } },
 ];
 
-/**
- * Timers count from the server's clock (E10-S07-T04): the offset between the page's server_time and the
- * device clock is applied to "now", so a wrong device clock cannot hide a breach.
- */
-export function useServerNow(serverTime: string | undefined, receivedAt: number): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const offset = serverTime && receivedAt ? new Date(serverTime).getTime() - receivedAt : 0;
-  return new Date(now.getTime() + offset);
-}
-
 export function InboxList() {
   const [filter, setFilter] = useState<InboxFilter>(FILTERS[0].value);
+  const live = useInboxLive();
   const inbox = useQuery({
     queryKey: queryKeys.inbox(filter.status, filter.mine),
     queryFn: ({ signal }) => getInbox(filter, signal),
-    refetchInterval: 30_000,
+    refetchInterval: live === "live" ? false : FALLBACK_REFRESH_MS,
   });
   const now = useServerNow(inbox.data?.server_time, inbox.dataUpdatedAt);
 
@@ -54,6 +43,19 @@ export function InboxList() {
         title="Inbox"
         description="Chats the assistant handed to a person. Claim one to reply; the assistant stays quiet until you hand it back."
       />
+      <p role="status" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+        {live === "live" ? (
+          <>
+            <Radio aria-hidden className="size-4" />
+            Live
+          </>
+        ) : (
+          <>
+            <RefreshCw aria-hidden className="size-4" />
+            Updating every 30 s
+          </>
+        )}
+      </p>
       <div role="group" aria-label="Show" className="mb-4 flex flex-wrap gap-2">
         {FILTERS.map((option) => {
           const selected = option.value.status === filter.status && option.value.mine === filter.mine;
@@ -98,7 +100,7 @@ export function InboxList() {
 }
 
 function InboxRow({ item, now }: { item: InboxItem; now: Date }) {
-  const overdue = item.breached || (item.sla_due_at !== null && new Date(item.sla_due_at) <= now);
+  const overdue = isOverdue(item, now);
   const body = (
     <div
       className={cn(

@@ -1,12 +1,24 @@
 """Staff endpoints of the channels context: channel accounts, the inbox and its conversations (E03-S01,
-E03-S08, E03-S11-T04, E10-S07; backend LLD 7.3)."""
+E03-S08, E03-S11-T04, E10-S07; backend LLD 7.3).
 
+`GET /events?topics=inbox` is a server-sent event stream (E10-S07-T04): every EVENT_POLL_S it reads the
+fingerprint of the waiting tickets the caller can see and sends `event: inbox` when it changed, with the
+server's time; a comment line keeps idle proxies from closing it. The stream ends after EVENT_STREAM_S and
+the browser reconnects with its cookie, so a revoked session or a lost permission stops it within that time.
+Until Valkey is set up (D-69) the fingerprint is a database read, one indexed aggregate per stream.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import Field, SecretStr
 
 from clinic.channels.app.channel_accounts import AccountView, WhatsAppSignup
@@ -23,6 +35,10 @@ from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.pagination import CursorQuery
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import PlainText, QueryParams, RequestBody
+from clinic.shared.observability import safe_exception_fields
+from clinic.shared.tenancy import current_tenant, tenant_scope
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["channels"], route_class=StrictRoute)
 
@@ -35,6 +51,9 @@ Replier = Annotated[StaffPrincipal, requires(Permission.CONVERSATIONS_REPLY)]
 BOT_KEY_SHAPE: Final = r"^[0-9]{5,20}:[A-Za-z0-9_-]{30,80}$"
 GRAPH_ID: Final = r"^[0-9]{5,30}$"
 MAX_REPLY: Final = 4000
+EVENT_POLL_S: Final = 5.0
+EVENT_PING_S: Final = 15.0
+EVENT_STREAM_S: Final = 300.0
 
 
 def channel_services(request: Request) -> StaffChannels:
@@ -54,6 +73,10 @@ class WhatsAppIn(RequestBody):
     waba_id: str = Field(min_length=5, max_length=30, pattern=GRAPH_ID)
     phone_number_id: str = Field(min_length=5, max_length=30, pattern=GRAPH_ID)
     code: str = Field(min_length=10, max_length=1024, pattern=r"^[A-Za-z0-9_.\-]+$")
+
+
+class EventParams(QueryParams):
+    topics: Literal["inbox"]
 
 
 class AccountPatch(RequestBody):
@@ -317,6 +340,41 @@ async def list_inbox(
     filters = InboxFilters(query.channel, query.status, query.mine, query.branch_id)
     found = await channels.inbox.items(principal, filters, limit=query.limit, cursor=query.cursor)
     return InboxOut([item_out(item) for item in found.page.items], found.page.next_cursor, found.server_time)
+
+
+@router.get("/events", response_class=StreamingResponse)
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def stream_events(
+    query: Annotated[EventParams, Query()], request: Request, principal: InboxReader, channels: Channels
+) -> StreamingResponse:
+    ctx = current_tenant()
+
+    async def stream() -> AsyncIterator[str]:
+        yield "retry: 5000\n\n"
+        loop = asyncio.get_running_loop()
+        started = pinged = loop.time()
+        seen: str | None = None
+        while loop.time() - started < EVENT_STREAM_S and not await request.is_disconnected():
+            try:
+                with tenant_scope(ctx):
+                    current = await channels.inbox.signature(principal)
+            except Exception as exc:  # the browser reconnects; the page keeps its 30 s refresh meanwhile
+                log.warning("event_stream_failed", topic=query.topics, **safe_exception_fields(exc))
+                return
+            if current != seen:
+                data = json.dumps({"server_time": datetime.now(UTC).isoformat()})
+                yield f"event: {query.topics}\ndata: {data}\n\n"
+                seen, pinged = current, loop.time()
+            elif loop.time() - pinged >= EVENT_PING_S:
+                yield ": ping\n\n"
+                pinged = loop.time()
+            await asyncio.sleep(EVENT_POLL_S)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/conversations/{conversation_id}")

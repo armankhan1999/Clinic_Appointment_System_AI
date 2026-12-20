@@ -4,6 +4,8 @@
 - `items`: open and claimed handoff tickets, oldest first, with channel, the person's name, reason, SLA due
   time and whether it is breached; filters by channel, status, assignee and branch. The page carries the
   server's time, so the screen's timers never trust the device clock (E10-S07-T04).
+- `signature`: a short fingerprint of the waiting tickets the caller can see, which the event stream polls
+  (`GET /events?topics=inbox`) to tell the screen to read the inbox again.
 - `transcript`: the last 20 messages of a conversation, decrypted for this request only.
 - `claim`: first claim wins (409 CONVERSATION_CLAIMED otherwise); the assistant stops replying in the chat
   (`ai_active = false`) until release (E03-S05-AC3).
@@ -28,7 +30,7 @@ from typing import Any, Final, Literal
 
 import structlog
 from opentelemetry import metrics
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from clinic.channels.app.conversations import BODY
@@ -190,6 +192,27 @@ class Inbox:
         ]
         page = self._cursors.page(items, limit, [item.ticket_id for item in items])
         return InboxPage(page, now)
+
+    async def signature(self, principal: StaffPrincipal) -> str:
+        """Changes whenever a ticket the caller can see opens, is claimed, released, closed or breaches. One
+        aggregate over the open tickets of the caller's branches (ix_handoff_tickets_branch)."""
+        reach = principal.access.authorize(Permission.CONVERSATIONS_READ)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            row = (
+                await uow.session.execute(
+                    select(
+                        func.count(),
+                        func.count(HandoffTicket.assigned_staff_user_id),
+                        func.count(HandoffTicket.sla_breached_at),
+                        func.max(HandoffTicket.created_at),
+                        func.max(HandoffTicket.claimed_at),
+                    ).where(
+                        HandoffTicket.status.in_(OPEN),
+                        within(reach, branch=HandoffTicket.branch_id, department=None),
+                    )
+                )
+            ).one()
+        return ":".join("-" if value is None else str(value) for value in row)
 
     async def conversation(
         self, principal: StaffPrincipal, conversation_id: uuid.UUID, origin: Origin
