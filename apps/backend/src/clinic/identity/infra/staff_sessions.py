@@ -11,11 +11,13 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import DateTime, Uuid, column, func, select, update
+from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import StaffSession
 from clinic.identity.app.access import SessionFacts
+from clinic.identity.domain.devices import device_name
 from clinic.identity.domain.sign_in import SESSION_IDLE, TOUCH_AFTER
 from clinic.identity.infra.local_identity import refused_by_platform
 from clinic.shared.db import platform_call, tenant_lookup
@@ -30,6 +32,16 @@ class LiveSession:
     tenant_id: UUID
     staff_user_id: UUID
     facts: SessionFacts
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSession:
+    """One entry of a session list; the raw browser header stays in the database."""
+
+    id: UUID
+    device: str | None
+    signed_in_at: datetime
+    last_seen_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +107,37 @@ class SqlStaffSessions:
             column("tenant_status"),
         )
         return [_tenant(row) for row in await session.execute(select(found.alias("tenant")))]
+
+    async def open_sessions(self, session: AsyncSession, staff_user_id: UUID) -> list[OpenSession]:
+        """The person's live sessions in this transaction's tenant, the last used first: at most 100 new ones
+        and the few of the Phase 1 sign-in."""
+        found = self._functions.list_staff_sessions(staff_user_id).table_valued(
+            column("session_id", Uuid),
+            column("auth_method"),
+            column("created_at", _TIME),
+            column("last_seen_at", _TIME),
+            column("expires_at", _TIME),
+            column("created_ip", INET),
+            column("user_agent"),
+        )
+        rows = await session.execute(select(found.alias("open")))
+        legacy = await session.execute(
+            select(StaffSession.id, StaffSession.created_at, StaffSession.last_seen_at)
+            .where(
+                StaffSession.staff_user_id == staff_user_id,
+                StaffSession.revoked_at.is_(None),
+                StaffSession.expires_at > func.now(),
+                StaffSession.last_seen_at > func.now() - SESSION_IDLE,
+            )
+            .order_by(StaffSession.last_seen_at.desc())
+            .limit(100)
+        )
+        sessions = [
+            OpenSession(row.session_id, device_name(row.user_agent), row.created_at, row.last_seen_at)
+            for row in rows
+        ]
+        sessions += [OpenSession(row.id, None, row.created_at, row.last_seen_at) for row in legacy]
+        return sorted(sessions, key=lambda each: each.last_seen_at, reverse=True)
 
     async def switch(
         self, session: AsyncSession, *, old_hash: bytes, new_hash: bytes, staff_user_id: UUID

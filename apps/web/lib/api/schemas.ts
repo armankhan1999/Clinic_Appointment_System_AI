@@ -26,9 +26,24 @@ export const clinicTodaySchema = z.object({
 });
 export type ClinicToday = z.infer<typeof clinicTodaySchema>;
 
+const namedPlaceSchema = z.object({ id: z.string(), name: z.string() });
+
+export const branchSchema = namedPlaceSchema.extend({ departments: z.array(namedPlaceSchema) });
+export type Branch = z.infer<typeof branchSchema>;
+
+/** GET /auth/me, a finished sign-in and a hospital switch all answer this (backend LLD 7.3). */
 export const sessionSchema = z.object({
   user: staffUserSchema,
   csrf_token: z.string().min(1),
+  tenant: namedPlaceSchema,
+  /** Every hospital the person works at, this one included. */
+  tenants: z.array(namedPlaceSchema),
+  /** The open branches the person's roles reach. */
+  branches: z.array(branchSchema),
+  permissions: z.array(z.string()),
+  /** One entry per role; null means every branch, or every department. */
+  scopes: z.array(z.object({ role: z.string(), branch_id: z.string().nullable(), department_id: z.string().nullable() })),
+  entitlements: z.array(z.string()),
 });
 export type Session = z.infer<typeof sessionSchema>;
 

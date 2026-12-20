@@ -33,15 +33,12 @@ from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
-from clinic.identity.api import staff_members
+from clinic.identity.api import staff_accounts, staff_members
 from clinic.identity.app.patient_ports import NotConnectedOtpSender, OtpSender
 from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.identity.app.staff_auth import StaffAuth
-from clinic.identity.app.staff_directory import StaffDirectory
 from clinic.identity.infra.local_identity import LocalIdentityProvider
-from clinic.identity.infra.staff_accounts import SqlStaffAccounts
-from clinic.identity.infra.staff_sessions import SqlStaffSessions
-from clinic.identity.infra.tenant_roles import SqlTenantRoles
+from clinic.identity.wiring import account_services
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.org.api import fees as routes_fees
 from clinic.org.api import staff as org_staff
@@ -126,9 +123,8 @@ def _services(
     availability = AvailabilityService(session_factory, clinic_settings, clock=clock)
     secret = settings.auth_secret.get_secret_value().encode()
     platform_schema = settings.db_platform_schema
-    accounts = SqlStaffAccounts(platform_schema)
-    sessions = SqlStaffSessions(session_factory, platform_schema)
-    auth = StaffAuthService(session_factory, secret=secret, clock=clock, accounts=accounts)
+    people = account_services(settings, session_factory, mail)
+    auth = StaffAuthService(session_factory, secret=secret, clock=clock, accounts=people.accounts)
     entitlements = Entitlements(SqlEntitlementStore(session_factory, platform_schema))
     return ApiServices(
         settings=settings,
@@ -137,13 +133,15 @@ def _services(
         staff=StaffAuth(
             session_factory,
             LocalIdentityProvider(session_factory, platform_schema, secret=secret, mail=mail),
-            sessions,
-            accounts,
+            people.store,
+            people.accounts,
         ),
-        directory=StaffDirectory(session_factory, accounts, SqlTenantRoles(platform_schema), sessions),
+        directory=people.directory,
+        lifecycle=people.lifecycle,
+        invitations=people.invitations,
         entitlements=entitlements,
         ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
-        admin=AdminService(session_factory, clinic_settings, auth, sessions, clock=clock),
+        admin=AdminService(session_factory, clinic_settings, auth, people.store, clock=clock),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
         tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
         branches=Branches(session_factory, clinic_settings, entitlements, clock=clock),
@@ -240,6 +238,7 @@ def create_app(
     app.add_exception_handler(DBAPIError, database_error_handler)
     # The tenant of each request comes from its session (current_staff); without one these fail closed.
     app.include_router(routes_auth.router, prefix="/api/v1")
+    app.include_router(staff_accounts.router, prefix="/api/v1")
     app.include_router(staff_members.router, prefix="/api/v1")
     app.include_router(routes_staff.router, prefix="/api/v1")
     app.include_router(routes_admin.router, prefix="/api/v1")

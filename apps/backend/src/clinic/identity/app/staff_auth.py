@@ -28,7 +28,7 @@ from clinic.identity.app.ports import (
 )
 from clinic.identity.domain.sign_in import new_session_token
 from clinic.identity.infra.staff_accounts import SqlStaffAccounts, StaffAccount
-from clinic.identity.infra.staff_sessions import SqlStaffSessions, StaffTenant
+from clinic.identity.infra.staff_sessions import OpenSession, SqlStaffSessions, StaffTenant
 from clinic.org import contracts as org
 from clinic.org.contracts import BranchRef
 from clinic.services.audit import AuditService
@@ -42,7 +42,9 @@ from clinic.shared.errors import (
     RateLimited,
     Unauthenticated,
 )
+from clinic.shared.events import SESSION_REVOKED
 from clinic.shared.observability import new_request_id, request_id_var
+from clinic.shared.outbox import DomainEvent
 from clinic.shared.tenancy import Actor, TenantContext
 
 log = structlog.get_logger(__name__)
@@ -156,8 +158,13 @@ class StaffAuth:
                 )
                 if expires_at is None:
                     raise self._rejected("finish", client)
+                signed_in: dict[str, object] = {"last_login_at": func.now()}
+                if account.mfa_factor is None:
+                    # The code proved the mailbox, which is the second factor until P3-S09 (P3-S02-AC1).
+                    signed_in |= {"mfa_factor": "email_otp", "mfa_enrolled_at": func.now()}
+                    self._audit(uow, account.user_id, "auth.mfa_enrolled", {"factor": "email_otp"})
                 await uow.session.execute(
-                    update(StaffUser).where(StaffUser.id == account.user_id).values(last_login_at=func.now())
+                    update(StaffUser).where(StaffUser.id == account.user_id).values(**signed_in)
                 )
                 self._audit(uow, account.user_id, "auth.signed_in", {"session_id": str(session_id)})
             facts = SessionFacts("password_otp", expires_at)
@@ -185,6 +192,30 @@ class StaffAuth:
             if ended:
                 session_id = str(principal.session_id)
                 self._audit(uow, principal.user_id, "auth.signed_out", {"session_id": session_id})
+
+    async def open_sessions(self, principal: StaffPrincipal) -> list[OpenSession]:
+        async with UnitOfWork(self._sessions, staff_context(principal.tenant_id, principal.user_id)) as uow:
+            return await self._store.open_sessions(uow.session, principal.user_id)
+
+    async def end_session(self, principal: StaffPrincipal, session_id: UUID | None) -> None:
+        """End one of the person's own sessions, or with None every one of them."""
+        async with UnitOfWork(self._sessions, staff_context(principal.tenant_id, principal.user_id)) as uow:
+            ended = await self._store.revoke(uow.session, principal.user_id, "logout", session_id=session_id)
+            if not ended and session_id is not None:
+                raise NotFound("That session has ended already.")
+            args = {"session_id": str(session_id)} if session_id else {"count": str(ended)}
+            self._audit(uow, principal.user_id, "session.revoked", args)
+            uow.outbox.add(
+                DomainEvent.of(
+                    SESSION_REVOKED,
+                    principal.user_id,
+                    {
+                        "staff_user_id": principal.user_id,
+                        "extent": "all" if session_id is None else "one",
+                        "reason": "logout",
+                    },
+                )
+            )
 
     async def switch_tenant(self, principal: StaffPrincipal, token: str, tenant_id: UUID) -> SignedIn:
         """A new session in another hospital of the same person (P2-S02-AC4).

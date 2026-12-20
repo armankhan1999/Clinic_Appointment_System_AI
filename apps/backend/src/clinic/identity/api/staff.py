@@ -26,6 +26,7 @@ from clinic.identity.domain.sign_in import (
     is_platform_session,
     normalise_email,
 )
+from clinic.identity.infra.staff_sessions import OpenSession
 from clinic.services.staff_auth import LoginResult, csrf_token_for
 from clinic.shared.api.client import client_key
 from clinic.shared.api.endpoint import endpoint
@@ -108,6 +109,22 @@ class ScopeOut:
 
 
 @dataclass(frozen=True)
+class SessionItemOut:
+    """One browser. `device` is empty for a browser without a known name; a city is never guessed."""
+
+    id: UUID
+    device: str | None
+    signed_in_at: datetime
+    last_seen_at: datetime
+    current: bool
+
+
+@dataclass(frozen=True)
+class SessionListOut:
+    items: list[SessionItemOut]
+
+
+@dataclass(frozen=True)
 class SessionOut:
     user: StaffUserOut
     csrf_token: str
@@ -119,11 +136,20 @@ class SessionOut:
     entitlements: list[str]
 
 
+def session_items(sessions: list[OpenSession], principal: StaffPrincipal) -> list[SessionItemOut]:
+    return [
+        SessionItemOut(
+            each.id, each.device, each.signed_in_at, each.last_seen_at, each.id == principal.session_id
+        )
+        for each in sessions
+    ]
+
+
 def _client(request: Request) -> Client:
     return Client(client_key(request), request.headers.get("User-Agent", "")[:300] or None)
 
 
-def _limit(api: ApiServices, request: Request) -> None:
+def limit_sign_in(api: ApiServices, request: Request) -> None:
     """Class A (backend LLD 7.2): ten sign-in requests per minute and address, on top of the account lock."""
     if api.login_limiter.check(client_key(request)) != "ok":
         raise RateLimited("Too many sign-in attempts. Please wait a minute.")
@@ -180,7 +206,7 @@ async def login(body: LoginIn, request: Request, response: Response, api: Api) -
         )
     if body.username is not None:
         return await _legacy_login(body.username, body.password, request, response, api)
-    _limit(api, request)
+    limit_sign_in(api, request)
     email = normalise_email(body.email or "")
     if email is None:
         raise ValidationProblem(
@@ -193,14 +219,14 @@ async def login(body: LoginIn, request: Request, response: Response, api: Api) -
 @router.post("/login/resend")
 @endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="A")
 async def resend(body: ResendIn, request: Request, api: Api) -> CodeSentOut:
-    _limit(api, request)
+    limit_sign_in(api, request)
     return _code_sent(await api.staff.resend_code(body.attempt_id, _client(request)))
 
 
 @router.post("/login/verify")
 @endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="A")
 async def verify(body: VerifyIn, request: Request, response: Response, api: Api) -> SessionOut:
-    _limit(api, request)
+    limit_sign_in(api, request)
     signed_in = await api.staff.complete_login(body.attempt_id, body.code, _client(request))
     session = await _session(api, signed_in.principal, signed_in.token)
     _set_session(response, api, signed_in.token, SESSION_ABSOLUTE.total_seconds())
@@ -259,3 +285,25 @@ async def switch_tenant(
     left = (facts.expires_at - datetime.now(UTC)).total_seconds() if facts else 0
     _set_session(response, api, switched.token, max(0, left))
     return session
+
+
+@router.get("/sessions")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def my_sessions(principal: Staff, api: Api) -> SessionListOut:
+    return SessionListOut(session_items(await api.staff.open_sessions(principal), principal))
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def end_my_session(session_id: UUID, response: Response, principal: Staff, api: Api) -> None:
+    await api.staff.end_session(principal, session_id)
+    if session_id == principal.session_id:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+
+
+@router.post("/sessions/revoke-all", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def end_all_my_sessions(response: Response, principal: Staff, api: Api) -> None:
+    """Sign out everywhere, this browser included."""
+    await api.staff.end_session(principal, None)
+    response.delete_cookie(SESSION_COOKIE, path="/")

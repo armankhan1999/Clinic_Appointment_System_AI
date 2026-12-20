@@ -231,7 +231,7 @@ describe("CSRF retry never acts as a different user (M3)", () => {
   const csrf403 = () =>
     jsonResponse(403, errorEnvelope("FORBIDDEN", "CSRF token missing or invalid", { details: { reason: "csrf" } }));
   const meAs = (id: string, token: string) =>
-    jsonResponse(200, { user: { id, username: id, display_name: id, role: "receptionist", active: true }, csrf_token: token });
+    jsonResponse(200, sessionBody("receptionist", token, id));
 
   it("retries the write when /auth/me still returns the user the app shows", async () => {
     setCsrfToken("stale");

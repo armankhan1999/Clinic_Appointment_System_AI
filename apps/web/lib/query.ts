@@ -25,6 +25,10 @@ export const queryKeys = {
   staffUsers: ["staff-users"] as const,
   family: (holderId: string) => ["family", holderId] as const,
   familySettings: ["family-settings"] as const,
+  staff: ["staff"] as const,
+  roles: ["roles"] as const,
+  mySessions: ["my-sessions"] as const,
+  staffSessions: (staffId: string) => ["staff-sessions", staffId] as const,
 };
 
 export function makeQueryClient(): QueryClient {

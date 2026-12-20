@@ -145,6 +145,18 @@ const passwordsMatch = {
   error: { path: ["confirmPassword"], message: "The two passwords don't match" },
 };
 
+const workEmail = z
+  .string()
+  .trim()
+  .min(1, { message: "Enter a work email" })
+  .max(254, { message: "That email is too long" })
+  .pipe(z.email({ message: "Enter an email address, such as asha@hospital.in" }));
+export const workEmailSchema = z.object({ email: workEmail });
+export type WorkEmailForm = z.infer<typeof workEmailSchema>;
+
+export const inviteSchema = z.object({ display_name: limited("their name", 1, 80), email: workEmail });
+export type InviteForm = z.infer<typeof inviteSchema>;
+
 export const staffPasswordResetSchema = z
   .object({ password: staffPassword, confirmPassword: z.string() })
   .refine(passwordsMatch.check, passwordsMatch.error);

@@ -15,8 +15,10 @@ from clinic.api.errors import ApiError
 from clinic.config import Settings
 from clinic.domain.results import ResultCode
 from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.app.invitations import Invitations
 from clinic.identity.app.staff_auth import StaffAuth, staff_context
 from clinic.identity.app.staff_directory import StaffDirectory
+from clinic.identity.app.staff_lifecycle import StaffLifecycle
 from clinic.identity.domain.sign_in import is_platform_session
 from clinic.org.app.branches import Branches
 from clinic.org.app.departments import Departments
@@ -48,6 +50,8 @@ class ApiServices:
     auth: StaffAuthService  # Phase 1 sign-in and its sessions, tenant 1 only
     staff: StaffAuth
     directory: StaffDirectory
+    lifecycle: StaffLifecycle
+    invitations: Invitations
     entitlements: Entitlements
     ops: StaffOpsService
     admin: AdminService

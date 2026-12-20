@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app-shell";
 import { ErrorState, ForbiddenState, RefetchNotice } from "@/components/states";
 import { Skeleton } from "@slotsense/ui/skeleton";
 import { isApiError } from "@slotsense/api-client/errors";
+import { can, type PermissionCode } from "@/lib/permissions";
 import { useSession } from "@/lib/session";
 
 /** Loads the session once for all staff pages. proxy.ts only checks that a cookie exists. */
@@ -43,7 +44,7 @@ export function StaffGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AppShell user={session.data.user}>
+    <AppShell session={session.data}>
       {session.isRefetchError ? (
         <div className="mb-4">
           <RefetchNotice query={session} what="your account" />
@@ -59,6 +60,18 @@ export function AdminGate({ children }: { children: ReactNode }) {
   const session = useSession();
   if (session.data?.user.role !== "admin") {
     return <ForbiddenState message="This page is for clinic admins. Ask an admin if you need something changed here." />;
+  }
+  return <>{children}</>;
+}
+
+/**
+ * Shows a page only to people who hold one of `anyOf` somewhere; a typed URL gets the no-access page
+ * (P3-S05-AC5). The API refuses the same requests, so this only spares a screen of errors.
+ */
+export function PermissionGate({ anyOf, children }: { anyOf: PermissionCode[]; children: ReactNode }) {
+  const session = useSession();
+  if (!can(session.data, ...anyOf)) {
+    return <ForbiddenState message="Your role doesn't include this page. Ask your admin if you need it." />;
   }
   return <>{children}</>;
 }

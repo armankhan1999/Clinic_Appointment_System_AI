@@ -247,6 +247,17 @@ PHASE2_ENDPOINTS = {
     "PATCH /api/v1/tenant/settings/family",
     "POST /api/v1/persons/search",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
+    "GET /api/v1/auth/sessions",
+    "DELETE /api/v1/auth/sessions/{session_id}",
+    "POST /api/v1/auth/sessions/revoke-all",
+    "POST /api/v1/auth/invitations/look",
+    "POST /api/v1/auth/invitations/accept",
+    "POST /api/v1/staff/invitations",
+    "POST /api/v1/staff/{staff_id}/invitations/resend",
+    "GET /api/v1/staff/{staff_id}/sessions",
+    "DELETE /api/v1/staff/{staff_id}/sessions",
+    "POST /api/v1/staff/{staff_id}/mfa-reset",
+    "POST /api/v1/staff/{staff_id}/deactivate",
 }
 
 

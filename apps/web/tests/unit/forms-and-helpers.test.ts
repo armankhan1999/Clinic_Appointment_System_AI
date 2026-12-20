@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addDays, formatRelative, formatUtcTimestamp, isIsoDate, mondayOf, toHourMinute, todayIso } from "@/lib/dates";
+import { signInUrlFor } from "@/lib/sign-in-url";
 import { loginUrlFor, safeNextPath } from "@slotsense/api-client/navigation";
 import {
   auditFilterSchema,
@@ -42,6 +43,11 @@ describe("safeNextPath (open-redirect guard)", () => {
   it("builds a login URL that keeps the intended path", () => {
     expect(loginUrlFor("/admin/faq")).toBe("/login?next=%2Fadmin%2Ffaq");
     expect(loginUrlFor("/")).toBe("/login");
+  });
+
+  it("says why the person is sent to sign in, with or without a path to return to", () => {
+    expect(signInUrlFor("/", "ended")).toBe("/login?reason=ended");
+    expect(signInUrlFor("/settings/staff", "confirm")).toBe("/login?next=%2Fsettings%2Fstaff&reason=confirm");
   });
 });
 

@@ -43,7 +43,29 @@ export function stubFetch(responder: Response[] | ((call: StubbedCall) => Respon
   return { calls, fetchMock };
 }
 
-export const sessionBody = (role: "receptionist" | "admin" = "receptionist", csrf = "csrf-1") => ({
-  user: { id: "u-1", username: "desk1", display_name: "Asha Desk", role, active: true },
+// The permissions the app asks about, as the Phase 1 roles map to role templates (P3-S05-AC6).
+const DESK_PERMISSIONS = ["appointments.read", "appointments.book"];
+const ADMIN_PERMISSIONS = [
+  ...DESK_PERMISSIONS,
+  "analytics.read",
+  "answers.manage",
+  "audit.read",
+  "doctors.manage",
+  "doctors.schedule.manage",
+  "settings.read",
+  "staff.manage",
+  "staff.read",
+  "staff.roles.grant",
+];
+
+/** GET /auth/me of a Phase 1 account: one hospital, its role for the whole of it. */
+export const sessionBody = (role: "receptionist" | "admin" = "receptionist", csrf = "csrf-1", id = "u-1") => ({
+  user: { id, username: id === "u-1" ? "desk1" : id, display_name: id === "u-1" ? "Asha Desk" : id, role, active: true },
   csrf_token: csrf,
+  tenant: { id: "t-1", name: "Sunrise Hospital" },
+  tenants: [{ id: "t-1", name: "Sunrise Hospital" }],
+  branches: [{ id: "b-1", name: "Main", departments: [] }],
+  permissions: role === "admin" ? ADMIN_PERMISSIONS : DESK_PERMISSIONS,
+  scopes: [{ role: role === "admin" ? "branch_admin" : "front_desk_executive", branch_id: null, department_id: null }],
+  entitlements: [],
 });

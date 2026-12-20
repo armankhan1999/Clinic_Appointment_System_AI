@@ -2,9 +2,11 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  Building2,
   CalendarDays,
   CalendarPlus,
   ChartColumn,
+  KeyRound,
   LoaderCircle,
   LogOut,
   Menu,
@@ -12,6 +14,7 @@ import {
   ScrollText,
   Settings,
   Stethoscope,
+  UserCog,
   Users,
   UsersRound,
   type LucideIcon,
@@ -25,32 +28,51 @@ import { useToast } from "@/components/toaster";
 import { Button } from "@slotsense/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@slotsense/ui/sheet";
 import { logout } from "@/lib/api/endpoints";
+import { switchHospital } from "@/lib/api/identity";
 import { isApiError } from "@slotsense/api-client/errors";
-import type { StaffUser } from "@/lib/api/schemas";
+import type { Session } from "@/lib/api/schemas";
+import { can, type PermissionCode } from "@/lib/permissions";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
 import { cn } from "@slotsense/ui/utils";
 
-type NavItem = { href: string; label: string; icon: LucideIcon };
+/** `anyOf`: the permissions that open the page; the server checks every request again (P3-S05-AC5). */
+type NavItem = { href: string; label: string; icon: LucideIcon; anyOf?: PermissionCode[] };
 
 const DAILY: NavItem[] = [
-  { href: "/", label: "Today", icon: CalendarDays },
-  { href: "/book", label: "Book appointment", icon: CalendarPlus },
-  { href: "/patients", label: "Patients and families", icon: UsersRound },
+  { href: "/", label: "Today", icon: CalendarDays, anyOf: ["appointments.read"] },
+  { href: "/book", label: "Book appointment", icon: CalendarPlus, anyOf: ["appointments.book"] },
+  { href: "/patients", label: "Patients and families", icon: UsersRound, anyOf: ["patients.search"] },
 ];
 
+// The Phase 1 admin pages still check the admin role as well (AdminGate).
 const ADMIN: NavItem[] = [
-  { href: "/admin/doctors", label: "Doctors and hours", icon: Stethoscope },
-  { href: "/admin/faq", label: "Clinic answers", icon: MessageSquareText },
-  { href: "/admin/metrics", label: "Weekly numbers", icon: ChartColumn },
-  { href: "/admin/audit", label: "Activity log", icon: ScrollText },
-  { href: "/admin/staff", label: "Staff accounts", icon: Users },
-  { href: "/admin/settings", label: "Clinic settings", icon: Settings },
+  { href: "/admin/doctors", label: "Doctors and hours", icon: Stethoscope, anyOf: ["doctors.manage"] },
+  { href: "/admin/faq", label: "Clinic answers", icon: MessageSquareText, anyOf: ["answers.manage"] },
+  { href: "/admin/metrics", label: "Weekly numbers", icon: ChartColumn, anyOf: ["analytics.read"] },
+  { href: "/admin/audit", label: "Activity log", icon: ScrollText, anyOf: ["audit.read"] },
+  { href: "/settings/staff", label: "Staff and roles", icon: UserCog, anyOf: ["staff.read"] },
+  { href: "/admin/staff", label: "Staff accounts", icon: Users, anyOf: ["staff.manage"] },
+  { href: "/admin/settings", label: "Clinic settings", icon: Settings, anyOf: ["settings.read"] },
 ];
+
+const ACCOUNT: NavItem[] = [{ href: "/account/sessions", label: "Where you're signed in", icon: KeyRound }];
+
+// The two Phase 1 roles keep the names staff know; other roles read as their code until the session names them.
+const ROLE_LABEL: Record<string, string> = { front_desk_executive: "Receptionist", branch_admin: "Clinic admin" };
+
+function roleLabel(session: Session): string {
+  const codes = [...new Set(session.scopes.map((scope) => scope.role))];
+  if (codes.length === 0) return session.user.role === "admin" ? "Clinic admin" : "Receptionist";
+  if (codes.length > 1) return `${codes.length} roles`;
+  const code = codes[0];
+  return ROLE_LABEL[code] ?? code.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
+}
 
 function isActive(pathname: string, href: string): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavLinks({ user, onNavigate }: { user: StaffUser; onNavigate?: () => void }) {
+function NavLinks({ session, onNavigate }: { session: Session; onNavigate?: () => void }) {
   const pathname = usePathname();
   const renderItem = (item: NavItem) => {
     const active = isActive(pathname, item.href);
@@ -80,31 +102,82 @@ function NavLinks({ user, onNavigate }: { user: StaffUser; onNavigate?: () => vo
     );
   };
 
+  const allowed = (items: NavItem[]) => items.filter((item) => !item.anyOf || can(session, ...item.anyOf));
+  const sections = [
+    { id: "daily", title: "Daily work", items: allowed(DAILY) },
+    { id: "admin", title: "Clinic admin", items: allowed(ADMIN) },
+    { id: "account", title: "Your account", items: ACCOUNT },
+  ].filter((section) => section.items.length > 0);
+
   return (
     <nav aria-label="Main" className="flex flex-col gap-7">
-      <div className="flex flex-col gap-2">
-        <p id="daily-nav-heading" className="px-3 text-caption font-medium text-sidebar-muted">
-          Daily work
-        </p>
-        <ul aria-labelledby="daily-nav-heading" className="flex flex-col gap-0.5">
-          {DAILY.map(renderItem)}
-        </ul>
-      </div>
-      {user.role === "admin" ? (
-        <div className="flex flex-col gap-2">
-          <p id="admin-nav-heading" className="px-3 text-caption font-medium text-sidebar-muted">
-            Clinic admin
+      {sections.map((section) => (
+        <div key={section.id} className="flex flex-col gap-2">
+          <p id={`${section.id}-nav-heading`} className="px-3 text-caption font-medium text-sidebar-muted">
+            {section.title}
           </p>
-          <ul aria-labelledby="admin-nav-heading" className="flex flex-col gap-0.5">
-            {ADMIN.map(renderItem)}
+          <ul aria-labelledby={`${section.id}-nav-heading`} className="flex flex-col gap-0.5">
+            {section.items.map(renderItem)}
           </ul>
         </div>
-      ) : null}
+      ))}
     </nav>
   );
 }
 
-function SignOut({ user }: { user: StaffUser }) {
+/** The hospital this session works in; someone who works at several switches here (P2-S02-AC4). */
+function Hospital({ session }: { session: Session }) {
+  const notify = useToast();
+  const switching = useMutation({
+    mutationFn: switchHospital,
+    // Nothing of the last hospital may stay on screen or in the cache, so the page loads anew.
+    onSuccess: () => window.location.replace("/"),
+    onError: (error) =>
+      notify({
+        tone: "error",
+        title: "Couldn't switch hospital",
+        description: "You are still working in this one. Try again.",
+        requestId: isApiError(error) ? error.requestId : null,
+      }),
+  });
+  if (session.tenants.length < 2) {
+    return (
+      <p className="flex items-center gap-2 px-3 text-body-sm text-sidebar-foreground">
+        <Building2 aria-hidden className="size-4 shrink-0 text-sidebar-muted" />
+        <span className="truncate">{session.tenant.name}</span>
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5 px-1">
+      <span id="hospital-label" className="px-2 text-caption font-medium text-sidebar-muted">
+        Hospital
+      </span>
+      <Select
+        value={session.tenant.id}
+        disabled={switching.isPending}
+        onValueChange={(tenantId) => (tenantId === session.tenant.id ? undefined : switching.mutate(tenantId))}
+      >
+        <SelectTrigger
+          aria-labelledby="hospital-label"
+          className="w-full border-white/15 bg-white/[0.06] text-white focus-visible:outline-sidebar-ring"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {session.tenants.map((tenant) => (
+            <SelectItem key={tenant.id} value={tenant.id}>
+              {tenant.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function SignOut({ session }: { session: Session }) {
+  const user = session.user;
   const queryClient = useQueryClient();
   const notify = useToast();
   const mutation = useMutation({
@@ -136,7 +209,7 @@ function SignOut({ user }: { user: StaffUser }) {
         </span>
         <div className="min-w-0">
           <p className="truncate font-medium text-white">{user.display_name}</p>
-          <p className="text-caption text-sidebar-muted">{user.role === "admin" ? "Clinic admin" : "Receptionist"}</p>
+          <p className="text-caption text-sidebar-muted">{roleLabel(session)}</p>
         </div>
       </div>
       <Button
@@ -171,7 +244,7 @@ function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-export function AppShell({ user, children }: { user: StaffUser; children: ReactNode }) {
+export function AppShell({ session, children }: { session: Session; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pathname = usePathname();
 
@@ -187,9 +260,10 @@ export function AppShell({ user, children }: { user: StaffUser; children: ReactN
       <aside className="hidden bg-sidebar bg-[image:var(--sidebar-glow)] text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between lg:gap-6 lg:overflow-y-auto lg:px-4 lg:py-5">
         <div className="flex flex-col gap-8">
           <Brand />
-          <NavLinks user={user} />
+          <Hospital session={session} />
+          <NavLinks session={session} />
         </div>
-        <SignOut user={user} />
+        <SignOut session={session} />
       </aside>
 
       <div className="sticky top-0 z-40 bg-sidebar bg-[image:var(--sidebar-glow)] flex items-center justify-between px-4 py-2.5 text-sidebar-foreground lg:hidden">
@@ -214,9 +288,10 @@ export function AppShell({ user, children }: { user: StaffUser; children: ReactN
                 <SheetTitle className="text-white">Menu</SheetTitle>
                 <SheetDescription className="sr-only">Pages you can open</SheetDescription>
               </SheetHeader>
-              <NavLinks user={user} onNavigate={() => setMenuOpen(false)} />
+              <Hospital session={session} />
+              <NavLinks session={session} onNavigate={() => setMenuOpen(false)} />
             </div>
-            <SignOut user={user} />
+            <SignOut session={session} />
           </SheetContent>
         </Sheet>
       </div>
