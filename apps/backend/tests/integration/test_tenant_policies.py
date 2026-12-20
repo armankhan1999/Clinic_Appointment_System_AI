@@ -236,6 +236,11 @@ async def test_ac1_every_tenant_table_has_the_template_policy_and_no_policy_is_u
     # Revision 0005's lookup reads every tenant's outbox rows as the owner; its own test covers the condition.
     lookup = found.pop(("outbox_events", "outbox_due_lookup"))
     assert lookup[:3] == ("PERMISSIVE", "SELECT", owner)
+    # Revision 0029's inbox lookups read webhook_inbox as the owner, and only while they run.
+    inbox = found.pop(("webhook_inbox", "inbox_lookup"))
+    assert inbox == (
+        "PERMISSIVE", "SELECT", owner, "(current_setting('app.inbox_lookup'::text, true) = 'on'::text)", None
+    )  # fmt: skip
     assert found == expected
 
 

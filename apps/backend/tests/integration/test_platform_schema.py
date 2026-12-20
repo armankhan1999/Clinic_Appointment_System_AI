@@ -91,6 +91,9 @@ LOOKUP_FUNCTIONS = {
     "link_staff_identity": {"app"},
     "set_staff_identity_password": {"app"},
     "disable_staff_identity": {"app"},
+    # p008: the wrapped data keys of the tenant in context; every process that encrypts fields needs them.
+    "tenant_kms_key_ref": {"app", "gateway", "maintenance"},
+    "add_first_tenant_data_key": {"app", "gateway", "maintenance"},
     # Internal to the sign-in functions above.
     "lock_staff_sign_in_key": set(),
     "lock_staff_sign_in_attempt": set(),
@@ -230,6 +233,9 @@ async def test_policies_follow_the_templates(
         f"({tenant} OR (tenant_id IS NULL))",
         None,
     )
+    # p008: each process that encrypts fields reads its tenant's wrapped data keys, and no other tenant's.
+    keys_readers = {roles.app_role, roles.gateway_role, roles.maintenance_role}
+    expected[("tenant_data_keys", "tenant_read")] = ("SELECT", keys_readers, tenant, None)
     # The scheduler starts a tenant's runs as the app role; the worker ends them as the role of the job.
     runs = {roles.app_role, roles.maintenance_role}
     expected[("job_runs", "tenant_runs")] = ("ALL", runs, tenant, tenant)
