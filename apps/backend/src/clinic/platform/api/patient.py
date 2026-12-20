@@ -7,6 +7,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.platform.api.csp_reports import CspViolations
 from clinic.platform.app.patient_site import PatientSites
 from clinic.platform.domain.patient_site import HostedTenant
@@ -24,6 +25,7 @@ PATIENT_API: Final = Actor(kind="system", audit_id="patient-api")
 class PatientApiServices:
     sites: PatientSites
     violations: CspViolations
+    patient_sessions: PatientSessions
 
 
 def services(request: Request) -> PatientApiServices:

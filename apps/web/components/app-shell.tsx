@@ -13,6 +13,7 @@ import {
   Settings,
   Stethoscope,
   Users,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -33,6 +34,7 @@ type NavItem = { href: string; label: string; icon: LucideIcon };
 const DAILY: NavItem[] = [
   { href: "/", label: "Today", icon: CalendarDays },
   { href: "/book", label: "Book appointment", icon: CalendarPlus },
+  { href: "/patients", label: "Patients and families", icon: UsersRound },
 ];
 
 const ADMIN: NavItem[] = [

@@ -6,6 +6,7 @@ import { sessionSchema } from "./schemas";
 export const {
   apiRequest,
   apiRequestNoContent,
+  apiRequestWithEtag,
   buildUrl,
   fetchSession,
   getCsrfToken,

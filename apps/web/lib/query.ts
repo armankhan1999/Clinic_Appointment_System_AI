@@ -23,6 +23,8 @@ export const queryKeys = {
   audit: (filters: Record<string, unknown>) => ["audit", filters] as const,
   metrics: (weekStart: string) => ["metrics", weekStart] as const,
   staffUsers: ["staff-users"] as const,
+  family: (holderId: string) => ["family", holderId] as const,
+  familySettings: ["family-settings"] as const,
 };
 
 export function makeQueryClient(): QueryClient {

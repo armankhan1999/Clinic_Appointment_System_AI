@@ -6,7 +6,7 @@ import { ApiError } from "./errors";
  * Same-origin API client, one instance per app (createApiClient below). The browser only ever calls the
  * app's own origin; /api/* reaches FastAPI through a rewrite or the edge. The session lives in an
  * HttpOnly cookie that JavaScript cannot read; the CSRF token is kept in memory
- * only (never localStorage/sessionStorage) and re-read from GET /auth/me.
+ * only (never localStorage/sessionStorage) and re-read from the app's session path (GET /auth/me by default).
  */
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -25,6 +25,10 @@ export interface RequestOptions {
   redirectOn401?: boolean;
   /** False for POST /auth/login, which happens before a CSRF token exists. */
   csrf?: boolean;
+  /** Sent as Idempotency-Key on a creating POST, so a retried request is replayed rather than done twice. */
+  idempotencyKey?: string;
+  /** Sent as If-Match: the ETag of the version being changed, exactly as the server sent it (RFC 9110, 13.1.1). */
+  ifMatch?: string;
 }
 
 /*
@@ -56,6 +60,8 @@ export interface ApiClientOptions<S extends SessionBody> {
   sessionSchema: z.ZodType<S>;
   /** What must stay the same for a write to be repeated after a CSRF refresh: the same person, still signed in. */
   identityOf: (session: S) => string;
+  /** Where the session and its CSRF token are read, under `basePath`. The patient API uses "/session". */
+  sessionPath?: string;
 }
 
 interface ClientState<S extends SessionBody> extends ApiClientOptions<S> {
@@ -76,12 +82,38 @@ const envelopeSchema = z.object({
 });
 
 /** RFC 9457 problem details (ADR-222). Endpoints move to it one at a time, so both formats are read. */
-const problemSchema = z.object({
+const problemSchema = z.looseObject({
   code: z.string().min(1),
   title: z.string(),
   detail: z.string().nullish(),
   request_id: z.string().nullish(),
 });
+
+/** The members every problem has; the others are the problem type's extensions (RFC 9457, 3.2). */
+const PROBLEM_MEMBERS = new Set(["type", "title", "status", "detail", "instance", "code", "request_id"]);
+
+const fieldProblemSchema = z.object({ pointer: z.string(), code: z.string(), message: z.string() });
+
+/** A JSON Pointer (RFC 6901) such as "/relationships/2/label_hi" as the dotted path forms use: "relationships.2.label_hi". */
+function pointerPath(pointer: string): string {
+  return pointer
+    .replace(/^\//, "")
+    .split("/")
+    .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .join(".");
+}
+
+/** A problem's extensions; its `errors` also as `field_problems` and as the dotted `fields` of the envelope format. */
+function problemDetails(problem: Record<string, unknown>): Record<string, unknown> {
+  const details: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(problem)) if (!PROBLEM_MEMBERS.has(key)) details[key] = value;
+  const errors = z.array(fieldProblemSchema).safeParse(problem.errors);
+  if (errors.success) {
+    details.field_problems = errors.data;
+    details.fields = errors.data.map((error) => pointerPath(error.pointer));
+  }
+  return details;
+}
 
 const STATUS_FALLBACK_CODES: Record<number, string> = {
   400: "VALIDATION_ERROR",
@@ -122,7 +154,13 @@ export function errorFromResponse(status: number, payload: unknown, headerReques
   const problem = problemSchema.safeParse(payload);
   if (problem.success) {
     const { code, detail, request_id } = problem.data;
-    return new ApiError({ status, code, message: detail, requestId: request_id ?? headerRequestId });
+    return new ApiError({
+      status,
+      code,
+      message: detail,
+      requestId: request_id ?? headerRequestId,
+      details: problemDetails(problem.data),
+    });
   }
   const code = STATUS_FALLBACK_CODES[status] ?? "ERROR";
   return new ApiError({
@@ -150,6 +188,8 @@ async function send<S extends SessionBody>(
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.idempotencyKey !== undefined) headers["Idempotency-Key"] = options.idempotencyKey;
+  if (options.ifMatch !== undefined) headers["If-Match"] = options.ifMatch;
   if (UNSAFE_METHODS.has(method) && options.csrf !== false) {
     headers["X-CSRF-Token"] = client.csrfToken ?? (await refreshSession(client)).csrf_token;
   }
@@ -192,7 +232,7 @@ async function execute<S extends SessionBody>(
   path: string,
   options: RequestOptions,
   isRetry = false,
-): Promise<{ payload: unknown; requestId: string | null; status: number }> {
+): Promise<{ payload: unknown; requestId: string | null; status: number; etag: string | null }> {
   const method = options.method ?? "GET";
   const { response, text } = await send(client, path, options);
   const requestId = response.headers.get("X-Request-ID");
@@ -241,7 +281,7 @@ async function execute<S extends SessionBody>(
   if (response.status !== 204 && !parsedJson) {
     throw new ApiError({ status: response.status, code: "BAD_RESPONSE", requestId });
   }
-  return { payload, requestId, status: response.status };
+  return { payload, requestId, status: response.status, etag: response.headers.get("ETag") };
 }
 
 async function requestJson<S extends SessionBody, T>(
@@ -250,22 +290,37 @@ async function requestJson<S extends SessionBody, T>(
   schema: z.ZodType<T>,
   options: RequestOptions,
 ): Promise<T> {
-  const { payload, requestId } = await execute(client, path, options);
+  return (await requestWithEtag(client, path, schema, options)).data;
+}
+
+/** A versioned resource: its body, and the ETag to send back as `ifMatch` (null when the answer has none). */
+export interface Versioned<T> {
+  data: T;
+  etag: string | null;
+}
+
+async function requestWithEtag<S extends SessionBody, T>(
+  client: ClientState<S>,
+  path: string,
+  schema: z.ZodType<T>,
+  options: RequestOptions,
+): Promise<Versioned<T>> {
+  const { payload, requestId, etag } = await execute(client, path, options);
   const result = schema.safeParse(payload);
   if (!result.success) {
     reportBadResponse(path, requestId, result.error.issues);
     throw new ApiError({ status: 200, code: "BAD_RESPONSE", requestId });
   }
-  return result.data;
+  return { data: result.data, etag };
 }
 
 async function fetchSession<S extends SessionBody>(client: ClientState<S>, signal?: AbortSignal): Promise<S> {
-  const session = await requestJson(client, "/auth/me", client.sessionSchema, { signal });
+  const session = await requestJson(client, client.sessionPath ?? "/auth/me", client.sessionSchema, { signal });
   client.csrfToken = session.csrf_token;
   return session;
 }
 
-/** One shared GET /auth/me at a time (several writes may need a token at once). */
+/** One shared session read at a time (several writes may need a token at once). */
 function refreshSession<S extends SessionBody>(client: ClientState<S>): Promise<S> {
   client.sessionRefresh ??= fetchSession(client).finally(() => {
     client.sessionRefresh = null;
@@ -294,12 +349,16 @@ export function createApiClient<S extends SessionBody>(options: ApiClientOptions
     apiRequest: <T>(path: string, schema: z.ZodType<T>, request: RequestOptions = {}): Promise<T> =>
       requestJson(client, path, schema, request),
 
+    /** Like apiRequest, and also returns the response's ETag for a later `ifMatch`. */
+    apiRequestWithEtag: <T>(path: string, schema: z.ZodType<T>, request: RequestOptions = {}): Promise<Versioned<T>> =>
+      requestWithEtag(client, path, schema, request),
+
     /** Sends a request whose success response has no body (204). */
     apiRequestNoContent: async (path: string, request: RequestOptions = {}): Promise<void> => {
       await execute(client, path, request);
     },
 
-    /** GET /auth/me; also stores the CSRF token for later writes. */
+    /** Reads the session (GET /auth/me unless `sessionPath` says otherwise); also stores the CSRF token for later writes. */
     fetchSession: (signal?: AbortSignal): Promise<S> => fetchSession(client, signal),
 
     getCsrfToken: (): string | null => client.csrfToken,

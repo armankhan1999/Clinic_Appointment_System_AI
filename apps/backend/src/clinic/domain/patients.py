@@ -17,12 +17,13 @@ class InvalidPhoneError(ValueError):
     """The value is not a valid phone number."""
 
 
-def normalise_name(raw: str) -> str:
+def normalise_name(raw: str, *, max_length: int = NAME_MAX) -> str:
+    """`max_length` is 100 for a family member (E06-S02); the bot and the desk keep 60."""
     if any(unicodedata.category(ch).startswith("C") for ch in raw):
         raise InvalidNameError("control characters are not allowed")
     name = " ".join(raw.split())
-    if not NAME_MIN <= len(name) <= NAME_MAX:
-        raise InvalidNameError(f"must be {NAME_MIN}-{NAME_MAX} characters")
+    if not NAME_MIN <= len(name) <= max_length:
+        raise InvalidNameError(f"must be {NAME_MIN}-{max_length} characters")
     if any(ch.isdigit() for ch in name):
         raise InvalidNameError("digits are not allowed")
     if not any(ch.isalpha() for ch in name):

@@ -24,6 +24,7 @@ from clinic.shared.tenancy import TenantContext, current_tenant
 
 from .messaging_doubles import TENANT_A
 from .test_config import make_settings
+from .test_request_route_table import PATIENT_PATHS
 
 HOST = "book.sunrise.example"
 TENANT = "/api/patient/v1/tenant"
@@ -378,7 +379,7 @@ async def test_the_api_description_is_served_in_development_only() -> None:
     path = "/api/patient/v1/openapi.json"
     development = create_app(make_settings(env="development"))
     described = (await get(development, path)).json()
-    assert set(described["paths"]) == {"/tenant", "/csp-reports"}
+    assert set(described["paths"]) == PATIENT_PATHS | {"/csp-reports"}
     assert (await get(full_app(), path)).status_code == 404
 
 

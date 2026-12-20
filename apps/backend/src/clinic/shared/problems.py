@@ -22,6 +22,8 @@ log = structlog.get_logger(__name__)
 
 PROBLEM_MEDIA_TYPE: Final = "application/problem+json"
 PROBLEM_TYPE_PREFIX: Final = "urn:slotsense:problem:"
+# An extension in whole seconds that is also sent as the Retry-After header (429 and 503 answers).
+RETRY_AFTER_EXTENSION: Final = "retry_after_seconds"
 
 
 def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> JSONResponse:
@@ -41,7 +43,11 @@ def problem_response(request: Request, problem: ProblemError, **phase1: Any) -> 
         retryable=problem.retryable,
         **phase1,
     )
-    return JSONResponse(body, status_code=problem.status, media_type=PROBLEM_MEDIA_TYPE)
+    headers = {}
+    retry_after = problem.extensions.get(RETRY_AFTER_EXTENSION)
+    if isinstance(retry_after, int) and retry_after >= 0:  # RFC 9110 10.2.3, in seconds
+        headers["Retry-After"] = str(retry_after)
+    return JSONResponse(body, status_code=problem.status, media_type=PROBLEM_MEDIA_TYPE, headers=headers)
 
 
 async def problem_handler(request: Request, exc: Exception) -> Response:

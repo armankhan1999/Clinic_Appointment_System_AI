@@ -139,6 +139,23 @@ class OtpInvalid(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     title = "Wrong code"
 
 
+class OtpExpired(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """The code is older than 5 minutes, was used, was replaced, or was never sent: one answer for all."""
+
+    code = "OTP_EXPIRED"
+    status = 400
+    title = "Code expired"
+
+
+class OtpLocked(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """Three wrong codes: no new code for 15 minutes (P8-S03-AC2). `retry_after_seconds` says how long."""
+
+    code = "OTP_LOCKED"
+    status = 429
+    title = "Too many wrong codes"
+    retryable = True
+
+
 class LegacyLoginDisabled(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     """The Phase 1 sign-in is switched off (P3-S03-AC3)."""
 
@@ -184,6 +201,44 @@ class Conflict(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     title = "Conflict"
 
 
+class MemberExists(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """The account already has this person (E06-S02-AC3); `member_id` names the existing member."""
+
+    code = "MEMBER_EXISTS"
+    status = 409
+    title = "Already in your family"
+
+
+class PlanLimitReached(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """A counted limit is used up; `reason` names it, for example `family_members` (E06-S02-AC4)."""
+
+    code = "PLAN_LIMIT_REACHED"
+    status = 409
+    title = "Limit reached"
+
+
+class ClaimAgeRestricted(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """A dependant under 18 tries to claim their own record (E06-S06-AC3)."""
+
+    code = "CLAIM_AGE_RESTRICTED"
+    status = 422
+    title = "Not old enough to claim"
+
+
+class IdempotencyKeyRequired(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    code = "IDEMPOTENCY_KEY_REQUIRED"
+    status = 428
+    title = "Idempotency-Key is required"
+
+
+class IdempotencyConflict(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
+    """`reason` is `in_progress` (the same key is still running) or `key_reused` (same key, other body)."""
+
+    code = "IDEMPOTENCY_CONFLICT"
+    status = 409
+    title = "Request already used"
+
+
 class PreconditionFailed(ProblemError):  # noqa: N818  # name fixed by backend LLD 6.5
     """Somebody changed the object after the caller read it."""
 
@@ -220,25 +275,3 @@ class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD
             )
         super().__init__(detail, feature=feature)
         self.feature = feature
-
-
-class PlanLimitReached(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
-    """A counted limit is used up; `reason` names it, for example `family_members` (E06-S02-AC4)."""
-
-    code = "PLAN_LIMIT_REACHED"
-    status = 409
-    title = "Limit reached"
-
-
-class IdempotencyKeyRequired(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
-    code = "IDEMPOTENCY_KEY_REQUIRED"
-    status = 428
-    title = "Idempotency-Key is required"
-
-
-class IdempotencyConflict(ProblemError):  # noqa: N818  # name fixed by backend LLD 11.1
-    """`reason` is `in_progress` (the same key is still running) or `key_reused` (same key, other body)."""
-
-    code = "IDEMPOTENCY_CONFLICT"
-    status = 409
-    title = "Request already used"

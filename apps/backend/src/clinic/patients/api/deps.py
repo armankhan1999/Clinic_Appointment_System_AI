@@ -1,0 +1,25 @@
+"""The patients context's services, shared by the staff app and the mounted patient app."""
+
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from clinic.patients.app.family import FamilyLinks
+from clinic.patients.app.family_settings import FamilySettings
+from clinic.patients.app.registry import PersonDirectory
+
+
+@dataclass(frozen=True)
+class PatientsServices:
+    family: FamilyLinks
+    family_settings: FamilySettings
+    directory: PersonDirectory
+
+
+def patients_services(request: Request) -> PatientsServices:
+    services: PatientsServices = request.app.state.patients
+    return services
+
+
+Patients = Annotated[PatientsServices, Depends(patients_services)]
