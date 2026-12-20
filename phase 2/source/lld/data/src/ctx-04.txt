@@ -21,7 +21,7 @@ c provider | text | N | | {{meta_whatsapp_cloud}}, {{telegram}}, {{exotel}}, {{t
 c external_account_id | text | N | | phone number ID, bot ID or DID
 c display_number | text | Y | | E.164 shown to patients
 c credentials_ct | bytea | Y | | access token or bot token
-c webhook_secret_ct | bytea | Y | | app secret used to verify webhook signatures
+c webhook_secret_ct | bytea | Y | | app secret used to verify webhook signatures; NULL for Telegram, whose per-bot secret is derived, never stored (as built in P4-S04, backend 10.3: HMAC-SHA256 under {{TELEGRAM_WEBHOOK_KEYS}}, path {{/v1/telegram/}} plus the bot id)
 c flows_private_key_ct | bytea | Y | | WhatsApp Flows 2048-bit RSA private key of this number, encrypted under KMS purpose {{flows_key}}; decrypted only by the {{api}} task role, which serves the Flows endpoint (backend 10.2, 10.10, BE-21, BE-33)
 c flows_previous_private_key_ct | bytea | Y | | the key being rotated out, kept until Meta stops using it, then set NULL (backend 10.10)
 c enc_key_version | smallint | Y | |
