@@ -2797,10 +2797,10 @@
    "note": "Staff console client done (GET /channel-accounts with health counts); ops console view not built"
   },
   "E10-S07-T02": {
-   "status": "review",
+   "status": "done",
    "date": "21 Dec 2026",
-   "commit": "d15a887",
-   "note": "Inbox API with SLA due time, breach flag and server time, branch-scoped; isolation tests pass; holder grouping not built; handoff_sla timer handler written but Timers is not yet wired into scheduler and worker"
+   "commit": "4d3e034",
+   "note": "Handoff SLA timer fired by timers.fire_due and timers.run in the worker"
   },
   "E10-S07-T03": {
    "status": "done",
@@ -2815,10 +2815,10 @@
    "note": "Inbox and chat screens built in 6454255, lint and tsc clean; browser spec inbox.spec.ts (7f2c700) blocked: dev DB at tenant 0006 / platform p005, sign-in 500 until a person applies migrations"
   },
   "E10-S07-T04": {
-   "status": "doing",
+   "status": "done",
    "date": "21 Dec 2026",
-   "commit": "6454255",
-   "note": "Server-time timers done; the SSE stream is not built (list refreshes every 30 s)"
+   "commit": "837c388",
+   "note": "SSE /events?topics=inbox, 30 s visible fallback, server-time timers with unit test"
   },
   "E03-S05-T03": {
    "status": "review",
@@ -2945,6 +2945,12 @@
    "date": "21 Dec 2026",
    "commit": "a5b7d4b",
    "note": "Entitlements.states(): on, not_in_plan, off_by_admin from hospital-wide feature_switches; /auth/me features; AC2 unit test passes"
+  },
+  "E03-S04-T02": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "1935814",
+   "note": "Submit per language, status webhooks by business account, contract tests; live Meta not verified"
   }
  },
  "log": [
@@ -4651,6 +4657,33 @@
    "status": "done",
    "commit": "a5b7d4b",
    "note": "Entitlements.states(): on, not_in_plan, off_by_admin from hospital-wide feature_switches; /auth/me features; AC2 unit test passes"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T02"
+   ],
+   "status": "done",
+   "commit": "4d3e034",
+   "note": "Handoff SLA timer fired by timers.fire_due and timers.run in the worker"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E10-S07-T04"
+   ],
+   "status": "done",
+   "commit": "837c388",
+   "note": "SSE /events?topics=inbox, 30 s visible fallback, server-time timers with unit test"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E03-S04-T02"
+   ],
+   "status": "done",
+   "commit": "1935814",
+   "note": "Submit per language, status webhooks by business account, contract tests; live Meta not verified"
   }
  ]
 }
