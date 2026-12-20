@@ -58,6 +58,7 @@ type NoticeKind = Literal[
 ]
 type ConsentChannel = Literal["whatsapp", "telegram", "web", "voice", "desk", "sms"]
 type ConsentActor = Literal["patient", "account_holder", "guardian", "staff_verbal"]
+type ConsentState = Literal["given", "withdrawn"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,4 +102,10 @@ class ConsentChecker(Protocol):
 
     async def has_consent(self, session: AsyncSession, patient_id: UUID, purpose: ConsentPurpose) -> bool:
         """Whether the newest ledger row of the person and purpose is a consent given."""
+        ...
+
+    async def consent_state(
+        self, session: AsyncSession, patient_id: UUID, purpose: ConsentPurpose
+    ) -> ConsentState | None:
+        """The newest ledger row's action for the person and purpose, or None when the ledger has none."""
         ...

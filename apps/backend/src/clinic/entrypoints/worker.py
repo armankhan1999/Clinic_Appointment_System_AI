@@ -29,7 +29,9 @@ from typing import Any, Final
 import structlog
 
 from clinic.channels.app.inbound import InboundProcessor
+from clinic.channels.wiring import channel_services
 from clinic.config import DbTarget, WorkerSettings
+from clinic.db.session import make_session_factory
 from clinic.entrypoints.jobs import JOBS
 from clinic.entrypoints.lifecycle import (
     Drain,
@@ -44,7 +46,7 @@ from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.shared.crypto import build_crypto
-from clinic.shared.db import DbRouter
+from clinic.shared.db import POOLED_ROUTE, DbRouter
 from clinic.shared.events import WEBHOOK_RECEIVED
 from clinic.shared.jobs import Job, job_subscriptions
 from clinic.shared.local_object_store import LocalObjectStore
@@ -61,17 +63,26 @@ log = structlog.get_logger(__name__)
 
 INBOX_QUEUE: Final = "inbox-messaging"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE,)
+RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications")
 
 
-def release_subscriptions(settings: WorkerSettings, router: DbRouter) -> tuple[Subscription, ...]:
-    """The handlers of this release, over the databases of `router`."""
+def release_subscriptions(
+    settings: WorkerSettings,
+    router: DbRouter,
+    closers: list[Callable[[], Coroutine[Any, Any, None]]] | None = None,
+) -> tuple[Subscription, ...]:
+    """The handlers of this release, over the databases of `router`. Clients to close at the end go to
+    `closers`."""
     crypto = build_crypto(settings, router, settings.db_platform_schema)
     inbound = InboundProcessor(crypto)
+    channels = channel_services(settings, make_session_factory(router.engine_for(POOLED_ROUTE)), crypto)
+    if closers is not None:
+        closers.extend(channels.closers)
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
         ),
+        *channels.deliveries.subscriptions(),
     )
 
 
@@ -221,11 +232,11 @@ def main(
         log.error("worker_refused", process="worker", queues=refused, reason=reason)
         return EXIT_CONFIG
     router = DbRouter.from_settings(settings, DbTarget.app(settings))
-    handlers = subscriptions(*release_subscriptions(settings, router), *known) if defaults else known
+    closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
+    handlers = subscriptions(*release_subscriptions(settings, router, closers), *known) if defaults else known
     maintenance = None
     if _maintenance(handlers):
         maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))
-    closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
     if notices is not None and settings.telegram_bot_token is not None:
         telegram = telegram_notices(settings.telegram_bot_token, router)
         notices.connect(telegram.service)

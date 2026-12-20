@@ -179,6 +179,26 @@ MESSAGE_STATUS_CHANGED: Final = EventSchema(
     queues=("notifications", "events"),
 )
 
+# A patient message waits for its channel's adapter (P4-S07-T01; backend LLD 10.1 step 7): the `messages` row
+# holds the encrypted content, so the event carries ids and the channel only.
+MESSAGE_QUEUED: Final = EventSchema(
+    type="message.queued",
+    version=1,
+    aggregate_type="message",
+    fields={"message_id": "id", "channel": "code"},
+    queues=("notifications",),
+)
+
+# Backend LLD 8.2 evt-handoff_requested: a chat waits for a person (E03-S05, E10-S07); the inbox shows it and
+# its SLA timer runs. Codes and ids only, never the patient's words.
+HANDOFF_REQUESTED: Final = EventSchema(
+    type="handoff.requested",
+    version=1,
+    aggregate_type="handoff_ticket",
+    fields={"conversation_id": "id", "reason": "code", "priority": "code"},
+    queues=("events",),
+)
+
 # Backend LLD 8.2 evt-tenant_settings_changed: every process drops its cached settings of the tenant. One
 # event per changed section; `scope` is `tenant` or `branch`, and `target_id` the tenant or the branch.
 TENANT_SETTINGS_CHANGED: Final = EventSchema(
@@ -254,6 +274,8 @@ EVENTS: Final = registry(
     WEBHOOK_RECEIVED,
     MESSAGE_RECEIVED,
     MESSAGE_STATUS_CHANGED,
+    MESSAGE_QUEUED,
+    HANDOFF_REQUESTED,
     TENANT_SETTINGS_CHANGED,
     BRANCH_WENT_LIVE,
     BRANCH_DEACTIVATED,

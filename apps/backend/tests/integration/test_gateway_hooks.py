@@ -30,8 +30,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.channels.api.hooks import TELEGRAM_HEADER, GatewayHooks, telegram_secrets
 from clinic.channels.app import routing
-from clinic.channels.app.inbound import BODY, InboundProcessor
-from clinic.channels.app.inbound import CONTACT as CONTACT_FIELD
+from clinic.channels.app.conversations import BODY
+from clinic.channels.app.conversations import CONTACT as CONTACT_FIELD
+from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.app.routing import ChannelRoutes, InboundChannels, UnroutedWebhooks
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.routing import SqlChannelRouteStore

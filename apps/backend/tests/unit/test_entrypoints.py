@@ -392,8 +392,15 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
     monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
     assert worker.main([]) == 0
-    handlers = ["channels.inbox", "channels.send_clinic_notice", "jobs.run", "jobs.run_maintenance"]
-    assert relay_and_consume.started == [([*worker.RELEASE_QUEUES, "notifications", "jobs"], handlers)]
+    handlers = [
+        "channels.inbox",
+        "channels.deliver",
+        "channels.track_status",
+        "channels.send_clinic_notice",
+        "jobs.run",
+        "jobs.run_maintenance",
+    ]
+    assert relay_and_consume.started == [([*worker.RELEASE_QUEUES, "jobs"], handlers)]
 
 
 def test_the_relay_runs_before_the_first_handler_exists(relay_and_consume: RelayAndConsume) -> None:
@@ -546,7 +553,7 @@ def test_with_a_bot_token_the_worker_also_sends_clinic_notices(
     [(queues, names)] = relay_and_consume.started
     assert "notifications" in queues
     assert "channels.send_clinic_notice" in names
-    assert relay_and_consume.closers == [1]  # the bot's HTTP client
+    assert relay_and_consume.closers == [3]  # the bot's HTTP client and the two channel adapters' clients
 
 
 def test_without_a_bot_token_clinic_notices_wait_and_the_worker_says_so(
@@ -557,7 +564,9 @@ def test_without_a_bot_token_clinic_notices_wait_and_the_worker_says_so(
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
     assert worker.main([]) == 0
     [(queues, names)] = relay_and_consume.started
-    assert "notifications" not in queues
+    # Phase 2 notices still go out through the channel adapters (P4-S07); only Phase 1's wait.
+    assert "notifications" in queues
+    assert "channels.deliver" in names
     assert "channels.send_clinic_notice" not in names
     [line] = [e for e in log_events(capsys.readouterr().out) if e["event"] == "clinic_notices_not_sent"]
     assert line["level"] == "warning"

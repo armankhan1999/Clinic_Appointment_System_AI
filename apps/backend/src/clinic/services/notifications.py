@@ -38,6 +38,8 @@ BACKOFF = (timedelta(minutes=1), timedelta(minutes=5))  # waits after the first 
 MAX_ATTEMPTS = 3
 REBOOK = "rebook"
 QUEUE_LIMIT: Final = 500  # per tenant and minute; the rest are queued a minute later
+# The notices this service sends. Every other kind is a Phase 2 notice sent by channels.Outbound (P4-S07).
+PHASE1_KINDS: Final = ("clinic_cancelled", "doctor_leave")
 
 
 def queue_notice(
@@ -63,7 +65,11 @@ async def queue_due(uow: UnitOfWork, now: datetime) -> int:
     """The job `notifications.queue_due`. A notice queued twice is sent once: the second finds it leased."""
     due = await uow.session.scalars(
         select(Notification.id)
-        .where(Notification.status == "pending", Notification.next_attempt_at <= now)
+        .where(
+            Notification.status == "pending",
+            Notification.next_attempt_at <= now,
+            Notification.kind.in_(PHASE1_KINDS),
+        )
         .order_by(Notification.next_attempt_at)
         .limit(QUEUE_LIMIT)
     )
@@ -98,7 +104,11 @@ class NotificationService:
         return delivered
 
     async def _lease(self, now: datetime, only: UUID | None) -> list[UUID]:
-        due = [Notification.status == "pending", Notification.next_attempt_at <= now]
+        due = [
+            Notification.status == "pending",
+            Notification.next_attempt_at <= now,
+            Notification.kind.in_(PHASE1_KINDS),
+        ]
         if only is not None:
             due.append(Notification.id == only)
         async with tenant_session(self._session_factory) as session:

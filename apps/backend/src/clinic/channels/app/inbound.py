@@ -18,7 +18,6 @@ Logs carry ids only: never the contact, the name or the text (E03-S02-AC6).
 
 import json
 import uuid
-from collections.abc import Mapping
 from datetime import timedelta
 from typing import Final
 
@@ -27,10 +26,11 @@ from opentelemetry import metrics
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from clinic.channels.app.conversations import BODY, open_conversation
 from clinic.channels.domain.messages import InboundMessage, StatusUpdate, moves_forward
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.parsing import telegram_event, whatsapp_event
-from clinic.shared.crypto import BlindIndexDomain, Crypto, Field, TenantKeys
+from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import MESSAGE_RECEIVED, MESSAGE_STATUS_CHANGED
 from clinic.shared.observability import Counter
@@ -39,11 +39,8 @@ from clinic.shared.webhooks.inbox import InboxItem, Outcome, Processor
 
 log = structlog.get_logger(__name__)
 
-CONTACT: Final = Field("conversations", "external_thread_key_ct")
-BODY: Final = Field("messages", "body_ct")
 BODY_DAYS: Final = 365
 SERVICE_WINDOW: Final = timedelta(hours=24)
-_DOMAINS: Final[Mapping[str, BlindIndexDomain]] = {"whatsapp": "wa_id", "telegram": "telegram_chat"}
 _TIME_COLUMNS: Final = {"sent": "sent_at", "delivered": "delivered_at", "read": "read_at"}
 
 
@@ -89,7 +86,14 @@ class InboundProcessor:
         if account is None:
             return self._ignore(message.channel, "no_channel_account")
         keys = await self._crypto.keys(uow.context)
-        conversation_id = await self._conversation(uow, keys, account, message)
+        conversation_id = await open_conversation(
+            uow,
+            keys,
+            account_id=account.id,
+            branch_id=account.branch_id,
+            channel=message.channel,
+            contact=message.sender.value,
+        )
         message_id = uuid.uuid7()
         sealed = keys.seal(BODY, message_id, _body(message))
         await uow.session.execute(
@@ -136,51 +140,6 @@ class InboundProcessor:
             kind=message.kind,
         )
         return "processed"
-
-    async def _conversation(
-        self, uow: UnitOfWork, keys: TenantKeys, account: ChannelAccount, message: InboundMessage
-    ) -> uuid.UUID:
-        domain = _DOMAINS[message.channel]
-        candidates = keys.blind_index_candidates(domain, message.sender.value)
-        found = await self._open_conversation(uow, account.id, candidates)
-        if found is not None:
-            return found
-        conversation_id = uuid.uuid7()
-        contact = keys.seal(CONTACT, conversation_id, message.sender.value)
-        index = keys.blind_index(domain, message.sender.value)
-        await uow.session.execute(
-            insert(Conversation)
-            .values(
-                id=conversation_id,
-                channel_account_id=account.id,
-                channel=message.channel,
-                branch_id=account.branch_id,
-                external_thread_key_ct=contact.ciphertext,
-                enc_key_version=contact.key_version,
-                external_thread_key_bidx=index.value,
-                bidx_key_version=index.key_version,
-            )
-            .on_conflict_do_nothing()
-        )
-        # A message from the same contact processed at the same time may have opened it first.
-        found = await self._open_conversation(uow, account.id, candidates)
-        if found is None:
-            raise LookupError("the conversation could not be opened")
-        return found
-
-    @staticmethod
-    async def _open_conversation(
-        uow: UnitOfWork, account_id: uuid.UUID, candidates: tuple[bytes, ...]
-    ) -> uuid.UUID | None:
-        return await uow.session.scalar(
-            select(Conversation.id)
-            .where(
-                Conversation.channel_account_id == account_id,
-                Conversation.external_thread_key_bidx.in_(candidates),
-                Conversation.status != "closed",
-            )
-            .with_for_update()
-        )
 
     async def _status(self, uow: UnitOfWork, status: StatusUpdate) -> Outcome:
         row = (

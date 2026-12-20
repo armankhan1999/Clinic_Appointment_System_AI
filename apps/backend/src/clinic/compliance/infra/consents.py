@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.compliance.infra.models import ConsentRecord, NoticeVersion
-from clinic.shared.ports import ConsentGiven, ConsentPurpose, Notice, NoticeKind
+from clinic.shared.ports import ConsentGiven, ConsentPurpose, ConsentState, Notice, NoticeKind
 
 
 class SqlConsents:
@@ -65,6 +65,21 @@ class SqlConsents:
             .limit(1)
         )
         return newest == "given"
+
+    async def consent_state(
+        self, session: AsyncSession, patient_id: UUID, purpose: ConsentPurpose
+    ) -> ConsentState | None:
+        newest = await session.scalar(
+            select(ConsentRecord.action)
+            .where(ConsentRecord.patient_id == patient_id, ConsentRecord.purpose == purpose)
+            .order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())
+            .limit(1)
+        )
+        if newest == "given":
+            return "given"
+        if newest == "withdrawn":
+            return "withdrawn"
+        return None
 
 
 def _is_kind(value: str) -> TypeIs[NoticeKind]:
