@@ -35,6 +35,7 @@ export const queryKeys = {
   orgMappingReview: ["org-mapping-review"] as const,
   holidays: (year: string) => ["holidays", year] as const,
   holidaysAll: ["holidays"] as const,
+  feeItems: ["fee-items"] as const,
 };
 
 export function makeQueryClient(): QueryClient {

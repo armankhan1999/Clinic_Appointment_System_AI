@@ -143,3 +143,78 @@ export const addHoliday = (input: NewHoliday) => apiRequest("/holidays", holiday
 
 export const removeHoliday = (holidayId: string) =>
   apiRequestNoContent(`/holidays/${encodeURIComponent(holidayId)}`, { method: "DELETE" });
+
+/*
+ * Fees (E01-S05). Amounts travel as integer paise from the server and as rupee text to it, so no float ever
+ * carries money; `formatPaise` is the only place they become text.
+ */
+export const VISIT_TYPES = ["new", "follow_up", "teleconsult", "procedure"] as const;
+export type VisitType = (typeof VISIT_TYPES)[number];
+export const VISIT_TYPE_NAMES: Record<VisitType, string> = {
+  new: "New visit",
+  follow_up: "Follow-up",
+  teleconsult: "Teleconsultation",
+  procedure: "Procedure",
+};
+
+export const feeItemSchema = z.object({
+  id: z.string(),
+  branch_id: z.string().nullable(),
+  department_id: z.string().nullable(),
+  doctor_id: z.string().nullable(),
+  visit_type: z.enum(VISIT_TYPES),
+  fee_paise: z.number().int().nonnegative(),
+  currency: z.string(),
+  tax_rate_bp: z.number().int(),
+  follow_up_window_days: z.number().int().nullable(),
+  effective_from: z.string(),
+  effective_to: z.string().nullable(),
+  source: z.string(),
+  synced_at: z.string().nullable(),
+  version: z.number().int(),
+  read_only: z.boolean(),
+});
+export type FeeItem = z.infer<typeof feeItemSchema>;
+
+const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+
+/** "₹1,250.00" from 125000 paise; for display only, never for arithmetic. */
+export function formatPaise(paise: number): string {
+  return rupees.format(paise / 100);
+}
+
+/** Rupees as typed, the same rule as the server's `domain/money.py`: no leading zeros, up to two decimals. */
+export const RUPEE_INPUT_PATTERN = "(0|[1-9][0-9]{0,8})([.][0-9]{1,2})?";
+
+export type NewFee = {
+  visit_type: VisitType;
+  fee: string;
+  effective_from: string;
+  branch_id: string | null;
+  department_id: string | null;
+  doctor_id: string | null;
+};
+
+/** Every fee row the caller may see, following the cursor; a price list is a few hundred rows at most. */
+export async function getFeeItems(signal?: AbortSignal): Promise<FeeItem[]> {
+  const page = z.object({ items: z.array(feeItemSchema), next_cursor: z.string().nullable() });
+  const items: FeeItem[] = [];
+  let cursor: string | undefined;
+  for (let pages = 0; pages < 20; pages += 1) {
+    const result = await apiRequest("/fee-items", page, { query: { limit: 200, cursor }, signal });
+    items.push(...result.items);
+    if (!result.next_cursor) break;
+    cursor = result.next_cursor;
+  }
+  return items;
+}
+
+export const createFeeItem = (input: NewFee, idempotencyKey: string) =>
+  apiRequest("/fee-items", feeItemSchema, { method: "POST", body: input, idempotencyKey });
+
+export const changeFeeItem = (item: Pick<FeeItem, "id" | "version">, change: { fee?: string; effective_from?: string }) =>
+  apiRequest(`/fee-items/${encodeURIComponent(item.id)}`, z.object({ item: feeItemSchema, previous: feeItemSchema.nullable() }), {
+    method: "PATCH",
+    body: change,
+    ifMatch: versionTag(item.version),
+  });

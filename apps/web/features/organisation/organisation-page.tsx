@@ -34,6 +34,8 @@ import { formatLongDate } from "@/lib/dates";
 import { can } from "@/lib/permissions";
 import { queryKeys } from "@/lib/query";
 import { useSession } from "@/lib/session";
+
+import { PriceList } from "./price-list";
 import { isApiError } from "@slotsense/api-client/errors";
 import { Button } from "@slotsense/ui/button";
 import { Checkbox } from "@slotsense/ui/checkbox";
@@ -652,12 +654,13 @@ export function OrganisationPage() {
   if (session.isLoadingError || !session.data) return <ErrorState what="your session" error={session.error} onRetry={() => session.refetch()} />;
   return (
     <div className="space-y-6">
-      <PageHeader title="Branches and departments" description="Where the hospital sees patients, what each branch offers, and the days it closes." />
+      <PageHeader title="Branches and departments" description="Where the hospital sees patients, what each branch offers and charges, and the days it closes." />
       <Tabs defaultValue="branches">
         <TabsList>
           <TabsTrigger value="branches">Branches</TabsTrigger>
           <TabsTrigger value="departments">Departments</TabsTrigger>
           <TabsTrigger value="holidays">Holidays</TabsTrigger>
+          <TabsTrigger value="fees">Fees</TabsTrigger>
         </TabsList>
         <TabsContent value="branches" className="pt-4">
           <BranchesSection session={session.data} />
@@ -667,6 +670,9 @@ export function OrganisationPage() {
         </TabsContent>
         <TabsContent value="holidays" className="pt-4">
           <HolidaysSection session={session.data} />
+        </TabsContent>
+        <TabsContent value="fees" className="pt-4">
+          <PriceList session={session.data} />
         </TabsContent>
       </Tabs>
     </div>
