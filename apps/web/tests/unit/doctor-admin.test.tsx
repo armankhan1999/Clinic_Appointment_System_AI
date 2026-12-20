@@ -4,17 +4,21 @@ import { describe, expect, it } from "vitest";
 import { LeaveManager } from "@/features/admin/doctors/leave-manager";
 import { ScheduleEditor } from "@/features/admin/doctors/schedule-editor";
 
-import { jsonResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
+import { jsonResponse, rosterResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
 import { appointment, renderWithProviders } from "./render";
 
 describe("ScheduleEditor", () => {
-  it("loads blocks per weekday, flags an overlap, clears it once fixed and saves the replacement pattern", async () => {
+  it("loads blocks per weekday, flags an overlap, clears it once fixed and saves the branch's week with its version", async () => {
     const { calls } = stubFetch((call: StubbedCall) => {
       if (call.url === "/api/v1/doctors/d-1/schedule" && call.method === "GET") {
-        return jsonResponse(200, { blocks: [{ weekday: 0, start: "09:00:00", end: "13:00:00", slot_minutes: 15 }] });
+        return rosterResponse([{ weekday: 0, start: "09:00:00", end: "13:00:00", slot_minutes: 15 }]);
       }
       if (call.url === "/api/v1/auth/me") return jsonResponse(200, sessionBody("admin"));
-      if (call.url === "/api/v1/doctors/d-1/schedule" && call.method === "PUT") return jsonResponse(200, call.body);
+      if (call.url === "/api/v1/doctors/d-1/schedule/preview") return jsonResponse(200, { affected: [] });
+      if (call.url === "/api/v1/doctors/d-1/schedule" && call.method === "PUT") {
+        const saved = (call.body as { sessions: { weekday: number; start: string; end: string; slot_minutes: number }[] }).sessions;
+        return rosterResponse(saved, 4).json().then((roster) => jsonResponse(200, { roster, queued: [] }, { ETag: '"4"' }));
+      }
       throw new Error(`unexpected ${call.method} ${call.url}`);
     });
 
@@ -38,16 +42,24 @@ describe("ScheduleEditor", () => {
     await screen.findByText("Weekly hours saved");
     const put = calls.find((c) => c.method === "PUT");
     expect(put?.headers["x-csrf-token"]).toBe("csrf-1");
+    expect(put?.headers["if-match"]).toBe('"3"');
+    const unscoped = { department_id: null, valid_from: null, valid_to: null };
     expect(put?.body).toEqual({
-      blocks: [
-        { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15 },
-        { weekday: 0, start: "13:30", end: "14:00", slot_minutes: 15 },
+      branch_id: "b-1",
+      sessions: [
+        { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15, ...unscoped },
+        { weekday: 0, start: "13:30", end: "14:00", slot_minutes: 15, ...unscoped },
       ],
+      confirm_affected: false,
     });
   });
 
   it("blocks saving when the end time is not after the start time (E6-S3-AC2)", async () => {
-    const { calls } = stubFetch([jsonResponse(200, { blocks: [] })]);
+    const { calls } = stubFetch((call: StubbedCall) => {
+      if (call.url === "/api/v1/doctors/d-1/schedule") return rosterResponse([]);
+      if (call.url === "/api/v1/auth/me") return jsonResponse(200, sessionBody("admin"));
+      throw new Error(`unexpected ${call.method} ${call.url}`);
+    });
     renderWithProviders(<ScheduleEditor doctorId="d-1" doctorName="Dr Rao" />);
     fireEvent.click(await screen.findByRole("button", { name: "Add hours on Monday" }));
     fireEvent.change(screen.getByLabelText("Ends"), { target: { value: "08:00" } });

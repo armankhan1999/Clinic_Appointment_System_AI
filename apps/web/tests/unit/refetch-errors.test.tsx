@@ -9,7 +9,7 @@ import { AttentionPanel } from "@/features/today/attention-panel";
 import { TodayView } from "@/features/today/today-view";
 import { queryKeys } from "@/lib/query";
 
-import { errorEnvelope, jsonResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
+import { errorEnvelope, jsonResponse, rosterResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
 import { appointment, renderWithProviders } from "./render";
 
 vi.mock("next/navigation", () => ({
@@ -57,9 +57,10 @@ describe("a failed background refetch keeps the content", () => {
       if (call.url === "/api/v1/doctors/d-1/schedule" && call.method === "GET") {
         gets += 1;
         return gets === 1
-          ? jsonResponse(200, { blocks: [{ weekday: 0, start: "09:00:00", end: "13:00:00", slot_minutes: 15 }] })
+          ? rosterResponse([{ weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15 }])
           : serverDown();
       }
+      if (call.url === "/api/v1/auth/me") return jsonResponse(200, sessionBody("admin"));
       throw new Error(`unexpected ${call.method} ${call.url}`);
     });
     const { queryClient } = renderWithProviders(<ScheduleEditor doctorId="d-1" doctorName="Dr Rao" />);

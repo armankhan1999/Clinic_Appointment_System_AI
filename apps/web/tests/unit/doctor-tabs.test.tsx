@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DoctorDetail } from "@/features/admin/doctors/doctor-detail";
 
-import { jsonResponse, stubFetch, type StubbedCall } from "./helpers";
+import { jsonResponse, rosterResponse, sessionBody, stubFetch, type StubbedCall } from "./helpers";
 import { renderWithProviders } from "./render";
 
 vi.mock("next/navigation", () => ({
@@ -18,8 +18,9 @@ describe("doctor detail tabs", () => {
         return jsonResponse(200, { items: [{ id: "d-1", name: "Dr Rao", specialty: "General physician", active: true }] });
       }
       if (call.url === "/api/v1/doctors/d-1/schedule") {
-        return jsonResponse(200, { blocks: [{ weekday: 0, start: "09:00:00", end: "13:00:00", slot_minutes: 15 }] });
+        return rosterResponse([{ weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15 }]);
       }
+      if (call.url === "/api/v1/auth/me") return jsonResponse(200, sessionBody("admin"));
       if (call.url === "/api/v1/doctors/d-1/leaves") return jsonResponse(200, { items: [] });
       throw new Error(`unexpected ${call.method} ${call.url}`);
     });
@@ -43,7 +44,8 @@ describe("doctor detail tabs", () => {
       if (call.url.startsWith("/api/v1/doctors?") || call.url === "/api/v1/doctors") {
         return jsonResponse(200, { items: [{ id: "d-1", name: "Dr Rao", specialty: "General physician", active: true }] });
       }
-      if (call.url === "/api/v1/doctors/d-1/schedule") return jsonResponse(200, { blocks: [] });
+      if (call.url === "/api/v1/doctors/d-1/schedule") return rosterResponse([]);
+      if (call.url === "/api/v1/auth/me") return jsonResponse(200, sessionBody("admin"));
       if (call.url === "/api/v1/doctors/d-1/leaves") return jsonResponse(200, { items: [] });
       throw new Error(`unexpected ${call.method} ${call.url}`);
     });

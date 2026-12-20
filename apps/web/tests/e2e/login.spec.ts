@@ -80,8 +80,14 @@ test.describe("sign-in (E6-S1)", () => {
       await expect(refusal.getByRole("link", { name: "Go to today's schedule" })).toBeVisible();
     }
 
+    // Every staff role may read a roster (backend LLD 7.3); changing one is for admins.
+    const roster = await api(page, "GET", `/doctors/${doctorId}/schedule`);
+    expect(roster.status(), "GET roster").toBe(200);
+    const me = (await (await api(page, "GET", "/auth/me")).json()) as { branches: { id: string }[] };
+    const rosterChange = { branch_id: me.branches[0]?.id, sessions: [] };
+    const etag = roster.headers()["etag"] ?? "";
+    expect((await api(page, "PUT", `/doctors/${doctorId}/schedule`, rosterChange, { "If-Match": etag })).status()).toBe(403);
     for (const path of [
-      `/doctors/${doctorId}/schedule`,
       `/doctors/${doctorId}/leaves`,
       "/faq",
       "/settings",

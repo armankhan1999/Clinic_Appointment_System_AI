@@ -148,16 +148,48 @@ export const alertAcknowledgedSchema = z.object({
   acknowledged_at: z.string(),
 });
 
-export const scheduleBlockSchema = z.object({
+/** One weekly session of a doctor's roster at a branch (backend LLD 7.3, E01-S04); weekday 0 is Monday. */
+export const rosterSessionSchema = z.object({
+  id: z.string(),
+  branch_id: z.string(),
+  department_id: z.string().nullable(),
   weekday: z.number().int().min(0).max(6),
   start: z.string(),
   end: z.string(),
   slot_minutes: z.number().int(),
+  valid_from: z.string().nullable(),
+  valid_to: z.string().nullable(),
+  consult_mode: z.string(),
+  source: z.string(),
 });
-export type ScheduleBlock = z.infer<typeof scheduleBlockSchema>;
+export type RosterSession = z.infer<typeof rosterSessionSchema>;
 
-export const weeklyScheduleSchema = z.object({ blocks: z.array(scheduleBlockSchema) });
-export type WeeklySchedule = z.infer<typeof weeklyScheduleSchema>;
+/** What a save sends per session; the branch is named once for the whole week. */
+export type ScheduleBlock = Pick<RosterSession, "weekday" | "start" | "end" | "slot_minutes" | "department_id" | "valid_from" | "valid_to">;
+
+export const rosterSchema = z.object({
+  doctor_id: z.string(),
+  version: z.number().int(),
+  /** Branches with sessions the caller may see; a branch whose slots come from its hospital system is read-only. */
+  branches: z.array(
+    z.object({ branch_id: z.string(), branch_name: z.string(), managed_by_his: z.boolean(), last_synced_at: z.string().nullable() }),
+  ),
+  sessions: z.array(rosterSessionSchema),
+});
+export type Roster = z.infer<typeof rosterSchema>;
+
+/** A booking the new hours would leave out: never cancelled, sent to the front desk to reschedule. */
+export const affectedBookingSchema = z.object({
+  appointment_id: z.string(),
+  reference: z.string(),
+  branch_id: z.string(),
+  start: z.string(),
+  end: z.string(),
+});
+export type AffectedBooking = z.infer<typeof affectedBookingSchema>;
+
+export const rosterPreviewSchema = z.object({ affected: z.array(affectedBookingSchema) });
+export const rosterSavedSchema = z.object({ roster: rosterSchema, queued: z.array(affectedBookingSchema) });
 
 export const leaveSchema = z.object({ id: z.string(), date: z.string(), reason: z.string() });
 export type Leave = z.infer<typeof leaveSchema>;

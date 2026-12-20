@@ -13,12 +13,20 @@ const ONE_MINUTE_MS = 60_000;
  * clock) cannot shift the schedule, booking dates or the metrics week. The PC's date is used only until
  * the first answer arrives.
  */
-export function useClinicToday(): string {
-  const { data } = useQuery({
+function useClinicDay() {
+  return useQuery({
     queryKey: queryKeys.clinicToday,
     queryFn: ({ signal }) => getClinicToday(signal),
     staleTime: ONE_MINUTE_MS,
     refetchInterval: 5 * ONE_MINUTE_MS, // picks up the new day shortly after midnight
   });
-  return data?.date ?? todayIso();
+}
+
+export function useClinicToday(): string {
+  return useClinicDay().data?.date ?? todayIso();
+}
+
+/** The clinic's IANA time zone as the API reports it; null until the first answer. */
+export function useClinicTimeZone(): string | null {
+  return useClinicDay().data?.timezone ?? null;
 }

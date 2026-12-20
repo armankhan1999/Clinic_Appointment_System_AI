@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { apiRequest, apiRequestNoContent, setCsrfToken } from "./staff-client";
+import { apiRequest, apiRequestNoContent, apiRequestWithEtag, setCsrfToken } from "./staff-client";
 import {
   alertAcknowledgedSchema,
   appointmentSchema,
@@ -21,8 +21,10 @@ import {
   sessionSchema,
   staffUserSchema,
   ticketResolvedSchema,
+  rosterPreviewSchema,
+  rosterSavedSchema,
+  rosterSchema,
   weeklyMetricsSchema,
-  weeklyScheduleSchema,
   type ActorType,
   type ClinicSettings,
   type Role,
@@ -100,13 +102,27 @@ export const createDoctor = (input: { name: string; specialty: string }) =>
 export const updateDoctor = (id: string, input: { name?: string; specialty?: string; active?: boolean }) =>
   apiRequest(`/doctors/${encodeURIComponent(id)}`, doctorSchema, { method: "PATCH", body: input });
 
-export const getWeeklySchedule = (doctorId: string, signal?: AbortSignal) =>
-  apiRequest(`/doctors/${encodeURIComponent(doctorId)}/schedule`, weeklyScheduleSchema, { signal });
+/** The doctor's weekly roster at every branch the caller may see, with the ETag a save sends back. */
+export const getRoster = (doctorId: string, signal?: AbortSignal) =>
+  apiRequestWithEtag(`/doctors/${encodeURIComponent(doctorId)}/schedule`, rosterSchema, { signal });
 
-export const saveWeeklySchedule = (doctorId: string, blocks: ScheduleBlock[]) =>
-  apiRequest(`/doctors/${encodeURIComponent(doctorId)}/schedule`, weeklyScheduleSchema, {
+export const previewRoster = (doctorId: string, branchId: string, sessions: ScheduleBlock[]) =>
+  apiRequest(`/doctors/${encodeURIComponent(doctorId)}/schedule/preview`, rosterPreviewSchema, {
+    method: "POST",
+    body: { branch_id: branchId, sessions },
+  });
+
+/** Replaces the week at one branch; affected bookings need `confirmAffected` and go to the front desk. */
+export const saveRoster = (
+  doctorId: string,
+  branchId: string,
+  sessions: ScheduleBlock[],
+  options: { confirmAffected: boolean; etag: string },
+) =>
+  apiRequestWithEtag(`/doctors/${encodeURIComponent(doctorId)}/schedule`, rosterSavedSchema, {
     method: "PUT",
-    body: { blocks },
+    body: { branch_id: branchId, sessions, confirm_affected: options.confirmAffected },
+    ifMatch: options.etag,
   });
 
 export const getLeaves = (doctorId: string, signal?: AbortSignal) =>

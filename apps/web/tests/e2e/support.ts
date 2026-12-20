@@ -105,13 +105,13 @@ export async function openNav(page: Page): Promise<void> {
 }
 
 /** Calls the API from the signed-in browser context (same origin, cookie + CSRF), for setup and clean-up only. */
-export async function api(page: Page, method: string, path: string, body?: unknown) {
+export async function api(page: Page, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
   const me = await page.request.get("/api/v1/auth/me");
   expect(me.status(), "session for API call").toBe(200);
   const { csrf_token: csrf } = (await me.json()) as { csrf_token: string };
   return page.request.fetch(`/api/v1${path}`, {
     method,
-    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json", ...headers },
     data: body === undefined ? undefined : JSON.stringify(body),
   });
 }

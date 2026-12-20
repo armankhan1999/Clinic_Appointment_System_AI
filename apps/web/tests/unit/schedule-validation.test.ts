@@ -9,7 +9,15 @@ import {
   type BlockForm,
 } from "@/lib/validation/schedule";
 
-const block = (start: string, end: string, slot_minutes = 15): BlockForm => ({ start, end, slot_minutes });
+const block = (start: string, end: string, slot_minutes = 15): BlockForm => ({
+  start,
+  end,
+  slot_minutes,
+  department_id: "",
+  valid_from: null,
+  valid_to: null,
+});
+const unscoped = { department_id: null, valid_from: null, valid_to: null };
 
 function issuesFor(blocks: BlockForm[]) {
   const result = dayFormSchema.safeParse({ blocks });
@@ -54,14 +62,14 @@ describe("schedule block rules (E6-S3-AC2)", () => {
 
   it.each([
     [4, "Slots must be at least 5 minutes"],
-    [121, "Slots can be at most 120 minutes"],
+    [241, "Slots can be at most 240 minutes"],
     [7.5, "Use whole minutes"],
   ])("rejects a slot length of %s minutes", (minutes, message) => {
     expect(issuesFor([block("09:00", "12:00", minutes)])).toEqual([{ path: "blocks.0.slot_minutes", message }]);
   });
 
-  it("accepts the slot length bounds 5 and 120", () => {
-    expect(issuesFor([block("09:00", "12:00", 5), block("13:00", "17:00", 120)])).toEqual([]);
+  it("accepts the slot length bounds 5 and 240 (the roster service's range)", () => {
+    expect(issuesFor([block("09:00", "12:00", 5), block("13:00", "17:00", 240)])).toEqual([]);
   });
 
   it("rejects malformed times", () => {
@@ -79,20 +87,20 @@ describe("schedule block rules (E6-S3-AC2)", () => {
 describe("API ↔ editor conversion", () => {
   it("groups blocks by weekday (0 = Monday), sorts them and trims seconds", () => {
     const form = blocksToForm([
-      { weekday: 0, start: "14:00:00", end: "17:00:00", slot_minutes: 15 },
-      { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15 },
-      { weekday: 6, start: "10:00", end: "12:00", slot_minutes: 30 },
+      { weekday: 0, start: "14:00:00", end: "17:00:00", slot_minutes: 15, ...unscoped },
+      { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15, ...unscoped },
+      { weekday: 6, start: "10:00", end: "12:00", slot_minutes: 30, ...unscoped },
     ]);
     expect(form.days).toHaveLength(7);
     expect(form.days[0].blocks.map((b) => b.start)).toEqual(["09:00", "14:00"]);
-    expect(form.days[6].blocks).toEqual([{ start: "10:00", end: "12:00", slot_minutes: 30 }]);
+    expect(form.days[6].blocks).toEqual([block("10:00", "12:00", 30)]);
     expect(form.days[3].blocks).toEqual([]);
   });
 
   it("round-trips back to API blocks", () => {
     const blocks = [
-      { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15 },
-      { weekday: 2, start: "10:00", end: "12:00", slot_minutes: 20 },
+      { weekday: 0, start: "09:00", end: "13:00", slot_minutes: 15, ...unscoped },
+      { weekday: 2, start: "10:00", end: "12:00", slot_minutes: 20, department_id: "dep-1", valid_from: "2030-01-01", valid_to: null },
     ];
     expect(formToBlocks(blocksToForm(blocks))).toEqual(blocks);
   });

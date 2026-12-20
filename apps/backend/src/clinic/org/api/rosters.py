@@ -188,9 +188,9 @@ async def preview_roster(
 async def put_roster(
     doctor_id: UUID,
     body: RosterSaveIn,
+    principal: RosterManager,  # before If-Match: a caller without the permission is told 403, not 428
     version: ExpectedVersion,
     response: Response,
-    principal: RosterManager,
     doctors: Doctors,
 ) -> RosterSavedOut:
     change = _change(doctor_id, body, confirm_affected=body.confirm_affected)

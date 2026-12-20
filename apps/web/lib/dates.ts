@@ -82,6 +82,21 @@ const utcTimestamp = new Intl.DateTimeFormat(APP_LOCALE, {
   timeZoneName: "short",
 });
 
+/** "Mon, 21 Jan, 09:30" for an instant in the given IANA zone (the clinic's), never the PC's. */
+export function formatInstantIn(isoInstant: string, timeZone: string): string {
+  const date = new Date(isoInstant);
+  if (Number.isNaN(date.getTime())) return isoInstant;
+  return new Intl.DateTimeFormat(APP_LOCALE, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(date);
+}
+
 /** Formats a UTC instant explicitly in UTC (no browser time-zone conversion). */
 export function formatUtcTimestamp(isoInstant: string): string {
   const date = new Date(isoInstant);

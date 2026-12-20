@@ -9,6 +9,29 @@ export function jsonResponse(status: number, body: unknown, headers: Record<stri
   });
 }
 
+/** GET /doctors/{id}/schedule for doctor d-1 at branch b-1 ("Main"), with its version as the ETag. */
+export function rosterResponse(
+  sessions: { weekday: number; start: string; end: string; slot_minutes: number }[],
+  version = 3,
+): Response {
+  const body = {
+    doctor_id: "d-1",
+    version,
+    branches: sessions.length ? [{ branch_id: "b-1", branch_name: "Main", managed_by_his: false, last_synced_at: null }] : [],
+    sessions: sessions.map((each, index) => ({
+      id: `s-${index}`,
+      branch_id: "b-1",
+      department_id: null,
+      valid_from: null,
+      valid_to: null,
+      consult_mode: "in_person",
+      source: "manual",
+      ...each,
+    })),
+  };
+  return jsonResponse(200, body, { ETag: `"${version}"` });
+}
+
 export function errorEnvelope(code: string, message: string, extra: { request_id?: string; details?: unknown } = {}) {
   return { error: { code, message, request_id: extra.request_id ?? "req-123", details: extra.details ?? {} } };
 }
