@@ -149,13 +149,13 @@ async def test_background_refreshes_do_not_keep_an_idle_session_alive(
 
 
 async def test_receptionists_cannot_open_admin_screens(settings: Settings, session_factory: Factory) -> None:
-    doctor_id, _, _ = await _clinic(session_factory)
+    """A doctor's roster is no longer among them: every staff role may read it (E01-S04, backend LLD 7.3)."""
+    await _clinic(session_factory)
     async with api_client(settings, session_factory, lambda: NOW) as client:
         await login(client, "riya")
         for path in (
             "/api/v1/audit",
             "/api/v1/faq",
-            f"/api/v1/doctors/{doctor_id}/schedule",
             "/api/v1/settings",
         ):
             response = await client.get(path)

@@ -41,6 +41,7 @@ from clinic.identity.infra.local_identity import LocalIdentityProvider
 from clinic.identity.wiring import account_services
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.org.api import fees as routes_fees
+from clinic.org.api import rosters as routes_rosters
 from clinic.org.api import staff as org_staff
 from clinic.org.api.deps import DoctorServices, build_doctor_services
 from clinic.org.app.branches import Branches
@@ -246,6 +247,7 @@ def create_app(
     app.include_router(org_staff.router, prefix="/api/v1")
     app.include_router(routes_scheduling.router, prefix="/api/v1")
     app.include_router(routes_fees.router, prefix="/api/v1")
+    app.include_router(routes_rosters.router, prefix="/api/v1")
     app.include_router(patients_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 

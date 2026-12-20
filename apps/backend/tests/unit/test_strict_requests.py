@@ -15,7 +15,6 @@ import pytest
 
 from clinic.domain.messages import MAX_MESSAGE_CHARS
 from clinic.observability import configure_logging
-from clinic.services.admin import Block
 from clinic.services.staff_ops import NewPatient
 from clinic.shared.api.schemas import MAX_DATE, MIN_DATE
 from clinic.shared.api.validation import MAX_REPORTED_ERRORS
@@ -27,7 +26,8 @@ PASSWORD = "correct horse battery staple"
 
 PROBLEM_KEYS = {"type", "title", "status", "detail", "instance", "code", "request_id", "retryable", "errors"}
 DOCTOR = f"/api/v1/doctors/{ANY_ID}"
-BLOCK = {"weekday": 0, "start": "09:00", "end": "13:00", "slot_minutes": 20}
+SESSION = {"weekday": 0, "start": "09:00", "end": "13:00", "slot_minutes": 20}
+ROSTER = {"branch_id": ANY_ID}
 STAFF = {"username": "neha", "display_name": "Neha", "role": "receptionist", "password": PASSWORD}
 NEW_PATIENT = {"full_name": "Ravi Kumar", "phone": PHONE, "verbal_consent": True}
 BOOKING = {"doctor_id": ANY_ID, "start": "2030-01-09T09:30:00+05:30", "patient": NEW_PATIENT}
@@ -57,8 +57,8 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
     (
         "PUT",
         f"{DOCTOR}/schedule",
-        {"blocks": [BLOCK, {**BLOCK, "room": 4}]},
-        {"/blocks/1/room": "unknown_field"},
+        {**ROSTER, "sessions": [SESSION, {**SESSION, "room": 4}]},
+        {"/sessions/1/room": "unknown_field"},
     ),
     (
         "POST",
@@ -114,7 +114,7 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
     ("POST", f"/api/v1/appointments/{ANY_ID}/cancel", {"reason": "x" * 201}, {"/reason": "too_long"}),
     ("POST", "/api/v1/staff-users", {**STAFF, "password": "short"}, {"/password": "too_short"}),
     ("POST", "/api/v1/staff-users", {**STAFF, "password": "x" * 257}, {"/password": "too_long"}),
-    ("PUT", f"{DOCTOR}/schedule", {"blocks": [BLOCK] * 71}, {"/blocks": "too_long"}),
+    ("PUT", f"{DOCTOR}/schedule", {**ROSTER, "sessions": [SESSION] * 71}, {"/sessions": "too_long"}),
     ("PATCH", f"/api/v1/faq/{ANY_ID}", {"aliases": ["a"] * 21}, {"/aliases": "too_long"}),
     (
         "PATCH",
@@ -142,8 +142,8 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
     (
         "PUT",
         f"{DOCTOR}/schedule",
-        {"blocks": [{**BLOCK, "weekday": 7}]},
-        {"/blocks/0/weekday": "out_of_range"},
+        {**ROSTER, "sessions": [{**SESSION, "weekday": 7}]},
+        {"/sessions/0/weekday": "out_of_range"},
     ),
     ("PATCH", "/api/v1/settings", {"booking_window_days": 0}, {"/booking_window_days": "out_of_range"}),
     ("PATCH", "/api/v1/settings", {"cutoff_minutes": 10**40}, {"/cutoff_minutes": "out_of_range"}),
@@ -164,14 +164,14 @@ REJECTED: list[tuple[str, str, Any, dict[str, str]]] = [
     (
         "PUT",
         f"{DOCTOR}/schedule",
-        {"blocks": [{**BLOCK, "start": "25:00"}]},
-        {"/blocks/0/start": "invalid_format"},
+        {**ROSTER, "sessions": [{**SESSION, "start": "25:00"}]},
+        {"/sessions/0/start": "invalid_format"},
     ),
     (
         "PUT",
         f"{DOCTOR}/schedule",
-        {"blocks": [{**BLOCK, "end": "9:00"}]},
-        {"/blocks/0/end": "invalid_format"},
+        {**ROSTER, "sessions": [{**SESSION, "end": "9:00"}]},
+        {"/sessions/0/end": "invalid_format"},
     ),
     ("PATCH", "/api/v1/settings", {"morning_end": "12:00+05:30"}, {"/morning_end": "invalid_format"}),
     ("PATCH", "/api/v1/settings", {"address": "12 MG Road\x00"}, {"/address": "invalid_format"}),
@@ -236,9 +236,6 @@ DASHBOARD_REQUESTS: list[tuple[str, str, Any, str]] = [
     ("POST", "/api/v1/doctors", {"name": "Dr. Rao", "specialty": "Skin"}, "create_doctor"),
     ("PATCH", DOCTOR, {"name": "Dr. Rao", "specialty": "Skin"}, "update_doctor"),
     ("PATCH", DOCTOR, {"active": False}, "update_doctor"),
-    ("GET", f"{DOCTOR}/schedule", None, "schedule"),
-    ("PUT", f"{DOCTOR}/schedule", {"blocks": [BLOCK]}, "replace_schedule"),
-    ("PUT", f"{DOCTOR}/schedule", {"blocks": []}, "replace_schedule"),
     ("GET", f"{DOCTOR}/leaves", None, "leaves"),
     ("POST", f"{DOCTOR}/leaves/preview", {"date": "2030-01-16"}, "preview_leave"),
     (
@@ -340,33 +337,9 @@ async def test_the_dates_at_the_edge_of_the_range_are_accepted() -> None:
     assert [args for _, args, _ in api.calls] == [(principal, MIN_DATE), (principal, MAX_DATE)]
 
 
-async def test_the_stored_schedule_is_answered_in_the_shape_it_is_saved_in() -> None:
-    api = strict_api()
-    api.admin.answers["schedule"] = [Block(0, time(9), time(13), 20)]
-    response = await api.client.get(f"{DOCTOR}/schedule")
-    assert (response.status_code, response.json()) == (200, {"blocks": [BLOCK]})
-    assert (await api.client.get("/api/v1/auth/me")).status_code == 200
-
-
 # --- rules the services check: the same 422 shape, with the message the dashboard shows today ---
 
 SERVICE_RULES: list[tuple[str, str, Any, str, str, dict[str, Any]]] = [
-    (
-        "PUT",
-        f"{DOCTOR}/schedule",
-        {"blocks": [BLOCK, {**BLOCK, "weekday": 1, "end": "08:00"}]},
-        "/blocks/1/end",
-        "Each block must end after it starts.",
-        {"weekday": 1},
-    ),
-    (
-        "PUT",
-        f"{DOCTOR}/schedule",
-        {"blocks": [BLOCK, BLOCK]},
-        "/blocks",
-        "Blocks on the same day must not overlap.",
-        {"weekday": 0},
-    ),
     (
         "POST",
         "/api/v1/patients/lookup",

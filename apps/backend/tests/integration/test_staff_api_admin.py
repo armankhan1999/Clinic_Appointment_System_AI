@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 from clinic.db.models import Appointment, AuditLog, Doctor, Notification
+from clinic.org.infra.models import DoctorBranch
 from clinic.services.doctors import DoctorService
+from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID
 
 from .api_harness import add_staff, api_client, login
 from .factories import add_schedule, make_appointment, make_clinic_settings, make_doctor, make_patient
@@ -55,43 +57,50 @@ async def test_doctors_can_be_added_edited_and_deactivated(
     assert "Dr. Kavya Rao" not in names, "E2-S1-AC2: inactive doctors disappear from the bot"
 
 
-async def test_weekly_schedule_is_replaced_and_validated(
+async def test_the_weekly_roster_of_a_branch_is_replaced_with_its_version_and_validated(
     settings: Settings, session_factory: Factory
 ) -> None:
+    """E01-S04 routes on the Phase 1 paths: a save names its branch and carries If-Match (E6-S3-AC1, AC2)."""
     doctor = await _clinic(session_factory)
-    good = {
-        "blocks": [
-            {"weekday": 0, "start": "09:00", "end": "13:00", "slot_minutes": 20},
-            {"weekday": 0, "start": "14:00", "end": "17:00", "slot_minutes": 20},
-        ]
-    }
+    async with session_factory() as session:
+        session.add(DoctorBranch(doctor_id=doctor.id, branch_id=TENANT_1_MAIN_BRANCH_ID))
+        await session.commit()
+    branch = str(TENANT_1_MAIN_BRANCH_ID)
+    good = [
+        {"weekday": 0, "start": "09:00", "end": "13:00", "slot_minutes": 20},
+        {"weekday": 0, "start": "14:00", "end": "17:00", "slot_minutes": 20},
+    ]
+    path = f"/api/v1/doctors/{doctor.id}/schedule"
     async with api_client(settings, session_factory, lambda: NOW) as client:
         csrf = await login(client, "admin")
-        saved = await client.put(f"/api/v1/doctors/{doctor.id}/schedule", json=good, headers=csrf)
-        read = await client.get(f"/api/v1/doctors/{doctor.id}/schedule")
+        before = await client.get(path)
+        tag = {**csrf, "If-Match": before.headers["etag"]}
+        unversioned = await client.put(path, json={"branch_id": branch, "sessions": good}, headers=csrf)
+        saved = await client.put(path, json={"branch_id": branch, "sessions": good}, headers=tag)
+        stale = await client.put(path, json={"branch_id": branch, "sessions": good}, headers=tag)
+        tag = {**csrf, "If-Match": saved.headers["etag"]}
         backwards = await client.put(
-            f"/api/v1/doctors/{doctor.id}/schedule",
-            json={"blocks": [{"weekday": 1, "start": "13:00", "end": "13:00", "slot_minutes": 15}]},
-            headers=csrf,
+            path,
+            json={"branch_id": branch, "sessions": [{**good[0], "weekday": 1, "end": "09:00"}]},
+            headers=tag,
         )
         overlapping = await client.put(
-            f"/api/v1/doctors/{doctor.id}/schedule",
-            json={
-                "blocks": [
-                    {"weekday": 1, "start": "09:00", "end": "12:00", "slot_minutes": 15},
-                    {"weekday": 1, "start": "11:00", "end": "13:00", "slot_minutes": 15},
-                ]
-            },
-            headers=csrf,
+            path,
+            json={"branch_id": branch, "sessions": [good[0], {**good[1], "start": "12:00"}]},
+            headers=tag,
         )
+        read = await client.get(path, params={"branch_id": branch})
         slots = await client.get(
             "/api/v1/availability", params={"doctor_id": str(doctor.id), "date": "2030-01-21"}
         )
-    assert saved.status_code == 200
-    assert read.json()["blocks"] == good["blocks"]
-    assert backwards.status_code == 422, "E6-S3-AC2: end must be after start"
-    assert backwards.json()["error"]["code"] == "VALIDATION_ERROR"
-    assert overlapping.status_code == 422
+    assert (unversioned.status_code, unversioned.json()["code"]) == (428, "PRECONDITION_REQUIRED")
+    assert saved.status_code == 200, saved.text
+    assert [each["branch_id"] for each in saved.json()["roster"]["branches"]] == [branch]
+    assert (stale.status_code, stale.json()["code"]) == (412, "PRECONDITION_FAILED")
+    for refused in (backwards, overlapping):
+        assert (refused.status_code, refused.json()["code"]) == (422, "VALIDATION_ERROR"), refused.text
+    shown = [(e["weekday"], e["start"], e["end"], e["slot_minutes"]) for e in read.json()["sessions"]]
+    assert sorted(shown) == [(0, "09:00", "13:00", 20), (0, "14:00", "17:00", 20)]
     labels = [s["time_label"] for s in slots.json()["slots"]]
     assert labels[:3] == ["9:00 AM", "9:20 AM", "9:40 AM"], (
         "E6-S3-AC1: the bot offers slots on the new pattern"

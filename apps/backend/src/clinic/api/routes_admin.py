@@ -15,7 +15,7 @@ from clinic.db.models import ClinicInfo
 from clinic.domain.messages import MAX_MESSAGE_CHARS
 from clinic.identity.api.deps import requires
 from clinic.identity.contracts import Permission, StaffPrincipal
-from clinic.services.admin import Block, DoctorOut, StaffUserOut
+from clinic.services.admin import DoctorOut, StaffUserOut
 from clinic.services.staff_ops import AppointmentOut
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import Phase1Route
@@ -57,17 +57,6 @@ class DoctorPatch(PatchBody):
     name: PlainText | None = Field(default=None, min_length=2, max_length=80)
     specialty: PlainText | None = Field(default=None, min_length=2, max_length=80)
     active: bool | None = None
-
-
-class BlockIO(RequestBody):
-    weekday: int = Field(ge=0, le=6)
-    start: str = Field(pattern=HOUR_MINUTE, max_length=5)
-    end: str = Field(pattern=HOUR_MINUTE, max_length=5)
-    slot_minutes: int = Field(ge=5, le=120)
-
-
-class ScheduleIO(RequestBody):
-    blocks: list[BlockIO] = Field(max_length=70)
 
 
 class LeaveDay(RequestBody):
@@ -170,20 +159,6 @@ def _faq(entry: ClinicInfo) -> FaqOut:
     return FaqOut(entry.id, entry.topic, list(entry.aliases), entry.answer, entry.updated_at)
 
 
-def _blocks(blocks: list[Block]) -> ScheduleIO:
-    return ScheduleIO(
-        blocks=[
-            BlockIO(
-                weekday=b.weekday,
-                start=b.start.strftime("%H:%M"),
-                end=b.end.strftime("%H:%M"),
-                slot_minutes=b.slot_minutes,
-            )
-            for b in blocks
-        ]
-    )
-
-
 @router.post("/doctors", status_code=201)
 @endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def create_doctor(body: DoctorIn, principal: DoctorManager, api: Api) -> DoctorOut:
@@ -194,22 +169,6 @@ async def create_doctor(body: DoctorIn, principal: DoctorManager, api: Api) -> D
 @endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def update_doctor(doctor_id: UUID, body: DoctorPatch, principal: DoctorManager, api: Api) -> DoctorOut:
     return await api.admin.update_doctor(principal, doctor_id, body.model_dump(exclude_unset=True))
-
-
-@router.get("/doctors/{doctor_id}/schedule")
-@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
-async def get_schedule(doctor_id: UUID, principal: DoctorManager, api: Api) -> ScheduleIO:
-    return _blocks(await api.admin.schedule(principal, doctor_id))
-
-
-@router.put("/doctors/{doctor_id}/schedule")
-@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
-async def put_schedule(doctor_id: UUID, body: ScheduleIO, principal: RosterManager, api: Api) -> ScheduleIO:
-    blocks = [
-        Block(b.weekday, dt.time.fromisoformat(b.start), dt.time.fromisoformat(b.end), b.slot_minutes)
-        for b in body.blocks
-    ]
-    return _blocks(await api.admin.replace_schedule(principal, doctor_id, blocks))
 
 
 @router.get("/doctors/{doctor_id}/leaves")

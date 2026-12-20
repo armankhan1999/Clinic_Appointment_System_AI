@@ -238,6 +238,8 @@ PHASE2_ENDPOINTS = {
     "DELETE /api/v1/departments/{department_id}",
     "POST /api/v1/departments/{department_id}/doctors",
     "GET /api/v1/availability/earliest",
+    # E01-S04: the roster routes replace the Phase 1 week on the same paths and add the preview
+    "POST /api/v1/doctors/{doctor_id}/schedule/preview",
     "GET /api/v1/fee-items",
     "POST /api/v1/fee-items",
     "PATCH /api/v1/fee-items/{fee_item_id}",

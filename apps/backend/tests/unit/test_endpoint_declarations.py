@@ -17,6 +17,8 @@ NOT_ENDPOINTS = ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/healthz", 
 SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 # Phase 1's staff endpoints and their homes (backend LLD 7.8): none is gated by a plan.
 PHASE1_MODULES = ("clinic.api.routes_staff", "clinic.api.routes_admin")
+# E01-S04 replaced two of them with the roster routes, on the same paths.
+PHASE1_MOVED = {"GET /api/v1/doctors/{doctor_id}/schedule", "PUT /api/v1/doctors/{doctor_id}/schedule"}
 
 
 def declared(app: FastAPI) -> dict[str, tuple[set[str], str, EndpointSpec | None]]:
@@ -74,7 +76,7 @@ def test_tenant_one_keeps_every_phase1_endpoint() -> None:
     phase1 = {
         key: spec
         for key, (_, module, spec) in declared(all_apps()["api"]).items()
-        if module in PHASE1_MODULES
+        if module in PHASE1_MODULES or key in PHASE1_MOVED
     }
     assert len(phase1) == 32, "the staff and admin endpoints of Phase 1 (backend LLD 7.8)"
     gated = sorted(key for key, spec in phase1.items() if spec is None or spec.entitlement is not None)

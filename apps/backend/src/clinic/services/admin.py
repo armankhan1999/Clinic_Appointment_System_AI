@@ -1,9 +1,8 @@
 """Administration behind the staff API (IMP-01..05, E6-S3, E6-S6, E7-S2-AC3). Every write is audited."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from itertools import pairwise
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -21,7 +20,6 @@ from clinic.db.models import (
     ClinicSettings,
     Doctor,
     DoctorLeave,
-    DoctorSchedule,
     Patient,
     StaffUser,
 )
@@ -86,14 +84,6 @@ async def _page[M](
 
 
 @dataclass(frozen=True)
-class Block:
-    weekday: int
-    start: time
-    end: time
-    slot_minutes: int
-
-
-@dataclass(frozen=True)
 class DoctorOut:
     id: UUID
     name: str
@@ -124,25 +114,6 @@ def _refuse(message: str, *pointers: str, **details: Any) -> OperationRefusedErr
 
 def _own_settings() -> Select[ClinicSettings]:
     return select(ClinicSettings).where(ClinicSettings.tenant_id == current_tenant().tenant_id)
-
-
-def validate_blocks(blocks: Sequence[Block]) -> None:
-    """E6-S3-AC2: end after start, slot length 5-120 minutes, no overlapping blocks on one weekday."""
-    for index, block in enumerate(blocks):
-        at = f"/blocks/{index}"
-        if not 0 <= block.weekday <= 6:
-            raise _refuse("Weekday must be 0 (Monday) to 6 (Sunday).", f"{at}/weekday")
-        if block.end <= block.start:
-            raise _refuse("Each block must end after it starts.", f"{at}/end", weekday=block.weekday)
-        if not 5 <= block.slot_minutes <= 120:
-            raise _refuse(
-                "Slot length must be between 5 and 120 minutes.", f"{at}/slot_minutes", weekday=block.weekday
-            )
-    for weekday in range(7):
-        day = sorted((b for b in blocks if b.weekday == weekday), key=lambda b: b.start)
-        for earlier, later in pairwise(day):
-            if later.start < earlier.end:
-                raise _refuse("Blocks on the same day must not overlap.", "/blocks", weekday=weekday)
 
 
 class AdminService:
@@ -192,51 +163,6 @@ class AdminService:
                 session, principal, "doctor.update", {"doctor_id": str(doctor.id), "fields": sorted(changes)}
             )
             return DoctorOut(doctor.id, doctor.name, doctor.specialty, doctor.active)
-
-    async def schedule(self, principal: StaffPrincipal, doctor_id: UUID) -> list[Block]:
-        async with tenant_session(self._session_factory) as session:
-            await self._doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
-            rows = (
-                await session.scalars(
-                    select(DoctorSchedule)
-                    .where(DoctorSchedule.doctor_id == doctor_id)
-                    .order_by(DoctorSchedule.weekday, DoctorSchedule.start_time)
-                )
-            ).all()
-        return [Block(r.weekday, r.start_time, r.end_time, r.slot_minutes) for r in rows]
-
-    async def replace_schedule(
-        self, principal: StaffPrincipal, doctor_id: UUID, blocks: list[Block]
-    ) -> list[Block]:
-        validate_blocks(blocks)
-        async with tenant_session(self._session_factory) as session:
-            # The doctor row lock serialises concurrent edits of one doctor's week (GAP-09).
-            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
-            branches = await doctor_branches(session, doctor_id)
-            if len(branches) > 1:  # this form knows no branch and would overwrite the others' weeks
-                raise OperationRefusedError(
-                    "CONFLICT", "This doctor works at several branches. Change the week of each branch."
-                )
-            for row in (
-                await session.scalars(select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id))
-            ).all():
-                await session.delete(row)
-            await session.flush()
-            session.add_all(
-                DoctorSchedule(
-                    doctor_id=doctor_id,
-                    branch_id=next(iter(branches), None),
-                    weekday=b.weekday,
-                    start_time=b.start,
-                    end_time=b.end,
-                    slot_minutes=b.slot_minutes,
-                )
-                for b in blocks
-            )
-            self._audit(
-                session, principal, "doctor.schedule", {"doctor_id": str(doctor_id), "blocks": len(blocks)}
-            )
-        return await self.schedule(principal, doctor_id)
 
     async def leaves(self, principal: StaffPrincipal, doctor_id: UUID) -> list[dict[str, Any]]:
         async with tenant_session(self._session_factory) as session:
