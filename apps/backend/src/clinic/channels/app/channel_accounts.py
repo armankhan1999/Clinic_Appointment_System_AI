@@ -43,8 +43,9 @@ from clinic.channels.domain.errors import (
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.routing import route_query
 from clinic.channels.infra.telegram import TelegramBotApi, TelegramTokenRejected
-from clinic.identity.app.access import HOSPITAL, StaffPrincipal
+from clinic.identity.app.access import HOSPITAL, Reach, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
+from clinic.identity.infra.scoping import within
 from clinic.services.availability import utc_now
 from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.crypto import Crypto, Field
@@ -169,21 +170,25 @@ class ChannelAccounts:
         self._security_log = security_log or log.warning
 
     async def list(self, principal: StaffPrincipal) -> list[AccountView]:
-        principal.access.authorize(Permission.CHANNELS_READ)
+        """The accounts of the caller's branches; a hospital-wide account only with hospital-wide reach."""
+        reach = principal.access.authorize(Permission.CHANNELS_READ)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             rows = (
                 await uow.session.scalars(
                     select(ChannelAccount)
-                    .where(ChannelAccount.channel.in_(("whatsapp", "telegram", "sms", "email")))
+                    .where(
+                        ChannelAccount.channel.in_(("whatsapp", "telegram", "sms", "email")),
+                        within(reach, branch=ChannelAccount.branch_id, department=None),
+                    )
                     .order_by(ChannelAccount.channel, ChannelAccount.created_at)
                 )
             ).all()
             return [await self._view(uow, row) for row in rows]
 
     async def get(self, principal: StaffPrincipal, account_id: uuid.UUID, origin: Origin) -> AccountView:
-        principal.access.authorize(Permission.CHANNELS_READ)
+        reach = principal.access.authorize(Permission.CHANNELS_READ)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
-            row = await self._find(uow, principal, account_id, origin, lock=False)
+            row = await self._find(uow, principal, reach, account_id, origin, lock=False)
             return await self._view(uow, row)
 
     # --- Telegram ---
@@ -380,11 +385,11 @@ class ChannelAccounts:
         origin: Origin,
         expected_version: int | None,
     ) -> AccountView:
-        principal.access.authorize(Permission.CHANNELS_MANAGE, HOSPITAL)
+        reach = principal.access.authorize(Permission.CHANNELS_MANAGE, HOSPITAL)
         ctx = current_tenant()
         keys = await self._crypto.keys(ctx)
         async with UnitOfWork(self._sessions, ctx) as uow:
-            row = await self._find(uow, principal, account_id, origin, lock=True)
+            row = await self._find(uow, principal, reach, account_id, origin, lock=True)
             if expected_version is not None and row.version != expected_version:
                 raise PreconditionFailed("Someone changed this account. Reload and try again.")
             if row.status == status:
@@ -401,7 +406,7 @@ class ChannelAccounts:
         if channel == "telegram" and token is not None:
             await self._telegram_switch(token, external, on=status == "active")
         async with UnitOfWork(self._sessions, ctx) as uow:
-            row = await self._find(uow, principal, account_id, origin, lock=True)
+            row = await self._find(uow, principal, reach, account_id, origin, lock=True)
             row.status = status
             await uow.session.flush()
             action = f"channel.{row.channel}.{'enabled' if status == 'active' else 'disabled'}"
@@ -428,9 +433,19 @@ class ChannelAccounts:
             raise ProviderUnavailable("Telegram is not answering. Please try again in a minute.") from None
 
     async def _find(
-        self, uow: UnitOfWork, principal: StaffPrincipal, account_id: uuid.UUID, origin: Origin, *, lock: bool
+        self,
+        uow: UnitOfWork,
+        principal: StaffPrincipal,
+        reach: Reach,
+        account_id: uuid.UUID,
+        origin: Origin,
+        *,
+        lock: bool,
     ) -> ChannelAccount:
-        query = select(ChannelAccount).where(ChannelAccount.id == account_id)
+        """Another tenant's account, or one outside the caller's branches, is not found (CTL-15, CTL-16)."""
+        query = select(ChannelAccount).where(
+            ChannelAccount.id == account_id, within(reach, branch=ChannelAccount.branch_id, department=None)
+        )
         row = await uow.session.scalar(query.with_for_update() if lock else query)
         if row is None:
             self._security_log(
