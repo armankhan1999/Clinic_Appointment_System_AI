@@ -264,6 +264,18 @@ PHASE2_ENDPOINTS = {
     "DELETE /api/v1/staff/{staff_id}/sessions",
     "POST /api/v1/staff/{staff_id}/mfa-reset",
     "POST /api/v1/staff/{staff_id}/deactivate",
+    # E03-S01, E03-S08, E03-S11: channel accounts
+    "GET /api/v1/channel-accounts",
+    "GET /api/v1/channel-accounts/{account_id}",
+    "POST /api/v1/channel-accounts/telegram",
+    "POST /api/v1/channel-accounts/whatsapp",
+    "PATCH /api/v1/channel-accounts/{account_id}",
+    # E10-S07: the staff inbox
+    "GET /api/v1/inbox",
+    "GET /api/v1/conversations/{conversation_id}",
+    "POST /api/v1/conversations/{conversation_id}/claim",
+    "POST /api/v1/conversations/{conversation_id}/release",
+    "POST /api/v1/conversations/{conversation_id}/messages",
 }
 
 
