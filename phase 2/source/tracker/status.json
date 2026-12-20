@@ -2095,10 +2095,10 @@
    "note": "Tables in 0024 to 0026 (care, payments with two-person refund guards, integration, analytics); merged to dev 21 Dec."
   },
   "E01-S02-T01": {
-   "status": "review",
+   "status": "done",
    "date": "21 Dec 2026",
-   "commit": "d813b25",
-   "note": "Revision 0027 written and merged; not yet migrated or catalog-checked."
+   "commit": "02a51a0",
+   "note": "0027 migrated on the test schemas; index used by the deactivation count, four-eyes check and round trip pass (test_follow_ups.py)."
   },
   "E10-S12-T01": {
    "status": "review",
@@ -3739,6 +3739,15 @@
    "status": "done",
    "commit": "88ab02d",
    "note": "Scheduler leader with job_runs (p007), timers with SKIP LOCKED, daily purges, queued clinic notices; merged to dev 21 Dec; DB tests passed on the branch."
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S02-T01"
+   ],
+   "status": "done",
+   "commit": "02a51a0",
+   "note": "0027 migrated on the test schemas; index used by the deactivation count, four-eyes check and round trip pass (test_follow_ups.py)."
   }
  ]
 }
