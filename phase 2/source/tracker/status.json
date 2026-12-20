@@ -2313,20 +2313,20 @@
   "E01-S03-T02": {
    "status": "review",
    "date": "21 Dec 2026",
-   "commit": "8b0b1b7",
-   "note": "Departments merged; their DB tests not re-run after the last fix."
+   "commit": "",
+   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
   },
   "E01-S03-T03": {
    "status": "review",
    "date": "21 Dec 2026",
-   "commit": "8b0b1b7",
-   "note": "Departments merged; their DB tests not re-run after the last fix."
+   "commit": "",
+   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
   },
   "E01-S03-T04": {
    "status": "review",
    "date": "21 Dec 2026",
-   "commit": "8b0b1b7",
-   "note": "Departments merged; their DB tests not re-run after the last fix."
+   "commit": "",
+   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
   },
   "P8-S03-T02": {
    "status": "done",
@@ -2915,6 +2915,36 @@
    "date": "21 Dec 2026",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E01-S02-T06": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "229babe",
+   "note": "Review: role and plan checks, other-tenant 404 logged, parallel activations held by the row lock; existing tests pass (test_branch_lifecycle t06, test_departments ac4/ac5)"
+  },
+  "E01-S03-T07": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "229babe",
+   "note": "Review: role and plan checks, other-tenant 404 logged, parallel activations held by the row lock; existing tests pass (test_branch_lifecycle t06, test_departments ac4/ac5)"
+  },
+  "E01-S05-T05": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "229babe",
+   "note": "Review: integer paise end to end (domain/money.py fullmatch), FEES_MANAGE at the branch and department, only org writes fee_schedules, FeeMaster read-only for the assistant; test_fee_master 2 passed"
+  },
+  "E01-S01-T05": {
+   "status": "blocked",
+   "date": "21 Dec 2026",
+   "commit": "",
+   "note": "Review done: tenant and scope resolve to 404 and are logged (test_branches ac3 passed); the P2-S10 isolation suite it must join does not exist yet"
+  },
+  "P2-S07-T04": {
+   "status": "done",
+   "date": "21 Dec 2026",
+   "commit": "a5b7d4b",
+   "note": "Entitlements.states(): on, not_in_plan, off_by_admin from hospital-wide feature_switches; /auth/me features; AC2 unit test passes"
   }
  },
  "log": [
@@ -4562,6 +4592,65 @@
    "status": "review",
    "commit": "7f2c700",
    "note": "Channels page with health counts built in 6454255, lint and tsc clean; browser pass blocked by the unmigrated dev DB (sign-in 500)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S02-T06",
+    "E01-S03-T07"
+   ],
+   "status": "done",
+   "commit": "229babe",
+   "note": "Review: role and plan checks, other-tenant 404 logged, parallel activations held by the row lock; existing tests pass (test_branch_lifecycle t06, test_departments ac4/ac5)"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S05-T05"
+   ],
+   "status": "done",
+   "commit": "229babe",
+   "note": "Review: integer paise end to end (domain/money.py fullmatch), FEES_MANAGE at the branch and department, only org writes fee_schedules, FeeMaster read-only for the assistant; test_fee_master 2 passed"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S01-T05"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Review done: tenant and scope resolve to 404 and are logged (test_branches ac3 passed); the P2-S10 isolation suite it must join does not exist yet"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S03-T02",
+    "E01-S03-T03",
+    "E01-S03-T04"
+   ],
+   "status": "review",
+   "commit": "",
+   "note": "21 Dec: 6 of 7 department tests pass; ac2 counts 3 not 2 because the World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "E01-S03-T02",
+    "E01-S03-T03",
+    "E01-S03-T04"
+   ],
+   "status": "review",
+   "commit": "",
+   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
+  },
+  {
+   "date": "21 Dec 2026",
+   "tasks": [
+    "P2-S07-T04"
+   ],
+   "status": "done",
+   "commit": "a5b7d4b",
+   "note": "Entitlements.states(): on, not_in_plan, off_by_admin from hospital-wide feature_switches; /auth/me features; AC2 unit test passes"
   }
  ]
 }
