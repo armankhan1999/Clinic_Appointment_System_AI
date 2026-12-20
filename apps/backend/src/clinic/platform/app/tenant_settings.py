@@ -61,7 +61,7 @@ log = structlog.get_logger(__name__)
 
 # Free text and contact numbers: audit rows keep their hashes only, never the words (CTL-57).
 TEXT_KEYS: Final = frozenset(
-    {"clinic_name", "phone", "address", "staff_hours_text", "emergency_number", "emergency_phrases"}
+    {"clinic_name", "phone", "address", "staff_hours_text", "emergency.casualty_number", "emergency_phrases"}
 )
 AUDIT_ACTIONS: Final[Mapping[str, str]] = {
     "channels": "settings.channels.updated",

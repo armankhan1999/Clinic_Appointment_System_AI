@@ -45,13 +45,15 @@ async def test_ac2_each_value_shows_its_source_and_reset_removes_the_override(ho
     path = BRANCH.format(whitefield)
     first = await hospitals.world.client.get(path)
     assert (first.status_code, first.headers["ETag"]) == (200, '"1"')
-    assert where(first, "emergency_number") == ("112", "tenant", "112")
+    assert where(first, "emergency.casualty_number") == ("112", "tenant", "112")
     assert "clinic_name" not in first.json()["branch_keys"]
-    saved = await hospitals.patch(path, {"emergency_number": "1066", "booking_window_days": 14}, '"1"')
-    assert where(saved, "emergency_number") == ("1066", "branch", "112")
-    reset = await hospitals.patch(path, {"emergency_number": None}, saved.headers["ETag"])
+    saved = await hospitals.patch(
+        path, {"emergency_casualty_number": "1066", "booking_window_days": 14}, '"1"'
+    )
+    assert where(saved, "emergency.casualty_number") == ("1066", "branch", "112")
+    reset = await hospitals.patch(path, {"emergency_casualty_number": None}, saved.headers["ETag"])
     assert reset.status_code == 200, reset.text
-    assert where(reset, "emergency_number") == ("112", "tenant", "112")
+    assert where(reset, "emergency.casualty_number") == ("112", "tenant", "112")
     assert where(reset, "booking_window_days") == (14, "branch", 30)
     [stored] = await hospitals.run(
         hospitals.world.north,

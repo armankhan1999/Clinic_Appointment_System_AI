@@ -78,7 +78,7 @@ def view_of(values: Mapping[str, Effective], timezone: str) -> ClinicSettingsVie
         address=value("address"),
         staff_hours_text=value("staff_hours_text"),
         tz=ZoneInfo(timezone),
-        emergency_number=value("emergency_number"),
+        emergency_number=value("emergency.casualty_number"),
         emergency_phrases=tuple(value("emergency_phrases")),
         cutoff_minutes=value("cutoff_minutes"),
         booking_window_days=value("booking_window_days"),

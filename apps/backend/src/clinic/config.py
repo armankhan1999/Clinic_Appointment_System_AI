@@ -258,6 +258,14 @@ class AppRoleSettings(DatabaseSettings):
     telegram_webhook_keys: RotatingSecrets = ()
     # The webhook gateway's public address (https://hooks.<domain>), for addresses registered with providers.
     hooks_base_url: str | None = Field(default=None, pattern=r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+    # The spaCy model Presidio finds names with (backend LLD 9.8; D-84). A package name only, never a path:
+    # the redactor loads installed models and never downloads one, and without it the AI paths fail closed.
+    redaction_spacy_model: str = Field(
+        default="en_core_web_lg", pattern=r"^[a-z]{2}_core_web_(sm|md|lg|trf)$"
+    )
+    # Longest text the redactor analyses; longer text makes no model call and goes to a person. Analysis
+    # cannot be stopped once it starts, so the cap bounds how long one text holds an analyzer thread (P6-S03).
+    redaction_max_chars: int = Field(default=2_000, ge=200, le=4_096)
 
 
 class GatewaySettings(DatabaseSettings):

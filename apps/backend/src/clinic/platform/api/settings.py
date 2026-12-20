@@ -92,7 +92,7 @@ class TenantSettingsPatch(PatchBody):
     address: PlainText | None = Field(default=None, min_length=3, max_length=300)
     timezone: PlainText | None = Field(default=None, min_length=3, max_length=64)
     staff_hours_text: PlainText | None = Field(default=None, min_length=3, max_length=120)
-    emergency_number: PlainText | None = Field(default=None, min_length=2, max_length=20)
+    emergency_casualty_number: PlainText | None = Field(default=None, min_length=2, max_length=20)
     emergency_phrases: list[Phrase] | None = Field(default=None, max_length=100)
     emergency_escalation_minutes: Escalation | None = None
     cutoff_minutes: Cutoff | None = None
@@ -134,7 +134,7 @@ class BranchSettingsPatch(RequestBody):
     default'); a field left out keeps what the branch has."""
 
     staff_hours_text: PlainText | None = Field(default=None, min_length=3, max_length=120)
-    emergency_number: PlainText | None = Field(default=None, min_length=2, max_length=20)
+    emergency_casualty_number: PlainText | None = Field(default=None, min_length=2, max_length=20)
     emergency_phrases: list[Phrase] | None = Field(default=None, max_length=100)
     emergency_escalation_minutes: Escalation | None = None
     cutoff_minutes: Cutoff | None = None
@@ -173,6 +173,7 @@ class SettingsOut:
 
 
 _RENAMED = {
+    "emergency_casualty_number": "emergency.casualty_number",
     "emergency_escalation_minutes": "emergency.escalation_minutes",
     "roster_travel_buffer_minutes": "roster.travel_buffer_minutes",
 }

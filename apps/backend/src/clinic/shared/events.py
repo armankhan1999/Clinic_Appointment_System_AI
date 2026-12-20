@@ -224,6 +224,16 @@ LEAVE_ADDED: Final = EventSchema(
     queues=("events",),
 )
 
+# Backend LLD 8.2 evt-ai_usage_recorded: one model call's ai_usage row (P6-S07). The catalogue's tokens, cost,
+# model and price version are numbers and free text, so the metering consumer reads them from that row.
+AI_USAGE_RECORDED: Final = EventSchema(
+    type="ai.usage_recorded",
+    version=1,
+    aggregate_type="ai_usage",
+    fields={"ai_usage_id": "id", "purpose": "code", "status": "code"},
+    queues=("metering",),
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -239,6 +249,7 @@ EVENTS: Final = registry(
     BRANCH_DEACTIVATED,
     ROSTER_CHANGED,
     LEAVE_ADDED,
+    AI_USAGE_RECORDED,
 )
 
 
