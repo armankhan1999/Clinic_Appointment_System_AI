@@ -25,7 +25,7 @@ Downgrade drops the functions, the trigger and the policy and takes the grants b
 stay: they belong to p001's table, and dropping them would make the tenants' encrypted fields unreadable.
 
 Revision ID: p008
-Revises: p006 (temporarily; p007 once the worker branch is merged)
+Revises: p007
 Create Date: 2026-12-20
 """
 

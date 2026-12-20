@@ -21,7 +21,7 @@ first two conditions; old ended rows are found by a scan, once a day.
 Downgrade drops both functions and the policy; nothing is stored, so nothing is lost.
 
 Revision ID: 0029
-Revises: 0023
+Revises: 0027
 Create Date: 2026-12-20
 """
 
