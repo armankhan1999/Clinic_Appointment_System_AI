@@ -146,10 +146,13 @@ async def serve(polls: QueuePolls, relay: RelayLoop, *, port: int, pump: InboxPu
 
 
 def _refusal(
-    settings: WorkerSettings, queues: Sequence[str], handlers: Sequence[Subscription]
+    settings: WorkerSettings,
+    queues: Sequence[str],
+    subscribed: Sequence[str],
+    handlers: Sequence[Subscription],
 ) -> tuple[Sequence[str], str] | None:
-    """The queues this worker cannot start for, and why."""
-    subscribed = _queues_of(handlers)
+    """The queues this worker cannot start for, and why. `subscribed` names every queue that has a handler;
+    `handlers` are those known before any engine is made, which include every one that runs as maintenance."""
     if missing := [queue for queue in queues if queue not in subscribed]:
         return missing, "no handler is built for these queues; take them out of --queues or WORKER_QUEUES"
     if settings.worker_concurrency < len(queues):
@@ -183,20 +186,20 @@ def main(
     """`handlers` replaces this release's handlers and the clinic notices, for tests."""
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
-    # Engines connect on first use, so building the router before the refusals below opens nothing.
-    router = DbRouter.from_settings(settings, DbTarget.app(settings))
-    notices = None
     defaults = handlers is None
-    if handlers is None:
-        handlers = release_subscriptions(settings, router)
-        if settings.telegram_bot_token is not None:
-            notices = ClinicNotices()
-            handlers = (*handlers, notices.subscription)
-    handlers = subscriptions(*handlers, *job_subscriptions(items, settings.db_platform_schema))
+    notices = ClinicNotices() if defaults and settings.telegram_bot_token is not None else None
+    # Every handler but this release's own, which need the database; those run as the app role.
+    known = subscriptions(
+        *(handlers or ()),
+        *((notices.subscription,) if notices is not None else ()),
+        *job_subscriptions(items, settings.db_platform_schema),
+    )
+    # The queues are known before any engine is made, so a refusal or an idle worker never builds one.
+    subscribed = list(dict.fromkeys((*(RELEASE_QUEUES if defaults else ()), *_queues_of(known))))
     queues = list(dict.fromkeys(args.queues or settings.worker_queues))
     has_work = bool(queues) or settings.local_object_dir is not None
     if has_work and not queues:
-        queues = _queues_of(handlers)
+        queues = subscribed
     log.info(
         "process_started",
         process="worker",
@@ -213,10 +216,12 @@ def main(
         return asyncio.run(
             run_process("worker", settings=settings, port=settings.worker_health_port, work=no_work)
         )
-    if refusal := _refusal(settings, queues, handlers):
+    if refusal := _refusal(settings, queues, subscribed, known):
         refused, reason = refusal
         log.error("worker_refused", process="worker", queues=refused, reason=reason)
         return EXIT_CONFIG
+    router = DbRouter.from_settings(settings, DbTarget.app(settings))
+    handlers = subscriptions(*release_subscriptions(settings, router), *known) if defaults else known
     maintenance = None
     if _maintenance(handlers):
         maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))

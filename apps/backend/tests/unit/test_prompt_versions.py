@@ -80,17 +80,30 @@ def edit(path: Path, old: str, new: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("file", "old", "new"),
+    ("file", "old", "new", "expected"),
     [
-        (V1, "Politely decline", "Decline"),
-        (V1, "temperature = 0.2", "temperature = 0.3"),
-        ("routing.models/v001.toml", "timeout_seconds = 8", "timeout_seconds = 9"),
+        (V1, "Politely decline", "Decline", "booking v001 changed after it was logged: make it v002 instead"),
+        (
+            V1,
+            "temperature = 0.2",
+            "temperature = 0.3",
+            "booking v001 changed after it was logged: make it v002 instead",
+        ),
+        (
+            "routing.models/v001.toml",
+            "timeout_seconds = 8",
+            "timeout_seconds = 9",
+            "routing.models v001 changed after it was logged: make it v003 instead",
+        ),
     ],
 )
-def test_editing_a_logged_version_is_refused(files: Path, file: str, old: str, new: str) -> None:
+def test_editing_a_logged_version_is_refused(
+    files: Path, file: str, old: str, new: str, expected: str
+) -> None:
+    """The next version to add is the one after the newest logged, not after the edited one."""
     edit(files / file, old, new)
     [problem] = change_log_problems(TOOLS, files)
-    assert problem.endswith("v001 changed after it was logged: make it v002 instead")
+    assert problem.endswith(expected)
 
 
 class OtherArgs(BaseModel):
@@ -183,7 +196,7 @@ def test_an_entry_must_be_complete(files: Path, field: str) -> None:
     [
         ("+++\ntask", "task", "front matter"),
         ('["core"]\n+++', '["core"]', "front matter"),
-        ('"patient_turn"', '"summary"', "task"),
+        ('"patient_turn"', '"triage"', "task"),
         ("temperature = 0.2", "temperature = 3.0", "temperature"),
         ("temperature = 0.2", "temperature", "TOML"),
         ('eval_suites = ["core"]\n', "", "eval_suites"),

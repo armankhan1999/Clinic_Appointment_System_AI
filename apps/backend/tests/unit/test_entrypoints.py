@@ -386,10 +386,14 @@ def test_the_worker_relays_to_every_handler_and_consumes_its_queues_as_the_app_r
 def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_names_before_building_them(
     monkeypatch: pytest.MonkeyPatch, relay_and_consume: RelayAndConsume
 ) -> None:
-    """The queues are known before any engine is made, so a refusal or an idle worker never builds one."""
+    """The queues are known before any engine is made, so a refusal or an idle worker never builds one. With
+    TELEGRAM_BOT_TOKEN set the clinic notices come too, and the runs of this release's jobs always do."""
     monkeypatch.delenv("WORKER_QUEUES", raising=False)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
+    monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
     assert worker.main([]) == 0
-    assert relay_and_consume.started == [(list(worker.RELEASE_QUEUES), ["channels.inbox"])]
+    handlers = ["channels.inbox", "channels.send_clinic_notice", "jobs.run", "jobs.run_maintenance"]
+    assert relay_and_consume.started == [([*worker.RELEASE_QUEUES, "notifications", "jobs"], handlers)]
 
 
 def test_the_relay_runs_before_the_first_handler_exists(relay_and_consume: RelayAndConsume) -> None:

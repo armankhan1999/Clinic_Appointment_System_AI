@@ -284,7 +284,7 @@ async def test_the_chosen_model_is_on_the_run_its_audit_rows_its_log_line_and_it
     assert (outcome.route.model, outcome.route.tier) == (FLASH, "hard")
     assert [entry.actor_id for entry in talk.audit] == [LITE, LITE, FLASH]
     assert span.attributes == {
-        "ai_task": "patient_turn", "ai_tier": "hard", "ai_model": FLASH, "ai_routing_version": "1",
+        "ai_task": "patient_turn", "ai_tier": "hard", "ai_model": FLASH, "ai_routing_version": "2",
     }  # fmt: skip
     output = capsys.readouterr().out
     turns = [json.loads(line) for line in output.splitlines() if '"agent_turn"' in line]
@@ -293,7 +293,7 @@ async def test_the_chosen_model_is_on_the_run_its_audit_rows_its_log_line_and_it
         ("patient_turn", "default", LITE, "reply", 2),
         ("patient_turn", "hard", FLASH, "reply", 1),
     ]
-    assert all(t["routing_version"] == 1 and t["duration_ms"] >= 0 for t in turns)
+    assert all(t["routing_version"] == 2 and t["duration_ms"] >= 0 for t in turns)
     assert {t["prompt_version"] for t in turns} == {PROMPT.version_id}
     assert "secret question" not in output
 

@@ -191,6 +191,7 @@ def test_production_refuses_the_local_object_directory(tmp_path: Path) -> None:
 
 
 def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_HOST", "db.example.test")
     monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     monkeypatch.setenv("META_APP_SECRETS", f"{META_NEW}, {META_OLD}")
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRETS", f"{RZP_NEW},{RZP_OLD}")
@@ -200,6 +201,7 @@ def test_rotation_accepts_the_current_and_the_previous_secret(monkeypatch: pytes
 
 
 def test_the_meta_app_secret_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_HOST", "db.example.test")
     monkeypatch.setenv("DB_GATEWAY_PASSWORD", GATEWAY_DB_PASSWORD)
     monkeypatch.delenv("META_APP_SECRETS", raising=False)
     with pytest.raises(ValidationError) as caught:

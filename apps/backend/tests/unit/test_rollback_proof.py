@@ -10,7 +10,7 @@ from rollback_proof import BASE, TARGET, RefusedError, Snapshot, Step, compare, 
 
 from fingerprint import PHASE1_TABLES, TableFingerprint
 
-from .test_config import make_settings
+from .test_config import PRODUCTION_MAIL, make_settings
 
 PATIENTS = "relation patients kind=r rls=false force=false acl="
 SCHEMA_OBJECTS = frozenset({PATIENTS, "index ux_appt valid=true"})
@@ -95,7 +95,13 @@ def test_the_proof_refuses_before_reading_anything(
     monkeypatch.setattr(rollback_proof, "take_snapshot", no_database)
 
     with pytest.raises(RefusedError, match=message):
-        prove(make_settings(env=env), "test", confirm, readyz, 1.0)
+        prove(
+            make_settings(env=env, **(PRODUCTION_MAIL if env == "production" else {})),
+            "test",
+            confirm,
+            readyz,
+            1.0,
+        )
 
 
 def test_the_proof_refuses_a_schema_that_is_not_at_the_base_revision(monkeypatch: pytest.MonkeyPatch) -> None:
