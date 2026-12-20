@@ -110,7 +110,15 @@ async def add_staff_user(w: World, name: str) -> uuid.UUID:
     user = uuid.uuid7()
     async with w.factory() as session, session.begin():
         await _tenant(session)
-        session.add(StaffUser(id=user, display_name=name))
+        session.add(
+            StaffUser(
+                id=user,
+                username=f"inbox-{user.hex[-12:]}",
+                display_name=name,
+                password_hash="x",
+                role="receptionist",
+            )
+        )
     return user
 
 
@@ -142,7 +150,8 @@ async def test_a_branch_user_sees_only_their_branch_channel_accounts(setup: tupl
         await session.execute(
             text(
                 "insert into branches (id, code, name, kind, address, city, state_code, pincode, phone) "
-                "values (:b, 'north', 'North', 'clinic', '12 MG Road', 'Pune', 'MH', '411001', '+912000000001')"
+                "values (:b, 'north', 'North', 'clinic', '12 MG Road', 'Pune', 'MH', '411001', "
+                "'+912000000001')"
             ),
             {"b": branch_b},
         )
