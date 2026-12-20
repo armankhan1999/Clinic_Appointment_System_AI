@@ -113,6 +113,9 @@ class ChannelAccount(MutableRow, Base):
             "channel IN ('whatsapp', 'telegram', 'sms', 'voice', 'email', 'webchat')", name="channel"
         ),
         CheckConstraint(
+            "business_account_id ~ '^[0-9]{5,30}$' AND channel = 'whatsapp'", name="business_account"
+        ),
+        CheckConstraint(
             "status <> 'active' OR channel IN ('email', 'webchat') OR credentials_ct IS NOT NULL",
             name="active_secret",
         ),
@@ -139,6 +142,7 @@ class ChannelAccount(MutableRow, Base):
     channel: Mapped[str]
     provider: Mapped[str]
     external_account_id: Mapped[str]
+    business_account_id: Mapped[str | None]  # WhatsApp only: the number's business account (revision 0033)
     display_number: Mapped[str | None]
     credentials_ct: Mapped[bytes | None]
     webhook_secret_ct: Mapped[bytes | None]

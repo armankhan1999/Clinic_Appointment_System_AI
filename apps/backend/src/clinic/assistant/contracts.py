@@ -25,9 +25,17 @@ from typing import Final, Literal, Protocol
 from clinic.assistant.prompts.routing import ModelRoute, ModelTask
 from clinic.shared.db.unit_of_work import UnitOfWork
 
-# ck_ai_usage_purpose of revision 0019 (data LLD 3.8).
+# ck_ai_usage_purpose of revisions 0019 and 0033 (data LLD 3.8).
 type AiPurpose = Literal[
-    "chat", "voice", "summary", "embedding", "translation", "classification", "document_read", "dictation"
+    "chat",
+    "voice",
+    "summary",
+    "embedding",
+    "translation",
+    "classification",
+    "document_read",
+    "dictation",
+    "draft",
 ]
 type UsageStatus = Literal["ok", "failed_billed"]
 type GateRefusal = Literal["ai_off", "rate_limited", "token_budget"]

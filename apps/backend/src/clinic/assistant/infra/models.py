@@ -169,7 +169,7 @@ class AiUsage(AppendOnlyRow, Base):
         tenant_fk("agent_run_id", "agent_runs"),
         CheckConstraint(
             "purpose IN ('chat', 'voice', 'summary', 'embedding', 'translation', 'classification', "
-            "'document_read', 'dictation')",
+            "'document_read', 'dictation', 'draft')",
             name="purpose",
         ),
         CheckConstraint("status IN ('ok', 'failed_billed', 'failed_unbilled')", name="status"),
