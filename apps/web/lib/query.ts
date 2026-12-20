@@ -36,6 +36,10 @@ export const queryKeys = {
   holidays: (year: string) => ["holidays", year] as const,
   holidaysAll: ["holidays"] as const,
   feeItems: ["fee-items"] as const,
+  channelAccounts: ["channel-accounts"] as const,
+  inbox: (status: string, mine: boolean) => ["inbox", status, mine] as const,
+  inboxAll: ["inbox"] as const,
+  conversation: (id: string) => ["conversation", id] as const,
   earliest: (departmentId: string, nearBranchId: string | null, language: string | null) =>
     ["availability-earliest", departmentId, nearBranchId, language] as const,
 };

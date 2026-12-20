@@ -6,11 +6,13 @@ import {
   CalendarDays,
   CalendarPlus,
   ChartColumn,
+  Inbox,
   KeyRound,
   LoaderCircle,
   LogOut,
   Menu,
   MessageSquareText,
+  MessagesSquare,
   ScrollText,
   Settings,
   Stethoscope,
@@ -42,6 +44,7 @@ const DAILY: NavItem[] = [
   { href: "/", label: "Today", icon: CalendarDays, anyOf: ["appointments.read"] },
   { href: "/book", label: "Book appointment", icon: CalendarPlus, anyOf: ["appointments.book"] },
   { href: "/patients", label: "Patients and families", icon: UsersRound, anyOf: ["patients.search"] },
+  { href: "/inbox", label: "Inbox", icon: Inbox, anyOf: ["conversations.read"] },
 ];
 
 // The Phase 1 admin pages still check the admin role as well (AdminGate).
@@ -52,6 +55,7 @@ const ADMIN: NavItem[] = [
   { href: "/admin/audit", label: "Activity log", icon: ScrollText, anyOf: ["audit.read"] },
   { href: "/settings/organisation", label: "Branches and departments", icon: Building2, anyOf: ["organisation.read"] },
   { href: "/settings/staff", label: "Staff and roles", icon: UserCog, anyOf: ["staff.read"] },
+  { href: "/settings/channels", label: "Messaging channels", icon: MessagesSquare, anyOf: ["channels.read"] },
   { href: "/admin/staff", label: "Staff accounts", icon: Users, anyOf: ["staff.manage"] },
   { href: "/admin/settings", label: "Clinic settings", icon: Settings, anyOf: ["settings.read"] },
 ];
