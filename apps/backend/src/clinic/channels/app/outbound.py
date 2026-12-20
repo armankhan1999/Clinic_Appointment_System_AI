@@ -223,6 +223,7 @@ class Outbound:
             values = json.loads(keys.open_text(VARIABLES, first.id, first.variables_ct))
         purpose = _purpose_of(first)
         holder = await session.get(AccountHolder, first.account_holder_id)
+        # The first attempt's urgency, so only a genuinely urgent alert passes an opt-out or quiet hours.
         notice = Notice(
             purpose=purpose,
             account_holder_id=first.account_holder_id,
@@ -230,10 +231,17 @@ class Outbound:
             patient_id=first.patient_id,
             branch_id=branch_id,
             appointment_id=first.appointment_id,
-            urgent=True,  # the first attempt already waited for quiet hours to end
+            urgent=first.urgency == "urgent",
         )
+        now = self._clock()
+        # Consent may have been withdrawn since the first attempt was queued (DPDP s.6(4)).
+        refusal = await self._consent_refusal(uow, notice, now)
+        if refusal is not None:
+            log.info("fallback_refused", message_id=str(failed_message_id), reason=refusal)
+            return self._skip(uow, notice, refusal, keys, chain=tuple(first.fallback_chain))
         view = await self._settings.get(branch_id)
         routes, _ = await self._routes(uow, keys, holder, notice, view.channels)
+        held_until = None if notice.urgent else self._quiet.release_at(now, view.tz)
         for route in routes:
             if route.channel not in later:
                 continue
@@ -249,13 +257,37 @@ class Outbound:
                 route,
                 rendered,
                 tuple(first.fallback_chain),
-                None,
-                self._clock(),
+                held_until,
+                now,
                 fallback_of=failed_message_id,
             )
             log.info("notice_fallback", message_id=str(sent.message_id), channel=route.channel)
             return sent
         return None
+
+    async def send_refusal(self, uow: UnitOfWork, row: Notification, channel: str) -> SkipReason | None:
+        """Why a queued notice may no longer go out on `channel`, checked just before sending: consent can be
+        withdrawn, or the channel opted out of, while the notice waits for quiet hours, a breaker or a retry
+        (DPDP s.6(4); E03-S06-AC6). A genuinely urgent alert still passes an opt-out."""
+        if row.account_holder_id is None:
+            return "no_channel"
+        notice = Notice(
+            purpose=_purpose_of(row),
+            account_holder_id=row.account_holder_id,
+            patient_id=row.patient_id,
+            urgent=row.urgency == "urgent",
+        )
+        refusal = await self._consent_refusal(uow, notice, self._clock())
+        if refusal is not None or (notice.urgent and notice.purpose == "alert"):
+            return refusal
+        opted_out = await uow.session.scalar(
+            select(ChannelOptOut.id).where(
+                ChannelOptOut.account_holder_id == row.account_holder_id,
+                ChannelOptOut.channel == channel,
+                ChannelOptOut.opted_in_at.is_(None),
+            )
+        )
+        return "opted_out" if opted_out is not None else None
 
     # --- conversation replies ---
 

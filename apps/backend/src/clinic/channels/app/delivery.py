@@ -96,6 +96,11 @@ class Deliveries:
         account = await session.get(ChannelAccount, conversation.channel_account_id) if conversation else None
         if conversation is None or account is None:
             raise LookupError("the message has no conversation or channel account")
+        if notice is not None:
+            refusal = await self._outbound.send_refusal(uow, notice, conversation.channel)
+            if refusal is not None:
+                await self._refused(uow, message, notice, refusal)
+                return
         keys = await self._crypto.keys(uow.context)
         try:
             sending, delivery = _prepare(keys, message, conversation, account)
@@ -140,6 +145,16 @@ class Deliveries:
                 .values(status="failed", last_error="provider_failed")
             )
             await self._outbound.fall_back(uow, message_id)
+
+    async def _refused(self, uow: UnitOfWork, message: Message, notice: Notification, reason: str) -> None:
+        """Nothing is sent: the message ends as failed with the reason, the notice as skipped."""
+        await uow.session.execute(
+            update(Message)
+            .where(Message.id == message.id, Message.created_at == message.created_at)
+            .values(status="failed", error_code=reason)
+        )
+        notice.status, notice.last_error = "skipped", reason
+        log.info("notice_refused_at_send", message_id=str(message.id), reason=reason)
 
     async def _failed(
         self,
