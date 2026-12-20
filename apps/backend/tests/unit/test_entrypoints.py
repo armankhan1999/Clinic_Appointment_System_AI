@@ -387,7 +387,8 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
     monkeypatch: pytest.MonkeyPatch, relay_and_consume: RelayAndConsume
 ) -> None:
     """The queues are known before any engine is made, so a refusal or an idle worker never builds one. With
-    TELEGRAM_BOT_TOKEN set the clinic notices come too, and the runs of this release's jobs always do."""
+    TELEGRAM_BOT_TOKEN set the clinic notices come too, and the runs of this release's jobs and timers always
+    do."""
     monkeypatch.delenv("WORKER_QUEUES", raising=False)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
     monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
@@ -397,6 +398,7 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
         "channels.deliver",
         "channels.track_status",
         "channels.send_clinic_notice",
+        "timers.run",
         "jobs.run",
         "jobs.run_maintenance",
     ]

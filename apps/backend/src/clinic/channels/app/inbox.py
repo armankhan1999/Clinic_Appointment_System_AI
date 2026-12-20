@@ -12,7 +12,7 @@
 - `release`: the assistant takes over again, and a trusted code note in the thread tells it that staff
   handled the previous part.
 - `open_handoff`: a handoff with its SLA timer (default 15 minutes, Proposed in E10-S07), emitted as
-  `handoff.requested`; `sla_breached` is the timer's work.
+  `handoff.requested`; `HandoffSla` is the timer's work, which the worker runs (clinic.entrypoints.jobs).
 
 Every read and write is filtered to the branches the permission reaches (CTL-16); another tenant's or branch's
 conversation is 404 with `security.cross_tenant_denied` logged. Claims, replies and releases are audited with
@@ -140,9 +140,6 @@ class Inbox:
         self._cursors = Cursors(cursor_secret, "inbox")
         self._clock = clock
         self._security_log = security_log or log.warning
-        self._breaches = metrics.get_meter(__name__).create_counter(
-            "handoff_sla_breaches", description="Handoffs nobody claimed within their SLA"
-        )
 
     # --- reads ---
 
@@ -398,15 +395,6 @@ class Inbox:
         log.info("handoff_opened", ticket_id=str(ticket_id), reason=reason)
         return ticket_id
 
-    async def sla_breached(self, timer: Timer, uow: UnitOfWork) -> None:
-        """The `handoff_sla` timer: nobody claimed the handoff in time (E10-S07-AC3)."""
-        ticket = await uow.session.get(HandoffTicket, timer.subject_id, with_for_update=True)
-        if ticket is None or ticket.status != "open" or ticket.sla_breached_at is not None:
-            return
-        ticket.sla_breached_at = self._clock()
-        self._breaches.add(1)
-        log.warning("handoff_sla_breached", ticket_id=str(ticket.id), reason=ticket.reason)
-
     # --- helpers ---
 
     async def _find(
@@ -449,6 +437,25 @@ class Inbox:
                 user_agent=origin.user_agent,
             ),
         )
+
+
+class HandoffSla:
+    """The `handoff_sla` timer: nobody claimed the handoff in time (E10-S07-AC3). The ticket is marked
+    breached, which the inbox shows, and counted for the alarm."""
+
+    def __init__(self, *, clock: Callable[[], datetime] = utc_now) -> None:
+        self._clock = clock
+        self._breaches = metrics.get_meter(__name__).create_counter(
+            "handoff_sla_breaches", description="Handoffs nobody claimed within their SLA"
+        )
+
+    async def __call__(self, timer: Timer, uow: UnitOfWork) -> None:
+        ticket = await uow.session.get(HandoffTicket, timer.subject_id, with_for_update=True)
+        if ticket is None or ticket.status != "open" or ticket.sla_breached_at is not None:
+            return
+        ticket.sla_breached_at = self._clock()
+        self._breaches.add(1)
+        log.warning("handoff_sla_breached", ticket_id=str(ticket.id), reason=ticket.reason)
 
 
 def _sla_key(ticket_id: uuid.UUID) -> str:

@@ -7,7 +7,8 @@ It publishes committed events from the outbox (`clinic.entrypoints.relaying`) an
 whose `/readyz` also reports the relay and the last successful poll of each queue. It exits 0 after SIGTERM.
 
 `release_subscriptions` lists the handlers of this release; a feature adds its own. The runs of the recurring
-jobs (`clinic.entrypoints.jobs`) have theirs too, and so do clinic notices when TELEGRAM_BOT_TOKEN is set
+jobs (`clinic.entrypoints.jobs`) have theirs too, the one-off timers theirs (`timers.run`, with the lease of
+TIMER_LEASE_SECONDS), and so do clinic notices when TELEGRAM_BOT_TOKEN is set
 (`clinic.entrypoints.notices`); without it they wait for a worker that has it. The worker refuses to start
 for a queue without a handler: configured and silently not consumed, it would look healthy. A worker that
 consumes inbox-messaging also runs the inbox pump (P4-S04-T04), which announces stored webhooks.
@@ -24,6 +25,7 @@ import argparse
 import asyncio
 import sys
 from collections.abc import Callable, Coroutine, Sequence
+from datetime import timedelta
 from typing import Any, Final
 
 import structlog
@@ -32,7 +34,7 @@ from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
 from clinic.config import DbTarget, WorkerSettings
 from clinic.db.session import make_session_factory
-from clinic.entrypoints.jobs import JOBS
+from clinic.entrypoints.jobs import TIMER_WORK, release_jobs
 from clinic.entrypoints.lifecycle import (
     Drain,
     database_readiness,
@@ -55,6 +57,7 @@ from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.queue_table import QUEUES
 from clinic.shared.messaging.relay import OutboxRelay
 from clinic.shared.messaging.subscriptions import QueueHandlers, Subscription, subscriptions
+from clinic.shared.timers import Timers
 from clinic.shared.webhooks.inbox import InboxHandler
 from clinic.shared.webhooks.pump import InboxPump
 
@@ -192,17 +195,23 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     handlers: Sequence[Subscription] | None = None,
-    items: Sequence[Job] = JOBS,
+    items: Sequence[Job] | None = None,
 ) -> int:
-    """`handlers` replaces this release's handlers and the clinic notices, for tests."""
+    """For tests: `handlers` replaces this release's handlers and the clinic notices, and `items` its jobs
+    and timers."""
     args = parse_args(argv)
     settings = load_settings("worker", WorkerSettings)
     defaults = handlers is None
     notices = ClinicNotices() if defaults and settings.telegram_bot_token is not None else None
+    timers = None
+    if items is None:
+        timers = Timers(TIMER_WORK, lease=timedelta(seconds=settings.timer_lease_seconds))
+        items = release_jobs(timers)
     # Every handler but this release's own, which need the database; those run as the app role.
     known = subscriptions(
         *(handlers or ()),
         *((notices.subscription,) if notices is not None else ()),
+        *((timers.subscription,) if timers is not None else ()),
         *job_subscriptions(items, settings.db_platform_schema),
     )
     # The queues are known before any engine is made, so a refusal or an idle worker never builds one.
