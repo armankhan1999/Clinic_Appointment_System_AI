@@ -26,7 +26,7 @@ import type { Versioned } from "@slotsense/api-client/client";
 import { getRoster, previewRoster, saveRoster } from "@/lib/api/endpoints";
 import type { AffectedBooking, Roster, ScheduleBlock } from "@/lib/api/schemas";
 import { useClinicTimeZone } from "@/lib/clinic-today";
-import { formatInstantIn, formatUtcTimestamp } from "@/lib/dates";
+import { formatInstantIn, formatRelative, formatUtcTimestamp } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
 import { useSession } from "@/lib/session";
 import {
@@ -257,7 +257,8 @@ function BranchWeek({
   const notify = useToast();
   const [review, setReview] = useState<Review | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
-  const managedByHis = roster.data.branches.some((branch) => branch.branch_id === branchId && branch.managed_by_his);
+  const shown = roster.data.branches.find((branch) => branch.branch_id === branchId);
+  const managedByHis = shown?.managed_by_his ?? false;
   const stored = useMemo(() => inPersonAt(roster.data, branchId), [roster, branchId]);
 
   const form = useForm<WeeklyScheduleForm>({
@@ -326,7 +327,9 @@ function BranchWeek({
       <RefetchNotice query={query} what="the weekly hours" />
       {managedByHis ? (
         <p role="note" className="rounded-lg border bg-muted/40 p-3 text-body-sm">
-          This branch takes its slots from its hospital system, so its hours are changed there and shown here read-only.
+          <span className="font-semibold">From HIS.</span> This branch takes its slots from its hospital system, so its hours
+          are changed there and shown here read-only.{" "}
+          {shown?.last_synced_at ? `Last synced ${formatRelative(shown.last_synced_at)}.` : "Not synced yet."}
         </p>
       ) : (
         <p className="text-muted-foreground">

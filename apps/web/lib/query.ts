@@ -29,6 +29,12 @@ export const queryKeys = {
   roles: ["roles"] as const,
   mySessions: ["my-sessions"] as const,
   staffSessions: (staffId: string) => ["staff-sessions", staffId] as const,
+  orgBranches: ["org-branches"] as const,
+  orgBranch: (branchId: string) => ["org-branches", branchId] as const,
+  orgDepartments: ["org-departments"] as const,
+  orgMappingReview: ["org-mapping-review"] as const,
+  holidays: (year: string) => ["holidays", year] as const,
+  holidaysAll: ["holidays"] as const,
 };
 
 export function makeQueryClient(): QueryClient {

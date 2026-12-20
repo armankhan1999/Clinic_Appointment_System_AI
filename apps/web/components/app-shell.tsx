@@ -50,6 +50,7 @@ const ADMIN: NavItem[] = [
   { href: "/admin/faq", label: "Clinic answers", icon: MessageSquareText, anyOf: ["answers.manage"] },
   { href: "/admin/metrics", label: "Weekly numbers", icon: ChartColumn, anyOf: ["analytics.read"] },
   { href: "/admin/audit", label: "Activity log", icon: ScrollText, anyOf: ["audit.read"] },
+  { href: "/settings/organisation", label: "Branches and departments", icon: Building2, anyOf: ["organisation.read"] },
   { href: "/settings/staff", label: "Staff and roles", icon: UserCog, anyOf: ["staff.read"] },
   { href: "/admin/staff", label: "Staff accounts", icon: Users, anyOf: ["staff.manage"] },
   { href: "/admin/settings", label: "Clinic settings", icon: Settings, anyOf: ["settings.read"] },
