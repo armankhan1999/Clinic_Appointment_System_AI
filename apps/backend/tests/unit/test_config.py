@@ -10,7 +10,12 @@ SECRET_KEY = "gemini-secret-key-value"
 
 
 # ENV=production refuses to start without a mail server for the sign-in codes.
-PRODUCTION_MAIL = {"smtp_host": "smtp.example.com", "platform_email_from": "no-reply@example.com"}
+# What ENV=production needs for staff mail: a server, a sender, and the https origin invitations link to.
+PRODUCTION_MAIL = {
+    "smtp_host": "smtp.example.com",
+    "platform_email_from": "no-reply@example.com",
+    "staff_app_origin": "https://staff.example.com",
+}
 
 
 def make_settings(**overrides: Any) -> Settings:
