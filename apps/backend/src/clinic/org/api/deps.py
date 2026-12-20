@@ -1,4 +1,4 @@
-"""The doctor-side organisation services of one app: price list and rosters, built once at start-up."""
+"""The doctor-side organisation services of one app: price list, rosters and holidays, built at start-up."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from clinic.org.app.fee_master import FeeItems
+from clinic.org.app.holidays import Holidays
 from clinic.org.app.rosters import Rosters
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.api.pagination import Cursors
@@ -19,6 +20,7 @@ from clinic.shared.ports import AuditWriter
 class DoctorServices:
     fees: FeeItems
     rosters: Rosters
+    holidays: Holidays
 
 
 def build_doctor_services(
@@ -32,6 +34,7 @@ def build_doctor_services(
     return DoctorServices(
         fees=FeeItems(router, audit, Cursors(cursor_secret, "fee-items")),
         rosters=Rosters(router, settings, audit, clock),
+        holidays=Holidays(router, audit),
     )
 
 

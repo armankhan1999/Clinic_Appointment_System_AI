@@ -119,6 +119,45 @@ Unknown appointment, ticket or alert ids → `404 NOT_FOUND`.
 | `GET /metrics/weekly?week_start=YYYY-MM-DD` | `week_start` required | `{ week_start, bookings_by_source: { bot, staff }, cancellations, per_doctor: [{ doctor_id, name, completed, no_show, no_show_rate }] }` for appointments starting in the 7 days from `week_start` (clinic time); `per_doctor` lists every doctor, active or not. Zeros, never an error, when empty; `no_show_rate = no_show / (completed + no_show)` rounded to 4 decimals, 0 when the denominator is 0 | E6-S6, GAP-24 |
 | `GET /staff-users` / `POST /staff-users` / `PATCH /staff-users/{id}` / `POST /staff-users/{id}/unlock` | create `{ username, display_name, role, password }`: username 3–40 characters of `a-z 0-9 . _ -` (stored lower-case), display name 1–80, password 12–256; patch `{ display_name?, role?, active?, password? }` | `StaffUser & { locked_until: string \| null }` (`201` on create); list → paginated, ordered by username. A weak password or invalid username → `422`. A password reset ends all of that user's sessions; deactivation and role changes apply on their next request. Deactivating or demoting your own account → `409 CONFLICT`. Unknown id → `404`. Unlock clears the lockout and the failure count; a username that is already taken (ignoring case) → `409 CONFLICT` | IMP-04 |
 
+### Organisation: branches, departments, holidays (Phase 2, E01)
+
+RFC 9457 problems. Another tenant's id, or a branch outside the caller's scope, answers `404` with the same body as an
+unknown id (E01-S01-AC3); a role without the permission answers `403` before anything is read. `ETag` is the row's
+version, quoted; every `PATCH` needs `If-Match` (`428` without it, `412` when stale).
+
+| Method & path | Permission | Request | Response | Source |
+|---|---|---|---|---|
+| `GET /branches` | `organisation.read` | — | `{ items: Branch[] }`: the branches in the caller's scope | E01-S01 |
+| `GET /branches/{id}` | `organisation.read` | — | `Branch` with `ETag` | E01-S01-AC3 |
+| `PATCH /branches/{id}` | `branches.manage` at that branch | any of `code` (`^[a-z0-9_]{2,20}$`), `name` (1–120), `kind`, `address` (1–500), `city` (1–80), `state_code` (`^[A-Z]{2}$`), `pincode` (`^[1-9][0-9]{5}$`), `phone` (4–30), `timezone`, `hfr_id`, `map_url` (`https://`) | `Branch` with `ETag`; bad fields → `422` with one `errors[]` entry per field (pointer `/pincode`, `/state_code`, ...) | E01-S01-AC2 |
+| `POST /branches` | `organisation.manage`; plan feature `F1.chain`; `Idempotency-Key` | `{ code, name, kind?, address, city, state_code, pincode, phone, timezone?, hfr_id? }` | `201 Branch` in status `setup` | E01-S02-AC1 |
+| `POST /branches/{id}/activate` | `organisation.manage` | — | `Branch`; open go-live items → `409 GOLIVE_CHECKLIST_INCOMPLETE` with `open_items: [{ item_code, status }]`; over the plan's facilities → `409 PLAN_LIMIT_REACHED` with `limit_value` and `upgrade_url` | E01-S02-AC2, AC3 |
+| `POST /branches/{id}/deactivate` | `organisation.manage` | — | `Branch`; booked future appointments → `409 BRANCH_HAS_FUTURE_APPOINTMENTS` with `count` | E01-S02-AC4 |
+| `GET /departments` | `organisation.read`; plan feature `F1.departments` (else `403 FEATURE_NOT_IN_PLAN`) | — | `{ items: [{ id, code, name, specialty_code, is_emergency, status, branch_ids, doctor_count, names, missing_languages, version }], starter: [{ code, name }] }` | E01-S03-AC1 |
+| `POST /departments` | `departments.manage`; `Idempotency-Key` | `{ specialty_code? \| code + name, is_emergency?, branch_ids? }` | `201 Department`; doctors whose specialty matches (case-insensitive) are linked | E01-S03-AC1, AC2 |
+| `PATCH /departments/{id}` | `departments.manage`; `If-Match` | any of `name`, `is_emergency`, `status` (`active`/`inactive`), `branch_ids`, `names: [{ locale, name }]` | `Department` with `ETag`; an inactive department is hidden from booking, its appointments stay | E01-S03-AC3 |
+| `DELETE /departments/{id}` | `departments.manage` | — | `204`; doctors or appointments use it → `409 DEPARTMENT_IN_USE` | E01-S03-AC3 |
+| `GET /departments/mapping-review` | `organisation.read` | — | `{ items: [{ doctor_id, doctor_name, specialty }] }`: doctors whose specialty matched no department; nothing is guessed | E01-S03-AC2 |
+| `POST /departments/{id}/doctors` | `departments.manage` | `{ doctor_id }` | `Department`: the review's decision | E01-S03-AC2 |
+| `GET /holidays?from=&to=&branch_id=` | `organisation.read` | days `YYYY-MM-DD`, at most 400 days apart (else `422`, pointer `/to`) | `{ items: [{ id, branch_id, date, name, kind, open_from, open_to }] }`: hospital-wide days (`branch_id` null) and those of branches in scope | E01-S04 |
+| `POST /holidays` | `organisation.manage` for a hospital-wide day, `branches.manage` at the branch otherwise | `{ branch_id?, date, name: 1–120, kind: closed \| reduced_hours, open_from?, open_to? }`; reduced hours need both times, closing after opening; a closed day has none | `201 Holiday`; the same day twice for the same place → `409 HOLIDAY_EXISTS`. Slots that day follow it; existing bookings stay | E01-S04 |
+| `DELETE /holidays/{id}` | as for `POST` | — | `204`; unknown or out-of-scope id → `404` | E01-S04 |
+
+| `GET /fee-items?branch_id=&central=&department_id=&doctor_id=&visit_type=&on=&cursor=&limit=` | any staff role | filters optional; `limit` 1–200 (default 50) | `{ items: [{ id, branch_id, department_id, doctor_id, visit_type, fee_paise, currency, tax_rate_bp, follow_up_window_days, effective_from, effective_to, source, synced_at, version, read_only }], next_cursor }` | E01-S05 |
+| `POST /fee-items` | `fees.manage`; `Idempotency-Key` | `{ visit_type: new \| follow_up \| teleconsult \| procedure, fee: rupee text such as "500" or "1250.50", effective_from, effective_to?, branch_id?, department_id?, doctor_id?, tax_rate_bp: 0–10000, follow_up_window_days?: 1–365 }` | `201 FeeItem` with `ETag`. The amount is stored as integer paise; any other text → `422` | E01-S05-AC1, AC2 |
+| `PATCH /fee-items/{id}` | `fees.manage`; `If-Match` | any of `fee`, `tax_rate_bp`, `follow_up_window_days`, `effective_from`, `effective_to` | `{ item, previous }`: `previous` is the row the change ended when it started a new dated one, else `null`; a row whose `source` is the HIS → `409 MANAGED_BY_HIS` | E01-S05-AC3, AC4 |
+
+Fee precedence, for a visit on a given day (`FeeMaster.fee_for`, the only source of a price for bookings, profiles
+and the assistant): the doctor's own row, else the department's, else the branch's, else the hospital price; a row
+applies from `effective_from` up to, not including, `effective_to`. Rows the HIS masters are read only (`read_only`).
+
+Roster rules (`PUT /doctors/{id}/schedule`): overlapping sessions of one doctor → `409 ROSTER_OVERLAP`; sessions at
+two branches closer together than the hospital setting `roster.travel_buffer_minutes` (0–240, default 30) →
+`409 TRAVEL_BUFFER_TOO_SHORT`; a branch whose slots the HIS masters → `409 MANAGED_BY_HIS`.
+
+`GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
+it but the hospital's admin turned it off for every branch (P2-S07-AC2).
+
 Every write adds an audit row with `actor_type = "staff"` and the staff user id, in the same transaction as the change (GAP-18).
 
 Known gaps in the implementation (not verified by a test, found by reading the code):

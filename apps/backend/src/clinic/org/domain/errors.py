@@ -54,3 +54,10 @@ class AffectedBookingsError(Conflict):
     """The change leaves booked appointments outside the doctor's hours; `affected` lists them."""
 
     title = "Booked appointments affected"
+
+
+class HolidayExistsError(Conflict):
+    """The branch, or every branch, already has a holiday on that day (uq_holidays_day)."""
+
+    code = "HOLIDAY_EXISTS"
+    title = "Holiday already recorded"
