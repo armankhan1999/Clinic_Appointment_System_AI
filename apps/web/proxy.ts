@@ -20,8 +20,8 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      // Everything except the login page, the API rewrite, Next internals and static files.
-      source: "/((?!login|api/|_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|ico|webp|woff2?)$).*)",
+      // Everything except the two pages without a session, the API rewrite, Next internals and static files.
+      source: "/((?!login|accept-invitation|api/|_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|ico|webp|woff2?)$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

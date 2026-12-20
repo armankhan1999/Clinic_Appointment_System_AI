@@ -7,7 +7,7 @@ import { loginErrorMessage } from "@/features/auth/login-form";
 import { ApiError } from "@slotsense/api-client/errors";
 import type { Appointment } from "@/lib/api/schemas";
 
-import { errorEnvelope, jsonResponse, stubFetch } from "./helpers";
+import { errorEnvelope, jsonResponse, sessionBody, stubFetch } from "./helpers";
 import { appointment, renderWithProviders } from "./render";
 
 describe("AttentionPanel", () => {
@@ -73,7 +73,7 @@ describe("AttentionPanel", () => {
         });
       }
       if (call.url === "/api/v1/auth/me") {
-        return jsonResponse(200, { user: { id: "u", username: "u", display_name: "U", role: "receptionist", active: true }, csrf_token: "tok" });
+        return jsonResponse(200, sessionBody("receptionist", "tok", "u"));
       }
       if (call.url === "/api/v1/alerts/a-1/acknowledge") {
         return jsonResponse(200, { id: "a-1", acknowledged_by: "u", acknowledged_at: "2030-01-09T04:05:00Z" });

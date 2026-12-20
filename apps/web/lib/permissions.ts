@@ -1,0 +1,24 @@
+import type { Session } from "@/lib/api/schemas";
+
+/**
+ * Permission codes this app asks about (backend LLD 11.4). The server decides every request again: here they
+ * only hide what would be refused.
+ */
+export type PermissionCode =
+  | "analytics.read"
+  | "answers.manage"
+  | "appointments.book"
+  | "appointments.read"
+  | "audit.read"
+  | "doctors.manage"
+  | "doctors.schedule.manage"
+  | "settings.read"
+  | "staff.manage"
+  | "staff.read"
+  | "staff.roles.grant"
+  | "staff.roles.grant_all";
+
+/** Whether the person holds one of the permissions anywhere. */
+export function can(session: Session | undefined, ...anyOf: PermissionCode[]): boolean {
+  return anyOf.some((code) => session?.permissions.includes(code));
+}

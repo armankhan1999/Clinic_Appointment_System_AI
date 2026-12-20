@@ -7,7 +7,7 @@ import { ToastProvider } from "@/components/toaster";
 import { TooltipProvider } from "@slotsense/ui/tooltip";
 import { setSessionChangedHandler, setSessionUserSource, setUnauthenticatedHandler } from "@/lib/api/staff-client";
 import type { Session } from "@/lib/api/schemas";
-import { loginUrlFor } from "@slotsense/api-client/navigation";
+import { signInUrlFor } from "@/lib/sign-in-url";
 import { makeQueryClient, queryKeys } from "@/lib/query";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -25,8 +25,10 @@ export function Providers({ children }: { children: ReactNode }) {
     };
 
     const offUnauthenticated = setUnauthenticatedHandler(() => {
-      if (window.location.pathname === "/login") return;
-      leave(() => window.location.replace(loginUrlFor(window.location.pathname + window.location.search)));
+      // The two pages that work without a session handle a 401 themselves.
+      if (["/login", "/accept-invitation"].includes(window.location.pathname)) return;
+      const here = window.location.pathname + window.location.search;
+      leave(() => window.location.replace(signInUrlFor(here, "ended")));
     });
     // The user the app is showing, so a CSRF retry can tell when the cookie now belongs to someone else.
     const offSource = setSessionUserSource(() => queryClient.getQueryData<Session>(queryKeys.session)?.user.id ?? null);
