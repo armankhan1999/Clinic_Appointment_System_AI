@@ -8,7 +8,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
@@ -42,6 +42,8 @@ from clinic.services.staff_places import (
 )
 from clinic.shared.db import tenant_session
 from clinic.shared.errors import Forbidden
+from clinic.shared.events import LEAVE_ADDED
+from clinic.shared.outbox import DomainEvent, OutboxWriter
 from clinic.shared.passwords import WeakPasswordError, hash_password
 from clinic.shared.tenancy import current_tenant
 
@@ -174,9 +176,13 @@ class AdminService:
                     .order_by(DoctorLeave.leave_date)
                 )
             ).all()
-        return [{"id": r.id, "date": r.leave_date, "reason": r.reason} for r in rows]
+        return [
+            {"id": r.id, "date": r.leave_date, "reason": r.reason, "branch_id": r.branch_id} for r in rows
+        ]
 
-    async def _booked_on(self, session: AsyncSession, doctor_id: UUID, day: date) -> list[Appointment]:
+    async def _booked_on(
+        self, session: AsyncSession, doctor_id: UUID, day: date, branch_id: UUID | None
+    ) -> list[Appointment]:
         view = await self._settings.get()
         start = datetime.combine(day, time.min, tzinfo=view.tz)
         return list(
@@ -188,6 +194,7 @@ class AdminService:
                         Appointment.status == "booked",
                         Appointment.start_time >= start,
                         Appointment.start_time < start + timedelta(days=1),
+                        true() if branch_id is None else Appointment.branch_id == branch_id,
                     )
                     .order_by(Appointment.start_time)
                     .with_for_update()
@@ -196,25 +203,35 @@ class AdminService:
         )
 
     async def preview_leave(
-        self, principal: StaffPrincipal, doctor_id: UUID, day: date
+        self, principal: StaffPrincipal, doctor_id: UUID, day: date, branch_id: UUID | None = None
     ) -> list[AppointmentOut]:
         view = await self._settings.get()
         async with tenant_session(self._session_factory) as session:
-            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
+            await self._leave_doctor(session, principal, doctor_id, branch_id)
             return await appointment_rows(
-                session, await self._booked_on(session, doctor_id, day), view, self._clock()
+                session, await self._booked_on(session, doctor_id, day, branch_id), view, self._clock()
             )
 
     async def create_leave(
-        self, principal: StaffPrincipal, doctor_id: UUID, day: date, reason: str, confirm_affected: bool
+        self,
+        principal: StaffPrincipal,
+        doctor_id: UUID,
+        day: date,
+        reason: str,
+        confirm_affected: bool,
+        branch_id: UUID | None = None,
     ) -> tuple[dict[str, Any], list[AppointmentOut]]:
-        """E6-S3-AC3: affected bookings are listed first; once confirmed they are cancelled and notified."""
+        """E6-S3-AC3: affected bookings are listed first; once confirmed they are cancelled and notified.
+
+        Without a branch the leave covers every branch (E01-S04-AC3), so the caller must manage them all;
+        with one it covers that branch's bookings and needs only that branch.
+        """
         view = await self._settings.get()
         now = self._clock()
         async with tenant_session(self._session_factory) as session:
             # FOR UPDATE, not a weaker lock: it waits for the bookings under way (lock order in booking.py).
-            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
-            affected = await self._booked_on(session, doctor_id, day)
+            await self._leave_doctor(session, principal, doctor_id, branch_id)
+            affected = await self._booked_on(session, doctor_id, day, branch_id)
             if affected and not confirm_affected:
                 rows = await appointment_rows(session, affected, view, now)
                 raise OperationRefusedError(
@@ -230,7 +247,11 @@ class AdminService:
             ):
                 raise OperationRefusedError("CONFLICT", "Leave is already recorded for that day.")
             leave = DoctorLeave(
-                doctor_id=doctor_id, leave_date=day, reason=reason, created_by=principal.user_id
+                doctor_id=doctor_id,
+                leave_date=day,
+                branch_id=branch_id,
+                reason=reason,
+                created_by=principal.user_id,
             )
             session.add(leave)
             patients = {
@@ -257,18 +278,39 @@ class AdminService:
                         now=now,
                     )
             await session.flush()
+            starts_at = datetime.combine(day, time.min, tzinfo=view.tz)
+            OutboxWriter(session, current_tenant()).add(
+                DomainEvent.of(
+                    LEAVE_ADDED,
+                    doctor_id,
+                    {
+                        "doctor_id": doctor_id,
+                        "leave_id": leave.id,
+                        "starts_at": starts_at,
+                        "ends_at": starts_at + timedelta(days=1),
+                    },
+                )
+            )
             self._audit(
-                session, principal, "doctor.leave", {"doctor_id": str(doctor_id), "cancelled": len(affected)}
+                session,
+                principal,
+                "doctor.leave",
+                {
+                    "doctor_id": str(doctor_id),
+                    "branch_id": None if branch_id is None else str(branch_id),
+                    "cancelled": len(affected),
+                },
             )
             cancelled = await appointment_rows(session, affected, view, now)
-            return {"id": leave.id, "date": leave.leave_date, "reason": leave.reason}, cancelled
+            saved = {"id": leave.id, "date": leave.leave_date, "reason": leave.reason, "branch_id": branch_id}
+            return saved, cancelled
 
     async def delete_leave(self, principal: StaffPrincipal, doctor_id: UUID, leave_id: UUID) -> None:
         async with tenant_session(self._session_factory) as session:
-            await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
             leave = await session.get(DoctorLeave, leave_id)
             if leave is None or leave.doctor_id != doctor_id:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Leave not found.")
+            await self._leave_doctor(session, principal, doctor_id, leave.branch_id)
             await session.delete(leave)
             self._audit(session, principal, "doctor.leave_delete", {"doctor_id": str(doctor_id)})
 
@@ -286,6 +328,22 @@ class AdminService:
         query = select(Doctor).where(Doctor.id == doctor_id, doctors_within(reach))
         doctor = await session.scalar(query.with_for_update() if lock else query)
         if doctor is None:
+            raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+        return doctor
+
+    async def _leave_doctor(
+        self, session: AsyncSession, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID | None
+    ) -> Doctor:
+        """The doctor, locked, for a leave: one at every branch needs them all, one at a branch needs that one
+        and a doctor who works there (another branch's is not found, as elsewhere)."""
+        if branch_id is None:
+            return await self._whole_doctor(session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id)
+        if not principal.access.reaches(Permission.DOCTORS_SCHEDULE_MANAGE, Place(branch_id)):
+            raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
+        doctor = await self._doctor(
+            session, principal, Permission.DOCTORS_SCHEDULE_MANAGE, doctor_id, lock=True
+        )
+        if branch_id not in await doctor_branches(session, doctor_id):
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor not found.")
         return doctor
 

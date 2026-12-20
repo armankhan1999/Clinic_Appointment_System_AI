@@ -191,7 +191,8 @@ export type AffectedBooking = z.infer<typeof affectedBookingSchema>;
 export const rosterPreviewSchema = z.object({ affected: z.array(affectedBookingSchema) });
 export const rosterSavedSchema = z.object({ roster: rosterSchema, queued: z.array(affectedBookingSchema) });
 
-export const leaveSchema = z.object({ id: z.string(), date: z.string(), reason: z.string() });
+/** `branch_id` null: the leave covers every branch the doctor works at. */
+export const leaveSchema = z.object({ id: z.string(), date: z.string(), reason: z.string(), branch_id: z.string().nullish() });
 export type Leave = z.infer<typeof leaveSchema>;
 
 export const leaveListSchema = z.object({ items: z.array(leaveSchema) });

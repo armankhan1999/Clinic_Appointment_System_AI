@@ -14,6 +14,7 @@ import { Button } from "@slotsense/ui/button";
 import { Checkbox } from "@slotsense/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@slotsense/ui/field";
 import { Input } from "@slotsense/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
 import { createLeave, deleteLeave, getLeaves, previewLeave } from "@/lib/api/endpoints";
 import { applyApiFieldErrors, matchApiFields } from "@slotsense/api-client/field-errors";
 import { isApiError } from "@slotsense/api-client/errors";
@@ -21,9 +22,12 @@ import { appointmentSchema, type Appointment, type Leave } from "@/lib/api/schem
 import { useClinicToday } from "@/lib/clinic-today";
 import { formatLongDate } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
+import { useSession } from "@/lib/session";
 import { LEAVE_REASON_MAX, leaveFormSchema, type LeaveForm } from "@/lib/validation/forms";
 
-type Review = { date: string; reason: string; affected: Appointment[] };
+const ALL_BRANCHES = "all";
+
+type Review = { date: string; reason: string; branchId?: string; affected: Appointment[] };
 
 const affectedFromConflict = z.object({ affected: z.array(appointmentSchema) });
 
@@ -50,6 +54,11 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
   const [review, setReview] = useState<Review | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [removing, setRemoving] = useState<Leave | null>(null);
+  const [scope, setScope] = useState(ALL_BRANCHES);
+  const branches = useSession().data?.branches ?? [];
+  const branchId = scope === ALL_BRANCHES ? undefined : scope;
+  const branchName = (id: string | null | undefined) =>
+    id ? (branches.find((branch) => branch.id === id)?.name ?? "One branch") : "All branches";
 
   const leaves = useQuery({
     queryKey: queryKeys.leaves(doctorId),
@@ -59,17 +68,22 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
   const form = useForm<LeaveForm>({ resolver: zodResolver(leaveFormSchema), defaultValues: { date: "", reason: "" } });
 
   const preview = useMutation({
-    mutationFn: (values: LeaveForm) => previewLeave(doctorId, values.date),
+    mutationFn: (values: LeaveForm) => previewLeave(doctorId, values.date, branchId),
     onSuccess: (result, values) => {
       setAcknowledged(false);
-      setReview({ date: values.date, reason: values.reason.trim(), affected: result.affected });
+      setReview({ date: values.date, reason: values.reason.trim(), branchId, affected: result.affected });
     },
     onError: (error) => applyApiFieldErrors(error, form.setError, { date: "date" }),
   });
 
   const create = useMutation({
     mutationFn: (input: Review) =>
-      createLeave(doctorId, { date: input.date, reason: input.reason, confirm_affected: input.affected.length > 0 }),
+      createLeave(doctorId, {
+        date: input.date,
+        reason: input.reason,
+        confirm_affected: input.affected.length > 0,
+        ...(input.branchId ? { branch_id: input.branchId } : {}),
+      }),
     onSuccess: async (result) => {
       const count = result.cancelled.length;
       notify({
@@ -134,6 +148,25 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
                 <Input id="leave-date" type="date" min={today} aria-invalid={!!errors.date} {...form.register("date")} />
                 <FieldError errors={[errors.date]} />
               </Field>
+              {branches.length > 1 ? (
+                <Field>
+                  <FieldLabel htmlFor="leave-branch">Where</FieldLabel>
+                  <Select value={scope} onValueChange={setScope}>
+                    <SelectTrigger id="leave-branch" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL_BRANCHES}>All branches</SelectItem>
+                      {branches.map((branch) => (
+                        <SelectItem key={branch.id} value={branch.id}>
+                          {branch.name} only
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>Leave at every branch needs admin rights at each branch the doctor works at.</FieldDescription>
+                </Field>
+              ) : null}
               <Field data-invalid={!!errors.reason}>
                 <FieldLabel htmlFor="leave-reason">Reason (sent to affected patients)</FieldLabel>
                 <Input
@@ -157,6 +190,7 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
           <div className="space-y-4">
             <p className="text-title">
               {doctorName} off on <span className="font-bold">{formatLongDate(review.date)}</span>
+              {branches.length > 1 ? ` (${branchName(review.branchId)})` : null}
             </p>
             {review.affected.length === 0 ? (
               <p className="text-muted-foreground">No booked appointments on this day, so nobody needs to be told.</p>
@@ -225,6 +259,7 @@ export function LeaveManager({ doctorId, doctorName }: { doctorId: string; docto
               <li key={leave.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
                   <p className="font-semibold">{formatLongDate(leave.date)}</p>
+                  {branches.length > 1 ? <p className="text-body-sm">{branchName(leave.branch_id)}</p> : null}
                   {leave.reason ? <p className="text-body-sm text-muted-foreground">{leave.reason}</p> : null}
                 </div>
                 <Button variant="ghost" size="sm" aria-label={`Remove leave on ${formatLongDate(leave.date)}`} onClick={() => setRemoving(leave)}>

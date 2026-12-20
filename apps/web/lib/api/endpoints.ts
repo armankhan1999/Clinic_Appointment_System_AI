@@ -128,13 +128,17 @@ export const saveRoster = (
 export const getLeaves = (doctorId: string, signal?: AbortSignal) =>
   apiRequest(`/doctors/${encodeURIComponent(doctorId)}/leaves`, leaveListSchema, { signal });
 
-export const previewLeave = (doctorId: string, date: string) =>
+/** `branchId` limits the leave to one branch; without it the leave covers every branch (E01-S04-AC3). */
+export const previewLeave = (doctorId: string, date: string, branchId?: string) =>
   apiRequest(`/doctors/${encodeURIComponent(doctorId)}/leaves/preview`, leavePreviewSchema, {
     method: "POST",
-    body: { date },
+    body: branchId ? { date, branch_id: branchId } : { date },
   });
 
-export const createLeave = (doctorId: string, input: { date: string; reason: string; confirm_affected: boolean }) =>
+export const createLeave = (
+  doctorId: string,
+  input: { date: string; reason: string; confirm_affected: boolean; branch_id?: string },
+) =>
   apiRequest(`/doctors/${encodeURIComponent(doctorId)}/leaves`, leaveCreatedSchema, {
     method: "POST",
     body: input,

@@ -61,6 +61,7 @@ class DoctorPatch(PatchBody):
 
 class LeaveDay(RequestBody):
     date: IsoDate
+    branch_id: Identifier | None = None  # none: every branch the doctor works at (E01-S04-AC3)
 
 
 class LeaveIn(LeaveDay):
@@ -182,14 +183,14 @@ async def list_leaves(doctor_id: UUID, principal: DoctorManager, api: Api) -> It
 async def preview_leave(
     doctor_id: UUID, body: LeaveDay, principal: RosterManager, api: Api
 ) -> dict[str, list[AppointmentOut]]:
-    return {"affected": await api.admin.preview_leave(principal, doctor_id, body.date)}
+    return {"affected": await api.admin.preview_leave(principal, doctor_id, body.date, body.branch_id)}
 
 
 @router.post("/doctors/{doctor_id}/leaves", status_code=201)
 @endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def create_leave(doctor_id: UUID, body: LeaveIn, principal: RosterManager, api: Api) -> dict[str, Any]:
     leave, cancelled = await api.admin.create_leave(
-        principal, doctor_id, body.date, body.reason, body.confirm_affected
+        principal, doctor_id, body.date, body.reason, body.confirm_affected, body.branch_id
     )
     return {"leave": leave, "cancelled": cancelled}
 
