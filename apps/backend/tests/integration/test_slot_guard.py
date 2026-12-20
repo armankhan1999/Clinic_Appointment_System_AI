@@ -44,6 +44,10 @@ BOOK_AS = text(
     "case when :status = 'cancelled' then now() end, case when :status = 'cancelled' then 'patient' end, "
     ":overbook, case when :overbook then cast(:staff as uuid) end, case when :overbook then 'emergency' end)"
 )
+SECOND_BRANCH = text(
+    "insert into branches (id, code, name, kind, address, city, state_code, pincode, phone) "
+    "values (:x, 'north', 'North', 'clinic', '12 MG Road', 'Pune', 'MH', '411001', '+912000000001')"
+)
 HOLD = text(
     "insert into slot_holds (branch_id, doctor_id, start_time, end_time, kind, expires_at, idempotency_key) "
     "values (:branch, :doctor, :start, :end, :kind, now() + interval '15 minutes', "
@@ -158,6 +162,24 @@ async def test_every_status_that_holds_a_slot_blocks_it_and_the_others_do_not(
         assert await attempt(test_engine, schema, BOOK_AS, slot(start, status=status, overbook=False)) is None
         assert await attempt(test_engine, schema, BOOK, slot(start)) is None, status
         start += QUARTER
+
+
+async def test_one_doctor_cannot_be_booked_at_two_branches_at_once(
+    settings: Settings, clinic: None, test_engine: AsyncEngine
+) -> None:
+    """E01-S04-AC7 (CTL-24): the guard keys on the doctor, not the branch, so two bookings racing for the same
+    time at two branches cannot both commit, and an overlapping time at the other branch is refused too."""
+    schema = settings.db_test_schema
+    other = uuid.UUID("0190a5f2-0000-7000-8000-000000000299")
+    async with schema_tx(test_engine, schema, TENANT_1_ID) as conn:
+        await conn.execute(SECOND_BRANCH, {"x": other})
+    pair = await asyncio.gather(
+        attempt(test_engine, schema, BOOK, slot()), attempt(test_engine, schema, BOOK, slot(branch=other))
+    )
+    assert pair.count(None) == 1, pair
+    assert {name for name in pair if name is not None} <= set(DOUBLE_BOOKING_CONSTRAINTS), pair
+    overlap = await attempt(test_engine, schema, BOOK, slot(START + timedelta(minutes=5), branch=other))
+    assert overlap == "ex_appointments_no_overlap"
 
 
 async def test_a_slot_goes_to_the_waitlist_or_to_a_booking_never_to_both(
