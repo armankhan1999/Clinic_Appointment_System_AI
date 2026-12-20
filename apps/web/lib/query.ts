@@ -36,6 +36,8 @@ export const queryKeys = {
   holidays: (year: string) => ["holidays", year] as const,
   holidaysAll: ["holidays"] as const,
   feeItems: ["fee-items"] as const,
+  earliest: (departmentId: string, nearBranchId: string | null, language: string | null) =>
+    ["availability-earliest", departmentId, nearBranchId, language] as const,
 };
 
 export function makeQueryClient(): QueryClient {

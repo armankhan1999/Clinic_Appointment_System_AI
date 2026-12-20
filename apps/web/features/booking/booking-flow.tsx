@@ -23,8 +23,14 @@ import type { Appointment, PatientRef, Slot } from "@/lib/api/schemas";
 import { useClinicToday } from "@/lib/clinic-today";
 import { formatLongDate, isIsoDate } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
+import { useSession } from "@/lib/session";
 import { newPatientSchema, phoneLookupSchema, type NewPatientForm, type PhoneLookupForm } from "@/lib/validation/forms";
 import { cn } from "@slotsense/ui/utils";
+
+import { EarliestSearch, type PickedSlot } from "./earliest-search";
+
+/** Plan feature that brings the earliest-time search across branches (E01-S08). */
+const CHAIN_FEATURE = "F1.chain";
 
 const NEW_PATIENT_API_FIELDS = {
   "patient.full_name": "full_name",
@@ -313,6 +319,14 @@ export function BookingFlow() {
   const [registering, setRegistering] = useState(false);
   const [flowKey, setFlowKey] = useState(0);
   const [attempt, setAttempt] = useState<{ date: string; timeLabel: string } | null>(null);
+  const session = useSession();
+  const pickEarliest = (picked: PickedSlot) => {
+    setDoctorId(picked.doctorId);
+    setDate(picked.date);
+    setSlot({ start: picked.start, time_label: picked.timeLabel });
+    setSlotNotice(null);
+    document.getElementById("step-time")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const newPatient = useForm<NewPatientForm>({
     resolver: zodResolver(newPatientSchema),
@@ -403,6 +417,7 @@ export function BookingFlow() {
     <>
       <PageHeader title="Book an appointment" description="For patients at the desk or on the phone." />
       <div className="space-y-6">
+        {session.data?.entitlements.includes(CHAIN_FEATURE) ? <EarliestSearch session={session.data} onPick={pickEarliest} /> : null}
         <Step id="step-doctor" title="Doctor and day">
           <RefetchNotice query={doctors} what="the doctor list" />
           {doctors.isLoadingError ? (
