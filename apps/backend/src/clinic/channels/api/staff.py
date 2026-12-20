@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr
 
 from clinic.channels.app.channel_accounts import AccountView, WhatsAppSignup
 from clinic.channels.app.inbox import ConversationView, InboxFilters, InboxItem
+from clinic.channels.app.templates import TemplateView, Version
 from clinic.channels.wiring import StaffChannels
 from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
@@ -21,7 +22,7 @@ from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.pagination import CursorQuery
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import PlainText, RequestBody
+from clinic.shared.api.schemas import PlainText, QueryParams, RequestBody
 
 router = APIRouter(tags=["channels"], route_class=StrictRoute)
 
@@ -64,6 +65,50 @@ class InboxParams(CursorQuery):
     status: Literal["open", "claimed", "waiting"] = "waiting"
     mine: bool = False
     branch_id: UUID | None = None
+
+
+TemplateName = Annotated[str, Field(min_length=2, max_length=40, pattern=r"^[a-z_]+$")]
+VariableName = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]*$")]
+
+
+class TemplateVersionIn(RequestBody):
+    locale: Literal["en", "hi"]
+    body_text: PlainText = Field(min_length=1, max_length=1024)
+    variables: list[VariableName] = Field(default_factory=list, max_length=20)
+
+
+class TemplateIn(RequestBody):
+    channel_account_id: UUID
+    name: TemplateName
+    category: Literal["utility", "authentication", "marketing"]
+    versions: list[TemplateVersionIn] = Field(min_length=1, max_length=2)
+
+
+class TemplateParams(QueryParams):
+    channel_account_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class TemplateOut:
+    id: UUID
+    channel_account_id: UUID
+    name: str
+    locale: str
+    category: str
+    body_text: str
+    variables: list[str]
+    approval_status: str
+    rejected_reason: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class TemplatesOut:
+    items: list[TemplateOut]
+
+
+def template_out(view: TemplateView) -> TemplateOut:
+    return TemplateOut(**{**asdict(view), "variables": list(view.variables)})
 
 
 class ReplyIn(RequestBody):
@@ -313,3 +358,48 @@ async def reply_in_conversation(
         principal, conversation_id, body.text, origin_of(request), idempotency_key=key
     )
     return QueuedOut(message_id)
+
+
+# --- message templates ---
+
+
+@router.get("/message-templates")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_message_templates(
+    query: Annotated[TemplateParams, Query()], principal: ChannelReader, channels: Channels
+) -> TemplatesOut:
+    views = await channels.templates.list(principal, query.channel_account_id)
+    return TemplatesOut([template_out(view) for view in views])
+
+
+@router.get("/message-templates/{template_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def get_message_template(
+    template_id: UUID, request: Request, principal: ChannelReader, channels: Channels
+) -> TemplateOut:
+    return template_out(await channels.templates.get(principal, template_id, origin_of(request)))
+
+
+@router.post("/message-templates", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
+async def create_message_templates(
+    body: TemplateIn,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    response: Response,
+    principal: ChannelManager,
+    channels: Channels,
+) -> TemplatesOut:
+    versions = [Version(v.locale, v.body_text, tuple(v.variables)) for v in body.versions]
+    created = await channels.templates.create(
+        principal,
+        body.channel_account_id,
+        body.name,
+        body.category,
+        versions,
+        origin_of(request),
+        idempotency_key=key,
+    )
+    if created.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return TemplatesOut([template_out(view) for view in created.items])

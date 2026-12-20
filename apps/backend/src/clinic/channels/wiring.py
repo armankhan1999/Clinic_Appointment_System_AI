@@ -13,6 +13,7 @@ from clinic.channels.app.delivery import Deliveries
 from clinic.channels.app.inbox import Inbox
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.app.ports import ChannelSender, NotConnectedSender
+from clinic.channels.app.templates import Templates
 from clinic.channels.infra.telegram import TelegramBotApi, TelegramSender
 from clinic.channels.infra.whatsapp.cloud import WhatsAppCloudSender
 from clinic.compliance.infra.consents import SqlConsents
@@ -60,6 +61,7 @@ class StaffChannels:
 
     accounts: ChannelAccounts
     inbox: Inbox
+    templates: Templates
     closers: tuple[Closer, ...]
 
 
@@ -85,4 +87,4 @@ def staff_channels(
         clock=clock,
     )
     inbox = Inbox(sessions, crypto, outbound, audit, cursor_secret, clock=clock)
-    return StaffChannels(accounts, inbox, (telegram.aclose,))
+    return StaffChannels(accounts, inbox, Templates(sessions, audit), (telegram.aclose,))

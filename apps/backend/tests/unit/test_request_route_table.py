@@ -276,6 +276,10 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/conversations/{conversation_id}/claim",
     "POST /api/v1/conversations/{conversation_id}/release",
     "POST /api/v1/conversations/{conversation_id}/messages",
+    # E03-S04: message templates per purpose and language
+    "GET /api/v1/message-templates",
+    "GET /api/v1/message-templates/{template_id}",
+    "POST /api/v1/message-templates",
 }
 
 
