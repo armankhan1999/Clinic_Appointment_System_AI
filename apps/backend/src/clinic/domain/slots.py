@@ -1,6 +1,6 @@
 """Appointment slots from weekly schedules (FR-03, GAP-09, GAP-14, GAP-35). Pure functions, no I/O."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
@@ -77,11 +77,21 @@ def free_slots(
     leave_days: set[date],
     now: datetime,
     window: DateWindow,
+    branch_leave: Collection[tuple[date, UUID]] = (),
 ) -> list[Slot]:
-    """Schedule minus leave (E2-S4-AC3), booked intervals, past starts and days outside the window."""
+    """Schedule minus leave (E2-S4-AC3), booked intervals, past starts and days outside the window.
+
+    `leave_days` are leave at every branch; `branch_leave` holds (day, branch) for leave at one branch, which
+    takes away only that branch's slots (E01-S04-AC3)."""
     if not window.contains(day) or day in leave_days:
         return []
-    return [slot for slot in day_slots(blocks, day, tz) if slot.start > now and not overlaps(slot, busy)]
+    return [
+        slot
+        for slot in day_slots(blocks, day, tz)
+        if slot.start > now
+        and (slot.branch_id is None or (day, slot.branch_id) not in branch_leave)
+        and not overlaps(slot, busy)
+    ]
 
 
 def part_of_day(clock: time, *, morning_end: time, afternoon_end: time) -> PartOfDay:

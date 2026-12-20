@@ -153,7 +153,7 @@
 <ul>
   <li><b>Primary key:</b> <code>pk_doctor_leaves (id)</code></li>
   <li><b>Unique:</b> <code>uq_doctor_leaves_tenant_id_id (tenant_id, id)</code></li>
-  <li><b>Unique:</b> <code>ux_doctor_leaves_full_day (tenant_id, doctor_id, leave_date) WHERE from_time IS NULL</code> &mdash; replaces <code>uq_doctor_leaves_doctor_id_leave_date</code></li>
+  <li><b>Unique:</b> <code>ux_doctor_leaves_branch_day (tenant_id, doctor_id, leave_date, branch_id) NULLS NOT DISTINCT WHERE from_time IS NULL</code> &mdash; revision 0032; replaces ux_doctor_leaves_full_day (0011), which replaced <code>uq_doctor_leaves_doctor_id_leave_date</code>. branch_id NULL is leave at every branch; the leave service refuses an all-branch leave on a day that has any other leave, under the doctor row lock</li>
   <li><b>Check:</b> <code>ck_doctor_leaves_part_day CHECK ((from_time IS NULL) = (to_time IS NULL) AND (to_time IS NULL OR to_time &gt; from_time))</code></li>
   <li><b>Foreign key:</b> <code>(tenant_id, doctor_id)</code> &rarr; <a href="#tbl-doctors"><code>doctors</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>
   <li><b>Foreign key:</b> <code>(tenant_id, created_by)</code> &rarr; <a href="#tbl-staff_users"><code>staff_users</code></a> <code>(tenant_id, id)</code> ON DELETE RESTRICT</li>

@@ -612,7 +612,7 @@ c from_time | time | Y | | new; both NULL means the whole day
 c to_time | time | Y | | new
 pk pk_doctor_leaves (id)
 uq uq_doctor_leaves_tenant_id_id (tenant_id, id)
-uq ux_doctor_leaves_full_day (tenant_id, doctor_id, leave_date) WHERE from_time IS NULL -- replaces {{uq_doctor_leaves_doctor_id_leave_date}}
+uq ux_doctor_leaves_branch_day (tenant_id, doctor_id, leave_date, branch_id) NULLS NOT DISTINCT WHERE from_time IS NULL -- revision 0032; replaces ux_doctor_leaves_full_day (0011), which replaced {{uq_doctor_leaves_doctor_id_leave_date}}. branch_id NULL is leave at every branch; the leave service refuses an all-branch leave on a day that has any other leave, under the doctor row lock
 ck ck_doctor_leaves_part_day CHECK ((from_time IS NULL) = (to_time IS NULL) AND (to_time IS NULL OR to_time > from_time))
 fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
 fk tenant_id, created_by -> staff_users(tenant_id, id) restrict

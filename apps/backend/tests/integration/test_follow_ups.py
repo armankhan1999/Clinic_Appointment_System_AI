@@ -116,10 +116,15 @@ async def test_round_trip_and_a_self_approved_answer_stops_the_upgrade_until_it_
     schema, x = settings.db_test_schema, uuid.uuid7()
     at_head = await schema_objects(settings, schema)
     try:
+        run_alembic(settings, "downgrade", "0031")
+        at_0031 = await schema_objects(settings, schema)
+        swapped = at_head ^ at_0031
+        assert swapped, "0032 changes the leave key"
+        assert all("ux_doctor_leaves_" in line for line in swapped), "0032 swaps the leave key only"
         run_alembic(settings, "downgrade", "0030")
         at_0030 = await schema_objects(settings, schema)
-        assert at_0030 < at_head
-        assert all(CLAIMED_INDEX in line for line in at_head - at_0030), "0031 adds its index only"
+        assert at_0030 < at_0031
+        assert all(CLAIMED_INDEX in line for line in at_0031 - at_0030), "0031 adds its index only"
         run_alembic(settings, "downgrade", "0027")
         at_0027 = await schema_objects(settings, schema)
         run_alembic(settings, "downgrade", "0026")

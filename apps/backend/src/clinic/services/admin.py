@@ -240,11 +240,18 @@ class AdminService:
                     "Confirm to cancel them and notify patients.",
                     {"affected": _APPOINTMENTS.dump_python(rows, mode="json")},
                 )
-            if await session.scalar(
-                select(DoctorLeave.id).where(
-                    DoctorLeave.doctor_id == doctor_id, DoctorLeave.leave_date == day
-                )
-            ):
+            # Under the doctor row lock: one leave per branch and day, and an all-branch leave alone on its
+            # day (revision 0032 keys the first; the second is not expressible as a unique key).
+            on_leave = set(
+                (
+                    await session.scalars(
+                        select(DoctorLeave.branch_id).where(
+                            DoctorLeave.doctor_id == doctor_id, DoctorLeave.leave_date == day
+                        )
+                    )
+                ).all()
+            )
+            if on_leave and (branch_id is None or None in on_leave or branch_id in on_leave):
                 raise OperationRefusedError("CONFLICT", "Leave is already recorded for that day.")
             leave = DoctorLeave(
                 doctor_id=doctor_id,

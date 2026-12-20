@@ -118,7 +118,7 @@ REFUSED = (
     (
         "a second whole-day leave",
         "insert into doctor_leaves (doctor_id, leave_date) values (:doctor, '2030-02-01')",
-        "ux_doctor_leaves_full_day",
+        "ux_doctor_leaves_branch_day",
     ),
     (
         "half of a part-day leave",

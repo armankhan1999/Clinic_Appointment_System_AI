@@ -365,11 +365,13 @@ class DoctorLeave(Base):
         _tenant_fk("doctor_leaves", "branch_id", "branches", ondelete="RESTRICT"),
         _tenant_fk("doctor_leaves", "created_by", "staff_users"),
         Index(
-            "ux_doctor_leaves_full_day",
+            "ux_doctor_leaves_branch_day",  # revision 0032; branch_id NULL is the leave at every branch
             "tenant_id",
             "doctor_id",
             "leave_date",
+            "branch_id",
             unique=True,
+            postgresql_nulls_not_distinct=True,
             postgresql_where=text("from_time IS NULL"),
         ),
     )

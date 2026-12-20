@@ -39,8 +39,9 @@ class DoctorCalendar:
     doctor_id: UUID
     doctor_name: str
     blocks: tuple[ScheduleBlock, ...]
-    leave_days: frozenset[date]
+    leave_days: frozenset[date]  # leave at every branch
     busy: tuple[tuple[datetime, datetime], ...]
+    branch_leave: frozenset[tuple[date, UUID]] = frozenset()  # (day, branch) of leave at one branch
 
     def works_on(self, day: date) -> bool:
         return any(block.weekday == day.weekday() for block in self.blocks)
@@ -48,7 +49,14 @@ class DoctorCalendar:
     def grid_on(self, day: date, tz: ZoneInfo, now: datetime, window: DateWindow) -> list[Slot]:
         """Bookable slots ignoring existing bookings: schedule, leave, window and now still apply."""
         return free_slots(
-            self.blocks, day, tz, busy=(), leave_days=set(self.leave_days), now=now, window=window
+            self.blocks,
+            day,
+            tz,
+            busy=(),
+            leave_days=set(self.leave_days),
+            now=now,
+            window=window,
+            branch_leave=self.branch_leave,
         )
 
     def is_taken(self, slot: Slot) -> bool:
@@ -56,7 +64,14 @@ class DoctorCalendar:
 
     def free_on(self, day: date, tz: ZoneInfo, now: datetime, window: DateWindow) -> list[Slot]:
         return free_slots(
-            self.blocks, day, tz, busy=self.busy, leave_days=set(self.leave_days), now=now, window=window
+            self.blocks,
+            day,
+            tz,
+            busy=self.busy,
+            leave_days=set(self.leave_days),
+            now=now,
+            window=window,
+            branch_leave=self.branch_leave,
         )
 
     def next_days_with_slots(
@@ -81,8 +96,9 @@ async def load_calendar(
 ) -> DoctorCalendar | None:
     """None when the doctor does not exist or is inactive (E2-S1-AC2).
 
-    `rosters` limits the roster to what a staff member may book (P3-S05-AC2). Leave and bookings always count
-    in full: a doctor is not free because another branch has them.
+    `rosters` limits the roster to what a staff member may book (P3-S05-AC2). Bookings always count in full: a
+    doctor is not free because another branch has them. Leave counts where it is: at every branch when it
+    names none, otherwise only at its branch (E01-S04-AC3).
     """
     doctor = await session.get(Doctor, doctor_id)
     if doctor is None or not doctor.active:
@@ -92,8 +108,8 @@ async def load_calendar(
     )
     schedules = (await session.scalars(schedule_query)).all()
     leaves = (
-        await session.scalars(
-            select(DoctorLeave.leave_date).where(
+        await session.execute(
+            select(DoctorLeave.leave_date, DoctorLeave.branch_id).where(
                 DoctorLeave.doctor_id == doctor_id,
                 DoctorLeave.leave_date.between(window.first, window.last),
             )
@@ -117,7 +133,8 @@ async def load_calendar(
         blocks=tuple(
             ScheduleBlock(s.weekday, s.start_time, s.end_time, s.slot_minutes, s.branch_id) for s in schedules
         ),
-        leave_days=frozenset(leaves),
+        leave_days=frozenset(day for day, branch in leaves if branch is None),
+        branch_leave=frozenset((day, branch) for day, branch in leaves if branch is not None),
         busy=tuple((row[0], row[1]) for row in booked),
     )
 
