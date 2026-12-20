@@ -90,3 +90,49 @@ async def test_an_error_reply_names_this_hospitals_phone_or_none() -> None:
         assert last.phone == "+911"
     with tenant_scope(tenant(SOUTH)):
         assert service.last_known() is None
+
+
+class BranchSettings(StoredSettings):
+    """Branch reads add the branch's cut-off to the hospital's settings."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        super().__init__(clock)
+        self.cutoffs: dict[UUID, int] = {}
+        self.branch_reads: list[UUID] = []
+
+    async def _load_branch(self, branch_id: UUID) -> ClinicSettingsView:
+        self.branch_reads.append(branch_id)
+        return replace(await self._load(), cutoff_minutes=self.cutoffs.get(branch_id, BASE.cutoff_minutes))
+
+
+WHITEFIELD, KORAMANGALA = UUID(int=10), UUID(int=11)
+
+
+async def cutoff(service: ClinicSettingsService, tenant_id: UUID, branch_id: UUID | None) -> int:
+    with tenant_scope(tenant(tenant_id)):
+        return (await service.get(branch_id)).cutoff_minutes
+
+
+async def test_each_branch_has_its_own_entry_next_to_the_hospitals() -> None:
+    """P2-S06-AC1: one branch's override never answers for another branch or for the hospital."""
+    service = BranchSettings(lambda: 0.0)
+    service.cutoffs[WHITEFIELD] = 60
+    assert await cutoff(service, NORTH, WHITEFIELD) == 60
+    assert await cutoff(service, NORTH, KORAMANGALA) == 120
+    assert await cutoff(service, NORTH, None) == 120
+    assert await cutoff(service, NORTH, WHITEFIELD) == 60
+    assert service.branch_reads == [WHITEFIELD, KORAMANGALA]
+
+
+async def test_invalidate_drops_every_entry_of_that_tenant_only() -> None:
+    """P2-S06-AC5: a change is used at once in this process, not after the cache time."""
+    service = BranchSettings(lambda: 0.0)
+    await cutoff(service, NORTH, WHITEFIELD)
+    await cutoff(service, NORTH, None)
+    await cutoff(service, SOUTH, None)
+    service.cutoffs[WHITEFIELD] = 45
+    service.invalidate(NORTH)
+    assert await cutoff(service, NORTH, WHITEFIELD) == 45
+    await cutoff(service, NORTH, None)
+    await cutoff(service, SOUTH, None)
+    assert service.reads == [NORTH, NORTH, SOUTH, NORTH, NORTH], "SOUTH stays cached"

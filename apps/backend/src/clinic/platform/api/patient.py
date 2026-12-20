@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from clinic.platform.api.csp_reports import CspViolations
 from clinic.platform.app.patient_site import PatientSites
 from clinic.platform.domain.patient_site import HostedTenant
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.observability import bind_entry_point, new_request_id, request_id_var
 from clinic.shared.problems import route_label
@@ -70,6 +71,7 @@ class TenantView(BaseModel):
 
 
 @router.get("/tenant")
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="P")
 async def get_tenant(tenant: Tenant, api: Api) -> TenantView:
     profile = await api.sites.profile()
     return TenantView(

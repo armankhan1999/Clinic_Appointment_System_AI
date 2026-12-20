@@ -17,6 +17,7 @@ from clinic.identity.api.deps import requires
 from clinic.identity.contracts import Permission, StaffPrincipal
 from clinic.services.admin import Block, DoctorOut, StaffUserOut
 from clinic.services.staff_ops import AppointmentOut
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import Phase1Route
 from clinic.shared.api.schemas import (
     ClockTime,
@@ -184,21 +185,25 @@ def _blocks(blocks: list[Block]) -> ScheduleIO:
 
 
 @router.post("/doctors", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def create_doctor(body: DoctorIn, principal: DoctorManager, api: Api) -> DoctorOut:
     return await api.admin.create_doctor(principal, body.name, body.specialty)
 
 
 @router.patch("/doctors/{doctor_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def update_doctor(doctor_id: UUID, body: DoctorPatch, principal: DoctorManager, api: Api) -> DoctorOut:
     return await api.admin.update_doctor(principal, doctor_id, body.model_dump(exclude_unset=True))
 
 
 @router.get("/doctors/{doctor_id}/schedule")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_schedule(doctor_id: UUID, principal: DoctorManager, api: Api) -> ScheduleIO:
     return _blocks(await api.admin.schedule(principal, doctor_id))
 
 
 @router.put("/doctors/{doctor_id}/schedule")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def put_schedule(doctor_id: UUID, body: ScheduleIO, principal: RosterManager, api: Api) -> ScheduleIO:
     blocks = [
         Block(b.weekday, dt.time.fromisoformat(b.start), dt.time.fromisoformat(b.end), b.slot_minutes)
@@ -208,11 +213,13 @@ async def put_schedule(doctor_id: UUID, body: ScheduleIO, principal: RosterManag
 
 
 @router.get("/doctors/{doctor_id}/leaves")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def list_leaves(doctor_id: UUID, principal: DoctorManager, api: Api) -> Items[dict[str, Any]]:
     return Items(await api.admin.leaves(principal, doctor_id))
 
 
 @router.post("/doctors/{doctor_id}/leaves/preview")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="W")
 async def preview_leave(
     doctor_id: UUID, body: LeaveDay, principal: RosterManager, api: Api
 ) -> dict[str, list[AppointmentOut]]:
@@ -220,6 +227,7 @@ async def preview_leave(
 
 
 @router.post("/doctors/{doctor_id}/leaves", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def create_leave(doctor_id: UUID, body: LeaveIn, principal: RosterManager, api: Api) -> dict[str, Any]:
     leave, cancelled = await api.admin.create_leave(
         principal, doctor_id, body.date, body.reason, body.confirm_affected
@@ -228,44 +236,52 @@ async def create_leave(doctor_id: UUID, body: LeaveIn, principal: RosterManager,
 
 
 @router.delete("/doctors/{doctor_id}/leaves/{leave_id}", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def delete_leave(doctor_id: UUID, leave_id: UUID, principal: RosterManager, api: Api) -> Response:
     await api.admin.delete_leave(principal, doctor_id, leave_id)
     return Response(status_code=204)
 
 
 @router.get("/faq")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def list_faq(principal: AnswerManager, api: Api, query: Annotated[PageQuery, Query()]) -> Page[FaqOut]:
     entries, total = await api.admin.faq(principal, query.page, query.page_size)
     return Page([_faq(e) for e in entries], query.page, query.page_size, total)
 
 
 @router.post("/faq", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def create_faq(body: FaqIn, principal: AnswerManager, api: Api) -> FaqOut:
     return _faq(await api.admin.save_faq(principal, None, body.model_dump()))
 
 
 @router.patch("/faq/{entry_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def update_faq(entry_id: UUID, body: FaqPatch, principal: AnswerManager, api: Api) -> FaqOut:
     return _faq(await api.admin.save_faq(principal, entry_id, body.model_dump(exclude_unset=True)))
 
 
 @router.delete("/faq/{entry_id}", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def delete_faq(entry_id: UUID, principal: AnswerManager, api: Api) -> Response:
     await api.admin.delete_faq(principal, entry_id)
     return Response(status_code=204)
 
 
 @router.get("/settings")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def get_settings(principal: SettingsReader, api: Api) -> dict[str, Any]:
     return await api.admin.get_settings(principal)
 
 
 @router.patch("/settings")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
 async def patch_settings(body: SettingsPatch, principal: SettingsWriter, api: Api) -> dict[str, Any]:
     return await api.admin.update_settings(principal, body.model_dump(exclude_unset=True))
 
 
 @router.get("/audit")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def audit(
     principal: AuditReader, api: Api, query: Annotated[AuditQuery, Query()]
 ) -> Page[dict[str, Any]]:
@@ -275,6 +291,7 @@ async def audit(
 
 
 @router.get("/metrics/weekly")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def weekly_metrics(
     principal: AnalyticsReader, api: Api, query: Annotated[WeekQuery, Query()]
 ) -> dict[str, Any]:
@@ -282,6 +299,7 @@ async def weekly_metrics(
 
 
 @router.get("/staff-users")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def list_staff_users(
     principal: StaffReader, api: Api, query: Annotated[PageQuery, Query()]
 ) -> Page[StaffUserOut]:
@@ -290,6 +308,7 @@ async def list_staff_users(
 
 
 @router.post("/staff-users", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="M")
 async def create_staff_user(body: StaffUserIn, principal: StaffManager, api: Api) -> StaffUserOut:
     return await api.admin.create_staff_user(
         principal, body.username, body.display_name, body.role, body.password
@@ -297,6 +316,7 @@ async def create_staff_user(body: StaffUserIn, principal: StaffManager, api: Api
 
 
 @router.patch("/staff-users/{user_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
 async def update_staff_user(
     user_id: UUID, body: StaffUserPatch, principal: StaffManager, api: Api
 ) -> StaffUserOut:
@@ -304,5 +324,6 @@ async def update_staff_user(
 
 
 @router.post("/staff-users/{user_id}/unlock")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
 async def unlock_staff_user(user_id: UUID, principal: StaffManager, api: Api) -> StaffUserOut:
     return await api.admin.unlock_staff_user(principal, user_id)

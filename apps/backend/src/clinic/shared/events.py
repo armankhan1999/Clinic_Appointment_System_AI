@@ -115,6 +115,7 @@ SESSION_REVOKED: Final = EventSchema(
     version=1,
     aggregate_type="staff_user",
     fields={"staff_user_id": "id", "extent": "code", "reason": "code"},
+    queues=("events",),
 )
 
 # The scheduler recorded a run of a recurring job for this tenant: the worker does it as the app role, or for
@@ -178,6 +179,33 @@ MESSAGE_STATUS_CHANGED: Final = EventSchema(
     queues=("notifications", "events"),
 )
 
+# Backend LLD 8.2 evt-tenant_settings_changed: every process drops its cached settings of the tenant. One
+# event per changed section; `scope` is `tenant` or `branch`, and `target_id` the tenant or the branch.
+TENANT_SETTINGS_CHANGED: Final = EventSchema(
+    type="tenant.settings_changed",
+    version=1,
+    aggregate_type="settings",
+    fields={"scope": "code", "target_id": "id", "section": "code"},
+    queues=("events",),
+)
+
+# Backend LLD 8.2 evt-branch_went_live and evt-branch_deactivated: the facility meter starts or stops
+# (E01-S11), channel routes open or close. `actor_id` is the staff user who approved it.
+BRANCH_WENT_LIVE: Final = EventSchema(
+    type="branch.went_live",
+    version=1,
+    aggregate_type="branch",
+    fields={"branch_id": "id", "effective_at": "time", "actor_id": "id"},
+    queues=("events",),
+)
+BRANCH_DEACTIVATED: Final = EventSchema(
+    type="branch.deactivated",
+    version=1,
+    aggregate_type="branch",
+    fields={"branch_id": "id", "effective_at": "time", "actor_id": "id"},
+    queues=("events",),
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -188,6 +216,9 @@ EVENTS: Final = registry(
     WEBHOOK_RECEIVED,
     MESSAGE_RECEIVED,
     MESSAGE_STATUS_CHANGED,
+    TENANT_SETTINGS_CHANGED,
+    BRANCH_WENT_LIVE,
+    BRANCH_DEACTIVATED,
 )
 
 

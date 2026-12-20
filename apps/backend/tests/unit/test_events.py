@@ -140,6 +140,7 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
     """Backend LLD 8.2, last column. Routing is part of the registration, so no event can be left without."""
     assert {key: schema.queues for key, schema in EVENTS.items()} == {
         ("appointment.booked", 1): ("events-ordered",),
+        ("session.revoked", 1): ("events",),
         ("job_run.started", 1): ("jobs",),
         ("maintenance_run.started", 1): ("jobs",),
         ("timer.fired", 1): ("jobs",),
@@ -147,6 +148,9 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("webhook.received", 1): ("inbox-messaging", "inbox-payments", "inbox-integration"),
         ("message.received", 1): ("agent-turns", "events-ordered"),
         ("message.status_changed", 1): ("notifications", "events"),
+        ("tenant.settings_changed", 1): ("events",),
+        ("branch.went_live", 1): ("events",),
+        ("branch.deactivated", 1): ("events",),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

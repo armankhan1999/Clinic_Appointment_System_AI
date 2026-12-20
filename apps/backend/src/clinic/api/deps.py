@@ -18,7 +18,10 @@ from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.app.staff_auth import StaffAuth, staff_context
 from clinic.identity.app.staff_directory import StaffDirectory
 from clinic.identity.domain.sign_in import is_platform_session
+from clinic.org.app.branches import Branches
+from clinic.org.app.departments import Departments
 from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.services.admin import AdminService
 from clinic.services.staff_auth import StaffAuthService, csrf_matches
 from clinic.services.staff_ops import StaffOpsService
@@ -49,6 +52,9 @@ class ApiServices:
     ops: StaffOpsService
     admin: AdminService
     login_limiter: RateLimiter
+    tenant_settings: TenantSettings
+    branches: Branches
+    departments: Departments
 
 
 def services(request: Request) -> ApiServices:

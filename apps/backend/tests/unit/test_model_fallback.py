@@ -283,7 +283,7 @@ class OnePatient(PatientService):
 
 
 class TenantSettings(ClinicSettingsService):
-    async def get(self) -> ClinicSettingsView:
+    async def get(self, branch_id: UUID | None = None) -> ClinicSettingsView:
         return VIEW
 
 

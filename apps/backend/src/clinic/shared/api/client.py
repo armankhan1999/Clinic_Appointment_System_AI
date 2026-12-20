@@ -4,6 +4,8 @@ import ipaddress
 
 from starlette.requests import HTTPConnection
 
+from clinic.shared.origin import Origin
+
 
 def client_key(request: HTTPConnection) -> str:
     """The browser's address: the Next.js rewrite on loopback appends it to X-Forwarded-For."""
@@ -16,3 +18,7 @@ def client_key(request: HTTPConnection) -> str:
     if from_proxy and forwarded:
         return forwarded.split(",")[-1].strip()
     return peer
+
+
+def origin_of(request: HTTPConnection) -> Origin:
+    return Origin(client_key(request), request.headers.get("User-Agent", "")[:300] or None)

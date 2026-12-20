@@ -23,6 +23,7 @@ from clinic.services.staff_ops import (
     PatientRefOut,
 )
 from clinic.services.staff_places import doctors_within
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import Phase1Route
 from clinic.shared.api.schemas import Identifier, Instant, IsoDate, PlainText, QueryParams, RequestBody
 from clinic.shared.api.validation import union_tag
@@ -125,6 +126,7 @@ class AvailabilityQuery(QueryParams):
 
 
 @router.get("/schedule")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def schedule(
     principal: AppointmentReader, api: Api, query: Annotated[ScheduleQuery, Query()]
 ) -> ScheduleOut:
@@ -138,17 +140,20 @@ class ClinicTodayOut:
 
 
 @router.get("/clinic/today")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def clinic_today(principal: SignedIn, api: Api) -> ClinicTodayOut:
     day, timezone = await api.ops.clinic_today()
     return ClinicTodayOut(day, timezone)
 
 
 @router.get("/attention")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def attention(principal: PanelReader, api: Api) -> AttentionPanelOut:
     return await api.ops.attention(principal)
 
 
 @router.get("/doctors")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def doctors(
     principal: DoctorReader, api: Api, query: Annotated[DoctorsQuery, Query()]
 ) -> Items[DoctorOut]:
@@ -162,6 +167,7 @@ async def doctors(
 
 
 @router.get("/availability")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def availability(
     principal: Booker, api: Api, query: Annotated[AvailabilityQuery, Query()]
 ) -> AvailabilityOut:
@@ -174,12 +180,14 @@ class PhoneLookupIn(RequestBody):
 
 
 @router.post("/patients/lookup")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def patients(body: PhoneLookupIn, principal: PatientFinder, api: Api) -> Items[PatientRefOut]:
     """Exact match on the normalised phone. A POST body keeps the number out of URLs and their logs (L1)."""
     return Items(await api.ops.find_patients(principal, body.phone))
 
 
 @router.post("/appointments", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="M")
 async def book(body: BookIn, principal: Booker, api: Api) -> AppointmentOut:
     if isinstance(body.patient, PatientById):
         return await api.ops.book(
@@ -196,11 +204,13 @@ async def book(body: BookIn, principal: Booker, api: Api) -> AppointmentOut:
 
 
 @router.post("/appointments/{appointment_id}/cancel")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
 async def cancel(appointment_id: UUID, body: CancelIn, principal: Canceller, api: Api) -> AppointmentOut:
     return await api.ops.cancel(principal, appointment_id, body.reason)
 
 
 @router.post("/appointments/{appointment_id}/attendance")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def attendance(
     appointment_id: UUID, body: AttendanceIn, principal: AttendanceMarker, api: Api
 ) -> AppointmentOut:
@@ -208,15 +218,18 @@ async def attendance(
 
 
 @router.post("/appointments/{appointment_id}/clear-attention")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def clear_attention(appointment_id: UUID, principal: AttentionClearer, api: Api) -> AppointmentOut:
     return await api.ops.clear_attention(principal, appointment_id)
 
 
 @router.post("/tickets/{ticket_id}/resolve")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def resolve_ticket(ticket_id: UUID, principal: TicketResolver, api: Api) -> dict[str, Any]:
     return await api.ops.resolve_ticket(principal, ticket_id)
 
 
 @router.post("/alerts/{alert_id}/acknowledge")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def acknowledge_alert(alert_id: UUID, principal: AlertAcknowledger, api: Api) -> dict[str, Any]:
     return await api.ops.acknowledge_alert(principal, alert_id)

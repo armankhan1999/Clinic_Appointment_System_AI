@@ -29,6 +29,7 @@ from pydantic import (
     ValidationError,
 )
 
+from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import NoQuery
 from clinic.shared.api.validation import rejected_fields, union_tag
 from clinic.shared.errors import PayloadTooLargeError, UnsupportedMediaTypeError, ValidationProblem
@@ -205,6 +206,7 @@ router = APIRouter()
 
 
 @router.post("/csp-reports", status_code=204)
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="P")
 async def receive_csp_reports(request: Request, _query: Annotated[NoQuery, Query()]) -> None:
     """The same answer on every host: the tenant is not looked up, so it cannot be learned here."""
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()

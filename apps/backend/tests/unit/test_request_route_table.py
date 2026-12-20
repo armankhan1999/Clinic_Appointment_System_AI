@@ -218,6 +218,25 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/staff",
     "GET /api/v1/staff/{staff_id}",
     "PUT /api/v1/staff/{staff_id}/roles",
+    # P2-S06: settings with branch overrides
+    "GET /api/v1/tenant/settings",
+    "PATCH /api/v1/tenant/settings",
+    "GET /api/v1/branches/{branch_id}/settings",
+    "PATCH /api/v1/branches/{branch_id}/settings",
+    # E01-S01, E01-S02: branches
+    "GET /api/v1/branches",
+    "GET /api/v1/branches/{branch_id}",
+    "PATCH /api/v1/branches/{branch_id}",
+    "POST /api/v1/branches",
+    "POST /api/v1/branches/{branch_id}/activate",
+    "POST /api/v1/branches/{branch_id}/deactivate",
+    # E01-S03: departments
+    "GET /api/v1/departments",
+    "GET /api/v1/departments/mapping-review",
+    "POST /api/v1/departments",
+    "PATCH /api/v1/departments/{department_id}",
+    "DELETE /api/v1/departments/{department_id}",
+    "POST /api/v1/departments/{department_id}/doctors",
 }
 
 
@@ -239,9 +258,11 @@ async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_
             continue
         path = "/".join(ANY_ID if part.startswith("{") else part for part in (context.path or "").split("/"))
         for method in context.methods or ():
-            answers = [await api.client.request(method, path, params={"nope": "1"})]
+            # Well-formed preconditions, so the answer is about the unknown field alone.
+            headers = {"If-Match": '"1"', "Idempotency-Key": "strict-probe-0001"}
+            answers = [await api.client.request(method, path, params={"nope": "1"}, headers=headers)]
             if method != "GET":
-                answers.append(await api.client.request(method, path, json={"nope": 1}))
+                answers.append(await api.client.request(method, path, json={"nope": 1}, headers=headers))
             for answer in answers:
                 assert answer.status_code == 422, f"{method} {context.path}: {answer.text}"
                 errors = {e["pointer"]: e["code"] for e in answer.json()["errors"]}

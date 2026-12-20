@@ -23,6 +23,7 @@ from .test_platform_schema import (
     P005_TABLES,
     P006_TABLES,
     P007_TABLES,
+    P009_TABLES,
     TENANT_1_ID,
     add_cluster,
     add_tenant,
@@ -212,7 +213,7 @@ async def test_p003_downgrade_drops_only_the_features_it_seeded(
     schema = settings.db_test_platform_schema
     async with on_schema(platform_engine, schema, autocommit=True) as conn:
         await conn.execute(
-            text("insert into plans (id, code, name) values (:id, 'hospital', 'Hospital')"),
+            text("insert into plans (id, code, name) values (:id, 'pilot', 'Pilot')"),
             {"id": uuid.uuid7()},
         )
     try:
@@ -220,9 +221,9 @@ async def test_p003_downgrade_drops_only_the_features_it_seeded(
             run_alembic(settings, "downgrade", "p002", history="platform")
         assert "p003 downgrade refused" in caught.value.stderr
         assert "'plans': 1" in caught.value.stderr
-        # p004 to p007 held no rows, so they stepped down before p003 refused.
+        # p004 to p009 held no rows of other tenants, so they stepped down before p003 refused.
         assert await _tables(platform_engine, schema) == (
-            EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES - P006_TABLES - P007_TABLES
+            EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
         )
 
         run_alembic(settings, "-x", "allow_data_loss=p003", "downgrade", "p002", history="platform")
@@ -255,16 +256,15 @@ async def test_p004_downgrade_keeps_unrouted_records_and_route_approvals(
         assert "p004 downgrade refused" in caught.value.stderr
         assert "'unrouted_webhooks': 1" in caught.value.stderr
         assert "5550001111" not in caught.value.stderr
-        # p005 to p007 held no rows, so they stepped down before p004 refused.
-        assert (
-            await _tables(platform_engine, schema)
-            == EXPECTED_PLATFORM_TABLES - P005_TABLES - P006_TABLES - P007_TABLES
+        # p005 to p009 held no rows of other tenants, so they stepped down before p004 refused.
+        assert await _tables(platform_engine, schema) == (
+            EXPECTED_PLATFORM_TABLES - P005_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
         )
 
         run_alembic(settings, "-x", "allow_data_loss=p004", "downgrade", "p003", history="platform")
         await platform_engine.dispose()
         assert await _tables(platform_engine, schema) == (
-            EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES - P006_TABLES - P007_TABLES
+            EXPECTED_PLATFORM_TABLES - P004_TABLES - P005_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
         )
         async with platform_engine.connect() as conn:
             columns = await conn.execute(
@@ -298,14 +298,16 @@ async def test_p005_downgrade_keeps_the_prompt_registry(
             run_alembic(settings, "downgrade", "p004", history="platform")
         assert "p005 downgrade refused" in caught.value.stderr
         assert "'prompt_versions': 1" in caught.value.stderr
-        # p006 and p007 held no rows, so they stepped down before p005 refused.
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P006_TABLES - P007_TABLES
+        # p006 to p009 held no rows of other tenants, so they stepped down before p005 refused.
+        assert (
+            await _tables(platform_engine, schema)
+            == EXPECTED_PLATFORM_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
+        )
 
         run_alembic(settings, "-x", "allow_data_loss=p005", "downgrade", "p004", history="platform")
         await platform_engine.dispose()
-        assert (
-            await _tables(platform_engine, schema)
-            == EXPECTED_PLATFORM_TABLES - P005_TABLES - P006_TABLES - P007_TABLES
+        assert await _tables(platform_engine, schema) == (
+            EXPECTED_PLATFORM_TABLES - P005_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
         )
         async with platform_engine.connect() as conn:
             left = await conn.scalar(
@@ -353,11 +355,14 @@ async def test_p006_downgrade_keeps_identities_and_restores_the_session_function
         assert "p006 downgrade refused" in caught.value.stderr
         assert "'staff_identities': 1" in caught.value.stderr
         assert "asha" not in caught.value.stderr
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P007_TABLES
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P007_TABLES - P009_TABLES
 
         run_alembic(settings, "-x", "allow_data_loss=p006", "downgrade", "p005", history="platform")
         await platform_engine.dispose()
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P006_TABLES - P007_TABLES
+        assert (
+            await _tables(platform_engine, schema)
+            == EXPECTED_PLATFORM_TABLES - P006_TABLES - P007_TABLES - P009_TABLES
+        )
         assert await _function_bodies(platform_engine, schema) == before
         async with on_schema(platform_engine, schema, autocommit=True) as conn:
             assert await conn.scalar(text("select count(*) from role_templates")) == 0
@@ -404,7 +409,7 @@ async def test_p007_downgrade_keeps_the_runs_and_restores_the_tenant_list(
 
         run_alembic(settings, "-x", "allow_data_loss=p007", "downgrade", "p006", history="platform")
         await platform_engine.dispose()
-        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P007_TABLES
+        assert await _tables(platform_engine, schema) == EXPECTED_PLATFORM_TABLES - P007_TABLES - P009_TABLES
         assert await functions() == before
     finally:
         run_alembic(settings, "upgrade", "head", history="platform")
