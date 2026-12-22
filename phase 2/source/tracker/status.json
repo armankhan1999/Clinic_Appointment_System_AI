@@ -2221,16 +2221,16 @@
    "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
   },
   "P6-S08-T01": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
   },
   "E10-S12-T02": {
    "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
   },
   "E10-S05-T01": {
    "status": "doing",
@@ -2948,9 +2948,9 @@
   },
   "E03-S04-T02": {
    "status": "done",
-   "date": "21 Dec 2026",
-   "commit": "1935814",
-   "note": "Submit per language, status webhooks by business account, contract tests; live Meta not verified"
+   "date": "23 Dec 2026",
+   "commit": "b35118c",
+   "note": "Security fix: an edit clears the Meta id; status events move submitted versions only (test on set h)"
   },
   "E01-S07-T01": {
    "status": "done",
@@ -2993,6 +2993,42 @@
    "date": "23 Dec 2026",
    "commit": "d795d20",
    "note": "Revision 0035 adds the emergency_escalation timer kind"
+  },
+  "E10-S11-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  "P6-S07-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  "E10-S02-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  "E10-S09-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  "E10-S09-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  "P6-S08-T03": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "a34b04a",
+   "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
   }
  },
  "log": [
@@ -4784,6 +4820,39 @@
    "status": "doing",
    "commit": "d795d20",
    "note": "Revision 0035 adds the emergency_escalation timer kind"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T01",
+    "E10-S11-T06",
+    "P6-S07-T04",
+    "E10-S02-T05",
+    "E10-S09-T01",
+    "E10-S09-T02"
+   ],
+   "status": "done",
+   "commit": "a34b04a",
+   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T03",
+    "E10-S12-T02"
+   ],
+   "status": "doing",
+   "commit": "a34b04a",
+   "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E03-S04-T02"
+   ],
+   "status": "done",
+   "commit": "b35118c",
+   "note": "Security fix: an edit clears the Meta id; status events move submitted versions only (test on set h)"
   }
  ]
 }
