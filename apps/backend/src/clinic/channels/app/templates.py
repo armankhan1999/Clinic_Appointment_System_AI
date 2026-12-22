@@ -61,6 +61,8 @@ log = structlog.get_logger(__name__)
 PLACEHOLDER: Final = re.compile(r"\{\{([0-9]{1,2})\}\}")
 TEMPLATE_PURPOSES: Final = frozenset(PURPOSES) - {"reply", "staff_reply"}
 EDITABLE: Final = ("draft", "rejected")
+# The states a Meta status event may move a version out of (E03-S04-AC3).
+PROVIDER_STATES: Final = ("submitted", "approved", "paused", "disabled")
 CREDENTIALS: Final = Field("channel_accounts", "credentials_ct")
 # Meta's reason codes, said plainly for the screen (rejected_reason holds 1 to 500 characters).
 REASONS: Final[Mapping[str, str]] = {
@@ -258,6 +260,9 @@ class Templates:
                 "variables": [{"name": variable} for variable in version.variables],
             }
             row.approval_status, row.rejected_reason = "draft", None
+            # A late status event for the earlier submission must never approve the edited text: the draft
+            # gets a new Meta id when it is submitted again.
+            row.provider_template_id, row.last_synced_at = None, None
             row.version += 1
             await uow.session.flush()
             self._record(uow, origin, "message_template.updated", row, None)
@@ -421,6 +426,8 @@ async def apply_status(uow: UnitOfWork, business_account_id: str, change: Templa
         .where(
             MessageTemplate.provider_template_id == change.provider_template_id,
             ChannelAccount.business_account_id == business_account_id,
+            # Provider events move submitted versions only; a draft is the hospital's until it is submitted.
+            MessageTemplate.approval_status.in_(PROVIDER_STATES),
         )
         .with_for_update(of=MessageTemplate)
     )
