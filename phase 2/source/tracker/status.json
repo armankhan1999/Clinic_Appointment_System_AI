@@ -2311,22 +2311,22 @@
    "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
   },
   "E01-S03-T02": {
-   "status": "review",
-   "date": "21 Dec 2026",
-   "commit": "",
-   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "ac2 uses Dermatology (user-approved); passed on set g"
   },
   "E01-S03-T03": {
-   "status": "review",
-   "date": "21 Dec 2026",
-   "commit": "",
-   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "ac2 uses Dermatology (user-approved); passed on set g"
   },
   "E01-S03-T04": {
-   "status": "review",
-   "date": "21 Dec 2026",
-   "commit": "",
-   "note": "21 Dec: 5 of 6 department tests and test_department_names pass; ac2 counts 3 not 2 because the sign-in World fixture seeds a Cardiology doctor. Proposed: use a specialty the fixture does not seed; needs approval to change the test"
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "ac2 uses Dermatology (user-approved); passed on set g"
   },
   "P8-S03-T02": {
    "status": "done",
@@ -2951,6 +2951,48 @@
    "date": "21 Dec 2026",
    "commit": "1935814",
    "note": "Submit per language, status webhooks by business account, contract tests; live Meta not verified"
+  },
+  "E01-S07-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "2124da1",
+   "note": "record_group_for() and the per-patient index, revision 0034"
+  },
+  "E01-S07-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+  },
+  "E01-S07-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+  },
+  "E01-S07-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+  },
+  "E01-S07-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "Probed: other tenant 404, other record group 404, setting needs organisation.manage, blind index per tenant; tests in test_chain_record.py"
+  },
+  "E01-S07-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "83d5278",
+   "note": "AC1-AC5 automated in test_chain_record.py (set g, passed); Playwright patient-record.spec.ts written, run waits for dev migrations"
+  },
+  "E01-S06-T02": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "d795d20",
+   "note": "Revision 0035 adds the emergency_escalation timer kind"
   }
  },
  "log": [
@@ -4684,6 +4726,64 @@
    "status": "done",
    "commit": "1935814",
    "note": "Submit per language, status webhooks by business account, contract tests; live Meta not verified"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S07-T01"
+   ],
+   "status": "done",
+   "commit": "2124da1",
+   "note": "record_group_for() and the per-patient index, revision 0034"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S07-T02",
+    "E01-S07-T03",
+    "E01-S07-T05"
+   ],
+   "status": "done",
+   "commit": "83d5278",
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S07-T04"
+   ],
+   "status": "done",
+   "commit": "83d5278",
+   "note": "Probed: other tenant 404, other record group 404, setting needs organisation.manage, blind index per tenant; tests in test_chain_record.py"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S07-T06"
+   ],
+   "status": "done",
+   "commit": "83d5278",
+   "note": "AC1-AC5 automated in test_chain_record.py (set g, passed); Playwright patient-record.spec.ts written, run waits for dev migrations"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S03-T02",
+    "E01-S03-T03",
+    "E01-S03-T04"
+   ],
+   "status": "done",
+   "commit": "83d5278",
+   "note": "ac2 uses Dermatology (user-approved); passed on set g"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T02"
+   ],
+   "status": "doing",
+   "commit": "d795d20",
+   "note": "Revision 0035 adds the emergency_escalation timer kind"
   }
  ]
 }
