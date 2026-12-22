@@ -39,7 +39,7 @@ def manager() -> StaffPrincipal:
         uuid.uuid7(),
         "asha",
         "Asha Rao",
-        "chain_admin",
+        "admin",
         uuid.uuid7(),
         current_tenant().tenant_id,
         Access([grant]),
