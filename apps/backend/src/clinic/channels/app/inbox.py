@@ -33,6 +33,7 @@ from opentelemetry import metrics
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from clinic.assistant.app.drafts import settle_draft
 from clinic.channels.app.conversations import BODY
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.domain.errors import ConversationClaimed, ConversationNotClaimed
@@ -290,10 +291,15 @@ class Inbox:
         origin: Origin,
         *,
         idempotency_key: str,
+        draft_id: uuid.UUID | None = None,
     ) -> uuid.UUID:
+        """Queue a staff reply. With `draft_id` the reply was written from that AI draft (E10-S09-AC3): the
+        draft becomes `sent` or `edited_and_sent`. The draft never sends itself: this is the only path."""
         actor = f"staff:{principal.user_id}"
         scope = f"{actor}:POST /conversations/messages"
         body = {"conversation_id": str(conversation_id), "text": text}  # stored as a hash only
+        if draft_id is not None:
+            body["draft_id"] = str(draft_id)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             row = await self._find(
                 uow, principal, conversation_id, origin, Permission.CONVERSATIONS_REPLY, lock=True
@@ -307,7 +313,21 @@ class Inbox:
             message_id = await self._outbound.reply(
                 uow, row.id, f"{first_name}: {text}", sender_kind="staff", staff_user_id=principal.user_id
             )
-            self._record(uow, origin, "conversation.staff_replied", row, message_id=str(message_id))
+            drafted: dict[str, str] = {}
+            if draft_id is not None:
+                drafted["draft"] = await settle_draft(
+                    uow,
+                    self._crypto,
+                    draft_id=draft_id,
+                    conversation_id=row.id,
+                    sent_text=text,
+                    message_id=message_id,
+                    staff_user_id=principal.user_id,
+                    now=self._clock(),
+                )
+            self._record(
+                uow, origin, "conversation.staff_replied", row, message_id=str(message_id), **drafted
+            )
             await complete(
                 uow.session,
                 scope=scope,

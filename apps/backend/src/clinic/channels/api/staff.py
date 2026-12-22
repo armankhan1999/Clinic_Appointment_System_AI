@@ -34,7 +34,7 @@ from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.pagination import CursorQuery
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import PlainText, QueryParams, RequestBody
+from clinic.shared.api.schemas import Identifier, PlainText, QueryParams, RequestBody
 from clinic.shared.observability import safe_exception_fields
 from clinic.shared.tenancy import current_tenant, tenant_scope
 
@@ -143,6 +143,8 @@ def template_out(view: TemplateView) -> TemplateOut:
 
 class ReplyIn(RequestBody):
     text: PlainText = Field(min_length=1, max_length=MAX_REPLY)
+    # The Suggest reply draft this text was written from, if any (E10-S09-T02).
+    draft_id: Identifier | None = None
 
 
 @dataclass(frozen=True)
@@ -420,7 +422,7 @@ async def reply_in_conversation(
     channels: Channels,
 ) -> QueuedOut:
     message_id = await channels.inbox.reply(
-        principal, conversation_id, body.text, origin_of(request), idempotency_key=key
+        principal, conversation_id, body.text, origin_of(request), idempotency_key=key, draft_id=body.draft_id
     )
     return QueuedOut(message_id)
 

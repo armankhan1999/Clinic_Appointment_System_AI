@@ -4,7 +4,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
 
 import structlog
@@ -28,6 +28,8 @@ from clinic.api.errors import (
     validation_error_handler,
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
+from clinic.assistant.api import staff as assistant_staff
+from clinic.assistant.wiring import staff_assistant
 from clinic.channels.api import staff as channels_staff
 from clinic.channels.wiring import staff_channels
 from clinic.compliance.infra.audit_log import SqlAuditWriter
@@ -52,9 +54,9 @@ from clinic.org.app.departments import Departments
 from clinic.org.app.fee_master import FeeMaster
 from clinic.patients.api import staff as patients_staff
 from clinic.patients.api.deps import PatientsServices
+from clinic.patients.app.chain_record import PersonRecord
 from clinic.patients.app.family import FamilyLinks
 from clinic.patients.app.family_settings import FamilySettings
-from clinic.patients.app.chain_record import PersonRecord
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
@@ -214,13 +216,23 @@ def create_app(
         sites, patient_sessions=patient_sessions, patients=patients, development=development
     )
     channels = staff_channels(settings, session_factory, crypto, audit, secret, clock=clock)
+    assistant = staff_assistant(
+        settings,
+        session_factory,
+        crypto,
+        audit,
+        settings.gemini_api_key,
+        step_up_max_age=timedelta(seconds=settings.step_up_max_age_seconds),
+        timeout_override=settings.llm_timeout_seconds,
+        clock=clock,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Starlette does not run the lifespan of a mounted app.
         async with patient_app.router.lifespan_context(patient_app):
             yield
-        for close in channels.closers:
+        for close in (*channels.closers, *assistant.closers):
             await close()
         if dispose is not None:
             await dispose()
@@ -238,6 +250,7 @@ def create_app(
     app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.state.patients = patients
     app.state.channels = channels
+    app.state.assistant = assistant
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -260,6 +273,7 @@ def create_app(
     app.include_router(routes_holidays.router, prefix="/api/v1")
     app.include_router(patients_staff.router, prefix="/api/v1")
     app.include_router(channels_staff.router, prefix="/api/v1")
+    app.include_router(assistant_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")

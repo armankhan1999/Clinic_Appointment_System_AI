@@ -254,6 +254,7 @@ PHASE2_ENDPOINTS = {
     "PATCH /api/v1/tenant/settings/family",
     "POST /api/v1/persons/search",
     "GET /api/v1/persons/{person_id}",
+    "POST /api/v1/tickets/{ticket_id}/move",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",
     "DELETE /api/v1/auth/sessions/{session_id}",
@@ -282,6 +283,17 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/message-templates",
     "GET /api/v1/message-templates/{template_id}",
     "POST /api/v1/message-templates",
+    "PATCH /api/v1/message-templates/{template_id}",
+    "POST /api/v1/message-templates/{template_id}/submit",
+    # E10-S07-T04: the inbox's live updates
+    "GET /api/v1/events",
+    # E10-S12, P6-S08, E10-S11, E10-S09: assistant settings, the AI switch, usage and reply drafts
+    "GET /api/v1/assistant/settings",
+    "PATCH /api/v1/assistant/settings",
+    "GET /api/v1/assistant/kill-switch",
+    "POST /api/v1/assistant/kill-switch",
+    "GET /api/v1/assistant/usage",
+    "POST /api/v1/conversations/{conversation_id}/reply-drafts",
 }
 
 
