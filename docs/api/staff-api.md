@@ -155,6 +155,21 @@ Roster rules (`PUT /doctors/{id}/schedule`): overlapping sessions of one doctor 
 two branches closer together than the hospital setting `roster.travel_buffer_minutes` (0–240, default 30) →
 `409 TRAVEL_BUFFER_TOO_SHORT`; a branch whose slots the HIS masters → `409 MANAGED_BY_HIS`.
 
+### One patient record across a chain's branches (Phase 2, E01-S07)
+
+| Method & path | Permission | Request | Response | Source |
+|---|---|---|---|---|
+| `POST /persons/search` | `patients.search` for the whole hospital | `{ mobile, branch_id? }`; the number only in the body | `{ families, unlinked, records_not_shared }`. With `branch_id`, only that branch's record group is searched; when the number has a record only in another group, `families` and `unlinked` are empty and `records_not_shared` is `true` (the screen's "Records not shared" notice). A branch of another tenant or an unknown one → `404` | E01-S07-AC2, AC5 |
+| `GET /persons/{person_id}?before=` | `patients.read` | `before`: the `next_before` of the newer page | `{ person_id, full_name, date_of_birth, sex, phone_last4, preferred_locale, appointments: [{ branch_id, branch_name, date, department_name, full, appointment_id, ref, start_time, status, doctor_name, consult_mode }], next_before }`, newest first, 50 a page. At a branch or department the caller's `appointments.read` does not reach, `full` is `false` and only branch, date and department are set; each such branch shown writes audit `patient.cross_branch_viewed` (viewer, branch, patient). Hospital-wide roles such as the call centre see every row in full | E01-S07-AC3, AC4 |
+
+Record groups: one phone number is one record within a tenant and a record group
+(`ux_account_holders_tenant_phone`). The hospital setting `share_patient_record_across_branches` (default `false`)
+decides the group of a branch: off, each legal entity (`branches.legal_entity_code`) is its own group; on, the whole
+tenant is one group (`record_group_for(branch_id)`, revision 0034). Changing it needs `settings.write` and
+`organisation.manage` for the whole hospital (a branch admin cannot) and plan feature `F1.chain`. Not verified: the
+legal basis for one record across separately incorporated branches; the chain's DPO and counsel confirm it before
+the setting is turned on.
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 

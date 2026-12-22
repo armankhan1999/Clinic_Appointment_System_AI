@@ -20,6 +20,7 @@ export type PermissionCode =
   | "fees.manage"
   | "organisation.manage"
   | "organisation.read"
+  | "patients.read"
   | "patients.search"
   | "settings.read"
   | "staff.manage"

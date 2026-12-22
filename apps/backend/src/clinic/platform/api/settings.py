@@ -113,6 +113,7 @@ class TenantSettingsPatch(PatchBody):
     channels: TenantChannelsPatch | None = None
     profiles: ProfilesPatch | None = None
     roster_travel_buffer_minutes: TravelBuffer | None = None
+    share_patient_record_across_branches: bool | None = None
     confirm_fallback: bool | None = None  # E03-S10-AC3: the admin saw the queued-message count
 
     @field_validator("emergency_phrases")

@@ -33,6 +33,7 @@ from clinic.platform.domain.settings import (
     REGIONAL_LANGUAGES,
     REQUIRED_PROFILE_FIELDS,
     SCHEMA_VERSION,
+    SHARE_RECORD_ACROSS_BRANCHES,
     Effective,
     branch_overrides,
     effective,
@@ -148,6 +149,9 @@ class TenantSettings:
         confirm_fallback: bool = False,
     ) -> SettingsPage:
         principal.access.authorize(Permission.SETTINGS_WRITE, HOSPITAL)
+        if SHARE_RECORD_ACROSS_BRANCHES in changes:
+            # A privacy decision for the chain (E01-S07-T04): a branch admin's settings.write is not enough.
+            principal.access.authorize(Permission.ORGANISATION_MANAGE, HOSPITAL)
         ctx = current_tenant()
         async with UnitOfWork(self._sessions, ctx) as uow:
             row = await _tenant_row(uow.session, lock=True)
@@ -291,7 +295,7 @@ class TenantSettings:
     async def _check_plan(self, changes: Mapping[str, object], after: Mapping[str, object]) -> None:
         """Regional languages are feature F10.regional (backend LLD 11.3); English and Hindi are in every
         plan. Channels are never gated. The travel buffer between branches is a chain's setting (F1.chain)."""
-        if "roster.travel_buffer_minutes" in changes:
+        if "roster.travel_buffer_minutes" in changes or SHARE_RECORD_ACROSS_BRANCHES in changes:
             await self._entitlements.require(CHAIN)
         languages: list[str] = []
         if "default_language" in changes:

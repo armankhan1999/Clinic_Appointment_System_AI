@@ -5,12 +5,13 @@ A number is stored sealed under the tenant's data key and found by its blind ind
 """
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,11 +21,12 @@ from clinic.identity.app.patient_ports import HolderRef, HolderSummary
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.patient_otp import NotAMobileNumberError, last4, mobile_number
 from clinic.identity.domain.permissions import Permission
+from clinic.patients.app.chain_record import record_group_for
 from clinic.patients.app.family import HOLDER_PHONE, Member, members_of
 from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import FieldProblem, ValidationProblem
+from clinic.shared.errors import FieldProblem, NotFound, ValidationProblem
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.tenancy import current_tenant
 
@@ -135,6 +137,8 @@ class FoundPerson:
 class SearchResult:
     families: tuple[FoundFamily, ...]
     unlinked: tuple[FoundPerson, ...]
+    # The number has a record only in another record group (E01-S07-AC5): nothing of it is returned.
+    records_not_shared: bool = False
 
 
 class PersonDirectory:
@@ -146,7 +150,11 @@ class PersonDirectory:
         self._crypto = crypto
         self._audit = audit
 
-    async def search_by_mobile(self, principal: StaffPrincipal, raw: str, client: Client) -> SearchResult:
+    async def search_by_mobile(
+        self, principal: StaffPrincipal, raw: str, client: Client, *, branch_id: UUID | None = None
+    ) -> SearchResult:
+        """With `branch_id`, only the record group of that branch is searched (E01-S07-AC5); without it, every
+        group of the tenant, as before chains."""
         principal.access.authorize(Permission.PATIENTS_SEARCH, HOSPITAL)
         try:
             e164 = mobile_number(raw)
@@ -160,12 +168,22 @@ class PersonDirectory:
         candidates = keys.blind_index_candidates("phone", e164)
         async with UnitOfWork(self._sessions, ctx) as uow:
             session = uow.session
+            group: str | None = None
+            if branch_id is not None:
+                group = await record_group_for(session, branch_id)
+                if group is None:
+                    raise NotFound()
+            holder_query = select(AccountHolder.id, AccountHolder.phone_last4, AccountHolder.status).where(
+                AccountHolder.phone_bidx.in_(candidates)
+            )
+            person_query = select(Patient.id, Patient.full_name, Patient.date_of_birth).where(
+                Patient.phone_bidx.in_(candidates), Patient.deleted_at.is_(None)
+            )
+            if group is not None:
+                holder_query = holder_query.where(AccountHolder.record_group == group)
+                person_query = person_query.where(Patient.record_group == group)
             holders = (
-                await session.execute(
-                    select(AccountHolder.id, AccountHolder.phone_last4, AccountHolder.status)
-                    .where(AccountHolder.phone_bidx.in_(candidates))
-                    .order_by(AccountHolder.record_group, AccountHolder.id)
-                )
+                await session.execute(holder_query.order_by(AccountHolder.record_group, AccountHolder.id))
             ).all()
             families = tuple(
                 [FoundFamily(h.id, h.phone_last4, h.status, await members_of(session, h.id)) for h in holders]
@@ -173,14 +191,17 @@ class PersonDirectory:
             linked = {m.person_id for f in families for m in f.members}
             own = (
                 await session.execute(
-                    select(Patient.id, Patient.full_name, Patient.date_of_birth)
-                    .where(Patient.phone_bidx.in_(candidates), Patient.deleted_at.is_(None))
-                    .order_by(Patient.full_name, Patient.id)
-                    .limit(SEARCH_LIMIT)
+                    person_query.order_by(Patient.full_name, Patient.id).limit(SEARCH_LIMIT)
                 )
             ).all()
             unlinked = tuple(
                 FoundPerson(p.id, p.full_name or "", p.date_of_birth) for p in own if p.id not in linked
+            )
+            elsewhere = (
+                group is not None
+                and not families
+                and not unlinked
+                and await _in_other_group(session, candidates, group)
             )
             self._audit.write(
                 session,
@@ -188,13 +209,26 @@ class PersonDirectory:
                     action="patients.searched",
                     entity_type="person_search",
                     entity_id=ctx.request_id,
+                    branch_id=branch_id,
                     args={
                         "by": "mobile",
                         "account_holder_ids": [str(f.account_holder_id) for f in families],
                         "unlinked_person_ids": [str(p.person_id) for p in unlinked],
+                        "records_not_shared": elsewhere,
                     },
                     ip=client.ip,
                     user_agent=client.user_agent,
                 ),
             )
-        return SearchResult(families, unlinked)
+        return SearchResult(families, unlinked, elsewhere)
+
+
+async def _in_other_group(session: AsyncSession, candidates: Sequence[bytes], group: str) -> bool:
+    """Whether the number has a holder or a person in another record group of this tenant."""
+    holder = select(AccountHolder.id).where(
+        AccountHolder.phone_bidx.in_(candidates), AccountHolder.record_group != group
+    )
+    person = select(Patient.id).where(
+        Patient.phone_bidx.in_(candidates), Patient.record_group != group, Patient.deleted_at.is_(None)
+    )
+    return bool(await session.scalar(select(exists(holder) | exists(person))))

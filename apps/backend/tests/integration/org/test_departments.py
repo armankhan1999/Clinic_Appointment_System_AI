@@ -146,11 +146,13 @@ async def test_ac1_a_branch_admin_switches_their_branch_but_not_the_catalogue(ho
 
 
 async def test_ac2_matching_specialties_are_linked_and_the_rest_wait_for_review(hospital: Hospitals) -> None:
-    exact = await doctor(hospital, "Cardiology", "Dr Iyer")
-    cased = await doctor(hospital, " cardiology ", "Dr Menon")
+    # Dermatology: the sign-in fixture already gives North a Cardiology doctor, who stays unmatched here.
+    [seeded] = await hospital.run(hospital.world.north, "select id, name, specialty from doctors")
+    exact = await doctor(hospital, "Dermatology", "Dr Iyer")
+    cased = await doctor(hospital, " dermatology ", "Dr Menon")
     unmatched = await doctor(hospital, "Sports medicine", "Dr Shah")
 
-    created = await add(hospital, {"specialty_code": "cardiology"})
+    created = await add(hospital, {"specialty_code": "dermatology"})
     assert created.json()["doctor_count"] == 2
     linked = await hospital.run(
         hospital.world.north, "select doctor_id, is_primary from doctor_departments order by doctor_id"
@@ -159,8 +161,10 @@ async def test_ac2_matching_specialties_are_linked_and_the_rest_wait_for_review(
 
     review = await hospital.world.client.get(f"{DEPARTMENTS}/mapping-review")
     assert review.status_code == 200, review.text
+    waiting = {"doctor_id": str(seeded.id), "doctor_name": seeded.name, "specialty": seeded.specialty}
     assert review.json()["items"] == [
-        {"doctor_id": str(unmatched), "doctor_name": "Dr Shah", "specialty": "Sports medicine"}
+        waiting,
+        {"doctor_id": str(unmatched), "doctor_name": "Dr Shah", "specialty": "Sports medicine"},
     ]
     [count] = await hospital.run(hospital.world.north, "select count(*) as n from departments")
     assert count.n == 1, "no department is created or guessed for an unmatched specialty"
@@ -171,7 +175,7 @@ async def test_ac2_matching_specialties_are_linked_and_the_rest_wait_for_review(
     )
     assert decided.status_code == 200, decided.text
     assert decided.json()["doctor_count"] == 1
-    assert (await hospital.world.client.get(f"{DEPARTMENTS}/mapping-review")).json()["items"] == []
+    assert (await hospital.world.client.get(f"{DEPARTMENTS}/mapping-review")).json()["items"] == [waiting]
     assert len(await hospital.audit(hospital.world.north, "department.doctor_linked")) == 1
 
 

@@ -59,7 +59,7 @@ async def test_the_desk_finds_a_family_by_mobile_and_adds_a_member_with_the_hold
     }
     assert found.json()["unlinked"] == []
     nobody = await outside(clinic.desk.post(SEARCH, json={"mobile": fictional_phone()}, headers=desk))
-    assert nobody.json() == {"families": [], "unlinked": []}
+    assert nobody.json() == {"families": [], "unlinked": [], "records_not_shared": False}
     invalid = await outside(clinic.desk.post(SEARCH, json={"mobile": "12345"}, headers=desk))
     assert (invalid.status_code, invalid.json()["errors"][0]["code"]) == (422, "invalid_mobile")
     assert "12345" not in invalid.text

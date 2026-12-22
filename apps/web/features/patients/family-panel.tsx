@@ -2,7 +2,8 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, MessageSquareText, Search, UserPlus, Users } from "lucide-react";
+import { LoaderCircle, MessageSquareText, Search, ShieldAlert, UserPlus, Users } from "lucide-react";
+import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -26,6 +27,7 @@ import {
   type Member,
   type SearchResult,
 } from "@/lib/api/family";
+import { getBranches } from "@/lib/api/org";
 import { formatLongDate } from "@/lib/dates";
 import { queryKeys } from "@/lib/query";
 import { isApiError } from "@slotsense/api-client/errors";
@@ -55,6 +57,7 @@ export const mobileSearchSchema = z.object({
     .string()
     .trim()
     .refine(isMobile, "Enter a 10-digit mobile number."),
+  branch: z.string(),
 });
 type MobileSearchForm = z.infer<typeof mobileSearchSchema>;
 
@@ -114,10 +117,20 @@ export function memberLine(member: Pick<Member, "full_name" | "relationship" | "
   return `${member.full_name} (${RELATIONSHIP_NAMES[member.relationship].toLowerCase()}, ${born})`;
 }
 
+const ANY_BRANCH = "any";
+
 export function FamilyPanel() {
-  const form = useForm<MobileSearchForm>({ resolver: zodResolver(mobileSearchSchema), defaultValues: { mobile: "" } });
-  const search = useMutation({ mutationFn: (values: MobileSearchForm) => searchByMobile(values.mobile) });
+  const form = useForm<MobileSearchForm>({
+    resolver: zodResolver(mobileSearchSchema),
+    defaultValues: { mobile: "", branch: ANY_BRANCH },
+  });
+  const branches = useQuery({ queryKey: queryKeys.orgBranches, queryFn: ({ signal }) => getBranches(signal) });
+  const search = useMutation({
+    mutationFn: (values: MobileSearchForm) =>
+      searchByMobile(values.mobile, values.branch === ANY_BRANCH ? undefined : values.branch),
+  });
   const error = form.formState.errors.mobile;
+  const chain = (branches.data?.items.length ?? 0) > 1;
 
   return (
     <>
@@ -143,6 +156,31 @@ export function FamilyPanel() {
           <FieldDescription id="family-mobile-help">10 digits, as the family gave it.</FieldDescription>
           <FieldError errors={[error]} />
         </Field>
+        {chain ? (
+          <Field className="min-w-56">
+            <FieldLabel htmlFor="family-branch">Booking at</FieldLabel>
+            <Controller
+              control={form.control}
+              name="branch"
+              render={({ field }) => (
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <SelectTrigger id="family-branch" aria-describedby="family-branch-help">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ANY_BRANCH}>Any branch</SelectItem>
+                    {branches.data?.items.map((branch) => (
+                      <SelectItem key={branch.id} value={branch.id}>
+                        {branch.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+            <FieldDescription id="family-branch-help">Finds the record that branch may use.</FieldDescription>
+          </Field>
+        ) : null}
         <Button type="submit" disabled={search.isPending}>
           {search.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Search aria-hidden />}
           Find family
@@ -155,6 +193,20 @@ export function FamilyPanel() {
 }
 
 function SearchResults({ result }: { result: SearchResult }) {
+  if (result.records_not_shared) {
+    return (
+      <section aria-labelledby="not-shared-heading" className="rounded-xl border border-status-attention-edge/50 bg-status-attention-bg/60 p-5">
+        <h2 id="not-shared-heading" className="flex items-center gap-2 text-title font-medium">
+          <ShieldAlert aria-hidden className="size-5 text-status-attention" />
+          Records not shared
+        </h2>
+        <p className="mt-2 text-body-sm">
+          This number has a record at a branch run by another legal entity of this hospital group. Records are not
+          shared between them, so this branch registers the patient separately.
+        </p>
+      </section>
+    );
+  }
   if (result.families.length === 0 && result.unlinked.length === 0) {
     return (
       <EmptyState
@@ -177,7 +229,9 @@ function SearchResults({ result }: { result: SearchResult }) {
           <ul className="mt-3 space-y-1 text-body-sm">
             {result.unlinked.map((person) => (
               <li key={person.person_id}>
-                {person.full_name}
+                <Link href={`/patients/${person.person_id}`} className="font-medium underline-offset-4 hover:underline">
+                  {person.full_name}
+                </Link>
                 {person.date_of_birth ? `, born ${formatLongDate(person.date_of_birth)}` : ""}
               </li>
             ))}
@@ -226,7 +280,11 @@ function FamilyCard({ holderId, last4, status }: { holderId: string; last4: stri
             <tbody>
               {family.data.members.map((member) => (
                 <tr key={member.link_id} className="border-t">
-                  <th scope="row" className="py-2 pr-3 text-left font-medium">{member.full_name}</th>
+                  <th scope="row" className="py-2 pr-3 text-left font-medium">
+                    <Link href={`/patients/${member.person_id}`} className="underline-offset-4 hover:underline">
+                      {member.full_name}
+                    </Link>
+                  </th>
                   <td className="py-2 pr-3">{RELATIONSHIP_NAMES[member.relationship]}</td>
                   <td className="py-2">{member.date_of_birth ? formatLongDate(member.date_of_birth) : "Not recorded"}</td>
                 </tr>

@@ -59,8 +59,45 @@ export const searchResultSchema = z.object({
     }),
   ),
   unlinked: z.array(z.object({ person_id: z.string(), full_name: z.string(), date_of_birth: isoDate.nullable() })),
+  /** The number has a record only at a branch of another legal entity (E01-S07-AC5); nothing of it is sent. */
+  records_not_shared: z.boolean(),
 });
 export type SearchResult = z.infer<typeof searchResultSchema>;
+
+/** One appointment of a person; `full` false means another branch: only branch, date and department (E01-S07-AC3). */
+export const personAppointmentSchema = z.object({
+  branch_id: z.string(),
+  branch_name: z.string(),
+  date: isoDate,
+  department_name: z.string().nullable(),
+  full: z.boolean(),
+  appointment_id: z.string().nullable(),
+  ref: z.string().nullable(),
+  start_time: z.string().nullable(),
+  status: z.string().nullable(),
+  doctor_name: z.string().nullable(),
+  consult_mode: z.string().nullable(),
+});
+export type PersonAppointment = z.infer<typeof personAppointmentSchema>;
+
+export const personSchema = z.object({
+  person_id: z.string(),
+  full_name: z.string(),
+  date_of_birth: isoDate.nullable(),
+  sex: z.string().nullable(),
+  phone_last4: z.string().nullable(),
+  preferred_locale: z.string().nullable(),
+  appointments: z.array(personAppointmentSchema),
+  next_before: z.string().nullable(),
+});
+export type Person = z.infer<typeof personSchema>;
+
+export const getPerson = (personId: string, before: string | null, signal?: AbortSignal) =>
+  apiRequest(
+    `/persons/${encodeURIComponent(personId)}${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+    personSchema,
+    { signal },
+  );
 
 export const consentCodeSchema = z.object({
   challenge_id: z.string(),
@@ -85,8 +122,12 @@ export const familySettingsSchema = z.object({
 });
 export type FamilySettings = z.infer<typeof familySettingsSchema>;
 
-export const searchByMobile = (mobile: string) =>
-  apiRequest("/persons/search", searchResultSchema, { method: "POST", body: { mobile } });
+/** With a branch, only that branch's record group is searched (E01-S07-AC5). */
+export const searchByMobile = (mobile: string, branchId?: string) =>
+  apiRequest("/persons/search", searchResultSchema, {
+    method: "POST",
+    body: branchId ? { mobile, branch_id: branchId } : { mobile },
+  });
 
 export const getFamily = (holderId: string, signal?: AbortSignal) =>
   apiRequest(`/account-holders/${encodeURIComponent(holderId)}/persons`, familySchema, { signal });

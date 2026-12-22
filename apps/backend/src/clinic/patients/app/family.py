@@ -547,8 +547,11 @@ class FamilyLinks:
         today = await hospital_today(session)
         minor = age_on(new.date_of_birth, today) < AGE_OF_MAJORITY
         desk = source == "desk"
+        # A member is a record of the holder's record group (E01-S07-AC5), never of another legal entity.
+        group = await session.scalar(select(AccountHolder.record_group).where(AccountHolder.id == holder_id))
         person = Patient(
             id=uuid.uuid7(),
+            record_group=group,
             full_name=new.full_name,
             date_of_birth=new.date_of_birth,
             sex=new.sex,

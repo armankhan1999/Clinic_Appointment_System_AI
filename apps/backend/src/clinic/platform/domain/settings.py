@@ -24,6 +24,7 @@ TRAVEL_BUFFER_MINUTES: Final = (0, 240)
 DEFAULT_TRAVEL_BUFFER_MINUTES: Final = 30  # Proposed
 # Only a chain has sessions at more than one branch, so only a chain sets the buffer (backend LLD 11.3).
 CHAIN: Final = "F1.chain"
+SHARE_RECORD_ACROSS_BRANCHES: Final = "share_patient_record_across_branches"
 
 # BCP 47 primary tags the product offers (Proposed, decision D-82). English and Hindi are in every plan; the
 # others are regional languages, feature F10.regional (backend LLD 11.3).
@@ -91,6 +92,9 @@ KEYS: Final[tuple[SettingKey, ...]] = (
     *(SettingKey(f"channels.{name}", "channels", None, branch=True) for name in CHANNELS),
     SettingKey("profiles.visible_fields", "profiles", None, branch=False),
     SettingKey("roster.travel_buffer_minutes", "roster", None, branch=False),
+    # Read by record_group_for() (revision 0034) under this exact name; off until the chain's DPO confirms
+    # the legal basis for one record across legal entities (E01-S07-AC5).
+    SettingKey(SHARE_RECORD_ACROSS_BRANCHES, "patients", None, branch=False),
 )
 BY_NAME: Final[Mapping[str, SettingKey]] = {key.name: key for key in KEYS}
 BRANCH_KEYS: Final = tuple(key.name for key in KEYS if key.branch)
@@ -100,6 +104,7 @@ DOC_DEFAULTS: Final[Mapping[str, object]] = {
     **{f"channels.{name}": on for name, on in DEFAULT_CHANNELS.items()},
     "profiles.visible_fields": list(PROFILE_FIELDS),
     "roster.travel_buffer_minutes": DEFAULT_TRAVEL_BUFFER_MINUTES,
+    SHARE_RECORD_ACROSS_BRANCHES: False,
 }
 # Not offered in R1 (E09-S06-AC3): stored off for every tenant, never part of the settings API.
 RATING_SUMMARIES_PUBLIC: Final = False

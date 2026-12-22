@@ -24,6 +24,7 @@ export const queryKeys = {
   metrics: (weekStart: string) => ["metrics", weekStart] as const,
   staffUsers: ["staff-users"] as const,
   family: (holderId: string) => ["family", holderId] as const,
+  person: (personId: string, before: string | null) => ["person", personId, before] as const,
   familySettings: ["family-settings"] as const,
   staff: ["staff"] as const,
   roles: ["roles"] as const,

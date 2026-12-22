@@ -4,11 +4,11 @@ Rate classes (backend LLD 7.2): R for reads, M for writes, declared per route fo
 """
 
 from dataclasses import dataclass
-from datetime import date
-from typing import Literal, Self
+from datetime import date, datetime
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
 
@@ -32,7 +32,7 @@ from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody
+from clinic.shared.api.schemas import Identifier, Instant, PatchBody, PlainText, QueryParams, RequestBody
 from clinic.shared.tenancy import current_tenant
 
 router = APIRouter(route_class=StrictRoute, tags=["family"])
@@ -103,6 +103,8 @@ class MobileSearch(RequestBody):
     """The number travels in the body only, never in a URL (E06-S09-T02)."""
 
     mobile: PlainText = Field(max_length=20)
+    # The branch the person is being booked at: only its record group is searched (E01-S07-AC5).
+    branch_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class FoundPersonOut:
 class SearchOut:
     families: list[FoundFamilyOut]
     unlinked: list[FoundPersonOut]
+    records_not_shared: bool
 
 
 @router.post("/persons/search", openapi_extra=rate_class("R"))
@@ -131,13 +134,86 @@ class SearchOut:
 async def search_persons(
     body: MobileSearch, request: Request, principal: Staff, patients: Patients
 ) -> SearchOut:
-    found = await patients.directory.search_by_mobile(principal, body.mobile, client_of(request))
+    found = await patients.directory.search_by_mobile(
+        principal, body.mobile, client_of(request), branch_id=body.branch_id
+    )
     return SearchOut(
         [
             FoundFamilyOut(f.account_holder_id, f.phone_last4, f.status, [member_out(m) for m in f.members])
             for f in found.families
         ],
         [FoundPersonOut(p.person_id, p.full_name, p.date_of_birth) for p in found.unlinked],
+        found.records_not_shared,
+    )
+
+
+@dataclass(frozen=True)
+class PersonAppointmentOut:
+    """With `full` false only branch, date and department are given (E01-S07-AC3)."""
+
+    branch_id: UUID
+    branch_name: str
+    date: date
+    department_name: str | None
+    full: bool
+    appointment_id: UUID | None
+    ref: str | None
+    start_time: datetime | None
+    status: str | None
+    doctor_name: str | None
+    consult_mode: str | None
+
+
+@dataclass(frozen=True)
+class PersonOut:
+    person_id: UUID
+    full_name: str
+    date_of_birth: date | None
+    sex: str | None
+    phone_last4: str | None
+    preferred_locale: str | None
+    appointments: list[PersonAppointmentOut]
+    next_before: datetime | None
+
+
+class PersonQuery(QueryParams):
+    before: Instant | None = None  # the `next_before` of the newer page
+
+
+@router.get("/persons/{person_id}", openapi_extra=rate_class("R"))
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def get_person(
+    person_id: UUID,
+    request: Request,
+    principal: Staff,
+    patients: Patients,
+    query: Annotated[PersonQuery, Query()],
+) -> PersonOut:
+    view = await patients.record.view(principal, person_id, client_of(request), before=query.before)
+    return PersonOut(
+        view.person_id,
+        view.full_name,
+        view.date_of_birth,
+        view.sex,
+        view.phone_last4,
+        view.preferred_locale,
+        [
+            PersonAppointmentOut(
+                a.branch_id,
+                a.branch_name,
+                a.on,
+                a.department_name,
+                a.full,
+                a.appointment_id,
+                a.ref,
+                a.start_time,
+                a.status,
+                a.doctor_name,
+                a.consult_mode,
+            )
+            for a in view.appointments
+        ],
+        view.next_before,
     )
 
 
