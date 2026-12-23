@@ -30,7 +30,10 @@ export type PermissionCode =
   | "staff.manage"
   | "staff.read"
   | "staff.roles.grant"
-  | "staff.roles.grant_all";
+  | "staff.roles.grant_all"
+  | "tenant.texts.approve"
+  | "tenant.texts.read"
+  | "tenant.texts.write";
 
 /** Whether the person holds one of the permissions anywhere. */
 export function can(session: Session | undefined, ...anyOf: PermissionCode[]): boolean {
