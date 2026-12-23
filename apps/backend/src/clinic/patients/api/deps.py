@@ -7,6 +7,8 @@ from fastapi import Depends, Request
 
 from clinic.patients.app.chain_record import PersonRecord
 from clinic.patients.app.change_requests import ChangeRequests
+from clinic.patients.app.children_report import ChildrenConsents
+from clinic.patients.app.claims import ProfileClaims
 from clinic.patients.app.family import FamilyLinks
 from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
@@ -21,6 +23,8 @@ class PatientsServices:
     family_settings: FamilySettings
     directory: PersonDirectory
     record: PersonRecord
+    children_consents: ChildrenConsents
+    claims: ProfileClaims
 
 
 def patients_services(request: Request) -> PatientsServices:

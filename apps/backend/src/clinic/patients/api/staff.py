@@ -4,7 +4,7 @@ Rate classes (backend LLD 7.2): R for reads, M for writes, declared per route fo
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -413,3 +413,35 @@ async def patch_family_settings(
         principal, version, changes, body.max_members, client_of(request)
     )
     return _settings_out(view, response)
+
+
+class ConsentReportQuery(QueryParams):
+    segment: Literal["children"]
+
+
+@dataclass(frozen=True)
+class ConsentCountOut:
+    purpose: str
+    branch_id: UUID | None
+    branch_name: str | None
+    given: int
+    withdrawn: int
+
+
+@dataclass(frozen=True)
+class ConsentReportOut:
+    segment: Literal["children"]
+    rows: list[ConsentCountOut]
+
+
+@router.get("/compliance/consents/report", openapi_extra=rate_class("R"))
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def get_consent_report(
+    query: Annotated[ConsentReportQuery, Query()], principal: Staff, patients: Patients
+) -> ConsentReportOut:
+    """Counts only: no person's name, phone or id (E06-S07-AC4)."""
+    rows = await patients.children_consents.report(principal, datetime.now(UTC))
+    return ConsentReportOut(
+        query.segment,
+        [ConsentCountOut(r.purpose, r.branch_id, r.branch_name, r.given, r.withdrawn) for r in rows],
+    )

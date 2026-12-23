@@ -1,16 +1,27 @@
 """The family of the signed-in account holder in the patient app (E06-S02, E06-S08; backend LLD 7.4). Rate
 class P."""
 
-from typing import Self
+from dataclasses import dataclass
+from typing import Literal, Self
+from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
 
-from clinic.identity.api.patient import PatientSession, challenge_out, client_of, rate_class
+from clinic.identity.api.patient import (
+    MAX_PHONE_LENGTH,
+    ChallengeOut,
+    PatientSession,
+    challenge_out,
+    client_of,
+    phone_number,
+    rate_class,
+)
 from clinic.identity.domain.patient_otp import CODE_DIGITS
 from clinic.patients.api.deps import Patients
 from clinic.patients.api.schemas import (
+    ConsentTextOut,
     EditedOut,
     FamilyOut,
     Locale,
@@ -21,11 +32,14 @@ from clinic.patients.api.schemas import (
     family_out,
     member_out,
 )
+from clinic.patients.app.claims import ClaimRequest
 from clinic.patients.app.family_edits import MemberEdit
+from clinic.patients.domain.family import NAME_MAX
+from clinic.platform.api.patient import Tenant
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Identifier
+from clinic.shared.api.schemas import Identifier, IsoDate, PlainText, RequestBody
 from clinic.shared.tenancy import current_tenant
 
 router = APIRouter(route_class=StrictRoute, tags=["family"])
@@ -97,3 +111,74 @@ async def remove_member(
 ) -> Response:
     await patients.edits.remove_for_patient(principal.account_holder_id, link_id, client_of(request))
     return Response(status_code=204)
+
+
+class ClaimStartBody(RequestBody):
+    phone: PlainText = Field(min_length=10, max_length=MAX_PHONE_LENGTH)
+    channel: Literal["whatsapp", "sms"] = "whatsapp"
+
+
+class ClaimVerifyBody(RequestBody):
+    phone: PlainText = Field(min_length=10, max_length=MAX_PHONE_LENGTH)
+    code: str = Field(max_length=CODE_DIGITS, pattern=rf"^[0-9]{{{CODE_DIGITS}}}$")
+    full_name: PlainText = Field(min_length=1, max_length=NAME_MAX * 2)
+    date_of_birth: IsoDate
+    notice_version_id: Identifier
+    # What the former caregiver keeps (E06-S05-AC2, E06-S06-AC4); nothing unless the claimant says so.
+    share_history: bool = False
+    caregiver_reminders: bool = False
+
+
+@dataclass(frozen=True)
+class ClaimedOut:
+    person_id: UUID
+
+
+@dataclass(frozen=True)
+class ClaimStartedOut:
+    challenge: ChallengeOut
+    # What the claimant agrees to by claiming; null until the hospital publishes it (verify then refuses).
+    consent_text: ConsentTextOut | None
+
+
+@router.post("/family/claims", status_code=201, openapi_extra=rate_class("O"))
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="O")
+async def start_claim(
+    body: ClaimStartBody, query: Locale, request: Request, tenant: Tenant, patients: Patients
+) -> ClaimStartedOut:
+    """A code to the claimant's own number; the same answer whether or not a record matches (E06-S06)."""
+    sent, notice = await patients.claims.start(
+        phone_number(body.phone),
+        client_of(request),
+        locale=query.locale or tenant.default_locale,
+        first=body.channel,
+    )
+    text = None
+    if notice is not None:
+        text = ConsentTextOut(
+            notice.notice_version_id, notice.kind, notice.locale, notice.version_no, notice.body_text
+        )
+    return ClaimStartedOut(challenge_out(sent), text)
+
+
+@router.post("/family/claims/{claim_id}/verify", openapi_extra=rate_class("O"))
+@endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="O")
+async def verify_claim(
+    claim_id: Identifier, body: ClaimVerifyBody, request: Request, tenant: Tenant, patients: Patients
+) -> ClaimedOut:
+    """The code, then the exact full name and date of birth; a replay finds the code used up (OTP_EXPIRED),
+    so the claim happens once without an Idempotency-Key."""
+    claimed = await patients.claims.verify(
+        ClaimRequest(
+            claim_id,
+            body.code,
+            phone_number(body.phone),
+            body.full_name,
+            body.date_of_birth,
+            body.notice_version_id,
+            body.share_history,
+            body.caregiver_reminders,
+        ),
+        client_of(request),
+    )
+    return ClaimedOut(claimed.person_id)

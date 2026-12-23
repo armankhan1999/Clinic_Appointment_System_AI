@@ -1,4 +1,6 @@
+import { localePath } from "@slotsense/i18n/locales";
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { NOTICE_FRAME } from "@/components/notice";
 import { SignInForm } from "@/features/sign-in/sign-in-form";
@@ -29,6 +31,11 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           problems={messages.problems}
           next={afterSignIn(typeof next === "string" ? next : undefined)}
         />
+        <p className="border-t pt-4 text-body-sm">
+          <Link href={localePath(locale, "/claim")} className="font-medium text-link underline underline-offset-4">
+            {messages.patient.claim.title}
+          </Link>
+        </p>
       </div>
     </div>
   );

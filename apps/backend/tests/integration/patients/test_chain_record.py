@@ -13,10 +13,13 @@ from pydantic import ValidationError
 from sqlalchemy import true
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
+from clinic.db.models import Patient
 from clinic.identity.app.access import Access
 from clinic.identity.app.staff_auth import Client, staff_context
 from clinic.patients.api.staff import PersonQuery
 from clinic.patients.app.chain_record import CROSS_BRANCH_VIEWED, PersonRecord, group_of_slot
+from clinic.patients.app.children_report import ChildrenConsents
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.services.availability import AvailabilityService
 from clinic.services.booking import BookingService
@@ -314,3 +317,83 @@ async def test_pages_end_at_whole_days_and_the_cursor_is_a_day(hospitals: Hospit
     assert len(first.appointments) + len(second.appointments) == 62
     with pytest.raises(ValidationError):
         PersonQuery.model_validate({"before": "2031-01-06T04:30:00+00:00"})
+
+
+async def test_the_desk_phone_lookup_finds_only_the_record_groups_it_reaches(hospitals: Hospitals) -> None:
+    """Security review of fcf2788 (checklist rule 5): one number in two record groups; a Koramangala desk
+    finds only Koramangala's record, a chain role both."""
+    north, number, crypto = hospitals.world.north, fictional_phone(), local_crypto()
+    await hospitals.run(north, "update branches set legal_entity_code = 'kor_llp' where code = 'koramangala'")
+    with tenant_scope(staff_context(north, uuid.uuid7())):
+        keys = await crypto.keys(current_tenant())
+        async with UnitOfWork(hospitals.factory, current_tenant()) as uow:
+            people = {
+                group: Patient(
+                    id=uuid.uuid7(), full_name=name, phone=number, consent_at=datetime.now(UTC),
+                    consent_source="staff_verbal", registered_via="staff", record_group=group,
+                )
+                for group, name in (("default", "Asha Rao"), ("kor_llp", "Kamla Rao"))
+            }  # fmt: skip
+            for person in people.values():
+                PhoneIndex.seal(keys, person)
+            # The plaintext number is unique across the tenant: the second record holds the sealed copy only.
+            people["kor_llp"].phone = None
+            uow.session.add_all(people.values())
+    settings = ClinicSettingsService(hospitals.factory)
+    ops = StaffOpsService(
+        hospitals.factory, settings, BookingService(hospitals.factory, settings),
+        AvailabilityService(hospitals.factory, settings), phones=PhoneIndex(crypto),
+    )  # fmt: skip
+    desk = await hospitals.principal("front_desk_executive", "koramangala")
+    chain = await hospitals.principal("call_centre_agent")
+    with tenant_scope(staff_context(north, desk.user_id)):
+        mine = await ops.find_patients(desk, number)
+        everyone = await ops.find_patients(chain, number)
+    assert [p.id for p in mine] == [people["kor_llp"].id]
+    assert {p.id for p in everyone} == {people["default"].id, people["kor_llp"].id}
+
+
+async def test_the_children_consent_report_is_counts_for_the_dpo_alone(hospitals: Hospitals) -> None:
+    """E06-S07-AC4: current consents of persons under 18, per purpose and branch of the latest visit."""
+    north, notice, child, adult = hospitals.world.north, uuid.uuid7(), uuid.uuid7(), uuid.uuid7()
+    await visits(hospitals, child)
+    await hospitals.run(
+        north,
+        "insert into notice_versions (id, kind, locale, version_no, body_text, body_sha256) "
+        "values (:id, 'privacy_notice', 'en', 78, 'Notice', sha256('Notice'))",
+        id=notice,
+    )
+    await hospitals.run(
+        north,
+        "insert into patients (id, full_name, date_of_birth, consent_at, consent_source, registered_via) "
+        "values (:adult, 'Adult', current_date - 9000, now(), 'web', 'web')",
+        adult=adult,
+    )
+    await hospitals.run(
+        north, "update patients set date_of_birth = current_date - 3650 where id = :id", id=child
+    )
+    for person, purpose, action, minutes in (
+        (child, "booking_and_reminders", "given", 1),
+        (child, "survey", "given", 1),
+        (child, "survey", "withdrawn", 2),
+        (adult, "booking_and_reminders", "given", 1),
+    ):
+        await hospitals.run(
+            north,
+            "insert into consent_records (id, patient_id, purpose, action, notice_version_id, locale, "
+            "channel, actor_kind, on_behalf_of_minor, recorded_at) values (:id, :person, :purpose, :action, "
+            ":notice, 'en', 'web', 'guardian', true, now() - make_interval(mins => 10 - :minutes))",
+            id=uuid.uuid7(), person=person, purpose=purpose, action=action, notice=notice, minutes=minutes,
+        )  # fmt: skip
+    service = ChildrenConsents(hospitals.factory)
+    dpo = await hospitals.principal("data_protection_officer")
+    desk = await hospitals.principal("front_desk_executive")
+    with tenant_scope(staff_context(north, dpo.user_id)):
+        rows = await service.report(dpo, datetime.now(UTC))
+        with pytest.raises(Forbidden):
+            await service.report(desk, datetime.now(UTC))
+    # The latest visit is Koramangala's; the adult is not counted; the survey's current state is withdrawn.
+    assert [(r.purpose, r.branch_id, r.given, r.withdrawn) for r in rows] == [
+        ("booking_and_reminders", hospitals.ids["koramangala"], 1, 0),
+        ("survey", hospitals.ids["koramangala"], 0, 1),
+    ]

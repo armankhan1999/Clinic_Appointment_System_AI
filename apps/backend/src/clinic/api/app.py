@@ -58,6 +58,8 @@ from clinic.patients.api import staff as patients_staff
 from clinic.patients.api.deps import PatientsServices
 from clinic.patients.app.chain_record import PersonRecord
 from clinic.patients.app.change_requests import ChangeRequests
+from clinic.patients.app.children_report import ChildrenConsents
+from clinic.patients.app.claims import ProfileClaims
 from clinic.patients.app.family import FamilyLinks
 from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
@@ -225,6 +227,8 @@ def create_app(
         family_settings=FamilySettings(session_factory, audit),
         directory=PersonDirectory(session_factory, crypto, audit),
         record=PersonRecord(session_factory, audit),
+        children_consents=ChildrenConsents(session_factory),
+        claims=ProfileClaims(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
     )
     clinic_settings = ClinicSettingsService(session_factory)
     scheduling = _scheduling(settings, session_factory, clock)

@@ -163,6 +163,35 @@
         "no_change": "Nothing was changed."
       }
     },
+    "claim": {
+      "title": "Take over your own profile",
+      "intro": "If a parent or relative added you to their number, you can move your profile to your own mobile number once you are 18. We'll send a code to your number.",
+      "phone": "Your own mobile number",
+      "send": "Send code",
+      "sent": "We sent a code to the number ending in",
+      "code": "6-digit code",
+      "fullName": "Your full name, as your family entered it",
+      "dateOfBirth": "Your date of birth",
+      "consent": "Consent",
+      "agree": "I have read this and I agree.",
+      "shareHistory": "Let the person who added me still see my past visits",
+      "caregiverReminders": "Let them keep getting my appointment reminders",
+      "submit": "Take over my profile",
+      "working": "Please wait",
+      "done": "Done. Your profile is now on your own number. Sign in with it to book.",
+      "signIn": "Sign in",
+      "noConsentText": "This can't be done online yet. Ask at the front desk.",
+      "problems": {
+        "phone": "Enter a 10-digit mobile number.",
+        "code": "Enter the 6 digits of the code.",
+        "required": "Fill this in.",
+        "agree": "Tick the box to agree.",
+        "CLAIM_AGE_RESTRICTED": "Only a person aged 18 or over can take over their own profile.",
+        "claim_not_matched": "Those details don't match our records. Check your name and date of birth and try again.",
+        "claim_refused": "We couldn't confirm these details. Please visit the front desk with an ID.",
+        "own_profile_exists": "This number already has its own profile. The front desk can join the two."
+      }
+    },
     "book": {
       "title": "Book a visit",
       "who": "Who is this visit for?",

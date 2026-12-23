@@ -574,7 +574,7 @@ class FamilyLinks:
             created_by=staff_id,
         )
         if new.relationship == "self":
-            await _mirror_holder_contacts(session, await self._crypto.keys(uow.context), holder_id, person)
+            await mirror_holder_contacts(session, await self._crypto.keys(uow.context), holder_id, person)
         session.add(person)
         await session.flush()
         channel: ConsentChannel = "desk" if desk else "web"
@@ -646,7 +646,7 @@ class FamilyLinks:
         )
 
 
-async def _mirror_holder_contacts(
+async def mirror_holder_contacts(
     session: AsyncSession, keys: TenantKeys, holder_id: UUID, person: Patient
 ) -> None:
     """The holder's own person carries the holder's number, sealed with its blind index, and, until contract

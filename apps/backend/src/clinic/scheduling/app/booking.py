@@ -23,6 +23,7 @@ from typing import Final, Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import structlog
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,7 +55,7 @@ from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db import UnitOfWork
 from clinic.shared.db.counters import allocate_appointment_ref
 from clinic.shared.db.unit_of_work import SessionSource
-from clinic.shared.errors import NotFound
+from clinic.shared.errors import NotFound, ProblemError
 from clinic.shared.events import APPOINTMENT_BOOKED
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.ports import AuditEntry, AuditWriter
@@ -73,6 +74,8 @@ SOURCE_OF: Final[dict[BookingChannel, str]] = {
 }
 STAFF_CHANNELS: Final = frozenset({"desk", "contact_centre"})
 ALTERNATIVES: Final = 3  # E01-S08-AC4; the catalogue allows up to 5
+
+log = structlog.get_logger(__name__)
 
 
 class FamilyGate(Protocol):
@@ -139,6 +142,20 @@ class OnceOnly:
     actor: str
 
 
+@dataclass(frozen=True, slots=True)
+class StagedOutcome:
+    """One visit of a multi-person booking: booked, or refused with the problem the patient is shown (for
+    SLOT_TAKEN its `alternatives` are the fresh slots to offer)."""
+
+    request: BookingRequest
+    booked: Booked | None = None
+    refusal: ProblemError | None = None
+
+
+# A family is at most six persons on one number (E06-S10), so one Confirm books at most six visits.
+MAX_STAGED: Final = 6
+
+
 class Booking:
     def __init__(
         self,
@@ -193,6 +210,28 @@ class Booking:
             if constraint_name(exc) not in DOUBLE_BOOKING_CONSTRAINTS:
                 raise
         raise SlotTaken("That time was just booked.", alternatives=await self._alternatives(request))
+
+    async def book_staged(
+        self, requests: Sequence[BookingRequest], once: Sequence[OnceOnly] | None = None
+    ) -> list[StagedOutcome]:
+        """The visits of one Confirm (E06-S04-AC1 to AC3), each in its own transaction and in the order
+        staged, so a slot taken before the tap refuses that visit alone and the others are still booked.
+        Limits count per person: a person's second visit sees their first. Every visit gets an outcome, so
+        none is dropped silently. `once` gives each visit its own key (the pending token and its index)."""
+        if not 1 <= len(requests) <= MAX_STAGED:
+            raise ValueError(f"one Confirm books 1 to {MAX_STAGED} visits")
+        if once is not None and len(once) != len(requests):
+            raise ValueError("one key per staged visit")
+        outcomes: list[StagedOutcome] = []
+        for index, request in enumerate(requests):
+            try:
+                booked = await self.book(request, None if once is None else once[index])
+            except ProblemError as refusal:  # expected refusals only: slot taken, limit, reach, family link
+                log.info("staged_visit_refused", code=refusal.code, index=index)
+                outcomes.append(StagedOutcome(request, refusal=refusal))
+            else:
+                outcomes.append(StagedOutcome(request, booked=booked))
+        return outcomes
 
     async def _book(self, uow: UnitOfWork, request: BookingRequest, window: Window) -> Booked:
         session = uow.session

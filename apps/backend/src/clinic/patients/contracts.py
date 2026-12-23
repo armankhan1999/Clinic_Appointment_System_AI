@@ -2,9 +2,10 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.patients.infra.models import AccountHolder, FamilyLink
@@ -30,12 +31,18 @@ class Recipients:
         return self.by_person.get(person_id, ())
 
 
+# A link a claim ended (patients/app/claims.py): a removal leaves `can_book` as it was.
+CLAIM_ENDED: Final = and_(
+    FamilyLink.status == "revoked", FamilyLink.can_book.is_(False), FamilyLink.receives_reminders.is_(True)
+)
+
+
 async def reminder_recipients(session: AsyncSession, person_ids: Sequence[UUID]) -> Recipients:
     """The holder of each active link with `receives_reminders`, if that holder is active (E06-S05-AC1, AC2).
 
     A dependant is never a recipient through their own record: only a claim (E06-S06) makes them the holder
-    of their own person. After a claim the caregiver's link is revoked, or kept with `can_book` false and
-    `receives_reminders` true when the claimant allows the caregiver a copy.
+    of their own person. A claim revokes the caregiver's link with `can_book` false, keeping
+    `receives_reminders` only when the claimant allows the caregiver a copy.
     """
     if not person_ids:
         return Recipients(frozenset(), {})
@@ -50,7 +57,7 @@ async def reminder_recipients(session: AsyncSession, person_ids: Sequence[UUID])
                 AccountHolder.telegram_user_id,
             )
             .join(AccountHolder, AccountHolder.id == FamilyLink.account_holder_id)
-            .where(FamilyLink.patient_id.in_(person_ids), FamilyLink.status == "active")
+            .where(FamilyLink.patient_id.in_(person_ids), or_(FamilyLink.status == "active", CLAIM_ENDED))
             .order_by(FamilyLink.patient_id, FamilyLink.relationship != "self", AccountHolder.id)
         )
     ).all()

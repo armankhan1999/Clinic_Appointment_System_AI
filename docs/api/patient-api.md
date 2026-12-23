@@ -135,3 +135,36 @@ DELETE ends the link (`204`, again `204`); the person's hospital record stays. `
 `visit_ahead` names the visit still ahead (`appointment_id`, `appointment_ref`, `start`, `doctor_name`,
 `time_zone`); reason `self_link` for the holder's own link. Another number's person or link is `404` and
 audited as `security.idor_attempt`. Ending a link closes that holder's waiting date-of-birth requests.
+
+## `POST /family/claims` and `POST /family/claims/{claim_id}/verify`
+
+No session: the claim's own code is the proof. Rate class O (E06-S06). An adult whose parent added them takes
+over their own record from their own number.
+
+`POST /family/claims?locale=` with `{ phone, channel? }` sends a code of purpose `profile_claim` to that number
+and answers `201 { challenge: { challenge_id, expires_in_seconds, channel, destination_last4 }, consent_text }`.
+`consent_text` is the published `consent_text` in that language (`{ notice_version_id, kind, locale, version_no,
+body_text }`, or `null` before the hospital publishes one). The answer is the same whether or not any record
+matches. `challenge_id` is the claim id.
+
+`POST /family/claims/{claim_id}/verify` with `{ phone, code, full_name, date_of_birth, notice_version_id,
+share_history?, caregiver_reminders? }` answers `200 { person_id }`. The name is compared with case, spacing and
+compatibility forms folded, and the date of birth exactly. Both must match exactly one person on another holder's
+family who is nobody's own record yet. In one transaction, the claimant's number gets a `self` link, with the
+claimant's own consent to the published `consent_text` and an identity verification `name_dob_match`. Every
+caregiver link ends `revoked` with `can_book` false; it keeps `can_view_history` and `receives_reminders` only if
+the claimant set `share_history` or `caregiver_reminders` (both default `false`). Future bookings stay as they
+are. Audited `family.profile_claimed` with reason `claimed`.
+
+Refusals:
+
+| Status and code | When |
+|---|---|
+| `422 CLAIM_AGE_RESTRICTED` | the date of birth given is under 18 in the hospital's time zone; checked before anything is looked up |
+| `422 VALIDATION_ERROR`, error `claim_not_matched` (pointer `""`) | no single person matches. It never says which detail failed. The attempt is undone, so the same code can be tried again, and it is counted in the audit log |
+| `422 VALIDATION_ERROR`, error `claim_refused` | the third mismatch: the code is used up and the claimant is sent to the front desk |
+| `409 CONFLICT`, reason `own_profile_exists` | the number already has its own profile (the desk merges them, E07) |
+| `400 OTP_INVALID` / `OTP_EXPIRED` | wrong code, or a code that is used, old, or sent to another number; a replay of a completed claim gets `OTP_EXPIRED` |
+
+Not yet: a front-desk review item for a refused claim. It needs a review queue that works without a
+conversation, so for now the desk sees the refusal in the audit log as `CLAIM_REFUSED`.

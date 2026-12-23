@@ -182,6 +182,12 @@ number travels in the body only and is never in SQL text, a URL or a log; every 
 | `POST /account-holders/{holder_id}/consent-codes` | `patients.write` | | `201 { challenge_id, expires_in_seconds, channel, destination_last4 }`: a code to the holder's own number for consent at the counter; `503 PROVIDER_UNAVAILABLE` when neither WhatsApp nor SMS sends it |
 | `POST /account-holders/{holder_id}/persons` | `patients.write`; `Idempotency-Key` | the member fields of `POST /family`, plus `consent_method`: `verbal` with `verbal_consent_recorded: true` (the holder agreed aloud; the staff member is recorded as the witness), or `otp` with `challenge_id` and `code` | `201 Member`; the same refusals as `POST /family`, plus `400 OTP_INVALID` for a wrong code (the attempt counts) and `OTP_EXPIRED` for a code sent to another number. The consent record stores the method as its evidence: `verbal:<request id>` or `otp:<challenge id>` |
 
+Children's consent report for the data protection officer (E06-S07-AC4):
+
+| Route | Permission | Answer |
+|---|---|---|
+| `GET /compliance/consents/report?segment=children` | `privacy.manage` (DPO only) | `{ segment, rows: [{ purpose, branch_id, branch_name, given, withdrawn }] }`: the current consent per person and purpose (its newest row), for persons under 18 in the hospital's time zone, counted per purpose and branch in SQL. A person's branch is the branch of their latest appointment; a person with none counts with `branch_id: null`. No name, phone or person id. Other staff get `403` |
+
 Family settings of the hospital (E06-S10), kept in the hospital settings document under `family`:
 
 | Method & path | Permission | Request | Response |

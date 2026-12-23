@@ -102,7 +102,7 @@ class SessionOut:
     expires_in_seconds: int
 
 
-def _number(raw: str) -> str:
+def phone_number(raw: str) -> str:
     try:
         return mobile_number(raw)
     except NotAMobileNumberError:
@@ -132,7 +132,7 @@ async def _session_out(api: Api, principal: PatientPrincipal, token: str) -> Ses
 async def request_code(body: ChallengeIn, request: Request, tenant: Tenant, api: Api) -> ChallengeOut:
     """Send a sign-in code; the same answer whether or not the number is known (P8-S03-AC1)."""
     sent = await api.patient_sessions.send_code(
-        _number(body.phone),
+        phone_number(body.phone),
         "patient_login",
         client_of(request),
         locale=tenant.default_locale,
@@ -154,7 +154,7 @@ async def verify_code(
 ) -> SessionOut:
     """On a right code: the session cookie and a CSRF token (P8-S03-AC3)."""
     signed_in = await api.patient_sessions.sign_in(
-        challenge_id, body.code, _number(body.phone), client_of(request)
+        challenge_id, body.code, phone_number(body.phone), client_of(request)
     )
     with tenant_scope(patient_context(current_tenant(), signed_in.principal.account_holder_id)):
         out = await _session_out(api, signed_in.principal, signed_in.token)

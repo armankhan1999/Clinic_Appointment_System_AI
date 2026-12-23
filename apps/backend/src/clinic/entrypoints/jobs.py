@@ -14,6 +14,10 @@ from clinic.assistant.app.retention import prune_checkpoints
 from clinic.channels.app.delivery import release_held
 from clinic.channels.app.escalation import EmergencyEscalation
 from clinic.channels.app.inbox import HandoffSla
+from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
+from clinic.org.app.claims_recheck import recheck_published
+from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
+from clinic.patients.app.majority import flag_new_adults
 from clinic.services.notifications import queue_due
 from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
 from clinic.shared.messaging.purge import purge_consumed, purge_outbox
@@ -35,6 +39,10 @@ def release_jobs(timers: Timers) -> tuple[Job, ...]:
         # Phase 2 notices held for quiet hours or an open breaker, and any whose event was lost
         # (P4-S07-AC3).
         Job("notifications.release_held", Every(minutes=1), "reminder", release_held),
+        # Published doctor profiles against the banned-claim list in force (E09-S06-AC4).
+        Job(CLAIMS_RECHECK_JOB, Daily(time(1, 40)), "patient_facing", recheck_published),
+        # Persons consented for as children who have turned 18 (E06-S07-AC3).
+        Job(MAJORITY_JOB, Daily(time(1, 30)), "compliance", flag_new_adults),
         # At night in the tenant's zone, when the clinics are quiet; ten minutes apart, so they do not
         # compete.
         Job("outbox.purge", Daily(time(2, 0)), "compliance", purge_outbox, role="maintenance"),
