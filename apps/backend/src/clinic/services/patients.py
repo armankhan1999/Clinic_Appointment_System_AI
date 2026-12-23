@@ -3,6 +3,7 @@
 Patient rows are locked FOR NO KEY UPDATE: see the lock order in services/booking.py.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -199,6 +200,7 @@ class PatientService:
                 # and the patient sees what a new number gets (no hint that another branch has it).
                 free = plaintext and await PhoneIndex.plaintext_free(session, phone)
                 patient = Patient(
+                    id=uuid.uuid7(),
                     telegram_user_id=telegram_user_id,
                     phone=phone if free else None,
                     full_name=full_name,
@@ -208,8 +210,9 @@ class PatientService:
                 )
                 session.add(patient)
                 outcome = RegistrationOutcome.REGISTERED
-            await session.flush()
-            PhoneIndex.seal(keys, patient, phone)  # dual write (data LLD 4.4): found by the desk's search
+            # Dual write (data LLD 4.4): found by the desk's search. Raises PhoneNotStored, before anything is
+            # written, when the number could be kept neither in plain text nor sealed.
+            PhoneIndex.kept(keys, patient, phone)
             await session.flush()
             _audit(session, patient.id, outcome)
             return RegistrationResult(outcome, _view(patient, phone))

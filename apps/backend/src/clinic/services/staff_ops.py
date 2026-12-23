@@ -4,6 +4,7 @@ All appointment rows for a screen are loaded with a fixed number of queries (no 
 audited with actor_type "staff" and the staff user id (GAP-18).
 """
 
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -36,7 +37,7 @@ from clinic.patients.app.chain_record import (
     record_group_for,
     records_shared,
 )
-from clinic.patients.app.phone_index import PhoneIndex
+from clinic.patients.app.phone_index import PhoneIndex, PhoneNotStored
 from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService, fingerprint
 from clinic.services.availability import AvailabilityService, utc_now
@@ -44,6 +45,7 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.services.notifications import queue_notice
 from clinic.services.staff_places import appointments_within, doctors_within, rosters_within
+from clinic.shared.crypto import TenantKeys
 from clinic.shared.db import tenant_session
 
 DEFAULT_PHONE_REGION = "IN"
@@ -172,11 +174,11 @@ def _checked_walk_in(new: NewPatient) -> tuple[str, str]:
         ) from exc
 
 
-def _patient_ref(patient: Patient) -> PatientRefOut:
+def _patient_ref(patient: Patient, keys: TenantKeys | None) -> PatientRefOut:
     return PatientRefOut(
         id=patient.id,
         full_name=patient.full_name or "Deleted patient",
-        phone=patient.phone,
+        phone=PhoneIndex.shown(keys, patient),
         telegram=patient.telegram_user_id is not None,
     )
 
@@ -232,9 +234,15 @@ async def _same_record_group(
 
 
 async def appointment_rows(
-    session: AsyncSession, appointments: Sequence[Appointment], view: ClinicSettingsView, now: datetime
+    session: AsyncSession,
+    appointments: Sequence[Appointment],
+    view: ClinicSettingsView,
+    now: datetime,
+    *,
+    keys: TenantKeys | None,
 ) -> list[AppointmentOut]:
-    """Three queries for any number of appointments: patients, doctors and reminders."""
+    """Three queries for any number of appointments: patients, doctors and reminders. `keys` opens a number
+    kept sealed only (PhoneIndex.shown)."""
     if not appointments:
         return []
     ids = [a.id for a in appointments]
@@ -273,7 +281,7 @@ async def appointment_rows(
                 time_label=format_time_12h(local),
                 status=a.status,
                 source=a.source,
-                patient=_patient_ref(patients[a.patient_id]),
+                patient=_patient_ref(patients[a.patient_id], keys),
                 reminders=reminders[a.id],
                 patient_confirmed=a.patient_confirmed_at is not None,
                 staff_attention=attention,
@@ -309,6 +317,7 @@ class StaffOpsService:
         reach = principal.access.authorize(Permission.APPOINTMENTS_READ)
         view = await self._settings.get()
         start = datetime.combine(day, time.min, tzinfo=view.tz)
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             doctors = (
                 await session.scalars(
@@ -326,7 +335,7 @@ class StaffOpsService:
                     .order_by(Appointment.start_time)
                 )
             ).all()
-            rows = await appointment_rows(session, appointments, view, self._clock())
+            rows = await appointment_rows(session, appointments, view, self._clock(), keys=keys)
         return [
             DoctorDayOut(d.id, d.name, d.specialty, [r for r in rows if r.doctor_id == d.id]) for d in doctors
         ]
@@ -341,6 +350,7 @@ class StaffOpsService:
         caller may settle, of their branches."""
         access = principal.access
         view = await self._settings.get()
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             tickets = (
                 await session.execute(
@@ -370,17 +380,19 @@ class StaffOpsService:
                     .order_by(Appointment.start_time)
                 )
             ).all()
-            flagged_rows = await appointment_rows(session, flagged, view, self._clock())
+            flagged_rows = await appointment_rows(session, flagged, view, self._clock(), keys=keys)
         return AttentionPanelOut(
             tickets=[
-                TicketOut(t.id, t.reason, t.created_at, _patient_ref(p) if p else None, t.branch_id, name)
+                TicketOut(
+                    t.id, t.reason, t.created_at, _patient_ref(p, keys) if p else None, t.branch_id, name
+                )
                 for t, p, name in tickets
             ],
             alerts=[
                 AlertOut(
                     a.id,
                     a.created_at,
-                    _patient_ref(p) if p else None,
+                    _patient_ref(p, keys) if p else None,
                     None if p else a.telegram_user_id,
                     a.branch_id,
                     name,
@@ -438,16 +450,17 @@ class StaffOpsService:
                     )
                 )
             ).all()
-        return [_patient_ref(p) for p in patients]
+        return [_patient_ref(p, keys) for p in patients]
 
     async def _appointment(self, appointment_id: UUID) -> AppointmentOut:
         """The row a write of this service just changed; the write checked the caller."""
         view = await self._settings.get()
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             row = await session.get(Appointment, appointment_id)
             if row is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Appointment not found.")
-            [out] = await appointment_rows(session, [row], view, self._clock())
+            [out] = await appointment_rows(session, [row], view, self._clock(), keys=keys)
         return out
 
     # ---- writes -----------------------------------------------------------------------------------
@@ -545,6 +558,7 @@ class StaffOpsService:
         # group's record holds the number, this one keeps the sealed copy only.
         free = await PhoneIndex.plaintext_free(session, phone)
         patient = Patient(
+            id=uuid.uuid7(),
             phone=phone if free else None,
             full_name=full_name,
             consent_at=self._clock(),
@@ -552,9 +566,11 @@ class StaffOpsService:
             registered_via="staff",
             record_group=group,
         )
+        try:  # dual write (data LLD 4.4): found by the desk's family search
+            PhoneIndex.kept(keys, patient, phone)
+        except PhoneNotStored as refused:
+            raise OperationRefusedError(ResultCode.ERROR, str(refused)) from None
         session.add(patient)
-        await session.flush()
-        PhoneIndex.seal(keys, patient, phone)  # dual write (data LLD 4.4): found by the desk's family search
         await session.flush()
         self._audit(session, principal, "patient.create", {"source": "walk_in"}, "OK", patient.id)
         return patient.id

@@ -30,6 +30,7 @@ from clinic.knowledge.app.answers import TOPIC_TAKEN, names_taken, stage_text_dr
 from clinic.knowledge.domain.errors import SegregationOfDuties
 from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.payments.app.ending import end_open_intents
 from clinic.platform.domain.settings import KEYS
 from clinic.services.audit import AuditService
@@ -139,12 +140,14 @@ class AdminService:
         sessions: SqlStaffSessions,
         *,
         clock: Callable[[], datetime] = utc_now,
+        phones: PhoneIndex | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
         self._auth = auth
         self._sessions = sessions
         self._clock = clock
+        self._phones = phones or PhoneIndex(None)  # opens a number kept sealed only, as the desk sees it
 
     # ---- doctors and schedules (IMP-01, E6-S3) -----------------------------------------------------
 
@@ -236,10 +239,15 @@ class AdminService:
         self, principal: StaffPrincipal, doctor_id: UUID, day: date, branch_id: UUID | None = None
     ) -> list[AppointmentOut]:
         view = await self._settings.get()
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             await self._leave_doctor(session, principal, doctor_id, branch_id)
             return await appointment_rows(
-                session, await self._booked_on(session, doctor_id, day, branch_id), view, self._clock()
+                session,
+                await self._booked_on(session, doctor_id, day, branch_id),
+                view,
+                self._clock(),
+                keys=keys,
             )
 
     async def create_leave(
@@ -258,12 +266,13 @@ class AdminService:
         """
         view = await self._settings.get()
         now = self._clock()
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             # FOR UPDATE, not a weaker lock: it waits for the bookings under way (lock order in booking.py).
             await self._leave_doctor(session, principal, doctor_id, branch_id)
             affected = await self._booked_on(session, doctor_id, day, branch_id)
             if affected and not confirm_affected:
-                rows = await appointment_rows(session, affected, view, now)
+                rows = await appointment_rows(session, affected, view, now, keys=keys)
                 raise OperationRefusedError(
                     "CONFLICT",
                     f"{len(rows)} booked appointment(s) fall on that day. "
@@ -339,7 +348,7 @@ class AdminService:
                     "cancelled": len(affected),
                 },
             )
-            cancelled = await appointment_rows(session, affected, view, now)
+            cancelled = await appointment_rows(session, affected, view, now, keys=keys)
             saved = {"id": leave.id, "date": leave.leave_date, "reason": leave.reason, "branch_id": branch_id}
             return saved, cancelled
 

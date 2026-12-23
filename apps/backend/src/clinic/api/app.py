@@ -168,7 +168,7 @@ def _services(
         ops=StaffOpsService(
             session_factory, clinic_settings, booking, availability, clock=clock, phones=phones
         ),
-        admin=AdminService(session_factory, clinic_settings, auth, people.store, clock=clock),
+        admin=AdminService(session_factory, clinic_settings, auth, people.store, clock=clock, phones=phones),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
         tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
         branches=Branches(session_factory, clinic_settings, entitlements, clock=clock),

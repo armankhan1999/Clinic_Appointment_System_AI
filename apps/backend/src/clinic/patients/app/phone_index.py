@@ -6,7 +6,8 @@ registered after `backfill_account_holders` ran, and finds its rows by the index
 column, which contract 0027 drops (E06-S01-T08 then removes the plaintext half).
 
 Without a wrapping key (LOCAL_KMS_KEY unset) no field can be sealed: the index is off, Phase 1 keeps its
-plaintext lookups, and the process says so once at start.
+plaintext lookups, and the process says so once at start. A record never drops its plaintext number unless
+the sealed copy is on it: `kept` refuses a row that would hold neither.
 """
 
 from collections.abc import Collection
@@ -25,6 +26,10 @@ from clinic.shared.tenancy import current_tenant
 log = structlog.get_logger(__name__)
 
 _DOMAIN: Final = "phone"
+
+
+class PhoneNotStored(Exception):  # noqa: N818  # names the refusal, as the shared errors do
+    """The number can be kept neither in plain text nor sealed. Its message names no other record."""
 
 
 class PhoneIndex:
@@ -59,17 +64,20 @@ class PhoneIndex:
         return await session.scalar(held.limit(1)) is None
 
     @staticmethod
-    def seal(keys: TenantKeys | None, patient: Patient, e164: str | None = None) -> None:
-        """Seals `e164`, else `patient.phone`, onto the row (its id must be set). A value that is not E.164
-        stays unsealed and is counted by the backfill as unreadable."""
+    def seal(keys: TenantKeys | None, patient: Patient, e164: str | None = None) -> bool:
+        """Seals `e164`, else `patient.phone`, onto the row (its id must be set); answers whether the row
+        holds a sealed copy now. A value that is not E.164 stays unsealed and is counted by the backfill as
+        unreadable."""
+        if patient.phone_ct is not None:
+            return True
         number = e164 or patient.phone
-        if keys is None or number is None or patient.phone_ct is not None:
-            return
+        if keys is None or number is None:
+            return False
         try:
             index = keys.blind_index(_DOMAIN, number)
         except ValueError:
             log.warning("phone_not_indexed", reason="not an E.164 number")
-            return
+            return False
         sealed = keys.seal(PERSON_PHONE, patient.id, number)
         patient.phone_ct, patient.phone_bidx, patient.phone_last4 = (
             sealed.ciphertext,
@@ -77,3 +85,20 @@ class PhoneIndex:
             number[-4:],
         )
         patient.enc_key_version, patient.bidx_key_version = sealed.key_version, index.key_version
+        return True
+
+    @staticmethod
+    def kept(keys: TenantKeys | None, patient: Patient, e164: str) -> None:
+        """Seals `e164` onto the row and raises PhoneNotStored when the row would then hold the number
+        neither in plain text nor sealed: a number another record holds in plain text, with the index off."""
+        if not PhoneIndex.seal(keys, patient, e164) and patient.phone is None:
+            log.warning("phone_not_stored", reason="neither plaintext nor a sealed copy")
+            raise PhoneNotStored("This number cannot be registered here right now. Please try again later.")
+
+    @staticmethod
+    def shown(keys: TenantKeys | None, patient: Patient) -> str | None:
+        """The number staff see: the plaintext column, else the sealed copy, so a record holding its number
+        sealed only (another group has it in plain text) answers exactly as any other."""
+        if patient.phone is not None or patient.phone_ct is None or keys is None:
+            return patient.phone
+        return keys.open_text(PERSON_PHONE, patient.id, patient.phone_ct)

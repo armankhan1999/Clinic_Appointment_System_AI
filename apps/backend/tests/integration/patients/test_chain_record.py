@@ -351,6 +351,65 @@ async def test_the_desk_phone_lookup_finds_only_the_record_groups_it_reaches(hos
         everyone = await ops.find_patients(chain, number)
     assert [p.id for p in mine] == [people["kor_llp"].id]
     assert {p.id for p in everyone} == {people["default"].id, people["kor_llp"].id}
+    # The record holding its number sealed only answers as the other: nothing shows the plaintext elsewhere.
+    assert [p.phone for p in mine] == [number]
+    assert {p.phone for p in everyone} == {number}
+
+
+async def test_a_walk_in_whose_number_another_group_holds_answers_like_a_fresh_number(
+    hospitals: Hospitals,
+) -> None:
+    """Security review of phone_index: the booking for a number another record group holds in plain text
+    keeps it sealed only, and the staff response has the same shape and number as for a fresh number."""
+    north, doctor, ids, crypto = hospitals.world.north, uuid.uuid7(), hospitals.ids, local_crypto()
+    taken, fresh = fictional_phone(), fictional_phone()
+    await hospitals.run(north, "update branches set legal_entity_code = 'kor_llp' where code = 'koramangala'")
+    await hospitals.run(
+        north, "insert into doctors (id, name, specialty) values (:id, 'Dr. Rao', 'Ortho')", id=doctor
+    )
+    await hospitals.run(
+        north, "insert into doctor_branches (doctor_id, branch_id) values (:doctor, :kor)",
+        doctor=doctor, kor=ids["koramangala"],
+    )  # fmt: skip
+    await hospitals.run(
+        north,
+        "insert into doctor_schedules (doctor_id, weekday, start_time, end_time, branch_id) "
+        "values (:doctor, 0, '09:00', '13:00', :kor)",
+        doctor=doctor,
+        kor=ids["koramangala"],
+    )
+    await hospitals.run(north, "insert into tenant_counters (counter, prefix) values ('appointment', 'NTH')")
+    await hospitals.run(
+        north,
+        "insert into patients (id, phone, full_name, consent_at, consent_source, registered_via) "
+        "values (:id, :phone, 'Asha Rao', now(), 'staff_verbal', 'staff')",
+        id=uuid.uuid7(),
+        phone=taken,
+    )
+    settings, now = ClinicSettingsService(hospitals.factory), datetime(2031, 1, 5, tzinfo=UTC)
+    ops = StaffOpsService(
+        hospitals.factory, settings, BookingService(hospitals.factory, settings, clock=lambda: now),
+        AvailabilityService(hospitals.factory, settings, clock=lambda: now), clock=lambda: now,
+        phones=PhoneIndex(crypto),
+    )  # fmt: skip
+    desk = await hospitals.principal("front_desk_executive", "koramangala")
+    first, second = datetime(2031, 1, 6, 4, 30, tzinfo=UTC), datetime(2031, 1, 6, 5, 30, tzinfo=UTC)
+    with tenant_scope(staff_context(north, desk.user_id)):
+        held = await ops.book(
+            desk, doctor_id=doctor, start=first, patient_id=None,
+            new_patient=NewPatient("Kamla Rao", taken, verbal_consent=True),
+        )  # fmt: skip
+        new = await ops.book(
+            desk, doctor_id=doctor, start=second, patient_id=None,
+            new_patient=NewPatient("Ravi Rao", fresh, verbal_consent=True),
+        )  # fmt: skip
+    [kept] = await hospitals.run(
+        north, "select phone, phone_ct is not null as sealed from patients where id = :id", id=held.patient.id
+    )
+    assert (kept.phone, kept.sealed) == (None, True)
+    assert (held.patient.phone, new.patient.phone) == (taken, fresh)
+    assert held.patient.telegram == new.patient.telegram
+    assert {k for k, v in vars(held).items() if v is None} == {k for k, v in vars(new).items() if v is None}
 
 
 async def test_the_children_consent_report_is_counts_for_the_dpo_alone(hospitals: Hospitals) -> None:
