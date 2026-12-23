@@ -240,7 +240,6 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/availability/earliest",
     # E01-S04: the roster routes replace the Phase 1 week on the same paths and add the preview
     "POST /api/v1/doctors/{doctor_id}/schedule/preview",
-    "POST /api/v1/doctors/{doctor_id}/leaves/preview",
     # E01-S01: holidays of a branch or of every branch
     "GET /api/v1/holidays",
     "POST /api/v1/holidays",

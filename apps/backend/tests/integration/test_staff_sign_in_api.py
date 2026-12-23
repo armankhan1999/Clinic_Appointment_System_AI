@@ -15,8 +15,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
+from clinic.api import routes_staff
 from clinic.api.deps import SESSION_COOKIE
+from clinic.channels.api import staff as channels_staff
 from clinic.config import Settings
+from clinic.shared.api.endpoint import spec_of
 from clinic.shared.mail import Mail, MailUnavailableError
 from clinic.shared.passwords import hash_password
 
@@ -265,6 +268,36 @@ async def test_both_session_limits_end_a_session(world: World) -> None:
         assert ended.status_code == 401
         assert "Max-Age=0" in ended.headers["set-cookie"]
         world.client.cookies.clear()
+
+
+async def test_an_event_stream_the_browser_reopens_never_keeps_a_session_alive(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3-S01-AC3: an EventSource cannot send X-Background-Refresh, so the route itself says it is not
+    activity; reconnecting to it all day leaves the 60-minute idle limit where it was."""
+    monkeypatch.setattr(routes_staff, "EVENT_STREAM_S", 0.0)  # each connection ends at once, as after a drop
+    await world.sign_in()
+    await world.platform(
+        "update staff_sessions set last_seen_at = now() - interval '50 minutes' where revoked_at is null"
+    )
+    last_seen = "select last_seen_at from staff_sessions where revoked_at is null"
+    [(idle_since,)] = await world.platform(last_seen)
+    for _ in range(3):
+        opened = await world.client.get("/api/v1/attention/events", headers={"Accept": "text/event-stream"})
+        assert opened.status_code == 200
+        assert opened.headers["content-type"].startswith("text/event-stream")
+    assert await world.platform(last_seen) == [(idle_since,)]
+    assert (await world.client.get(ME)).status_code == 200  # a request a person makes does count
+    [(touched,)] = await world.platform(last_seen)
+    assert touched > idle_since
+    await world.platform(
+        "update staff_sessions set last_seen_at = now() - interval '61 minutes' where revoked_at is null"
+    )
+    ended = await world.client.get("/api/v1/attention/events", headers={"Accept": "text/event-stream"})
+    assert ended.status_code == 401
+    inbox = spec_of(channels_staff.stream_events)  # the inbox stream is declared the same way
+    assert inbox is not None
+    assert inbox.activity is False
 
 
 async def test_no_request_names_its_own_tenant(world: World) -> None:

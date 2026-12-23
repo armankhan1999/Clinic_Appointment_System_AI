@@ -28,6 +28,7 @@ from clinic.services.admin import AdminService
 from clinic.services.staff_auth import StaffAuthService, csrf_matches
 from clinic.services.staff_ops import StaffOpsService
 from clinic.shared.api.client import client_key
+from clinic.shared.api.endpoint import spec_of
 from clinic.shared.observability import bind_entry_point
 from clinic.shared.problems import route_label
 from clinic.shared.tenancy import Actor, tenant_one_scope, tenant_scope
@@ -85,6 +86,12 @@ def _session_error(message: str, reason: str) -> ApiError:
     )
 
 
+def _counts_as_activity(request: Request) -> bool:
+    """False for a route declared `activity=False`: the server decides it, never a header the client sends."""
+    spec = spec_of(request.scope.get("endpoint"))
+    return spec is None or spec.activity
+
+
 async def current_staff(
     request: Request, api: Annotated[ApiServices, Depends(services)]
 ) -> AsyncIterator[StaffPrincipal]:
@@ -92,8 +99,10 @@ async def current_staff(
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(401, "Please sign in.")
-    # Polling is not activity: otherwise a screen left open never reaches the idle limit.
-    touch = request.method not in SAFE_METHODS or request.headers.get(BACKGROUND_HEADER) != "1"
+    # Polling and event streams are not activity: otherwise a screen left open never reaches the idle limit.
+    touch = request.method not in SAFE_METHODS or (
+        request.headers.get(BACKGROUND_HEADER) != "1" and _counts_as_activity(request)
+    )
     route = route_label(request)
     with bind_entry_point(route):
         if is_platform_session(token):

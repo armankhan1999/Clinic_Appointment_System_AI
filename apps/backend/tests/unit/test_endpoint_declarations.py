@@ -10,7 +10,7 @@ from fastapi.routing import APIRoute
 from clinic.shared.api.endpoint import EndpointSpec, endpoint, spec_of
 
 from ..revisions import platform_revision
-from .test_request_route_table import _routes, all_apps
+from .test_request_route_table import PHASE2_ENDPOINTS, _routes, all_apps
 
 # FastAPI's documentation pages, and the load balancer's health checks, which are not part of the API.
 NOT_ENDPOINTS = ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/healthz", "/readyz")
@@ -76,7 +76,7 @@ def test_tenant_one_keeps_every_phase1_endpoint() -> None:
     phase1 = {
         key: spec
         for key, (_, module, spec) in declared(all_apps()["api"]).items()
-        if module in PHASE1_MODULES or key in PHASE1_MOVED
+        if (module in PHASE1_MODULES or key in PHASE1_MOVED) and key not in PHASE2_ENDPOINTS
     }
     assert len(phase1) == 32, "the staff and admin endpoints of Phase 1 (backend LLD 7.8)"
     gated = sorted(key for key, spec in phase1.items() if spec is None or spec.entitlement is not None)

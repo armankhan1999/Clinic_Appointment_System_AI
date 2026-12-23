@@ -352,7 +352,7 @@ async def list_inbox(
 
 
 @router.get("/events", response_class=StreamingResponse)
-@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R", activity=False)
 async def stream_events(
     query: Annotated[EventParams, Query()], request: Request, principal: InboxReader, channels: Channels
 ) -> StreamingResponse:

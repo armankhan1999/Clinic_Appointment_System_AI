@@ -165,7 +165,7 @@ async def attention(principal: PanelReader, api: Api) -> AttentionPanelOut:
 
 
 @router.get("/attention/events", response_class=StreamingResponse)
-@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R", activity=False)
 async def attention_events(request: Request, principal: PanelReader, api: Api) -> StreamingResponse:
     """E01-S06-T03: `event: attention` whenever the tickets or alerts the caller may settle change. The scope
     is the session's, never a branch the browser names, so no branch outside it can be asked for (CTL-15).

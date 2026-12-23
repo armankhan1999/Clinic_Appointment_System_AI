@@ -34,13 +34,22 @@ class EndpointSpec:
     entitlement: str | None
     idempotency: Idempotency
     rate_limit: RateClass
+    # False: the browser calls it by itself and cannot say so (an EventSource sends no X-Background-Refresh),
+    # so a request to it never counts as activity for the session's idle limit (P3-S01-AC3).
+    activity: bool = True
 
 
 def endpoint[F: Callable[..., object]](
-    *, auth: Auth, entitlement: str | None, idempotency: Idempotency, rate_limit: RateClass
+    *,
+    auth: Auth,
+    entitlement: str | None,
+    idempotency: Idempotency,
+    rate_limit: RateClass,
+    activity: bool = True,
 ) -> Callable[[F], F]:
-    """Every argument is required, so a route says `entitlement=None` on purpose rather than by omission."""
-    spec = EndpointSpec(auth, entitlement, idempotency, rate_limit)
+    """Every argument but `activity` is required, so a route says `entitlement=None` on purpose rather than
+    by omission. Only an event stream says `activity=False`."""
+    spec = EndpointSpec(auth, entitlement, idempotency, rate_limit, activity)
 
     def declare(function: F) -> F:
         setattr(function, _ATTRIBUTE, spec)
@@ -49,6 +58,6 @@ def endpoint[F: Callable[..., object]](
     return declare
 
 
-def spec_of(function: Callable[..., object]) -> EndpointSpec | None:
+def spec_of(function: object) -> EndpointSpec | None:
     spec = getattr(function, _ATTRIBUTE, None)
     return spec if isinstance(spec, EndpointSpec) else None
