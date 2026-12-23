@@ -272,6 +272,8 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/queue/doctors/{doctor_id}/call-next",
     "POST /api/v1/queue/tokens/{token_id}/start",
     "POST /api/v1/queue/tokens/{token_id}/status",
+    "POST /api/v1/queue/doctors/{doctor_id}/pause",
+    "POST /api/v1/queue/doctors/{doctor_id}/resume",
     "POST /api/v1/doctors/{doctor_id}/registration-check",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",

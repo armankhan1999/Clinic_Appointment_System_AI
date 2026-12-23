@@ -10,7 +10,9 @@ already in its result state changes nothing. Tokens outside the caller's branch 
 Audit rows hold ids only.
 """
 
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
@@ -44,6 +46,10 @@ type DeskAction = Literal["skip", "recall", "done", "left"]
 CALL_NEXT: Final = "queue.call_next"
 CALL_NEXT_SCOPE: Final = CALL_NEXT  # the Idempotency-Key scope of a call-next tap
 START: Final = "queue.start"
+PAUSE: Final = "queue.pause"
+RESUME: Final = "queue.resume"
+PAUSE_SCOPE: Final = PAUSE  # the Idempotency-Key scope of a pause
+ALREADY_PAUSED: Final = "already_paused"
 STATUS: Final = "queue.status"
 LEFT: Final = "left_without_being_seen"
 
@@ -71,6 +77,16 @@ async def his_consult_started(session: AsyncSession, appointment_id: UUID, start
         token.status = "in_consultation"
     session.add(QueueEvent(queue_token_id=token.id, event="started", actor="his", new_value=started_at))
     return True
+
+
+@dataclass(frozen=True, slots=True)
+class PauseView:
+    """A doctor's queue at a branch: paused until a time, or running (None)."""
+
+    doctor_id: UUID
+    branch_id: UUID
+    pause_id: UUID | None
+    paused_until: datetime | None
 
 
 class DoctorDesk:
@@ -282,6 +298,122 @@ class DoctorDesk:
         ).all()
         return any(at + timedelta(minutes=minutes) > now for at, minutes in breaks)
 
+    async def pause(
+        self,
+        principal: StaffPrincipal,
+        doctor_id: UUID,
+        branch_id: UUID,
+        minutes: int,
+        client: Client,
+        *,
+        key: str,
+    ) -> PauseView:
+        """A break of `minutes` (E13-S03-AC3): Call next is 409 QUEUE_PAUSED until it ends or is resumed. One
+        open break per doctor and branch; a retry with the same key answers the first pause."""
+        principal.access.authorize(Permission.QUEUE_OPERATE)  # the branch is checked below
+        await self._entitlements.require(QUEUE)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            session = uow.session
+            await self._desk_of(session, principal, doctor_id, branch_id)
+            body = {"doctor_id": doctor_id, "branch_id": branch_id, "minutes": minutes}
+            actor = str(principal.user_id)
+            replay = await claim(session, scope=PAUSE_SCOPE, key=key, actor=actor, body=body)
+            if replay is not None and replay.resource_id is not None:
+                kept = await session.get_one(DoctorDelay, replay.resource_id)
+                return _pause_view(kept)
+            branch = await self._settings.get(branch_id)
+            now = self._clock()
+            day = now.astimezone(branch.tz).date()
+            if await self._paused(session, doctor_id, branch_id, day, now):
+                raise Conflict("The queue is already paused. Resume it first.", reason=ALREADY_PAUSED)
+            row = DoctorDelay(
+                id=uuid.uuid7(), doctor_id=doctor_id, branch_id=branch_id, service_date=day,
+                delay_minutes=minutes, reason_code="break", announced_by=principal.user_id, announced_at=now,
+            )  # fmt: skip
+            session.add(row)
+            await session.flush()
+            await complete(
+                session, scope=PAUSE_SCOPE, key=key, status=200, resource_type="doctor_delay",
+                resource_id=row.id,
+            )  # fmt: skip
+            view = _pause_view(row)
+            self._write_pause(session, PAUSE, view, client, {"minutes": minutes})
+            return view
+
+    async def resume(
+        self, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID, client: Client
+    ) -> PauseView:
+        """End the doctor's break early; a queue that is not paused stays as it is and writes nothing."""
+        principal.access.authorize(Permission.QUEUE_OPERATE)
+        await self._entitlements.require(QUEUE)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            session = uow.session
+            await self._desk_of(session, principal, doctor_id, branch_id)
+            branch = await self._settings.get(branch_id)
+            now = self._clock()
+            day = now.astimezone(branch.tz).date()
+            open_breaks = (
+                await session.scalars(
+                    select(DoctorDelay).where(
+                        DoctorDelay.doctor_id == doctor_id,
+                        DoctorDelay.branch_id == branch_id,
+                        DoctorDelay.service_date == day,
+                        DoctorDelay.reason_code == "break",
+                        DoctorDelay.cleared_at.is_(None),
+                    )
+                )
+            ).all()
+            running = [each for each in open_breaks if _ends(each) > now]
+            for each in running:
+                each.cleared_at = now
+                each.updated_by = principal.user_id
+            view = PauseView(doctor_id, branch_id, None, None)
+            if running:
+                await session.flush()
+                self._write_pause(session, RESUME, view, client, {"pause_id": str(running[0].id)})
+            return view
+
+    async def _desk_of(
+        self, session: AsyncSession, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID
+    ) -> None:
+        """404 for a doctor outside the caller's branches or not active at the branch; locks the doctor's row
+        at the branch so that two pauses take turns."""
+        department_id = await session.scalar(
+            select(DoctorDepartment.department_id).where(
+                DoctorDepartment.doctor_id == doctor_id, DoctorDepartment.is_primary
+            )
+        )
+        principal.access.authorize(Permission.QUEUE_OPERATE, Place(branch_id, department_id))
+        works_here = await session.scalar(
+            select(DoctorBranch.doctor_id)
+            .where(
+                DoctorBranch.doctor_id == doctor_id,
+                DoctorBranch.branch_id == branch_id,
+                DoctorBranch.status == "active",
+            )
+            .with_for_update()
+        )
+        if works_here is None:
+            raise NotFound("Doctor not found.")
+
+    def _write_pause(
+        self, session: AsyncSession, action: str, view: PauseView, client: Client, extra: dict[str, object]
+    ) -> None:
+        self._audit.write(
+            session,
+            AuditEntry(
+                action=action,
+                entity_type="doctor",
+                entity_id=str(view.doctor_id),
+                branch_id=view.branch_id,
+                after={"paused_until": view.paused_until.isoformat() if view.paused_until else None},
+                args={"doctor_id": str(view.doctor_id), **extra},
+                ip=client.ip,
+                user_agent=client.user_agent,
+            ),
+        )
+        log.info(action)
+
     def _write(
         self, session: AsyncSession, action: str, token: TokenView, client: Client, extra: dict[str, object]
     ) -> None:
@@ -307,3 +439,11 @@ _RESULT: Final[dict[str, str]] = {
     "done": "completed",
     "left": "no_show",
 }
+
+
+def _ends(row: DoctorDelay) -> datetime:
+    return row.announced_at + timedelta(minutes=row.delay_minutes)
+
+
+def _pause_view(row: DoctorDelay) -> PauseView:
+    return PauseView(row.doctor_id, row.branch_id, row.id, _ends(row) if row.cleared_at is None else None)

@@ -8,6 +8,7 @@ from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import Field
 
 from clinic.identity.api.deps import requires
 from clinic.identity.api.patient import client_of
@@ -15,7 +16,7 @@ from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.scheduling.api.deps import Scheduling
 from clinic.scheduling.app.queue import QueueEntry, TokenView
-from clinic.scheduling.app.queue_desk import DeskAction
+from clinic.scheduling.app.queue_desk import DeskAction, PauseView
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
@@ -48,6 +49,27 @@ class CallNextIn(RequestBody):
 
 class StatusIn(RequestBody):
     action: Literal["skip", "recall", "done", "left"]
+
+
+class PauseIn(RequestBody):
+    branch_id: Identifier
+    minutes: int = Field(ge=5, le=480)
+
+
+class ResumeIn(RequestBody):
+    branch_id: Identifier
+
+
+@dataclass(frozen=True)
+class PauseOut:
+    doctor_id: UUID
+    branch_id: UUID
+    pause_id: UUID | None
+    paused_until: datetime | None
+
+
+def pause_out(view: PauseView) -> PauseOut:
+    return PauseOut(view.doctor_id, view.branch_id, view.pause_id, view.paused_until)
 
 
 class QueueParams(QueryParams):
@@ -170,3 +192,27 @@ async def set_status(
 ) -> TokenOut:
     action: DeskAction = body.action
     return token_out(await scheduling.desk.set_status(principal, token_id, action, client_of(request)))
+
+
+@router.post("/queue/doctors/{doctor_id}/pause")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="key", rate_limit="W")
+async def pause(
+    doctor_id: UUID,
+    body: PauseIn,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    principal: Operator,
+    scheduling: Scheduling,
+) -> PauseOut:
+    """A break of 5 to 480 minutes: Call next is 409 QUEUE_PAUSED until it ends or is resumed (AC3)."""
+    client = client_of(request)
+    view = await scheduling.desk.pause(principal, doctor_id, body.branch_id, body.minutes, client, key=key)
+    return pause_out(view)
+
+
+@router.post("/queue/doctors/{doctor_id}/resume")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="state", rate_limit="W")
+async def resume(
+    doctor_id: UUID, body: ResumeIn, request: Request, principal: Operator, scheduling: Scheduling
+) -> PauseOut:
+    return pause_out(await scheduling.desk.resume(principal, doctor_id, body.branch_id, client_of(request)))
