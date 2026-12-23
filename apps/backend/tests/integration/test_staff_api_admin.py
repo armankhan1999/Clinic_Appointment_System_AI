@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
-from clinic.db.models import Appointment, AuditLog, Doctor, Notification
+from clinic.db.models import Appointment, AuditLog, Doctor, Notification, OutboxEvent
 from clinic.org.infra.models import DoctorBranch
 from clinic.services.doctors import DoctorService
 from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID
@@ -201,6 +201,32 @@ async def test_settings_can_be_read_and_changed_with_validation(
     assert (changed.json()["cutoff_minutes"], changed.json()["emergency_number"]) == (180, "108")
     assert bad_zone.status_code == 422
     assert bad_parts.status_code == 422, "morning must end before the afternoon ends"
+
+
+async def test_a_settings_change_raises_settings_changed_per_changed_section(
+    settings: Settings, session_factory: Factory
+) -> None:
+    """Caches drop the tenant's settings, so the next message uses the new emergency phrases."""
+    await _clinic(session_factory)
+    async with api_client(settings, session_factory, lambda: NOW) as client:
+        csrf = await login(client, "admin")
+        current = (await client.get("/api/v1/settings")).json()
+        same = await client.patch(
+            "/api/v1/settings", json={"cutoff_minutes": current["cutoff_minutes"]}, headers=csrf
+        )
+        phrases = [*current["emergency_phrases"], "cannot breathe at all"]
+        changed = await client.patch(
+            "/api/v1/settings", json={"emergency_phrases": phrases, "cutoff_minutes": 150}, headers=csrf
+        )
+    assert (same.status_code, changed.status_code) == (200, 200)
+    async with session_factory() as session:
+        events = (
+            await session.scalars(
+                select(OutboxEvent).where(OutboxEvent.event_type == "tenant.settings_changed")
+            )
+        ).all()
+    assert sorted(event.payload["section"] for event in events) == ["booking", "emergency"]
+    assert {event.payload["scope"] for event in events} == {"tenant"}
 
 
 async def test_audit_log_is_paginated_and_filtered_for_admins(

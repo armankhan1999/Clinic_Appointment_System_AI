@@ -137,7 +137,7 @@ def not_listed() -> ToolResult:
 
 async def unlisted(ctx: ToolContext, doctor_id: UUID) -> bool:
     """A doctor the assistant's directory does not list: not published, inactive or at no live branch. The
-    Phase 1 bot has no directory, so it keeps its rules."""
+    Phase 1 bot has no directory: its services apply the same rules in their own queries (runtime.py)."""
     directory = ctx.require_services().directory
     return directory is not None and not await directory.knows(doctor_id)
 

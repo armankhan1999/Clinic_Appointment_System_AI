@@ -30,6 +30,7 @@ from clinic.knowledge.app.answers import TOPIC_TAKEN, names_taken, stage_text_dr
 from clinic.knowledge.domain.errors import SegregationOfDuties
 from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
+from clinic.platform.domain.settings import KEYS
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
@@ -45,7 +46,7 @@ from clinic.services.staff_places import (
 )
 from clinic.shared.db import tenant_session
 from clinic.shared.errors import Forbidden
-from clinic.shared.events import DOCTOR_CHANGED, LEAVE_ADDED
+from clinic.shared.events import DOCTOR_CHANGED, LEAVE_ADDED, TENANT_SETTINGS_CHANGED
 from clinic.shared.outbox import DomainEvent, OutboxWriter
 from clinic.shared.passwords import WeakPasswordError, hash_password
 from clinic.shared.tenancy import current_tenant
@@ -492,10 +493,27 @@ class AdminService:
                     "/afternoon_end",
                     fields=["morning_end", "afternoon_end"],
                 )
+            changed = {name for name, value in changes.items() if getattr(row, name) != value}
             for name, value in changes.items():
                 setattr(row, name, value)
             row.updated_by = principal.user_id
+            if changed:
+                row.version += 1  # a Phase 2 If-Match on these settings sees this change too
             self._audit(session, principal, "settings.update", {"fields": sorted(changes)})
+            # The same event as the Phase 2 settings service, one per changed section: every process drops
+            # its cached settings, so the next patient message uses the new emergency phrases.
+            tenant = current_tenant()
+            outbox = OutboxWriter(session, tenant)
+            for section in sorted({key.section for key in KEYS if key.column in changed}):
+                outbox.add(
+                    DomainEvent.of(
+                        TENANT_SETTINGS_CHANGED,
+                        tenant.tenant_id,
+                        {"scope": "tenant", "target_id": tenant.tenant_id, "section": section},
+                    )
+                )
+        if changed:
+            self._settings.invalidate(tenant.tenant_id)
         return await self.get_settings(principal)
 
     # ---- audit viewer (E7-S2-AC3, IMP-03) ------------------------------------------------------------

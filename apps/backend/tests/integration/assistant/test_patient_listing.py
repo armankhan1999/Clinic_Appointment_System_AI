@@ -19,9 +19,11 @@ from clinic.agent.tools import (
     AgentServices,
     BookAppointmentArgs,
     CheckAvailabilityArgs,
+    ListDoctorsArgs,
     ToolContext,
     book_appointment,
     check_availability,
+    list_doctors,
 )
 from clinic.assistant.tools.org import GetFeeArgs, ListedDoctors, get_fee
 from clinic.db.models import Doctor, DoctorSchedule, StaffUser
@@ -212,3 +214,30 @@ async def test_on_confirm_the_booking_checks_again_branch_paused_meanwhile(world
         patient_id=world.patient, doctor_id=world.listed, slot_start=tomorrow_nine(), source="bot"
     )
     assert outcome.code is ResultCode.NOT_FOUND
+
+
+async def test_the_phase1_bot_lists_and_books_only_listed_doctors(world: World) -> None:
+    """The Phase 1 bot (clinic.runtime) has no directory: its own services carry the same listing."""
+    listing = Listing(doctors=listed_doctor(), rosters=patient_roster())
+    settings = ClinicSettingsService(world.factory)
+    bot = AgentServices(
+        doctors=DoctorService(world.factory, listing=listing),
+        availability=AvailabilityService(world.factory, settings, listing=listing),
+        booking=BookingService(world.factory, settings, listing=listing),
+        alerts=AlertService(world.factory),
+        faq=FaqService(world.factory),
+        handoff=HandoffService(world.factory),
+    )
+    listed = await list_doctors(
+        ToolContext(patient_id=world.patient, request_id="bot", services=bot), ListDoctorsArgs()
+    )
+    assert [d["doctor_id"] for d in listed.data["doctors"]] == [str(world.listed)]
+    staged: list[PendingKind] = []
+    ctx = context(world, staged)
+    ctx = ToolContext(patient_id=world.patient, request_id="bot", services=bot, stage=ctx.stage)
+    for doctor_id in (world.draft, world.paused_only):
+        booked = await book_appointment(
+            ctx, BookAppointmentArgs(doctor_id=doctor_id, slot_start=tomorrow_nine())
+        )
+        assert booked.code is ResultCode.NOT_FOUND
+    assert staged == []
