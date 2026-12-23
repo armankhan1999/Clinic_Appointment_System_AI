@@ -4679,6 +4679,42 @@
    "date": "24 Dec 2026",
    "commit": "",
    "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
+  },
+  "E19-S08-T03": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "d0c5021",
+   "note": "Job, matching, routes, CSV and ageing built; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  "E19-S08-T07": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "d0c5021",
+   "note": "Runbook entry in docs/operations/runbooks/payments.md"
+  },
+  "E19-S08-T09": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "d0c5021",
+   "note": "Waits for the malware-scan hook E04-S07-T02; the gateway has no report in dev"
+  },
+  "E19-S08-T04": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "9864c3b",
+   "note": "Runs, gaps, resolve and CSV built; settlement-file upload waits for T09"
+  },
+  "E19-S08-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "9864c3b",
+   "note": "Runs, gaps, resolve and CSV built; settlement-file upload waits for T09"
+  },
+  "E19-S08-T06": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "d0c5021",
+   "note": "Checked: account's own token under the tenant context, reconciliation.manage at route and service, branch reach on accounts, recon.resolve audit, CSV formula cells; upload part waits for T09"
   }
  },
  "log": [
@@ -8516,6 +8552,52 @@
    "status": "blocked",
    "commit": "",
    "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T03"
+   ],
+   "status": "review",
+   "commit": "d0c5021",
+   "note": "Job, matching, routes, CSV and ageing built; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T07"
+   ],
+   "status": "done",
+   "commit": "d0c5021",
+   "note": "Runbook entry in docs/operations/runbooks/payments.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T09"
+   ],
+   "status": "blocked",
+   "commit": "d0c5021",
+   "note": "Waits for the malware-scan hook E04-S07-T02; the gateway has no report in dev"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T04",
+    "E19-S08-T05"
+   ],
+   "status": "review",
+   "commit": "9864c3b",
+   "note": "Runs, gaps, resolve and CSV built; settlement-file upload waits for T09"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T06"
+   ],
+   "status": "review",
+   "commit": "d0c5021",
+   "note": "Checked: account's own token under the tenant context, reconciliation.manage at route and service, branch reach on accounts, recon.resolve audit, CSV formula cells; upload part waits for T09"
   }
  ]
 }
