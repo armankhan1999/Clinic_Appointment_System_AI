@@ -4443,14 +4443,14 @@
   "E02-S01-T02": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "95bb243",
-   "note": "Built and wired; tests/integration/compliance/test_privacy_settings.py (AC1-AC5) written, not run: Supabase pooler 'authentication did not complete within 15000ms' on every attempt 23-24 Dec. ruff, mypy, route inventory pass."
+   "commit": "c282cac",
+   "note": "Old DPO address mailed too, contacts need a fresh sign-in, fields bounded (a4bc566); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E02-S01-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "95bb243",
-   "note": "Built and wired; tests/integration/compliance/test_privacy_settings.py (AC1-AC5) written, not run: Supabase pooler 'authentication did not complete within 15000ms' on every attempt 23-24 Dec. ruff, mypy, route inventory pass."
+   "commit": "c282cac",
+   "note": "Old DPO address mailed too, contacts need a fresh sign-in, fields bounded (a4bc566); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E02-S01-T04": {
    "status": "done",
@@ -4467,8 +4467,8 @@
   "E02-S01-T06": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "94fece1",
-   "note": "Code review: writes need hospital-wide DPO permissions (branch admin 403), publish and retention need step-up, published notices frozen by trigger (0012), audit keeps hashes only, invisible characters refused (Hindi joiners allowed), first contact saves serialised by an advisory lock. Tests pending the DB."
+   "commit": "a4bc566",
+   "note": "Security finding fixed: old DPO notified, step-up on contacts; route table bounds and listing fixed (21 unit passed); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E02-S01-T07": {
    "status": "done",
@@ -8414,6 +8414,25 @@
    "status": "todo",
    "commit": "a39d6a3",
    "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T02",
+    "E02-S01-T03"
+   ],
+   "status": "review",
+   "commit": "c282cac",
+   "note": "Old DPO address mailed too, contacts need a fresh sign-in, fields bounded (a4bc566); DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T06"
+   ],
+   "status": "review",
+   "commit": "a4bc566",
+   "note": "Security finding fixed: old DPO notified, step-up on contacts; route table bounds and listing fixed (21 unit passed); DB tests pending (Supabase overloaded 24 Dec)"
   }
  ]
 }
