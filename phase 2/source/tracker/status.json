@@ -4659,8 +4659,8 @@
   "E02-S09-T02": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "c233a2b",
-   "note": "Sealer job audit.chain + RFC 8785 JCS (22 unit passed, RFC App. B vectors); test_audit_chain.py written; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "1de8663",
+   "note": "Security fix: DB-stamped ts (0047 column grants), 90 s transaction_timeout per unit of work, daily audit.chain.sweep with alert; unit checks pass; DB tests pending (test DB connects time out)"
   },
   "E02-S09-T03": {
    "status": "blocked",
@@ -8773,6 +8773,15 @@
    "status": "doing",
    "commit": "7697595",
    "note": "Pause and resume rows in docs/api/staff-api.md; override and transfer rows follow with E13-S03-T02"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S09-T02"
+   ],
+   "status": "review",
+   "commit": "1de8663",
+   "note": "Security fix: DB-stamped ts (0047 column grants), 90 s transaction_timeout per unit of work, daily audit.chain.sweep with alert; unit checks pass; DB tests pending (test DB connects time out)"
   }
  ]
 }
