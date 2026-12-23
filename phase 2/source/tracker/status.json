@@ -3807,38 +3807,38 @@
   "E19-S01-T02": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E19-S01-T03": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E19-S02-T02": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E19-S02-T04": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "133941d",
-   "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E19-S07-T01": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "133941d",
-   "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E19-S09-T02": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
   },
   "E03-S07-T01": {
    "status": "done",
@@ -4121,6 +4121,90 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs the monthly AI allowance of the plan (E05-S07) and billing contacts (E05)."
+  },
+  "E19-S03-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "31ebe38",
+   "note": "15-min gateway poll confirms a missed capture once; webhook silence alert and gauge"
+  },
+  "E19-S01-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S01-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S09-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S09-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S07-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S07-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  "E19-S01-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "docs/operations/runbooks/payments.md and .env.example"
+  },
+  "E19-S03-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "docs/operations/runbooks/payments.md and .env.example"
+  },
+  "E19-S10-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "d80fdce",
+   "note": "docs/operations/runbooks/payments.md and .env.example"
+  },
+  "E19-S05-T02": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "3fbee79",
+   "note": "Built; its integration test could not run (DB and network timed out on connect); rerun test_counter_qr.py"
+  },
+  "E19-S05-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+  },
+  "E19-S05-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+  },
+  "E19-S06-T01": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
   }
  },
  "log": [
@@ -7210,6 +7294,74 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs the monthly AI allowance of the plan (E05-S07) and billing contacts (E05)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S03-T03"
+   ],
+   "status": "done",
+   "commit": "31ebe38",
+   "note": "15-min gateway poll confirms a missed capture once; webhook silence alert and gauge"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S01-T02",
+    "E19-S02-T02",
+    "E19-S07-T01",
+    "E19-S09-T02",
+    "E19-S01-T03",
+    "E19-S02-T04"
+   ],
+   "status": "doing",
+   "commit": "31ebe38",
+   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S01-T04",
+    "E19-S01-T05",
+    "E19-S09-T03",
+    "E19-S09-T04",
+    "E19-S07-T03",
+    "E19-S07-T04"
+   ],
+   "status": "review",
+   "commit": "d80fdce",
+   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S01-T07",
+    "E19-S03-T05",
+    "E19-S10-T04"
+   ],
+   "status": "done",
+   "commit": "d80fdce",
+   "note": "docs/operations/runbooks/payments.md and .env.example"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S05-T02"
+   ],
+   "status": "review",
+   "commit": "3fbee79",
+   "note": "Built; its integration test could not run (DB and network timed out on connect); rerun test_counter_qr.py"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S05-T04",
+    "E19-S05-T03",
+    "E19-S06-T01"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
   }
  ]
 }
