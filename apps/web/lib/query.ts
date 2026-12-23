@@ -51,6 +51,10 @@ export const queryKeys = {
   intent: (id: string) => ["payment-intent", id] as const,
   refunds: (status: string) => ["refund-requests", status] as const,
   refundsAll: ["refund-requests"] as const,
+  reconciliationRuns: ["reconciliation-runs"] as const,
+  reconciliationItems: (runId: string, status: string, category: string | null) =>
+    ["reconciliation-items", runId, status, category] as const,
+  reconciliationItemsAll: ["reconciliation-items"] as const,
   inbox: (status: string, mine: boolean) => ["inbox", status, mine] as const,
   inboxAll: ["inbox"] as const,
   conversation: (id: string) => ["conversation", id] as const,

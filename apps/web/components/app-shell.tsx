@@ -10,6 +10,7 @@ import {
   ChartColumn,
   ClipboardCheck,
   CreditCard,
+  FileSearch,
   Inbox,
   KeyRound,
   Languages,
@@ -58,6 +59,7 @@ const DAILY: NavItem[] = [
   { href: "/inbox", label: "Inbox", icon: Inbox, anyOf: ["conversations.read"] },
   { href: "/payments", label: "Payments", icon: CreditCard, anyOf: ["payments.read"] },
   { href: "/payments/refunds", label: "Refunds", icon: Undo2, anyOf: ["refunds.read", "refunds.request"] },
+  { href: "/payments/reconciliation", label: "Reconciliation", icon: FileSearch, anyOf: ["reconciliation.manage"] },
   { href: "/knowledge/documents", label: "Knowledge documents", icon: BookOpen, anyOf: ["knowledge.read"] },
 ];
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { apiRequest, apiRequestWithEtag } from "./staff-client";
+import { apiRequest, apiRequestWithEtag, buildUrl } from "./staff-client";
 
 /*
  * Payments (E19; backend LLD 7.3 payment-gateways, payment-rules, payment-intents, refund-requests).
@@ -204,6 +204,81 @@ export const rejectRefund = (refund: RefundRequest, reasonCode: string) =>
     body: { reason_code: reasonCode },
     ifMatch: `"${refund.version}"`,
   });
+
+// --- reconciliation (E19-S08) ----------------------------------------------------------------------------
+
+export const RECONCILIATION_CATEGORIES = [
+  "paid_not_booked",
+  "booked_not_paid",
+  "missing_his_receipt",
+  "amount_mismatch",
+  "refund_mismatch",
+  "settlement_differs",
+  "unknown_payment",
+] as const;
+export type ReconciliationCategory = (typeof RECONCILIATION_CATEGORIES)[number];
+export type ReconciliationItemFilter = "open" | "resolved" | "all";
+
+export const reconciliationRunSchema = z.object({
+  id: z.string(),
+  gateway_account_id: z.string(),
+  business_date: z.string(),
+  status: z.string(),
+  attempts: z.number().int(),
+  started_at: instant,
+  finished_at: instant.nullable(),
+  counts: z.record(z.string(), z.number().int()),
+  open_items: z.number().int(),
+});
+export type ReconciliationRun = z.infer<typeof reconciliationRunSchema>;
+
+export const reconciliationItemSchema = z.object({
+  id: z.string(),
+  run_id: z.string(),
+  business_date: z.string(),
+  category: z.string(),
+  provider_payment_id: z.string().nullable(),
+  expected_paise: paise.nullable(),
+  actual_paise: paise.nullable(),
+  payment_intent_id: z.string().nullable(),
+  appointment_id: z.string().nullable(),
+  status: z.string(),
+  owner_staff_user_id: z.string().nullable(),
+  resolution_note: z.string().nullable(),
+  resolved_at: instant.nullable(),
+  created_at: instant,
+  aged: z.boolean(),
+  version: z.number().int(),
+});
+export type ReconciliationItem = z.infer<typeof reconciliationItemSchema>;
+
+const runPageSchema = z.object({ items: z.array(reconciliationRunSchema), next_cursor: z.string().nullable() });
+const itemPageSchema = z.object({ items: z.array(reconciliationItemSchema), next_cursor: z.string().nullable() });
+
+export const getReconciliationRuns = (cursor: string | null, signal?: AbortSignal) =>
+  apiRequest("/reconciliation/runs", runPageSchema, { query: { cursor: cursor ?? undefined }, signal });
+
+export const getReconciliationItems = (
+  runId: string,
+  status: ReconciliationItemFilter,
+  category: ReconciliationCategory | null,
+  cursor: string | null,
+  signal?: AbortSignal,
+) =>
+  apiRequest(`/reconciliation/runs/${encodeURIComponent(runId)}/items`, itemPageSchema, {
+    query: { status, category: category ?? undefined, cursor: cursor ?? undefined },
+    signal,
+  });
+
+export const resolveReconciliationItem = (item: ReconciliationItem, ownerStaffUserId: string, note: string) =>
+  apiRequest(`/reconciliation/items/${encodeURIComponent(item.id)}/resolve`, reconciliationItemSchema, {
+    method: "POST",
+    body: { owner_staff_user_id: ownerStaffUserId, note },
+    ifMatch: `"${item.version}"`,
+  });
+
+/** The run's CSV, downloaded by the browser with the staff session cookie. */
+export const reconciliationCsvUrl = (runId: string) => buildUrl(`/reconciliation/runs/${encodeURIComponent(runId)}/items.csv`);
 
 /** ₹ with paise only when there are any: 50000 → "₹500", 50050 → "₹500.50". */
 export function rupees(amountPaise: number): string {
