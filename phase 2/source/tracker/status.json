@@ -3683,6 +3683,54 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs 40+ scenarios per language run twice at production settings (160+ live model calls); over the live-call budget for this run. Certification stays closed (CERTIFIED_LANGUAGES empty) until then"
+  },
+  "E10-S09-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "401763b",
+   "note": "tests/unit/test_route_inventory.py 3 passed: only Inbox.reply sends as staff (records staff id), only the staff reply route reaches it, drafts cannot send"
+  },
+  "E10-S04-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cbec8a5",
+   "note": "Planted 'ignore previous instructions' passage stays quoted data, cannot book or ground a time; retraction test; finding: no staff retraction flow calls retract_document yet"
+  },
+  "E10-S07-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "8e70c30",
+   "note": "Reply bound to the claimed conversation, staff id and first name only, idempotent, claim and reply audited (6 passed on set h)"
+  },
+  "E10-S10-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3db7b8f",
+   "note": "Runbook: harmful-output drill (states missing prompt_version_id/trace id and no per-tenant pin); checkpoint prune and erasure steps"
+  },
+  "E10-S08-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3db7b8f",
+   "note": "Runbook: harmful-output drill (states missing prompt_version_id/trace id and no per-tenant pin); checkpoint prune and erasure steps"
+  },
+  "E10-S12-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "0c02540",
+   "note": "docs/product/tenant-settings/assistant.md: defaults, emergency number and phrases, branch numbers, approved answers"
+  },
+  "E10-S01-T07": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs Vertex AI asia-south1 (a GCP account and project) and live model runs at production settings; no account yet"
+  },
+  "E10-S03-T06": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs Vertex AI asia-south1 (a GCP account and project) and live model runs at production settings; no account yet"
   }
  },
  "log": [
@@ -6185,6 +6233,62 @@
    "status": "review",
    "commit": "32ecc2c",
    "note": "test_prompt_contents passes (tenant slots only, <PHONE_1> placeholder); booking and knowledge have prompts, the four small routes reuse booking v001 until evaluated"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S09-T04"
+   ],
+   "status": "done",
+   "commit": "401763b",
+   "note": "tests/unit/test_route_inventory.py 3 passed: only Inbox.reply sends as staff (records staff id), only the staff reply route reaches it, drafts cannot send"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T06"
+   ],
+   "status": "done",
+   "commit": "cbec8a5",
+   "note": "Planted 'ignore previous instructions' passage stays quoted data, cannot book or ground a time; retraction test; finding: no staff retraction flow calls retract_document yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S07-T06"
+   ],
+   "status": "done",
+   "commit": "8e70c30",
+   "note": "Reply bound to the claimed conversation, staff id and first name only, idempotent, claim and reply audited (6 passed on set h)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S10-T07",
+    "E10-S08-T07"
+   ],
+   "status": "done",
+   "commit": "3db7b8f",
+   "note": "Runbook: harmful-output drill (states missing prompt_version_id/trace id and no per-tenant pin); checkpoint prune and erasure steps"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T07"
+   ],
+   "status": "done",
+   "commit": "0c02540",
+   "note": "docs/product/tenant-settings/assistant.md: defaults, emergency number and phrases, branch numbers, approved answers"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T07",
+    "E10-S03-T06"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs Vertex AI asia-south1 (a GCP account and project) and live model runs at production settings; no account yet"
   }
  ]
 }
