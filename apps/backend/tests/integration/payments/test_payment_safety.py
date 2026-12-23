@@ -394,6 +394,41 @@ async def test_a_doctor_leave_ends_the_open_payment_request_of_each_visit_it_can
     assert intent.link_cancel_pending_since is not None  # the retry job cancels the link at the gateway
 
 
+async def test_a_doctor_leave_cancels_a_pay_to_confirm_hold_and_frees_its_slot(
+    session_factory: Factory,
+) -> None:
+    desk = await open_desk(session_factory, status="pending_payment")
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        appointment = await uow.session.get(Appointment, desk.appointment_id)
+        assert appointment is not None
+        doctor, branch = appointment.doctor_id, appointment.branch_id
+        held = await PaymentHolds(desk.runner, SqlAuditWriter(AUDIT_KEY)).hold(
+            uow, appointment, HoldDecision("hold", 15, desk.account_id)
+        )
+    assert held is not None
+    sent = await desk.intents().send_link(current_tenant(), held.intent_id)
+    assert sent is not None
+    assert sent.link_sent
+    leaves = AdminService(
+        session_factory,
+        ClinicSettingsService(session_factory),
+        StaffAuthService(session_factory, secret=bytes(32)),
+        SqlStaffSessions(session_factory, "platform"),  # a leave ends no session
+        clock=lambda: NOW,
+    )
+    manager = replace(admin(branch), user_id=desk.staff(COLLECTOR).user_id)
+
+    _, cancelled = await leaves.create_leave(manager, doctor, MONDAY, "Camp", True, branch)
+
+    assert [row.id for row in cancelled] == [desk.appointment_id]
+    async with session_factory() as session:
+        status = await session.scalar(select(Appointment.status).where(Appointment.id == desk.appointment_id))
+        hold = (await session.execute(select(SlotHold.status))).scalar_one()
+    [intent] = await _intents_of(session_factory, desk.appointment_id)
+    assert (status, hold, intent.status) == ("cancelled", "released", "cancelled")
+    assert intent.link_cancel_pending_since is not None  # nobody can pay for the cancelled visit
+
+
 async def test_a_resend_retried_with_its_key_sends_the_link_once(session_factory: Factory) -> None:
     desk = await open_desk(session_factory)
     intents, cashier = desk.intents(), desk.staff(COLLECTOR)

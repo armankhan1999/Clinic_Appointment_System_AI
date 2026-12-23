@@ -69,6 +69,10 @@ SETTINGS_FIELDS = (
 )
 
 _APPOINTMENTS = TypeAdapter(list[AppointmentOut])  # 409 details carry the same shape as the preview
+# The visits a doctor leave cancels: booked ones, ones booked to be paid at the counter, and pay-to-confirm
+# holds, whose open payment link ends with them (E19-S02). A `pending_his` visit waits for E04-S04, which
+# must release it at the HIS too.
+_LEAVE_CANCELS = ("booked", "booked_pay_at_counter", "pending_payment")
 
 # Rule M-10: Phase 1 and per-tenant key names mean the same refusal (data LLD 4.4). 0005 replaces the global
 # user-name key with ux_staff_users_tenant_username and keeps uq_clinic_info_topic's name for its
@@ -217,7 +221,7 @@ class AdminService:
                     select(Appointment)
                     .where(
                         Appointment.doctor_id == doctor_id,
-                        Appointment.status == "booked",
+                        Appointment.status.in_(_LEAVE_CANCELS),
                         Appointment.start_time >= start,
                         Appointment.start_time < start + timedelta(days=1),
                         true() if branch_id is None else Appointment.branch_id == branch_id,
