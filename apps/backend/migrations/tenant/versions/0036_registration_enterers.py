@@ -1,20 +1,25 @@
-"""Who entered a doctor's registration values (E09-S01-AC3 segregation of duties; data LLD 3.4 doctors).
+"""Who entered a doctor's registration values, and who edited the profile (E09-S01-AC1, AC3; data LLD 3.4).
 
-Expand revision, run as clinic_migrator with search_path set to the tenant schema (env.py).
+Expand revision, run as clinic_migrator with search_path set to the tenant schema (env.py). Changed in place
+before any database had it (dev at 0006), after the security review.
 
-The person who checks a registration on the public register must not be anyone who entered one of its
-stored values. Neither the last profile editor nor the last person to touch a registration field is enough:
-X may type the number and Y then change only the council. So the doctor row keeps everyone who changed a
-registration field since the last check, and a recorded check empties the list.
+Nobody may approve what they entered or edited:
 
-1. doctors.registration_enterers uuid[] NOT NULL DEFAULT '{}': a constant default, so adding it rewrites
-   nothing. Rows from before this revision have an empty list: nobody is known to have entered their values,
-   and the service refuses to record a check until someone enters them again.
-2. ck_doctors_registration_checker: the checker is never in the list, also for a write that does not go
-   through the service. Every existing row passes, as every list is empty.
+1. registration_council_entered_by, registration_number_entered_by, hpr_id_entered_by: who last entered each
+   registration value. Each is replaced only when its own value changes and is never cleared by a check, so
+   X who typed the number cannot check it after Y checked it once and Z later changed only the council.
+   Nullable, with keys to staff_users added NOT VALID and then validated (rule M-5). A stored value with no
+   enterer (rows from before this revision) cannot be checked until someone enters it again.
+2. profile_editors uuid[] NOT NULL DEFAULT '{}': everyone who edited the profile since it was last published.
+   None of them may publish; a publish empties it, since it approves the whole current profile. A constant
+   default, so adding it rewrites nothing.
+3. ck_doctors_registration_checker: the checker is none of the three enterers, also for a write that does
+   not go through the service (0011's ck_doctors_registration_check already keeps the last editor out).
+   ck_doctors_publisher_not_editor: a published profile's publisher is not in profile_editors. Every
+   existing row passes: the new columns are NULL or empty.
 
-Downgrade refuses, with counts only, while a row's list names anyone (overridden with
--x allow_data_loss=0036; the older code then checks against the last editor only).
+Downgrade refuses, with counts only, while a row names an enterer or an editor (overridden with
+-x allow_data_loss=0036; the older code then compares with the last editor only).
 
 Revision ID: 0036
 Revises: 0035
@@ -27,7 +32,7 @@ from alembic import op
 
 from clinic.db.unfinished import step_by_step
 from newtables import refuse_data_loss, target
-from steps import Steps
+from steps import Steps, tenant_key
 
 revision: str = "0036"
 down_revision: str | None = "0035"
@@ -35,12 +40,18 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
-CHECKER = {
+ENTERERS = ("registration_council_entered_by", "registration_number_entered_by", "hpr_id_entered_by")
+CHECKS = {
     "ck_doctors_registration_checker": (
         "doctors",
-        "CHECK (registration_checked_by IS NULL "
-        "OR NOT (registration_checked_by = ANY (registration_enterers)))",
-    )
+        "CHECK (registration_checked_by IS NULL OR ("
+        + " AND ".join(f"registration_checked_by IS DISTINCT FROM {column}" for column in ENTERERS)
+        + "))",
+    ),
+    "ck_doctors_publisher_not_editor": (
+        "doctors",
+        "CHECK (profile_published_by IS NULL OR NOT (profile_published_by = ANY (profile_editors)))",
+    ),
 }
 
 
@@ -49,22 +60,37 @@ def upgrade() -> None:
     with step_by_step(op.get_context(), where.schema, "upgrade", "0035", revision):
         steps = Steps(revision, "upgrade", where)
         steps.run(
-            "added doctors.registration_enterers",
-            "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS registration_enterers uuid[] NOT NULL "
+            "added doctors enterers and profile_editors",
+            *(f"ALTER TABLE doctors ADD COLUMN IF NOT EXISTS {column} uuid" for column in ENTERERS),
+            "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS profile_editors uuid[] NOT NULL "
             "DEFAULT '{}'::uuid[]",
         )
-        steps.add_checks(CHECKER)
+        steps.add_foreign_keys([tenant_key("doctors", column, "staff_users") for column in ENTERERS])
+        steps.add_checks(CHECKS)
     steps.report()
 
 
 def downgrade() -> None:
     where = target()
-    refuse_data_loss(revision, {"doctors": "cardinality(registration_enterers) > 0"})
+    refuse_data_loss(
+        revision,
+        {
+            "doctors": " OR ".join(
+                [*(f"{column} IS NOT NULL" for column in ENTERERS), "cardinality(profile_editors) > 0"]
+            )
+        },
+    )
     with step_by_step(op.get_context(), where.schema, "downgrade", revision, "0035"):
         steps = Steps(revision, "downgrade", where)
-        steps.drop_constraint("doctors", "ck_doctors_registration_checker")
+        for name in CHECKS:
+            steps.drop_constraint("doctors", name)
+        for column in ENTERERS:
+            steps.drop_constraint("doctors", f"fk_doctors_{column}")
         steps.run(
-            "dropped doctors.registration_enterers",
-            "ALTER TABLE doctors DROP COLUMN IF EXISTS registration_enterers",
+            "dropped doctors enterers and profile_editors",
+            *(
+                f"ALTER TABLE doctors DROP COLUMN IF EXISTS {column}"
+                for column in (*ENTERERS, "profile_editors")
+            ),
         )
     steps.report()

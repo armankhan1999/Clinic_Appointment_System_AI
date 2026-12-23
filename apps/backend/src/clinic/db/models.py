@@ -251,6 +251,9 @@ class Doctor(Base):
         _tenant_fk("doctors", "profile_submitted_by", "staff_users", ondelete="RESTRICT"),
         _tenant_fk("doctors", "profile_published_by", "staff_users", ondelete="RESTRICT"),
         _tenant_fk("doctors", "registration_checked_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "registration_council_entered_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "registration_number_entered_by", "staff_users", ondelete="RESTRICT"),
+        _tenant_fk("doctors", "hpr_id_entered_by", "staff_users", ondelete="RESTRICT"),
         Index("ix_doctors_tenant_id_active", "tenant_id", "active"),
         Index(
             "ux_doctors_tenant_hpr",
@@ -301,8 +304,12 @@ class Doctor(Base):
     registration_checked_by: Mapped[uuid.UUID | None]
     registration_checked_at: Mapped[datetime | None]
     registration_check_register: Mapped[str | None]
-    # Revision 0036: everyone who changed a registration field since the last check (E09-S01-AC3).
-    registration_enterers: Mapped[list[uuid.UUID]] = mapped_column(
+    # Revision 0036 (E09-S01-AC1, AC3): who last entered each registration value, and everyone who edited the
+    # profile since it was last published. Neither may approve what they entered or edited.
+    registration_council_entered_by: Mapped[uuid.UUID | None]
+    registration_number_entered_by: Mapped[uuid.UUID | None]
+    hpr_id_entered_by: Mapped[uuid.UUID | None]
+    profile_editors: Mapped[list[uuid.UUID]] = mapped_column(
         ARRAY(Uuid()), server_default=text("'{}'::uuid[]")
     )
     slug: Mapped[str | None]

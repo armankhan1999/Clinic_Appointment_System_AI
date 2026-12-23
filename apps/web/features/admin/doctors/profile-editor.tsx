@@ -269,13 +269,13 @@ function Approval({ profile, etag, publisher }: { profile: DoctorProfile; etag: 
       ) : null}
       {!publisher ? (
         <p className="text-body-sm text-muted-foreground">Publishing and the registration check need the profile publishing permission.</p>
-      ) : ownEdit ? (
-        <p className="text-body-sm text-muted-foreground" role="note">
-          You made the last change, so someone else with publishing rights must publish this profile and check the registration number.
-        </p>
       ) : (
         <div className="space-y-4">
-          {profile.status !== "published" ? (
+          {profile.status !== "published" && ownEdit ? (
+            <p className="text-body-sm text-muted-foreground" role="note">
+              You edited this profile since it was last published, so someone else with publishing rights must publish it.
+            </p>
+          ) : profile.status !== "published" ? (
             <div className="space-y-2">
               <Button type="button" onClick={() => publish.mutate()} disabled={publish.isPending}>
                 {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Send aria-hidden />}
@@ -295,7 +295,8 @@ function Approval({ profile, etag, publisher }: { profile: DoctorProfile; etag: 
           ) : null}
           {hasNumber && !profile.registration_checked && profile.registration_entered_by_you ? (
             <p className="text-body-sm text-muted-foreground" role="note">
-              You entered part of this registration, so someone else with publishing rights must check it on the public register.
+              You entered part of this registration or made the last change, so someone else with publishing rights must check it on
+              the public register.
             </p>
           ) : hasNumber && !profile.registration_checked ? (
             <form

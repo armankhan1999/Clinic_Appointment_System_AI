@@ -45,3 +45,40 @@ def test_the_refusal_is_a_validation_error_naming_every_field() -> None:
         ("/qualifications", "banned_claim"),
     ]
     assert [c["phrase"] for c in error.extensions["claims"]] == ["best doctor", "testimonials"]
+
+
+ZWJ, ZWNJ, SOFT_HYPHEN = "\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH NON-JOINER}", "\N{SOFT HYPHEN}"
+VIRAMA = "\N{DEVANAGARI SIGN VIRAMA}"
+
+
+def full_width(text: str) -> str:
+    """The compatibility form a filter that skips NFKC would not recognise (U+FF42 for b)."""
+    return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in text)
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase"),
+    [
+        (f"the be{ZWJ}st cardi{SOFT_HYPHEN}ologist", f"be{ZWJ}st cardi{SOFT_HYPHEN}ologist"),
+        (f"guaran{ZWNJ}teed cure", f"guaran{ZWNJ}teed cure"),
+        (full_width("best cardiologist") + " in town", full_width("best cardiologist")),
+        (f"शहर के सर्व{ZWNJ}श्रेष्ठ डॉक्टर", f"सर्व{ZWNJ}श्रेष्ठ"),
+    ],
+)
+def test_invisible_format_characters_and_compatibility_forms_do_not_hide_a_claim(
+    text: str, phrase: str
+) -> None:
+    """Security review: a zero-width joiner, a soft hyphen or full-width letters inside a phrase still match,
+    and the span covers the phrase as the editor wrote it."""
+    [claim] = find_claims({"bio": text})
+    assert claim.phrase == phrase
+    assert text[claim.start : claim.end] == phrase
+
+
+def test_hindi_written_with_an_explicit_half_form_still_matches() -> None:
+    """ZWJ after a virama asks for the half form; Hindi uses it legitimately and the phrase is the same."""
+    written = f"पक{VIRAMA}{ZWJ}का इलाज"
+    text = f"घुटने का {written}"
+    [claim] = find_claims({"bio": text})
+    assert claim.rule == "guarantee"
+    assert text[claim.start : claim.end] == written

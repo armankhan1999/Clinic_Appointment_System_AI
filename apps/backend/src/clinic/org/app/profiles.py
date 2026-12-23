@@ -46,6 +46,38 @@ log = structlog.get_logger(__name__)
 
 TEXT_FIELDS: Final = ("qualifications", "registration_council", "registration_number", "hpr_id", "specialty")
 HPR_UNIQUE: Final = "ux_doctors_tenant_hpr"
+# Revision 0036: who last entered each registration value; a check never clears them.
+ENTERED_BY: Final = {
+    "registration_council": "registration_council_entered_by",
+    "registration_number": "registration_number_entered_by",
+    "hpr_id": "hpr_id_entered_by",
+}
+
+
+def return_to_draft(doctor: Doctor, editor: UUID, now: datetime, *, clear_check: bool) -> None:
+    """The one transition of every profile edit, the Phase 1 admin edit of name and specialty included: the
+    profile leaves the patient pages until someone who did not edit it since the last publish publishes it.
+    `clear_check` when a registration value or the name changed, so the badge no longer applies. The check
+    also ends when its checker edits: the checker and the last editor are never one person (0011's
+    ck_doctors_registration_check)."""
+    if clear_check or doctor.registration_checked_by == editor:
+        doctor.registration_checked_by = None
+        doctor.registration_checked_at = None
+        doctor.registration_check_register = None
+    doctor.profile_status = "draft"
+    doctor.profile_published_by = None
+    doctor.profile_published_at = None
+    doctor.profile_submitted_by = editor
+    doctor.profile_submitted_at = now
+    if editor not in doctor.profile_editors:
+        doctor.profile_editors = [*doctor.profile_editors, editor]
+    doctor.updated_by = editor
+    doctor.version += 1
+
+
+def _enterers(doctor: Doctor) -> list[UUID | None]:
+    """The enterer of each stored registration value; None marks a value nobody is known to have entered."""
+    return [getattr(doctor, ENTERED_BY[name]) for name in REGISTRATION_FIELDS if getattr(doctor, name)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,8 +103,10 @@ class ProfileView:
     opd_hours: list[OpdHours]
     status: str
     slug: str | None
-    edited_by_you: bool  # the editor cannot publish or check the registration (SEGREGATION_OF_DUTIES)
-    registration_entered_by_you: bool  # nor can anyone who entered a registration value since the last check
+    edited_by_you: bool  # edited since the last publish, so may not publish (SEGREGATION_OF_DUTIES)
+    registration_entered_by_you: (
+        bool  # entered a stored registration value or made the last edit: may not check
+    )
     published_at: datetime | None
     registration_checked: bool  # only then the badge 'Registration checked by the hospital' (AC3)
     registration_checked_at: datetime | None
@@ -131,22 +165,18 @@ class DoctorProfiles:
                     )
                 if "languages" in changes:
                     doctor.languages = list(dict.fromkeys(changes["languages"] or ()))
-                if changes.get("branch_ids") is not None:
-                    await self._set_branches(session, principal, doctor, set(changes["branch_ids"]))
-                if any(before[name] != getattr(doctor, name) for name in REGISTRATION_FIELDS):
-                    if principal.user_id not in doctor.registration_enterers:
-                        doctor.registration_enterers = [*doctor.registration_enterers, principal.user_id]
-                    doctor.registration_checked_by = None
-                    doctor.registration_checked_at = None
-                    doctor.registration_check_register = None
+                moved = changes.get("branch_ids") is not None and await self._set_branches(
+                    session, principal, doctor, set(changes["branch_ids"])
+                )
+                after = _facts(doctor)
+                if not moved and after == before:
+                    # A save that changes no value is no edit: nobody joins the editors (security review).
+                    return await _view(session, doctor, principal)
+                entered = [name for name in REGISTRATION_FIELDS if before[name] != after[name]]
+                for name in entered:
+                    setattr(doctor, ENTERED_BY[name], principal.user_id)
                 now = self._clock()
-                doctor.profile_status = "draft"
-                doctor.profile_published_by = None
-                doctor.profile_published_at = None
-                doctor.profile_submitted_by = principal.user_id
-                doctor.profile_submitted_at = now
-                doctor.updated_by = principal.user_id
-                doctor.version += 1
+                return_to_draft(doctor, principal.user_id, now, clear_check=bool(entered))
                 await session.flush()
                 self._announce(uow, doctor, now)
                 self._audit.write(session, _published(doctor, before, "edited", sorted(changes), origin))
@@ -159,7 +189,8 @@ class DoctorProfiles:
     async def publish(
         self, principal: StaffPrincipal, doctor_id: UUID, expected_version: int, origin: Origin
     ) -> ProfileView:
-        """Someone other than the last editor, with `profile.publish`, approves what they read (AC1)."""
+        """Someone who did not edit the profile since its last publish, with `profile.publish`, approves the
+        version they read (AC1)."""
         async with UnitOfWork(self._router, current_tenant()) as uow:
             session = uow.session
             doctor = await self._whole_doctor(
@@ -170,9 +201,9 @@ class DoctorProfiles:
                 return await _view(session, doctor, principal)
             if doctor.profile_status not in PUBLISHABLE or doctor.profile_submitted_by is None:
                 raise Conflict("Complete the profile before it is published.", reason="profile_incomplete")
-            if doctor.profile_submitted_by == principal.user_id:
+            if principal.user_id in (*doctor.profile_editors, doctor.profile_submitted_by):
                 raise SegregationOfDutiesError(
-                    "Someone other than the last editor must publish this profile."
+                    "Someone who did not edit this profile since it was last published must publish it."
                 )
             claims = find_claims(
                 {"specialty": doctor.specialty, "qualifications": doctor.qualifications, "bio": doctor.bio}
@@ -186,6 +217,7 @@ class DoctorProfiles:
             doctor.profile_status = "published"
             doctor.profile_published_by = principal.user_id
             doctor.profile_published_at = now
+            doctor.profile_editors = []  # the publish approves the whole current profile
             doctor.version += 1
             await session.flush()
             self._announce(uow, doctor, now)
@@ -211,13 +243,14 @@ class DoctorProfiles:
             _reviewed(doctor, expected_version)
             if doctor.registration_number is None and doctor.hpr_id is None:
                 raise Conflict("Enter the registration number or HPR ID first.", reason="no_registration")
-            if not doctor.registration_enterers:
+            enterers = _enterers(doctor)
+            if None in enterers:
                 raise Conflict(
-                    "Nobody is recorded as having entered this number. Enter it again, then ask someone "
-                    "else to check it.",
+                    "Nobody is recorded as having entered part of this registration. Enter it again, then "
+                    "ask someone else to check it.",
                     reason="registration_not_entered",
                 )
-            if principal.user_id in (*doctor.registration_enterers, doctor.profile_submitted_by):
+            if principal.user_id in (*enterers, doctor.profile_submitted_by):
                 raise SegregationOfDutiesError(
                     "Someone other than the person who entered the number or last edited the profile must "
                     "check it."
@@ -227,7 +260,6 @@ class DoctorProfiles:
             doctor.registration_checked_by = principal.user_id
             doctor.registration_checked_at = now
             doctor.registration_check_register = register.strip()
-            doctor.registration_enterers = []  # the check covers what they entered
             doctor.version += 1
             await session.flush()
             self._announce(uow, doctor, now)
@@ -286,7 +318,8 @@ class DoctorProfiles:
 
     async def _set_branches(
         self, session: AsyncSession, principal: StaffPrincipal, doctor: Doctor, wanted: set[UUID]
-    ) -> None:
+    ) -> bool:
+        """True when the doctor's branches changed."""
         if not wanted:
             raise ValidationProblem(
                 "A doctor works at one branch at least.",
@@ -328,6 +361,7 @@ class DoctorProfiles:
                 rows[branch_id].status = "active"
             else:
                 session.add(DoctorBranch(doctor_id=doctor.id, branch_id=branch_id))
+        return bool(added or current - wanted)
 
     def _announce(self, uow: UnitOfWork, doctor: Doctor, now: datetime) -> None:
         uow.outbox.add(DomainEvent.of(DOCTOR_CHANGED, doctor.id, {"doctor_id": doctor.id, "changed_at": now}))
@@ -432,8 +466,8 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         opd_hours=[OpdHours(row[0], row[1], row[2], row[3]) for row in hours if row[0] is not None],
         status=doctor.profile_status,
         slug=doctor.slug,
-        edited_by_you=doctor.profile_submitted_by == principal.user_id,
-        registration_entered_by_you=principal.user_id in doctor.registration_enterers,
+        edited_by_you=principal.user_id in (*doctor.profile_editors, doctor.profile_submitted_by),
+        registration_entered_by_you=principal.user_id in (*_enterers(doctor), doctor.profile_submitted_by),
         published_at=doctor.profile_published_at,
         registration_checked=doctor.registration_checked_by is not None,
         registration_checked_at=doctor.registration_checked_at,

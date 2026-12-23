@@ -45,7 +45,7 @@ from clinic.services.staff_places import (
 )
 from clinic.shared.db import tenant_session
 from clinic.shared.errors import Forbidden
-from clinic.shared.events import LEAVE_ADDED
+from clinic.shared.events import DOCTOR_CHANGED, LEAVE_ADDED
 from clinic.shared.outbox import DomainEvent, OutboxWriter
 from clinic.shared.passwords import WeakPasswordError, hash_password
 from clinic.shared.tenancy import current_tenant
@@ -168,8 +168,10 @@ class AdminService:
             if (doctor.name, doctor.specialty) != before:
                 # The name and specialty are profile content: this edit takes the profile's own path back to
                 # draft, so it cannot change a published profile without review (security review, E09-S01).
-                return_to_draft(
-                    doctor, principal.user_id, self._clock(), clear_check=doctor.name != before[0]
+                now = self._clock()
+                return_to_draft(doctor, principal.user_id, now, clear_check=doctor.name != before[0])
+                OutboxWriter(session, current_tenant()).add(
+                    DomainEvent.of(DOCTOR_CHANGED, doctor.id, {"doctor_id": doctor.id, "changed_at": now})
                 )
             self._audit(
                 session, principal, "doctor.update", {"doctor_id": str(doctor.id), "fields": sorted(changes)}

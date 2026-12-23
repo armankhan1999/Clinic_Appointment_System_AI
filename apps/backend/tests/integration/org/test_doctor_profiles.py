@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from clinic.config import Settings
-from clinic.db.models import AuditLog, Doctor, OutboxEvent
+from clinic.db.models import AuditLog, Doctor, OutboxEvent, StaffUser
 
 from ..api_harness import add_staff, api_client, login
 from ..scheduling.chain import NOW, build_chain
@@ -211,13 +211,13 @@ async def test_publish_needs_a_second_person_and_the_badge_a_recorded_check(
     assert doctor.registration_number == "KMC-654321"
 
 
-async def test_the_number_is_checked_by_someone_who_neither_entered_it_nor_last_edited(
+async def test_nobody_checks_a_registration_value_they_entered(
     settings: Settings, session_factory: Factory
 ) -> None:
-    """Security review: whoever entered a stored registration value may not check it, also after someone else
-    changes another registration field; a number nobody is recorded as entering is not checked at all."""
+    """Security review: each registration value keeps who last entered it and a check never clears that, so X
+    who entered the number cannot check it after Y checked it once and Z then changed only the council."""
     chain = await build_chain(session_factory, patients=0)
-    for name in ("enterer", "editor", "checker"):
+    for name in ("xavier", "yamini", "zubin"):
         await add_staff(session_factory, name, "admin")
     async with session_factory() as session:
         await session.execute(
@@ -229,61 +229,207 @@ async def test_the_number_is_checked_by_someone_who_neither_entered_it_nor_last_
     url = f"/api/v1/doctors/{chain.rao}"
     register = {"public_register": "NMC Indian Medical Register"}
 
-    async with api_client(settings, session_factory, clock=lambda: NOW) as enterer:
-        csrf = await login(enterer, "enterer")
-        start = await enterer.get(f"{url}/profile")
-        entered = await enterer.patch(
-            f"{url}/profile", json=COMPLETE, headers={**csrf, "If-Match": start.headers["ETag"]}
+    async with api_client(settings, session_factory, clock=lambda: NOW) as x:
+        x_csrf = await login(x, "xavier")
+        start = await x.get(f"{url}/profile")
+        entered = await x.patch(
+            f"{url}/profile", json=COMPLETE, headers={**x_csrf, "If-Match": start.headers["ETag"]}
         )
-    async with api_client(settings, session_factory, clock=lambda: NOW) as editor:
-        csrf = await login(editor, "editor")
-        edited = await editor.patch(
-            f"{url}/profile",
-            json={"registration_council": "National Medical Commission"},
-            headers={**csrf, "If-Match": entered.headers["ETag"]},
-        )
-        by_editor = await editor.post(
-            f"{url}/registration-check", json=register, headers={**csrf, "If-Match": edited.headers["ETag"]}
-        )
-    async with api_client(settings, session_factory, clock=lambda: NOW) as enterer:
-        by_enterer = await enterer.post(
+        own = await x.post(
             f"{url}/registration-check",
             json=register,
-            headers={**await login(enterer, "enterer"), "If-Match": edited.headers["ETag"]},
+            headers={**x_csrf, "If-Match": entered.headers["ETag"]},
         )
-    async with api_client(settings, session_factory, clock=lambda: NOW) as checker:
-        csrf = await login(checker, "checker")
-        unseen = await checker.post(
-            f"{url}/registration-check", json=register, headers={**csrf, "If-Match": entered.headers["ETag"]}
+    async with api_client(settings, session_factory, clock=lambda: NOW) as y:
+        y_csrf = await login(y, "yamini")
+        unseen = await y.post(
+            f"{url}/registration-check", json=register, headers={**y_csrf, "If-Match": start.headers["ETag"]}
         )
-        by_checker = await checker.post(
-            f"{url}/registration-check", json=register, headers={**csrf, "If-Match": edited.headers["ETag"]}
+        checked = await y.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**y_csrf, "If-Match": entered.headers["ETag"]},
         )
-        legacy = await checker.get(f"/api/v1/doctors/{chain.mehta}/profile")
-        nobody_entered = await checker.post(
+    async with api_client(settings, session_factory, clock=lambda: NOW) as z:
+        z_csrf = await login(z, "zubin")
+        council = await z.patch(
+            f"{url}/profile",
+            json={"registration_council": "National Medical Commission"},
+            headers={**z_csrf, "If-Match": checked.headers["ETag"]},
+        )
+        by_z = await z.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**z_csrf, "If-Match": council.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as x:
+        by_x = await x.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**await login(x, "xavier"), "If-Match": council.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as y:
+        y_csrf = await login(y, "yamini")
+        rechecked = await y.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**y_csrf, "If-Match": council.headers["ETag"]},
+        )
+        legacy = await y.get(f"/api/v1/doctors/{chain.mehta}/profile")
+        nobody_entered = await y.post(
             f"/api/v1/doctors/{chain.mehta}/registration-check",
             json=register,
-            headers={**csrf, "If-Match": legacy.headers["ETag"]},
+            headers={**y_csrf, "If-Match": legacy.headers["ETag"]},
         )
 
-    assert entered.status_code == edited.status_code == 200, (entered.text, edited.text)
-    assert (by_editor.status_code, by_editor.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
-    assert (by_enterer.status_code, by_enterer.json()["code"]) == (403, "SEGREGATION_OF_DUTIES"), (
-        "the person who typed the number cannot check it after someone else's edit"
-    )
+    assert entered.status_code == 200, entered.text
+    assert entered.json()["registration_entered_by_you"] is True
+    assert (own.status_code, own.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
     assert (unseen.status_code, unseen.json()["code"]) == (412, "PRECONDITION_FAILED")
-    assert by_checker.status_code == 200, by_checker.text
-    assert by_checker.json()["registration_checked"] is True
+    assert checked.status_code == 200, checked.text
+    assert council.status_code == 200, council.text
+    assert council.json()["registration_checked"] is False, "a changed council needs a new check"
+    assert (by_z.status_code, by_z.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
+    assert (by_x.status_code, by_x.json()["code"]) == (403, "SEGREGATION_OF_DUTIES"), (
+        "Y's earlier check does not make the number X entered checkable by X"
+    )
+    assert rechecked.status_code == 200, rechecked.text
     assert (nobody_entered.status_code, nobody_entered.json()["code"]) == (409, "CONFLICT")
     assert nobody_entered.json()["reason"] == "registration_not_entered"
 
     async with session_factory() as session:
         doctor = await session.get(Doctor, chain.rao)
         assert doctor is not None
-        assert doctor.registration_enterers == [], "a recorded check empties the list"
+        users = {user.username: user.id for user in await session.scalars(select(StaffUser))}
+        assert (
+            doctor.registration_number_entered_by,
+            doctor.hpr_id_entered_by,
+            doctor.registration_council_entered_by,
+            doctor.registration_checked_by,
+        ) == (users["xavier"], users["xavier"], users["zubin"], users["yamini"]), "a check clears no enterer"
         with pytest.raises(IntegrityError, match="ck_doctors_registration_checker"):
             await session.execute(
                 update(Doctor)
                 .where(Doctor.id == chain.rao)
-                .values(registration_enterers=[doctor.registration_checked_by])
+                .values(registration_number_entered_by=users["yamini"])
+            )
+
+
+async def test_publish_needs_someone_who_did_not_edit_since_the_last_publish(
+    settings: Settings, session_factory: Factory
+) -> None:
+    """Security review: every editor since the last publish is kept, a save that changes nothing adds nobody,
+    and the Phase 1 admin edit of the name or specialty sends a published profile back to draft."""
+    chain = await build_chain(session_factory, patients=0)
+    for name in ("anita", "bharat", "chitra"):
+        await add_staff(session_factory, name, "admin")
+    url = f"/api/v1/doctors/{chain.rao}"
+    register = {"public_register": "NMC Indian Medical Register"}
+
+    async with api_client(settings, session_factory, clock=lambda: NOW) as a:
+        a_csrf = await login(a, "anita")
+        start = await a.get(f"{url}/profile")
+        by_a = await a.patch(
+            f"{url}/profile", json=COMPLETE, headers={**a_csrf, "If-Match": start.headers["ETag"]}
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as b:
+        b_csrf = await login(b, "bharat")
+        by_b = await b.patch(
+            f"{url}/profile",
+            json={"qualifications": "MBBS, MS (Ortho)"},
+            headers={**b_csrf, "If-Match": by_a.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as a:
+        a_publish = await a.post(
+            f"{url}/profile/publish", headers={**await login(a, "anita"), "If-Match": by_b.headers["ETag"]}
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as c:
+        c_csrf = await login(c, "chitra")
+        unchanged = await c.patch(
+            f"{url}/profile",
+            json={"qualifications": "MBBS, MS (Ortho)", "languages": COMPLETE["languages"]},
+            headers={**c_csrf, "If-Match": by_b.headers["ETag"]},
+        )
+        published = await c.post(
+            f"{url}/profile/publish", headers={**c_csrf, "If-Match": by_b.headers["ETag"]}
+        )
+        checked = await c.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**c_csrf, "If-Match": published.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as a:
+        a_csrf = await login(a, "anita")
+        renamed = await a.patch(url, json={"name": "Dr. Kavya Rao Iyer"}, headers=a_csrf)
+        after_rename = await a.get(f"{url}/profile")
+        a_again = await a.post(
+            f"{url}/profile/publish", headers={**a_csrf, "If-Match": after_rename.headers["ETag"]}
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as b:
+        b_csrf = await login(b, "bharat")
+        republished = await b.post(
+            f"{url}/profile/publish", headers={**b_csrf, "If-Match": after_rename.headers["ETag"]}
+        )
+        rechecked = await b.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**b_csrf, "If-Match": republished.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as c:
+        respecialised = await c.patch(
+            url, json={"specialty": "Orthopaedic surgery"}, headers=await login(c, "chitra")
+        )
+        after_specialty = await c.get(f"{url}/profile")
+    async with api_client(settings, session_factory, clock=lambda: NOW) as b:
+        by_checker = await b.patch(
+            url, json={"specialty": "Orthopaedics and trauma"}, headers=await login(b, "bharat")
+        )
+        after_checker = await b.get(f"{url}/profile")
+
+    assert by_a.status_code == by_b.status_code == 200, (by_a.text, by_b.text)
+    assert (a_publish.status_code, a_publish.json()["code"]) == (403, "SEGREGATION_OF_DUTIES"), (
+        "A edited before B: not being the last editor is not enough"
+    )
+    assert unchanged.status_code == 200, unchanged.text
+    assert unchanged.headers["ETag"] == by_b.headers["ETag"], "a save that changes nothing is no edit"
+    assert unchanged.json()["edited_by_you"] is False
+    assert published.status_code == 200, published.text
+    assert checked.status_code == 200, checked.text
+    assert renamed.status_code == 200, renamed.text
+    assert (after_rename.json()["status"], after_rename.json()["registration_checked"]) == ("draft", False), (
+        "the admin rename leaves the patient pages until published again, and the badge no longer applies"
+    )
+    assert after_rename.json()["version"] > checked.json()["version"]
+    assert (a_again.status_code, a_again.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
+    assert republished.status_code == 200, "B's edits were approved by C's publish"
+    assert rechecked.status_code == 200, rechecked.text
+    assert respecialised.status_code == 200, respecialised.text
+    assert (after_specialty.json()["status"], after_specialty.json()["registration_checked"]) == (
+        "draft",
+        True,
+    ), "a specialty change needs a publish, not a new registration check"
+    assert by_checker.status_code == 200, by_checker.text
+    assert after_checker.json()["registration_checked"] is False, (
+        "the checker's own edit ends the check: the checker and the last editor are never one person"
+    )
+
+    async with session_factory() as session:
+        doctor = await session.get(Doctor, chain.rao)
+        assert doctor is not None
+        users = {user.username: user.id for user in await session.scalars(select(StaffUser))}
+        assert doctor.profile_editors == [users["chitra"], users["bharat"]]
+        assert doctor.profile_published_by is None
+        await session.execute(
+            update(Doctor)
+            .where(Doctor.id == chain.rao)
+            .values(
+                profile_status="published",
+                profile_published_by=users["chitra"],
+                profile_published_at=NOW,
+                profile_editors=[],
+            )
+        )
+        with pytest.raises(IntegrityError, match="ck_doctors_publisher_not_editor"):
+            await session.execute(
+                update(Doctor).where(Doctor.id == chain.rao).values(profile_editors=[users["chitra"]])
             )

@@ -1,15 +1,19 @@
 """Banned claims in doctor profile text (E09-S06-T01; NMC advertising rules).
 
-Every free-text field is matched on whole phrases after the same `normalise` the emergency filter uses, in
-English, Devanagari Hindi and romanised Hindi. A hit names the field, the phrase as written in the field
-(its span), the rule key the editor explains, and the list version it was checked against.
+Every free-text field is matched on whole phrases in English, Devanagari Hindi and romanised Hindi. Text and
+phrases are folded the same way first (security review): NFKC, so compatibility forms such as full-width
+letters match their plain ones; invisible format characters (Unicode category Cf: zero-width joiner and
+non-joiner, soft hyphen) removed, never turned into spaces, so they cannot split a word; case folded;
+apostrophes dropped; other punctuation, symbols and spacing one space. ZWJ and ZWNJ only shape how Hindi is
+drawn, so a phrase written with or without them is the same phrase. A hit names the field, the phrase as
+written in the field (its span), the rule key the editor explains, and the list version.
 """
 
-import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Final
 
-from clinic.assistant.guards.emergency import normalise
 from clinic.org.domain.banned_phrases import PHRASES, VERSION
 from clinic.shared.errors import FieldProblem, ValidationProblem
 
@@ -18,6 +22,8 @@ RULE_TEXT = {
     "guarantee": "A profile may not promise a cure or a result.",
     "testimonial": "A profile may not quote patients' praise.",
 }
+_APOSTROPHES: Final = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
+_SEPARATORS: Final = ("P", "S", "Z", "C")  # punctuation, symbols, separators, controls; Cf is removed first
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,27 +36,57 @@ class BannedClaim:
     version: str
 
 
+def fold(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """The folded text, and for each of its characters the span of the original text it came from.
+
+    The text is read a character at a time with its combining marks (and any format characters among them),
+    so NFKC composes within that group the same way for text and phrase."""
+    folded: list[str] = []
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(text):
+        end = index + 1
+        while end < len(text) and _joins(text[end]):
+            end += 1
+        group = "".join(c for c in text[index:end] if unicodedata.category(c) != "Cf")
+        for character in unicodedata.normalize("NFKC", group).casefold():
+            category = unicodedata.category(character)
+            if category == "Cf" or character in _APOSTROPHES:
+                continue
+            if category.startswith(_SEPARATORS):
+                if not folded or folded[-1] == " ":
+                    continue
+                character = " "
+            folded.append(character)
+            spans.append((index, end))
+        index = end
+    while folded and folded[-1] == " ":
+        folded.pop()
+        spans.pop()
+    return "".join(folded), spans
+
+
+def _joins(character: str) -> bool:
+    """A combining mark or a format character belongs to the character before it."""
+    category = unicodedata.category(character)
+    return category[0] == "M" or category == "Cf"
+
+
 def find_claims(fields: Mapping[str, str | None]) -> list[BannedClaim]:
     found = []
     for field, text in fields.items():
         if not text:
             continue
-        padded = f" {normalise(text)} "
+        folded, spans = fold(text)
+        padded = f" {folded} "
         for phrase, rule in PHRASES.items():
-            wanted = normalise(phrase)
-            if wanted and f" {wanted} " in padded:
-                start, end = _span(text, wanted)
-                found.append(BannedClaim(field, text[start:end], start, end, rule, VERSION))
+            wanted = fold(phrase)[0]
+            at = padded.find(f" {wanted} ") if wanted else -1
+            if at < 0:
+                continue
+            start, end = spans[at][0], spans[at + len(wanted) - 1][1]
+            found.append(BannedClaim(field, text[start:end], start, end, rule, VERSION))
     return found
-
-
-def _span(text: str, wanted: str) -> tuple[int, int]:
-    """Where the normalised phrase sits in the original text: its words, separated by anything that
-    `normalise` turns into a space or drops."""
-    words = [re.escape(word) for word in wanted.split()]
-    pattern = r"[\W_']*".join(words)
-    match = re.search(rf"(?<!\w){pattern}(?!\w)", text, re.IGNORECASE)
-    return (match.start(), match.end()) if match else (0, len(text))
 
 
 class BannedClaimsError(ValidationProblem):  # a VALIDATION_ERROR, as backend LLD 7.3 says
