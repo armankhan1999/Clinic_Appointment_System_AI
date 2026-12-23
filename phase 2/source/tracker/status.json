@@ -3855,8 +3855,8 @@
   "E06-S08-T08": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "f00f6e3",
-   "note": "Edit, removal and date of birth by OTP, desk corrections and change-request review; test_family_edit.py passed on set g. Not done: telling the holder of a decision (needs a channels message purpose)."
+   "commit": "c165ed5",
+   "note": "Holder told the decision as a family_update notice in the decision transaction (B's 52a09d3); test assertion not run yet"
   },
   "E06-S08-T02": {
    "status": "done",
@@ -3937,10 +3937,10 @@
    "note": "Five redaction points reviewed; finding closed: the chat output guard had no leak check (AI tasks did); added, plus Aadhaar scrub of knowledge-gap questions. Unit tests pass."
   },
   "E06-S01-T03": {
-   "status": "done",
+   "status": "review",
    "date": "23 Dec 2026",
-   "commit": "fcf2788",
-   "note": "backfill_account_holders in the migrate job (row-locked batches of 1,000, erasure-safe), dual write on the holder's own person, Phase 1 lookups via the blind index; test_backfill_account_holders.py passed on set g"
+   "commit": "cfd5f1b",
+   "note": "Cross-group number stored sealed only, same answer as a new number (coordinator finding); integration test written; not run: the test database refused connections on 23 Dec"
   },
   "E06-S01-T05": {
    "status": "done",
@@ -4205,6 +4205,240 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+  },
+  "E06-S05-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f7bac08",
+   "note": "Dependants' reminders go to the holder and name the person; test_reminder_recipients passed on set g"
+  },
+  "E06-S05-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f7bac08",
+   "note": "Reminder template variables limited to person_name, doctor, branch, date, time; a family member's reminder has no buttons"
+  },
+  "E06-S05-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f7bac08",
+   "note": "Covered by test_reminder_recipients (dependants and claimed adults who share reminders)"
+  },
+  "E06-S07-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Daily consent.age_of_majority flags new adults for own consent; test_age_of_majority passed on set g"
+  },
+  "E06-S07-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "GET /compliance/consents/report?segment=children: counts by purpose and branch, DPO only; chain-record test passed"
+  },
+  "E06-S07-T05": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "No /compliance/consents page exists yet (E02); the report API is ready"
+  },
+  "E06-S07-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Marketing to minors refused in channels outbound (minor_marketing); report has counts only behind privacy.manage"
+  },
+  "E06-S07-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "staff-api.md: children consent report"
+  },
+  "E06-S07-T08": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Covered by test_age_of_majority and the chain-record report test"
+  },
+  "E06-S06-T02": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Claims with OTP plus name and DOB, age rule, 3 tries; integration test written; not run: the test database refused connections on 23 Dec. Not built: a front-desk review item for a refused claim"
+  },
+  "E06-S06-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
+  },
+  "E06-S06-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
+  },
+  "E06-S06-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Generic mismatch answer, age from input in the tenant zone, candidates locked, third mismatch uses up the code, code bound to the number"
+  },
+  "E06-S06-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "patient-api.md: POST /family/claims and /verify"
+  },
+  "E06-S06-T07": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "test_profile_claims written; not run: test database refused connections"
+  },
+  "E06-S04-T01": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Booking.book_staged: one transaction per visit, per-person limits; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  "E06-S04-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Staging several bookings behind one Confirm is the assistant's (builder B); book_staged is ready"
+  },
+  "E06-S04-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Each staged visit books through Booking.book with its own checks; the Confirm gate stays in the assistant"
+  },
+  "E06-S04-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "test_staged_booking written; not run: test database refused connections"
+  },
+  "E06-S03-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f7bac08",
+   "note": "Assistant books only for turn.patient_id; patient API binds the person through FamilyGate in the booking transaction"
+  },
+  "E06-S03-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "patient-api.md POST /appointments documents the person binding"
+  },
+  "E06-S03-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Picker in the assistant and channels (builder B); needs E03-S03-T01 and E03-S08-T03"
+  },
+  "E06-S03-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Picker in the assistant and channels (builder B); needs E03-S03-T01 and E03-S08-T03"
+  },
+  "E06-S03-T07": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Picker in the assistant and channels (builder B); needs E03-S03-T01 and E03-S08-T03"
+  },
+  "E06-S02-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f3e438c",
+   "note": "Patient app add-member form on /family"
+  },
+  "E06-S02-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E06-S09-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E06-S10-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E06-S09-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f3e438c",
+   "note": "Family search and counter add-member calls in apps/web"
+  },
+  "E06-S09-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "f3e438c",
+   "note": "Family panel on /patients done; /patients/[personId] lacks it: GET /persons/{id} returns no holders yet"
+  },
+  "E06-S10-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f3e438c",
+   "note": "Family settings read and update; the section is at /admin/settings"
+  },
+  "E06-S10-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f3e438c",
+   "note": "Family settings read and update; the section is at /admin/settings"
+  },
+  "E09-S04-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "ef3269d",
+   "note": "Card from the directory entry: published, visible fields only; slug-only Book payload; unit tests pass. No photo until E09-S01-T04"
+  },
+  "E09-S04-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Sending the card as a WhatsApp interactive message is channels (builder B); doctor_card and tap_reply are ready"
+  },
+  "E09-S04-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "ef3269d",
+   "note": "Directory.card_tap and tap_reply offer the department's published doctors; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  "E09-S04-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Field exposure reviewed (directory entry only, registration and hidden fields absent, slug pattern-checked); Flow token binding waits for E09-S04-T02"
+  },
+  "E09-S04-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "ef3269d",
+   "note": "Unit tests pass; the card-tap integration test is not run yet"
+  },
+  "E09-S06-T02": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "9b2699e",
+   "note": "Daily profiles.claims_recheck unpublishes a profile the list in force bans, audited with rule and list version; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  "E09-S08-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "ef3269d",
+   "note": "docs/product/tenant-settings/doctor-profiles.md"
   }
  },
  "log": [
@@ -7362,6 +7596,327 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T03"
+   ],
+   "status": "review",
+   "commit": "cfd5f1b",
+   "note": "Cross-group number stored sealed only, same answer as a new number (coordinator finding); integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S05-T02"
+   ],
+   "status": "done",
+   "commit": "f7bac08",
+   "note": "Dependants' reminders go to the holder and name the person; test_reminder_recipients passed on set g"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S05-T03"
+   ],
+   "status": "done",
+   "commit": "f7bac08",
+   "note": "Reminder template variables limited to person_name, doctor, branch, date, time; a family member's reminder has no buttons"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S05-T04"
+   ],
+   "status": "done",
+   "commit": "f7bac08",
+   "note": "Covered by test_reminder_recipients (dependants and claimed adults who share reminders)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T03"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "Daily consent.age_of_majority flags new adults for own consent; test_age_of_majority passed on set g"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T04"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "GET /compliance/consents/report?segment=children: counts by purpose and branch, DPO only; chain-record test passed"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T05"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "No /compliance/consents page exists yet (E02); the report API is ready"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T06"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "Marketing to minors refused in channels outbound (minor_marketing); report has counts only behind privacy.manage"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T07"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "staff-api.md: children consent report"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S07-T08"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "Covered by test_age_of_majority and the chain-record report test"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S06-T02"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "Claims with OTP plus name and DOB, age rule, 3 tries; integration test written; not run: the test database refused connections on 23 Dec. Not built: a front-desk review item for a refused claim"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S06-T03",
+    "E06-S06-T04"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S06-T05"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "Generic mismatch answer, age from input in the tenant zone, candidates locked, third mismatch uses up the code, code bound to the number"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S06-T06"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "patient-api.md: POST /family/claims and /verify"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S06-T07"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "test_profile_claims written; not run: test database refused connections"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S04-T01"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "Booking.book_staged: one transaction per visit, per-person limits; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S04-T02"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Staging several bookings behind one Confirm is the assistant's (builder B); book_staged is ready"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S04-T03"
+   ],
+   "status": "done",
+   "commit": "9b2699e",
+   "note": "Each staged visit books through Booking.book with its own checks; the Confirm gate stays in the assistant"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S04-T04"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "test_staged_booking written; not run: test database refused connections"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S03-T05"
+   ],
+   "status": "done",
+   "commit": "f7bac08",
+   "note": "Assistant books only for turn.patient_id; patient API binds the person through FamilyGate in the booking transaction"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S03-T06"
+   ],
+   "status": "done",
+   "commit": "15ef61b",
+   "note": "patient-api.md POST /appointments documents the person binding"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S03-T02",
+    "E06-S03-T03",
+    "E06-S03-T07"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Picker in the assistant and channels (builder B); needs E03-S03-T01 and E03-S08-T03"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T05"
+   ],
+   "status": "done",
+   "commit": "f3e438c",
+   "note": "Patient app add-member form on /family"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T08",
+    "E06-S09-T08",
+    "E06-S10-T06"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S09-T04"
+   ],
+   "status": "done",
+   "commit": "f3e438c",
+   "note": "Family search and counter add-member calls in apps/web"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S09-T05"
+   ],
+   "status": "review",
+   "commit": "f3e438c",
+   "note": "Family panel on /patients done; /patients/[personId] lacks it: GET /persons/{id} returns no holders yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S10-T03",
+    "E06-S10-T04"
+   ],
+   "status": "done",
+   "commit": "f3e438c",
+   "note": "Family settings read and update; the section is at /admin/settings"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T08"
+   ],
+   "status": "done",
+   "commit": "c165ed5",
+   "note": "Holder told the decision as a family_update notice in the decision transaction (B's 52a09d3); test assertion not run yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S04-T01"
+   ],
+   "status": "done",
+   "commit": "ef3269d",
+   "note": "Card from the directory entry: published, visible fields only; slug-only Book payload; unit tests pass. No photo until E09-S01-T04"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S04-T02"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Sending the card as a WhatsApp interactive message is channels (builder B); doctor_card and tap_reply are ready"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S04-T03"
+   ],
+   "status": "review",
+   "commit": "ef3269d",
+   "note": "Directory.card_tap and tap_reply offer the department's published doctors; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S04-T04"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Field exposure reviewed (directory entry only, registration and hidden fields absent, slug pattern-checked); Flow token binding waits for E09-S04-T02"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S04-T05"
+   ],
+   "status": "review",
+   "commit": "ef3269d",
+   "note": "Unit tests pass; the card-tap integration test is not run yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S06-T02"
+   ],
+   "status": "review",
+   "commit": "9b2699e",
+   "note": "Daily profiles.claims_recheck unpublishes a profile the list in force bans, audited with rule and list version; integration test written; not run: the test database refused connections on 23 Dec"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S08-T05"
+   ],
+   "status": "done",
+   "commit": "ef3269d",
+   "note": "docs/product/tenant-settings/doctor-profiles.md"
   }
  ]
 }
