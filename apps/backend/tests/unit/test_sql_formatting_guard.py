@@ -152,6 +152,17 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             3, "module constant: the literal trigger arguments naming the audited override columns"
         ),
     },
+    "migrations/platform/versions/p010_ai_kill_switch.py": {
+        "{s}": Checked(1, "FUNCTION template, formatted with s=schema, which _target() checks"),
+        "schema": Checked(4, _FULLMATCH_ROLE.format("the schema") + "; 1 of the 4 into FUNCTION"),
+        "SIGNATURE": Checked(3, "module constant: the signature of set_tenant_ai_enabled"),
+        "roles.app_role": Checked(1, _FULLMATCH_ROLE.format("roles.app_role")),
+    },
+    "migrations/platform/versions/p011_job_runs_purge.py": {
+        "maintenance": Checked(
+            2, "the maintenance role, checked with _IDENTIFIER.fullmatch in _maintenance_role"
+        ),
+    },
     "migrations/platform/versions/p009_plans_and_specialties.py": {
         "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "readers": Checked(2, _SET_ROLES),
@@ -420,6 +431,13 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "', '.join(STAFF_REVERSAL)": Checked(1, "module constant: the DROP COLUMN clauses of staff_users"),
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "{4}": Checked(1, "not a field: the digit count in the regex of ck_otp_challenges_destination_last4"),
+    },
+    "migrations/tenant/versions/0034_record_group_for.py": {
+        "{s}": Checked(1, _CHECKED_NEWTABLES + "; the schema, formatted into the constant FUNCTION"),
+        "s": Checked(2, _CHECKED_NEWTABLES + "; s is where.schema"),
+        "SIGNATURE": Checked(3, "module constant: the signature of record_group_for"),
+        "where.writers": Checked(1, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "where.schema": Checked(1, _CHECKED_NEWTABLES),
     },
     "migrations/tenant/versions/0011_org.py": {
         "MAIN_BRANCH_ID": Checked(1, "module constant: a UUID"),

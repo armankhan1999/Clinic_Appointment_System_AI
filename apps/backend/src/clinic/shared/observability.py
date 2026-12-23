@@ -69,6 +69,7 @@ SENSITIVE_KEYS = frozenset(
         # The secret settings by field name (backend LLD 6.11, 11.2); a unit test keeps this in step with
         # every SecretStr field in clinic.config.
         "auth_secret",
+        "db_agent_state_password",
         "db_app_password",
         "db_gateway_password",
         "db_maintenance_password",
