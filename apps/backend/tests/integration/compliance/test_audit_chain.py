@@ -6,11 +6,12 @@ per-minute sealer cannot reach is chained by the daily sweep with an alert."""
 
 import asyncio
 import statistics
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import TextClause, func, insert, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
@@ -25,7 +26,7 @@ from clinic.compliance.app.audit_chain import (
     sweep,
 )
 from clinic.compliance.infra.models import AuditChain
-from clinic.config import DbTarget, Settings
+from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.models import AuditLog
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.db.tenant_context import TRANSACTION_TIMEOUT
@@ -40,6 +41,21 @@ INSERT = text(
 )
 
 
+async def in_test_schema(uow: UnitOfWork) -> None:
+    """text() is not schema-translated: this transaction resolves table names in the test schema."""
+    schema = get_settings().db_test_schema
+    await uow.session.execute(text("SELECT set_config('search_path', :schema, true)"), {"schema": schema})
+
+
+async def execute_raw(
+    sessions: async_sessionmaker[AsyncSession], statement: TextClause, params: Mapping[str, Any] | None = None
+) -> None:
+    """One unit of work that runs `statement` in the test schema."""
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(statement, params or {})
+
+
 @pytest.fixture
 async def maintenance(settings: Settings) -> AsyncIterator[DbRouter]:
     router = DbRouter.from_settings(settings, DbTarget.maintenance(settings, settings.db_test_schema))
@@ -52,6 +68,7 @@ async def write(sessions: async_sessionmaker[AsyncSession], n: int) -> tuple[lis
     ids, millis = [], []
     for i in range(n):
         async with UnitOfWork(sessions, current_tenant()) as uow:
+            await in_test_schema(uow)
             row = (await uow.session.execute(INSERT, {"actor": f"staff:{i}", "args": '{"n": 1.5}'})).one()
         ids.append(int(row[0]))
         millis.append(float(row[1]))
@@ -138,8 +155,7 @@ async def test_the_application_role_cannot_add_to_or_change_the_chain(
         text("DELETE FROM audit_chain"),
     ):
         with pytest.raises(DBAPIError) as caught:
-            async with UnitOfWork(session_factory, current_tenant()) as uow:
-                await uow.session.execute(statement, {"id": audit_id})
+            await execute_raw(session_factory, statement, {"id": audit_id})
         refused.append(getattr(caught.value.orig, "sqlstate", None))
     # INSERT is revoked from the application role; the append-only trigger refuses the other two.
     assert refused[0] == "42501"
@@ -174,8 +190,7 @@ async def test_only_the_database_stamps_an_audit_rows_time_and_id(
         "VALUES (1, 'staff', 'staff:1', 'tests.audit_chain', 'ok')",
     ):
         with pytest.raises(DBAPIError) as caught:
-            async with UnitOfWork(session_factory, current_tenant()) as uow:
-                await uow.session.execute(text(statement))
+            await execute_raw(session_factory, text(statement))
         refused.append(getattr(caught.value.orig, "sqlstate", None))
     assert refused == ["42501", "42501"]
 
