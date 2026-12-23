@@ -2227,10 +2227,10 @@
    "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
   },
   "E10-S12-T02": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "6979aef",
-   "note": "New phrases become approved emergency eval cases and the worker cache drops on tenant.settings_changed (test 1 passed); Phase 1 admin route still emits no event"
+   "commit": "e161872",
+   "note": "Phase 1 PATCH /settings now raises tenant.settings_changed per section, drops the cache and bumps the version; test passes"
   },
   "E10-S05-T01": {
    "status": "done",
@@ -3361,10 +3361,10 @@
    "note": "Phase 1 FAQ path and Approved answers both need a second person; stale If-Match 412, co-author 403, alias takeover 409; tests/integration/knowledge/test_answer_approval.py 5 passed on set h"
   },
   "E10-S04-T02": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "7bc10f6",
-   "note": "indexer.py index_version/retract_document ready; approved answers searched in place; called by the E21 approval flow once built"
+   "commit": "f44db38",
+   "note": "Indexer done; retire route POST /knowledge/documents/{id}/retire (knowledge.publish, If-Match, audit) and Knowledge documents screen; integration test passes"
   },
   "E10-S01-T06": {
    "status": "review",
@@ -3745,10 +3745,10 @@
    "note": "Cap gives menu and staff with no model call; usage read via RLS alone shows no other tenant's rows (set h)"
   },
   "P6-S03-T05": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "0742f4b",
-   "note": "Aadhaar (Verhoeff) replaced in inbound bodies and the Phase 1 chat; open: raw webhook payloads keep it sealed up to 30 days (needs provider-aware scrub)"
+   "commit": "339601c",
+   "note": "Aadhaar replaced in inbound bodies, sender names, the Phase 1 chat and every webhook inbox string field except identity and phone keys; unit tests pass"
   },
   "E19-S01-T01": {
    "status": "blocked",
@@ -6480,6 +6480,33 @@
    "status": "doing",
    "commit": "9b28ce8",
    "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S03-T05"
+   ],
+   "status": "done",
+   "commit": "339601c",
+   "note": "Aadhaar replaced in inbound bodies, sender names, the Phase 1 chat and every webhook inbox string field except identity and phone keys; unit tests pass"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T02"
+   ],
+   "status": "done",
+   "commit": "f44db38",
+   "note": "Indexer done; retire route POST /knowledge/documents/{id}/retire (knowledge.publish, If-Match, audit) and Knowledge documents screen; integration test passes"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T02"
+   ],
+   "status": "done",
+   "commit": "e161872",
+   "note": "Phase 1 PATCH /settings now raises tenant.settings_changed per section, drops the cache and bumps the version; test passes"
   }
  ]
 }
