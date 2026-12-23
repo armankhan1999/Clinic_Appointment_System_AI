@@ -42,6 +42,7 @@ from clinic.assistant.graph.subgraphs import Route
 from clinic.assistant.guards.emergency import emergency_reply, matched_phrase, phrase_code
 from clinic.assistant.infra.checkpointer import thread_id
 from clinic.assistant.infra.models import AgentRun
+from clinic.assistant.infra.prompt_versions import PromptVersionIds
 from clinic.assistant.prompts.registry import Prompt
 from clinic.channels.app.alerts import raise_emergency
 from clinic.channels.app.conversations import BODY
@@ -87,6 +88,7 @@ class TurnRunner:
         budget_s: float = TURN_BUDGET_S,
         routes: Callable[[], Awaitable[frozenset[Route]]] | None = None,
         route_prompts: Mapping[Route, Prompt] | None = None,
+        prompt_ids: PromptVersionIds | None = None,
     ) -> None:
         self._crypto = crypto
         self._audit = audit
@@ -103,6 +105,8 @@ class TurnRunner:
         self._routes = routes
         # A subgraph with its own prompt (E10-S01-T06); the others use the booking prompt.
         self._route_prompts = dict(route_prompts or {})
+        # agent_runs.prompt_version_id of a run the model answered: the route's prompt, else the booking one.
+        self._prompt_ids = prompt_ids
 
     def subscription(self) -> Subscription:
         return Subscription("assistant.turn", AGENT_TURNS, (MESSAGE_RECEIVED,), self.__call__)
@@ -250,7 +254,14 @@ class TurnRunner:
             model=turn.model,
             latency_ms=int((time.perf_counter() - started) * 1000),
             tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
+            prompt_version_id=await self._prompt_id(uow, turn.route),
         )
+
+    async def _prompt_id(self, uow: UnitOfWork, route: str | None) -> uuid.UUID | None:
+        if self._prompt_ids is None:
+            return None
+        prompt = next((p for name, p in self._route_prompts.items() if name == route), self._prompt)
+        return await self._prompt_ids.id_of(uow, prompt)
 
     def _system(self, prompt: Prompt, view: Any, locale: str, now: datetime) -> str:
         local = now.astimezone(view.tz)
@@ -305,11 +316,13 @@ class TurnRunner:
         model: str | None = None,
         latency_ms: int | None = None,
         tokens: tuple[int, int] = (0, 0),
+        prompt_version_id: uuid.UUID | None = None,
     ) -> None:
         run = await uow.session.get(AgentRun, run_id)
         if run is None:
             return
         run.status, run.guard_outcome = status, outcome[:100]
+        run.prompt_version_id = prompt_version_id or run.prompt_version_id
         run.model = model or run.model
         run.tokens_in, run.tokens_out = tokens
         run.latency_ms = (

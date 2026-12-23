@@ -38,8 +38,9 @@ from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
 from clinic.assistant.infra.checkpointer import build_checkpointer
 from clinic.assistant.infra.presidio import TenantPatterns, build_redactor
+from clinic.assistant.infra.prompt_versions import PromptVersionIds
 from clinic.assistant.infra.vertex import build_model_gateway
-from clinic.assistant.prompts.registry import load_prompt
+from clinic.assistant.prompts.registry import hashes, load_prompt
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.assistant.tools.knowledge import SEARCH_KNOWLEDGE
 from clinic.assistant.tools.org import GET_FEE, LIST_DOCTORS, ListedDoctors, VisitFees
@@ -268,6 +269,13 @@ def chat_assistant(
         clock=clock,
         routes=plan_routes(Entitlements(SqlEntitlementStore(sessions, settings.db_platform_schema))),
         route_prompts={"knowledge": knowledge_prompt},
+        prompt_ids=PromptVersionIds(
+            settings.db_platform_schema,
+            {
+                (p.key, p.version): hashes(p.key, p.version, registry.specs)[1]
+                for p in (prompt, knowledge_prompt)
+            },
+        ),
     )
     # The turns' settings cache is dropped on tenant.settings_changed, so the next message reads the change.
     changed = SettingsChanged(crypto, (clinic_settings,))
