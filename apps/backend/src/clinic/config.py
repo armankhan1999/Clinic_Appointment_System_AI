@@ -294,9 +294,9 @@ class GatewaySettings(DatabaseSettings):
     db_gateway_password: SecretStr
     # Verifies X-Hub-Signature-256 (HMAC-SHA256 with the Meta App Secret).
     meta_app_secrets: RotatingSecrets = Field(min_length=1)
-    # Verifies X-Razorpay-Signature. Not verified whether Razorpay partner-app webhooks use one secret per
-    # partner app (this variable) or one per merchant account (stored per account, LLD 10.9); with none
-    # configured every Razorpay webhook is refused.
+    # Verifies X-Razorpay-Signature: the partner app's webhook secrets. An account's own secret also verifies
+    # once its webhook is registered with it (LLD 10.9). Not verified which of the two Razorpay uses for
+    # partner apps; with neither, every Razorpay webhook is refused.
     razorpay_webhook_secrets: RotatingSecrets = ()
     webhook_max_body_bytes: int = Field(default=4_194_304, ge=MIN_WEBHOOK_BODY_BYTES)
     # Answers Meta's one-off check of the webhook address (hub.verify_token). Unset: the check is refused.

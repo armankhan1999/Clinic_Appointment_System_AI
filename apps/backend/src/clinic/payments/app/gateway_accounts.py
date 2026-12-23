@@ -10,10 +10,15 @@ or an error stores nothing and says Try again. Tokens are sealed with the tenant
 `payment_gateway_accounts` and no API returns them (E19-S01-AC1 to AC3, AC7).
 
 Incoming webhooks need a route approved by two SlotSense operators (CTL-30), so connecting writes none and the
-list shows `awaiting_route_approval` until they approve it.
+list shows `awaiting_route_approval` until they approve it. Once connected, the account's webhook is
+registered with the gateway under its own secret (`PaymentGateway.register_webhook`, after the commit); a
+failure is logged, since the partner app's webhook and the status poller still confirm payments.
 
 Revocation (`account.app.authorization_revoked`, or a disconnect here) sets the account `revoked`, clears
-its tokens and stops new intents with GATEWAY_NOT_CONNECTED (E19-S01-AC5). The daily refresh rotates tokens
+its tokens and stops new intents with GATEWAY_NOT_CONNECTED (E19-S01-AC5). The webhook secret stays: a
+patient can still pay a link sent before, and a refund can still settle, so the daily job retires it only
+when the account's last link expired and its refunds settled more than a day ago, Razorpay's retry window
+(`retire_webhook_secrets`). The daily refresh rotates tokens
 30 days before they expire, well before Razorpay's 90 days run out; a failed refresh marks the account
 `error`, alerts, and bookings follow the hospital's fallback.
 """
@@ -24,7 +29,7 @@ import hmac
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -32,7 +37,7 @@ from typing import Final, Literal
 
 import structlog
 from pydantic import SecretStr
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
@@ -47,7 +52,7 @@ from clinic.payments.app.common import (
 )
 from clinic.payments.app.ports import GatewayCallFailed, GatewayCapabilities, GatewayTokens
 from clinic.payments.domain.errors import GatewayNotConnected, PaymentUnavailable
-from clinic.payments.infra.models import PaymentGatewayAccount
+from clinic.payments.infra.models import Payment, PaymentGatewayAccount, PaymentIntent, Refund
 from clinic.payments.infra.routes import routed_tenant
 from clinic.platform.app.entitlements import Entitlements
 from clinic.services.availability import utc_now
@@ -64,6 +69,9 @@ FEATURE: Final = "F19"
 STATE_SECONDS: Final = 600  # E19-S01-T02: 10 minutes
 STATE_SCOPE: Final = "payments.oauth_state"
 REFRESH_BEFORE: Final = timedelta(days=30)
+# Razorpay retries a webhook for 24 hours, then disables it (backend LLD 10.9).
+WEBHOOK_RETRIES: Final = timedelta(hours=24)
+UNSETTLED_REFUND: Final = ("requested", "approved", "processing")
 STATE_INVALID_EVENT: Final = "payments.oauth_state_invalid"
 
 type Outcome = Literal["connected", "failed", "try_again"]
@@ -138,6 +146,7 @@ class GatewayAccounts:
         platform_schema: str,
         redirect_uri: str | None,
         step_up_max_age: timedelta,
+        hooks_base_url: str | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._router = router
@@ -148,6 +157,7 @@ class GatewayAccounts:
         self._schema = platform_schema
         self._redirect_uri = redirect_uri
         self._step_up_max_age = step_up_max_age
+        self._hooks_base_url = hooks_base_url
         self._clock = clock
 
     async def list(self, principal: StaffPrincipal) -> list[GatewayAccountView]:
@@ -194,6 +204,7 @@ class GatewayAccounts:
             return "try_again"
         async with UnitOfWork(self._router, ctx) as uow:
             account = await self._store(uow, principal, tokens)
+            registration = await self._registration(uow, account)
             self._audit.write(
                 uow.session,
                 AuditEntry(
@@ -204,6 +215,13 @@ class GatewayAccounts:
                 ),
             )
         log.info("payments_gateway_connected", gateway_account_id=str(account.id))
+        if registration is not None:
+            if await self._runner.attempt(ctx.tenant_id, account.id, "register_webhook", registration):
+                log.info("payments_webhook_registered", gateway_account_id=str(account.id))
+            else:
+                log.warning(
+                    "payments_webhook_not_registered", gateway_account_id=str(account.id), reason="gateway"
+                )
         return "connected"
 
     async def disconnect(
@@ -295,6 +313,62 @@ class GatewayAccounts:
             refreshed += 1 if changed.first() else 0
         return refreshed
 
+    async def retire_webhook_secrets(self, uow: UnitOfWork, now: datetime) -> int:
+        """Part of the daily `gateway_tokens.refresh` run of one tenant: a disconnected account's webhook
+        secret is cleared once nothing can still be paid or settled through it. How many were cleared."""
+        since = now - WEBHOOK_RETRIES
+        account = PaymentGatewayAccount
+        live_link = exists().where(
+            PaymentIntent.gateway_account_id == account.id, PaymentIntent.expires_at > since
+        )
+        open_refund = (
+            exists()
+            .where(Payment.gateway_account_id == account.id, Refund.payment_id == Payment.id)
+            .where(or_(Refund.status.in_(UNSETTLED_REFUND), Refund.processed_at > since))
+        )
+        retired = list(
+            await uow.session.scalars(
+                update(account)
+                .where(
+                    account.status == "revoked",
+                    account.webhook_secret_ct.is_not(None),
+                    account.revoked_at <= since,
+                    ~live_link,
+                    ~open_refund,
+                )
+                .values(webhook_secret_ct=None, enc_key_version=None, version=account.version + 1)
+                .returning(account.id)
+            )
+        )
+        for account_id in retired:
+            self._audit.write(
+                uow.session,
+                AuditEntry(
+                    action="payments.webhook_secret_retired",
+                    entity_type="payment_gateway_account",
+                    entity_id=str(account_id),
+                    args={"gateway_account_id": str(account_id)},
+                ),
+            )
+            log.info("payments_webhook_secret_retired", gateway_account_id=str(account_id))
+        return len(retired)
+
+    async def _registration(
+        self, uow: UnitOfWork, row: PaymentGatewayAccount
+    ) -> Callable[[], Awaitable[str]] | None:
+        """The call that registers the account's webhook, opened while the account is at hand; None when this
+        process has no hooks address to register."""
+        if self._hooks_base_url is None or row.webhook_secret_ct is None:
+            log.warning(
+                "payments_webhook_not_registered", gateway_account_id=str(row.id), reason="no_hooks_url"
+            )
+            return None
+        keys = await self._runner.crypto.keys(uow.context)
+        secret = SecretStr(keys.open_text(WEBHOOK_SECRET, row.id, row.webhook_secret_ct))
+        call = await self._runner.call_for(uow, row)
+        url = f"{self._hooks_base_url}/v1/payments/razorpay/{row.id}"
+        return partial(self._runner.gateway.register_webhook, call, url, secret)
+
     async def _burn(self, ctx: TenantContext, principal: StaffPrincipal, state: str) -> str | None:
         """Use the state once, committed before the code is exchanged, so a second callback finds it used."""
         key = hashlib.sha256(state.encode()).hexdigest()
@@ -375,7 +449,7 @@ def _seal_tokens(row: PaymentGatewayAccount, keys: TenantKeys, tokens: GatewayTo
         REFRESH_TOKEN, row.id, tokens.refresh_token.get_secret_value()
     ).ciphertext
     if row.webhook_secret_ct is None:
-        # For a per-merchant webhook secret (Not verified, LLD 10.9); today the gateway checks the platform's.
+        # Registered as the account's webhook secret; a reconnection keeps the one already registered.
         row.webhook_secret_ct = keys.seal(WEBHOOK_SECRET, row.id, secrets.token_urlsafe(32)).ciphertext
     row.enc_key_version = access.key_version
     row.access_expires_at = tokens.access_expires_at
@@ -389,7 +463,8 @@ async def revoke_account(
     *,
     source: Literal["staff", "gateway"],
 ) -> None:
-    """Stop using the account at once: tokens cleared, `revoked`, audited (E19-S01-AC5)."""
+    """Stop using the account at once: tokens cleared, `revoked`, audited (E19-S01-AC5). The webhook secret
+    and its key version stay until `retire_webhook_secrets`."""
     session: AsyncSession = uow.session
     if row.status == "revoked":
         return
@@ -397,8 +472,6 @@ async def revoke_account(
     row.revoked_at = await session.scalar(select(func.now()))
     row.access_token_ct = None
     row.refresh_token_ct = None
-    row.webhook_secret_ct = None
-    row.enc_key_version = None
     row.version += 1
     await session.flush()
     audit.write(

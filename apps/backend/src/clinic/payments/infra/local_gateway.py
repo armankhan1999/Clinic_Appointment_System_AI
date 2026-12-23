@@ -73,6 +73,11 @@ class LocalGateway:
     async def revoke(self, call: GatewayCall) -> None:
         return None
 
+    async def register_webhook(self, call: GatewayCall, url: str, secret: SecretStr) -> str:
+        if not url.startswith("https://") or not secret.get_secret_value():
+            raise GatewayCallFailed("invalid_webhook", rejected=True)
+        return _ref("hook", call.gateway_account_id, url)
+
     async def create_link(
         self, call: GatewayCall, intent: IntentRef, *, expire_by: datetime, upi_only: bool
     ) -> GatewayLink:
@@ -138,6 +143,9 @@ class NotConnectedGateway:
         raise GatewayCallFailed("provider_not_connected", rejected=True)
 
     async def revoke(self, call: GatewayCall) -> None:
+        raise GatewayCallFailed("provider_not_connected", rejected=True)
+
+    async def register_webhook(self, call: GatewayCall, url: str, secret: SecretStr) -> str:
         raise GatewayCallFailed("provider_not_connected", rejected=True)
 
     async def create_link(

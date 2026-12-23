@@ -28,7 +28,7 @@ from clinic.db.session import make_engine, make_session_factory
 from clinic.entrypoints.lifecycle import serve_http
 from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
-from clinic.payments.api.webhooks import payment_hooks_router
+from clinic.payments.api.webhooks import PaymentHooks, payment_hooks_router
 from clinic.shared.crypto import KeyUnavailableError, build_crypto
 from clinic.shared.db.readiness import database_probe
 from clinic.shared.health import Readiness, is_ready
@@ -42,6 +42,7 @@ def create_gateway_app(
     readiness: Readiness,
     on_shutdown: Callable[[], Awaitable[None]] | None = None,
     hooks: GatewayHooks | None = None,
+    payments: PaymentHooks | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -100,7 +101,8 @@ def create_gateway_app(
     app.add_exception_handler(WebhookRejectedError, WebhookRejectedError.handler)
     if hooks is not None:
         app.include_router(hooks_router(hooks))
-        app.include_router(payment_hooks_router(hooks))
+    if payments is not None:
+        app.include_router(payment_hooks_router(payments))
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -124,19 +126,24 @@ def main() -> None:
     sessions = make_session_factory(engine)
     platform_schema = settings.db_platform_schema
     store = SqlChannelRouteStore(engine, platform_schema)
+    unrouted = UnroutedWebhooks(store)
     hooks = GatewayHooks(
         verifier=WebhookVerifier(
             {"meta": settings.meta_app_secrets, "razorpay": settings.razorpay_webhook_secrets},
             max_body_bytes=settings.webhook_max_body_bytes,
         ),
-        channels=InboundChannels(ChannelRoutes(store), UnroutedWebhooks(store), sessions),
+        channels=InboundChannels(ChannelRoutes(store), unrouted, sessions),
         crypto=build_crypto(settings, sessions, platform_schema),
         meta_verify_tokens=settings.meta_webhook_verify_token,
         telegram_keys=settings.telegram_webhook_keys,
     )
+    # The payment route's own route cache, so unknown accounts never use the channels' budget.
+    payments = PaymentHooks(hooks, ChannelRoutes(store), unrouted)
     serve_http(
         "gateway",
-        create_gateway_app(readiness=database_probe(engine), on_shutdown=engine.dispose, hooks=hooks),
+        create_gateway_app(
+            readiness=database_probe(engine), on_shutdown=engine.dispose, hooks=hooks, payments=payments
+        ),
         host=HOST,
         port=settings.gateway_port,
         access_log=False,

@@ -257,6 +257,19 @@ class UnroutedWebhooks:
         )
 
 
+def routed_context(route: ChannelRoute) -> TenantContext:
+    """The context an event for `route` is stored in: its tenant and branch, acting as the gateway."""
+    # db_route keeps its default: every tenant is on the pooled cluster until P2-S11 adds others and maps
+    # route.db_cluster_id to theirs.
+    return TenantContext(
+        tenant_id=route.tenant_id,
+        branch_id=route.branch_id,
+        actor=GATEWAY_ACTOR,
+        source="webhook",
+        request_id=request_id_var.get() or new_request_id(),
+    )
+
+
 class InboundChannels:
     """Opens the unit of work of one received event with the tenant of the channel that received it."""
 
@@ -291,15 +304,7 @@ class InboundChannels:
         if route is None:
             await self._unrouted.record(kind, external_key, event_type)
             return None
-        # db_route keeps its default: every tenant is on the pooled cluster until P2-S11 adds others and maps
-        # route.db_cluster_id to theirs.
-        return TenantContext(
-            tenant_id=route.tenant_id,
-            branch_id=route.branch_id,
-            actor=GATEWAY_ACTOR,
-            source="webhook",
-            request_id=request_id_var.get() or new_request_id(),
-        )
+        return routed_context(route)
 
     @asynccontextmanager
     async def open(self, ctx: TenantContext) -> AsyncIterator[UnitOfWork]:

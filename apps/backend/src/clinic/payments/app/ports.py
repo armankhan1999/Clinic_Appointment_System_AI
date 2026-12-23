@@ -139,6 +139,12 @@ class PaymentGateway(Protocol):
 
     async def revoke(self, call: GatewayCall) -> None: ...
 
+    async def register_webhook(self, call: GatewayCall, url: str, secret: SecretStr) -> str:
+        """Have the gateway send the account's payment, link, QR and refund events to `url`, signed with
+        `secret`; the gateway's id of that webhook. Until the partner adapter exists the partner app's own
+        webhook, signed with RAZORPAY_WEBHOOK_SECRETS, is what delivers them."""
+        ...
+
     # collecting
     async def create_link(
         self, call: GatewayCall, intent: IntentRef, *, expire_by: datetime, upi_only: bool

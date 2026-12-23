@@ -1,7 +1,7 @@
-"""POST /v1/payments/razorpay/{gateway_account_id} on the hooks host (E19-S03-AC1 to AC3): the tenant from the
-account's route only, the signature checked with that account's own secret over the raw body, the signed body
-bound to that account, each event stored once, an old revocation dropped. Every name, key and number is made
-up."""
+"""POST /v1/payments/razorpay/{gateway_account_id} on the hooks host (E19-S03-AC1 to AC3; security review of
+23 Dec 2026): the tenant from the account's route only, the signature checked over the raw body with the
+partner app's secret or the account's own, the signed body bound to that account, each event stored once, an
+old revocation dropped, a disconnected account's events still taken. Every name, key and number is made up."""
 
 import hashlib
 import hmac
@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.channels.api.hooks import GatewayHooks
@@ -19,6 +20,7 @@ from clinic.channels.app.routing import ChannelRoutes, InboundChannels, Unrouted
 from clinic.channels.infra.routing import SqlChannelRouteStore
 from clinic.config import Settings
 from clinic.entrypoints.gateway import create_gateway_app
+from clinic.payments.api.webhooks import PaymentHooks
 from clinic.payments.app.common import ACCESS_TOKEN, REFRESH_TOKEN, WEBHOOK_SECRET
 from clinic.payments.infra.models import PaymentGatewayAccount
 from clinic.shared.crypto import Crypto
@@ -70,14 +72,15 @@ async def tenants(owner: AsyncConnection, test_engine: AsyncEngine, crypto: Cryp
 @pytest.fixture
 def gateway(settings: Settings, test_engine: AsyncEngine, clean_db: None, crypto: Crypto) -> FastAPI:
     store = SqlChannelRouteStore(test_engine, settings.db_test_platform_schema)
+    unrouted = UnroutedWebhooks(store)
     hooks = GatewayHooks(
         verifier=WebhookVerifier({"razorpay": (SecretStr(PLATFORM_SECRET),)}, max_body_bytes=100_000),
-        channels=InboundChannels(ChannelRoutes(store), UnroutedWebhooks(store), DbRouter(test_engine)),
+        channels=InboundChannels(ChannelRoutes(store), unrouted, DbRouter(test_engine)),
         crypto=crypto,
         meta_verify_tokens=(),
         telegram_keys=(),
     )
-    return create_gateway_app(readiness=ready, hooks=hooks)
+    return create_gateway_app(readiness=ready, payments=PaymentHooks(hooks, ChannelRoutes(store), unrouted))
 
 
 def delivery(
@@ -90,11 +93,12 @@ def delivery(
     return body, {"X-Razorpay-Signature": signature, "x-razorpay-event-id": event_id}
 
 
-async def test_an_event_signed_with_the_account_s_secret_is_stored_once_for_its_tenant(
-    gateway: FastAPI, tenants: dict[str, uuid.UUID], test_engine: AsyncEngine
+@pytest.mark.parametrize("secret", [PLATFORM_SECRET, SECRETS["a"]], ids=["partner_app", "account"])
+async def test_an_event_signed_for_the_routed_account_is_stored_once_for_its_tenant(
+    gateway: FastAPI, tenants: dict[str, uuid.UUID], test_engine: AsyncEngine, secret: str
 ) -> None:
     path = f"/v1/payments/razorpay/{tenants['account_a']}"
-    body, headers = delivery("evt_1", secret=SECRETS["a"], account=MERCHANTS["a"])
+    body, headers = delivery("evt_1", secret=secret, account=MERCHANTS["a"])
 
     assert await post(gateway, path, body, headers) == 200
     assert await post(gateway, path, body, headers) == 200  # Razorpay delivers at least once
@@ -106,10 +110,27 @@ async def test_an_event_signed_with_the_account_s_secret_is_stored_once_for_its_
     assert await rows(test_engine, tenants["b"]) == []
 
 
+async def test_a_disconnected_account_still_takes_its_events(
+    gateway: FastAPI, tenants: dict[str, uuid.UUID], test_engine: AsyncEngine
+) -> None:
+    """A patient may pay a link sent before the disconnect, and a refund may settle after it."""
+    async with UnitOfWork(DbRouter(test_engine), ctx(tenants["a"])) as uow:
+        await uow.session.execute(
+            update(PaymentGatewayAccount)
+            .where(PaymentGatewayAccount.id == tenants["account_a"])
+            .values(status="revoked", access_token_ct=None, refresh_token_ct=None)
+        )
+    path = f"/v1/payments/razorpay/{tenants['account_a']}"
+    body, headers = delivery("evt_late", secret=SECRETS["a"], account=MERCHANTS["a"])
+
+    assert await post(gateway, path, body, headers) == 200
+    assert [row.provider_event_id for row in await rows(test_engine, tenants["a"])] == ["evt_late"]
+
+
 @pytest.mark.parametrize(
     ("secret", "account"),
     [
-        (PLATFORM_SECRET, MERCHANTS["a"]),  # the app-wide secret is not the account's
+        (PLATFORM_SECRET, MERCHANTS["b"]),  # the partner app's secret over another hospital's account
         (SECRETS["b"], MERCHANTS["b"]),  # another hospital's account, sent to this path
         (SECRETS["a"], MERCHANTS["b"]),  # this account's secret over a body naming another account
         (SECRETS["a"], None),  # a body that names no account

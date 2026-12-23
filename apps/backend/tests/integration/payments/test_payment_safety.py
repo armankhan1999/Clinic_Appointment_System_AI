@@ -334,17 +334,34 @@ async def test_with_the_breaker_open_a_disconnect_still_revokes_and_the_tokens_a
     async with session_factory() as session:
         row = await session.get(PaymentGatewayAccount, desk.account_id)
         assert row is not None
-        assert (row.status, row.access_token_ct, row.refresh_token_ct, row.webhook_secret_ct) == (
-            "revoked",
-            None,
-            None,
-            None,
-        )
+        assert (row.status, row.access_token_ct, row.refresh_token_ct) == ("revoked", None, None)
+        assert row.webhook_secret_ct is not None  # kept until retire_webhook_secrets
     with pytest.raises(GatewayNotConnected):
         await desk.intents().create(desk.staff(COLLECTOR), desk.appointment_id, "after-revoke")
     async with UnitOfWork(session_factory, current_tenant()) as job:
         assert await accounts.refresh_due(job, datetime.now(UTC)) == 0
     assert desk.gateway.calls == []
+
+
+async def test_a_disconnected_account_s_webhook_secret_is_retired_a_day_after_its_last_link_expires(
+    session_factory: Factory, settings: Settings
+) -> None:
+    desk = await open_desk(session_factory)
+    made = await desk.intents().create(desk.staff(COLLECTOR), desk.appointment_id, "before-revoke")
+    accounts = desk.accounts(settings.db_test_platform_schema)
+    await accounts.disconnect(desk.staff(FINANCE), desk.account_id, expected_version=1)
+    expires = made.intent.expires_at
+
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        # Razorpay may still deliver the link's payment for a day after it closes.
+        assert await accounts.retire_webhook_secrets(job, expires + timedelta(hours=23)) == 0
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        assert await accounts.retire_webhook_secrets(job, expires + timedelta(hours=24, seconds=1)) == 1
+
+    async with session_factory() as session:
+        row = await session.get(PaymentGatewayAccount, desk.account_id)
+        assert row is not None
+        assert (row.status, row.webhook_secret_ct, row.enc_key_version) == ("revoked", None, None)
 
 
 async def test_a_refresh_with_the_breaker_open_waits_for_the_next_run_and_keeps_the_account(
