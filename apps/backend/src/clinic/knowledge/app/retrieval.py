@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.assistant.contracts import Embedder, ModelCallFailedError, UsageMeter, UsageRecord
 from clinic.knowledge.infra.models import KnowledgeGap
+from clinic.shared.aadhaar import scrub_aadhaar
 from clinic.shared.db import tenant_session
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.tenancy import current_tenant
@@ -202,7 +203,8 @@ class KnowledgeSearch:
 
     async def record_gap(self, question: str, *, locale: str, channel: str) -> None:
         """A question nobody answered, redacted, counted once per wording for the knowledge team (E21)."""
-        clipped = question.strip()[:500]
+        # The model words it from placeholders; an Aadhaar number the analyzer missed is still never kept.
+        clipped = scrub_aadhaar(question.strip()[:500])
         if not clipped:
             return
         async with tenant_session(self._sessions) as session:

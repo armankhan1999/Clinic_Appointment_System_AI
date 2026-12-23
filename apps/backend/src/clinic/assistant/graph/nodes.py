@@ -18,6 +18,7 @@ checkpointed. Identity comes only from it: the conversation's patient, never fro
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 import uuid
 from collections.abc import Mapping, Sequence
@@ -388,6 +389,12 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
     if not answer or redacted is None or len(answer) > MAX_REPLY_CHARS:
         turn.handoff_reason = "agent_failed"
         return _fixed("fallback", turn, guard="empty_or_long")
+    if _leaked(redacted, answer, turn.evidence):
+        # Output guard step 3 (LLD 9.8, point 3): the model saw placeholders only, so a value of the patient's
+        # in its words came from nowhere this turn trusts. Logged without the value.
+        log.warning("reply_leak_blocked", route=turn.route)
+        turn.handoff_reason = "agent_failed"
+        return _fixed("fallback", turn, guard="leak")
     restored = redacted.restore(answer)
     if not is_grounded(restored, turn.evidence):
         versions = turn.prompt_versions
@@ -414,6 +421,16 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
         "exchanges": [Exchange(user=redacted.text, reply=answer)],
     }
     return update
+
+
+def _leaked(redacted: Redacted, answer: str, evidence: Sequence[str]) -> bool:
+    """A redacted value of the patient's, as a whole word, in the model's own answer, unless a tool result of
+    this turn carries it too (the patient's own booking names them)."""
+    for value in redacted.vault.values():
+        word = re.compile(rf"(?<!\w){re.escape(value)}(?!\w)")
+        if word.search(answer) and not any(word.search(each) for each in evidence):
+            return True
+    return False
 
 
 def _confirmation(turn: TurnContext, staged: PendingAction, user: str) -> dict[str, Any]:
