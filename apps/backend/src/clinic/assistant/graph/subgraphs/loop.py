@@ -91,6 +91,7 @@ LIST_TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "appointments": "Your upcoming appointments:",
         "appointments_next": "Tell me which one you would like to change or cancel.",
         "doctors_next": "Tell me the doctor and the day you would like.",
+        "next_free": "next free {date}, {time} at {branch}",
         "limit": "I could not finish that in one go. Could you tell me a bit more exactly what you need, for "
         "example the doctor and the day? You can also talk to our staff.",
     },
@@ -102,6 +103,7 @@ LIST_TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "appointments": "आपकी आने वाली अपॉइंटमेंट:",
         "appointments_next": "बताइए आप कौन सी बदलना या रद्द करना चाहते हैं।",
         "doctors_next": "बताइए आप किस डॉक्टर से और किस दिन मिलना चाहते हैं।",
+        "next_free": "अगला खाली समय {date}, {time}, {branch}",
         "limit": "मैं यह एक बार में पूरा नहीं कर सका। कृपया थोड़ा और साफ़ बताइए, जैसे डॉक्टर और दिन। आप हमारे "
         "कर्मचारी से भी बात कर सकते हैं।",
     },
@@ -340,10 +342,11 @@ def _render_list(turn: TurnContext, call: ToolCall, result: ToolResult) -> dict[
     if call.name == "list_doctors" and result.code is ResultCode.OK and data.get("doctors"):
         doctors: list[dict[str, Any]] = data["doctors"][:MAX_LISTED]
         lines = [list_text("doctors", language)]
-        lines += [f"• {d['name']}, {d['specialty']} ({', '.join(d['working_days'])})" for d in doctors]
+        lines += [_doctor_line(d, language) for d in doctors]
         lines.append(list_text("doctors_next", language))
         memo = "Doctors listed: " + "; ".join(
-            f"{d['name']} ({d['specialty']}, doctor_id {d['doctor_id']})" for d in doctors
+            f"{d['name']} ({d.get('specialty') or d.get('department') or ''}, doctor_id {d['doctor_id']})"
+            for d in doctors
         )
         return _rendered(turn, "\n".join(lines), memo, [], {})
     if call.name == "list_my_appointments" and result.code is ResultCode.OK and data.get("appointments"):
@@ -357,6 +360,17 @@ def _render_list(turn: TurnContext, call: ToolCall, result: ToolResult) -> dict[
         memo = "Appointments listed: " + json.dumps(appointments, ensure_ascii=False, default=str)
         return _rendered(turn, "\n".join(lines), memo, [], {})
     return None
+
+
+def _doctor_line(doctor: Mapping[str, Any], language: str) -> str:
+    """One directory doctor: a field the hospital hides is None and is left out."""
+    parts = [str(doctor["name"])]
+    if about := doctor.get("specialty") or doctor.get("department"):
+        parts.append(str(about))
+    line = "• " + ", ".join(parts)
+    if free := doctor.get("next_free"):
+        line += f" ({list_text('next_free', language).format(**free)})"
+    return line
 
 
 def _rendered(

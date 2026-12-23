@@ -24,7 +24,7 @@ from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
 
 if TYPE_CHECKING:
-    from clinic.assistant.tools.org import VisitFees
+    from clinic.assistant.tools.org import ListedDoctors, VisitFees
     from clinic.knowledge.app.retrieval import KnowledgeLookup
 
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -40,6 +40,7 @@ class AgentServices:
     handoff: HandoffService
     knowledge: KnowledgeLookup | None = None  # E10-S04: the knowledge subgraph's search
     fees: VisitFees | None = None  # E10-S04-T04: fees only from the fee master
+    directory: ListedDoctors | None = None  # the assistant's doctors: the published directory
 
 
 type Stager = Callable[[PendingKind, Mapping[str, Any]], PendingAction]

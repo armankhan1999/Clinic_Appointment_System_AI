@@ -167,6 +167,19 @@ class Directory:
             raise NotFound("Doctor not found.")
         return row.id, row.name
 
+    async def published_ids(self, slugs: Collection[str]) -> dict[str, UUID]:
+        """The ids behind these public pages, of published, active doctors only: the assistant's tools name a
+        doctor by id (E10-S04), the patient app by slug."""
+        if not slugs:
+            return {}
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            rows = await uow.session.execute(
+                select(Doctor.slug, Doctor.id).where(
+                    Doctor.slug.in_(list(slugs)), Doctor.profile_status == "published", Doctor.active
+                )
+            )
+            return {slug: doctor_id for slug, doctor_id in rows if slug}
+
     def _start(self, ranked: list[_Found], cursor: str | None) -> int:
         """After the doctor the cursor names; INVALID_CURSOR when that doctor left the list meanwhile."""
         if cursor is None:

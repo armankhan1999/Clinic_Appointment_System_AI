@@ -1,6 +1,10 @@
 """`get_fee`: a consultation fee from the hospital's fee master, never from a model or a passage (E10-S04-T04;
 ADR-215). The amount is written once in rupees for the patient and once in paise with the fee version, so the
-grounding check finds it in a tool result and a later payment reconciles with the quote (E09-S02-AC5)."""
+grounding check finds it in a tool result and a later payment reconciles with the quote (E09-S02-AC5).
+
+`list_doctors`: the doctors of the patient directory (E09-S03, E09-S08), never a table read of its own, so a
+doctor who is not published, is inactive or works only at a paused branch is never named, and a field the
+hospital hides is not given to the model either."""
 
 from __future__ import annotations
 
@@ -13,8 +17,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.agent.tools import ToolContext, ToolResult, ToolSpec
+from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolResult, ToolSpec
 from clinic.domain.results import ResultCode
+from clinic.domain.slots import format_date_long, format_time_12h
+from clinic.org.app.directory import Directory, DirectoryDoctor, DirectoryQuery
 from clinic.org.contracts import FeeQuery, FeeQuote, Fees
 from clinic.org.infra.models import Branch, DoctorBranch, DoctorDepartment
 from clinic.services.clinic_settings import ClinicSettingsService
@@ -110,4 +116,63 @@ GET_FEE = ToolSpec(
     description="The consultation fee for a visit to a doctor, from the hospital's fee list.",
     args_model=GetFeeArgs,
     executor=get_fee,
+)
+
+
+class ListedDoctors:
+    """The published doctors the directory lists for a specialty, in its neutral order, with their ids."""
+
+    def __init__(self, directory: Directory) -> None:
+        self._directory = directory
+
+    async def listed(self, specialty: str | None) -> list[tuple[uuid.UUID, DirectoryDoctor]]:
+        page = await self._directory.search(DirectoryQuery(text=specialty))
+        ids = await self._directory.published_ids([doctor.slug for doctor in page.items])
+        # A doctor unpublished between the two reads is left out, never named.
+        return [(ids[doctor.slug], doctor) for doctor in page.items if doctor.slug in ids]
+
+
+def _next_free(doctor: DirectoryDoctor) -> dict[str, str] | None:
+    slot = doctor.next_slot
+    if slot is None:
+        return None
+    local = slot.start.astimezone(ZoneInfo(slot.time_zone))
+    when = {"date": format_date_long(local.date()), "time": format_time_12h(local)}
+    return {**when, "branch": slot.branch_name}
+
+
+async def list_doctors(ctx: ToolContext, args: ListDoctorsArgs) -> ToolResult:
+    directory = ctx.require_services().directory
+    if directory is None:
+        return ToolResult(ResultCode.ERROR, {"problem": "The doctor list is not available."})
+    found = await directory.listed(args.specialty)
+    if not found:
+        return ToolResult(ResultCode.NO_MATCH, {"doctors": []})
+    return ToolResult(
+        ResultCode.OK,
+        {
+            "doctors": [
+                {
+                    "doctor_id": str(doctor_id),
+                    "name": doctor.name,
+                    "specialty": doctor.specialty,
+                    "department": doctor.department,
+                    "languages": doctor.languages,
+                    "branches": [branch.name for branch in doctor.branches],
+                    "next_free": _next_free(doctor),
+                }
+                for doctor_id, doctor in found
+            ]
+        },
+    )
+
+
+LIST_DOCTORS = ToolSpec(
+    name="list_doctors",
+    description=(
+        "List the hospital's doctors with their specialty, branches and next free time. "
+        "Use it whenever the patient asks which doctors or specialties are available."
+    ),
+    args_model=ListDoctorsArgs,
+    executor=list_doctors,
 )

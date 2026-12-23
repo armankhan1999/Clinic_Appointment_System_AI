@@ -41,17 +41,19 @@ from clinic.assistant.infra.vertex import build_model_gateway
 from clinic.assistant.prompts.registry import load_prompt
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.assistant.tools.knowledge import SEARCH_KNOWLEDGE
-from clinic.assistant.tools.org import GET_FEE, VisitFees
+from clinic.assistant.tools.org import GET_FEE, LIST_DOCTORS, ListedDoctors, VisitFees
 from clinic.channels.app.outbound import Outbound
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import AppRoleSettings
 from clinic.db.models import ClinicSettings
 from clinic.knowledge.app.answers import AnswerApprovals
 from clinic.knowledge.app.retrieval import KnowledgeSearch
+from clinic.org.app.directory import Directory
 from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.texts import Catalogue, Drafter, FixedTexts
 from clinic.platform.infra.entitlements import SqlEntitlementStore
+from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.alerts import AlertService
 from clinic.services.availability import AvailabilityService, utc_now
@@ -60,6 +62,7 @@ from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.doctors import DoctorService
 from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
+from clinic.shared.api.pagination import Cursors
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.ports import AuditEntry, AuditWriter
@@ -213,10 +216,21 @@ def chat_assistant(
     phase1 = build_registry()
     prompt = load_prompt(CHAT_PROMPT[0], CHAT_PROMPT[1])
     prompt.require_tools(phase1.specs)
-    registry = ToolRegistry([*phase1.specs, SEARCH_KNOWLEDGE, GET_FEE])
+    # Phase 1's list_doctors read every active doctor; the assistant names published ones only.
+    phase1_kept = (spec for spec in phase1.specs if spec.name != LIST_DOCTORS.name)
+    registry = ToolRegistry([*phase1_kept, LIST_DOCTORS, SEARCH_KNOWLEDGE, GET_FEE])
     knowledge_prompt = load_prompt(*KNOWLEDGE_PROMPT)
     knowledge_prompt.require_tools(s for s in registry.specs if s.name in SUBGRAPHS["knowledge"].tools)
     clinic_settings = ClinicSettingsService(sessions)
+    fee_master = FeeMaster(last_visit=last_completed_visit)
+    directory = Directory(
+        sessions,
+        clinic_settings,
+        fee_master,
+        Availability(sessions, clinic_settings, clock=clock).next_free,
+        # The tool reads the first page only, so no cursor leaves this process.
+        Cursors(secrets.token_bytes(32), "assistant-doctors"),
+    )
     services = AgentServices(
         doctors=DoctorService(sessions),
         availability=AvailabilityService(sessions, clinic_settings),
@@ -225,7 +239,8 @@ def chat_assistant(
         faq=FaqService(sessions),
         handoff=HandoffService(sessions),
         knowledge=KnowledgeSearch(sessions, models.embedder),
-        fees=VisitFees(sessions, FeeMaster(last_visit=last_completed_visit), clinic_settings),
+        fees=VisitFees(sessions, fee_master, clinic_settings),
+        directory=ListedDoctors(directory),
     )
     turns = TurnRunner(
         crypto,

@@ -781,7 +781,7 @@ class ClinicInfo(Base):
         _organisation_fk(),
         _tenant_fk("clinic_info", "updated_by", "staff_users"),
         _tenant_fk("clinic_info", "branch_id", "branches", ondelete="RESTRICT"),
-        _tenant_fk("clinic_info", "proposed_by", "staff_users"),
+        _tenant_fk("clinic_info", "proposed_by", "staff_users", ondelete="RESTRICT"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
