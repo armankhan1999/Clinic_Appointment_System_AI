@@ -4019,6 +4019,90 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs the WhatsApp Flows endpoint of E03-S03-T01 (builder B's epic)"
+  },
+  "P6-S05-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "App side done: PromptCohorts picks each chat prompt per tenant (own rollout, percentage, last completed), hash- and tool-checked, tested on set h. POST /api/ops/v1/ai/rollouts and deploy registration wait for the operator API (P3-S08-T03) and the deploy job (deferred)."
+  },
+  "P6-S05-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "A rolled_back rollout puts the last completed version back and every process rereads within 30 s (< 60 s). The rollback endpoint and prompt.rollout_changed wait for the operator API (P3-S08-T03)."
+  },
+  "P6-S05-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "agent_runs has prompt_version_id and model; ai_usage rows of a turn carry agent_run_id; trace events carry prompt version and run; draft audit names model and prompt version. Langfuse stays deferred. test_ai_usage passes on set h."
+  },
+  "P6-S05-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "Reviewed: only approved versions can start a rollout (guard_prompt_rollout), approval only via approve_prompt_version with an operator session, app role read-only (42501 tested), prompt text only in the image, a hash or tool mismatch falls back to the shipped version, rollouts audited by audit_row_change. Open: operator rollout API (P3-S08-T03)."
+  },
+  "P6-S05-T06": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "docs/operations/prompt-changes.md (layout, versioning, eval, log, register, stages, rollback). docs/api/ops-api.md waits for the rollout endpoints."
+  },
+  "P6-S07-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "Reviewed: usage is read through RLS alone (test_ac5 in test_ai_usage.py), ai_usage holds counts, model and ids only, no prompt or reply text; the route needs assistant.usage.read for the whole hospital. No findings."
+  },
+  "P6-S07-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "GET /assistant/usage documented in docs/api/staff-api.md (the implemented path; the task names /tenant/usage)."
+  },
+  "P6-S08-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "Reviewed: switch per tenant via the p010 definer, step-up sign-in, audited ai.kill_switch_changed, gate cache 30 s; larger model at most 3 turns per conversation from checkpoint state; daily tokens from the database. Residual: calls-per-minute is per process; a turn may pass the daily total by its own calls."
+  },
+  "P6-S08-T07": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "b4735be",
+   "note": "Kill switch, limits and what keeps working with AI off documented in docs/api/staff-api.md; ops-api.md and the 80% notice wait for the operator API and E05."
+  },
+  "P6-S06-T04": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred: needs Langfuse scores for staff corrections (Langfuse deferred under the 15 Dec 2026 decision)."
+  },
+  "E10-S10-T01": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs the CI gate (deferred 15 Dec 2026) and the family, WhatsApp and department features; the suite registry (eval_suites.py) and the Hindi suite are in place (P6-S06-T03)."
+  },
+  "E10-S10-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs the operator API (P3-S08-T03) and the nightly candidates job (P6-S06-T04, deferred with Langfuse)."
+  },
+  "E10-S10-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "The rollout service sits behind POST /api/ops/v1/ai/rollouts, which waits for the operator API (P3-S08-T03)."
+  },
+  "P6-S06-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "54df778",
+   "note": "eval_hindi.py (8 scenarios) and eval_suites.py; the gate runs every registered suite and reports per category. Live: 7/8 then HI-03 passed on rerun (flaky: asks for a time when told any time works). Path tests/integration/, not tests/evals/hindi/."
   }
  },
  "log": [
@@ -6937,6 +7021,132 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs the WhatsApp Flows endpoint of E03-S03-T01 (builder B's epic)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S05-T02"
+   ],
+   "status": "blocked",
+   "commit": "b4735be",
+   "note": "App side done: PromptCohorts picks each chat prompt per tenant (own rollout, percentage, last completed), hash- and tool-checked, tested on set h. POST /api/ops/v1/ai/rollouts and deploy registration wait for the operator API (P3-S08-T03) and the deploy job (deferred)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S05-T03"
+   ],
+   "status": "blocked",
+   "commit": "b4735be",
+   "note": "A rolled_back rollout puts the last completed version back and every process rereads within 30 s (< 60 s). The rollback endpoint and prompt.rollout_changed wait for the operator API (P3-S08-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S05-T04"
+   ],
+   "status": "done",
+   "commit": "b4735be",
+   "note": "agent_runs has prompt_version_id and model; ai_usage rows of a turn carry agent_run_id; trace events carry prompt version and run; draft audit names model and prompt version. Langfuse stays deferred. test_ai_usage passes on set h."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S05-T05"
+   ],
+   "status": "review",
+   "commit": "b4735be",
+   "note": "Reviewed: only approved versions can start a rollout (guard_prompt_rollout), approval only via approve_prompt_version with an operator session, app role read-only (42501 tested), prompt text only in the image, a hash or tool mismatch falls back to the shipped version, rollouts audited by audit_row_change. Open: operator rollout API (P3-S08-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S05-T06"
+   ],
+   "status": "review",
+   "commit": "b4735be",
+   "note": "docs/operations/prompt-changes.md (layout, versioning, eval, log, register, stages, rollback). docs/api/ops-api.md waits for the rollout endpoints."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S07-T05"
+   ],
+   "status": "done",
+   "commit": "b4735be",
+   "note": "Reviewed: usage is read through RLS alone (test_ac5 in test_ai_usage.py), ai_usage holds counts, model and ids only, no prompt or reply text; the route needs assistant.usage.read for the whole hospital. No findings."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S07-T06"
+   ],
+   "status": "done",
+   "commit": "b4735be",
+   "note": "GET /assistant/usage documented in docs/api/staff-api.md (the implemented path; the task names /tenant/usage)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T06"
+   ],
+   "status": "done",
+   "commit": "b4735be",
+   "note": "Reviewed: switch per tenant via the p010 definer, step-up sign-in, audited ai.kill_switch_changed, gate cache 30 s; larger model at most 3 turns per conversation from checkpoint state; daily tokens from the database. Residual: calls-per-minute is per process; a turn may pass the daily total by its own calls."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T07"
+   ],
+   "status": "review",
+   "commit": "b4735be",
+   "note": "Kill switch, limits and what keeps working with AI off documented in docs/api/staff-api.md; ops-api.md and the 80% notice wait for the operator API and E05."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S06-T04"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred: needs Langfuse scores for staff corrections (Langfuse deferred under the 15 Dec 2026 decision)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S10-T01"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs the CI gate (deferred 15 Dec 2026) and the family, WhatsApp and department features; the suite registry (eval_suites.py) and the Hindi suite are in place (P6-S06-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S10-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs the operator API (P3-S08-T03) and the nightly candidates job (P6-S06-T04, deferred with Langfuse)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S10-T04"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "The rollout service sits behind POST /api/ops/v1/ai/rollouts, which waits for the operator API (P3-S08-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S06-T03"
+   ],
+   "status": "done",
+   "commit": "54df778",
+   "note": "eval_hindi.py (8 scenarios) and eval_suites.py; the gate runs every registered suite and reports per category. Live: 7/8 then HI-03 passed on rerun (flaky: asks for a time when told any time works). Path tests/integration/, not tests/evals/hindi/."
   }
  ]
 }
