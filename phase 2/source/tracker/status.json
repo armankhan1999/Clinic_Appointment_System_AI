@@ -3025,10 +3025,10 @@
    "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
   },
   "P6-S08-T03": {
-   "status": "doing",
+   "status": "blocked",
    "date": "23 Dec 2026",
-   "commit": "1baf733",
-   "note": "Chain-admin switch done (p010 definer checked: pg_catalog,pg_temp; app role only); operator endpoint and operator notice still open"
+   "commit": "",
+   "note": "Chain-admin switch done (1baf733). The operator endpoint POST /api/ops/v1/tenants/{tenant_id}/ai/kill-switch and its notice wait for the operator API sign-in (P3-S08-T03, builder A)."
   },
   "E01-S06-T01": {
    "status": "done",
@@ -3391,10 +3391,10 @@
    "note": "Staff API client and screens for assistant settings and approved answers; lint and tsc clean"
   },
   "P6-S08-T05": {
-   "status": "doing",
+   "status": "blocked",
    "date": "23 Dec 2026",
-   "commit": "94281d3",
-   "note": "AI switch and usage screen done; the 80% allowance notice waits for the E05 allowance (P6-S08-T02)"
+   "commit": "",
+   "note": "AI switch and usage screen done (94281d3); the 80% allowance notice waits for the E05 allowance (P6-S08-T02, E05-S07)."
   },
   "E10-S08-T01": {
    "status": "done",
@@ -4103,6 +4103,24 @@
    "date": "23 Dec 2026",
    "commit": "54df778",
    "note": "eval_hindi.py (8 scenarios) and eval_suites.py; the gate runs every registered suite and reports per category. Live: 7/8 then HI-03 passed on rerun (flaky: asks for a time when told any time works). Path tests/integration/, not tests/evals/hindi/."
+  },
+  "P6-S02-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "54df778",
+   "note": "Reviewed: only assistant/infra/vertex.py and Phase 1 agent/llm.py import google (import-linter google-sdk contract, 3 kept); every Phase 2 call goes through ModelGateway; the fallback is the routing table's hard-tier model of the same gateway (same provider, region); routing and prompt versions are used only when their hash matches the registry; production gets no gateway and refuses GEMINI_API_KEY until the Vertex AI client (P6-S01). No open findings."
+  },
+  "E10-S10-T06": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "52a09d3",
+   "note": "Kill switch confirmed per tenant and audited (test_ai_switch.py passed on set h 23 Dec). Gate in CI and in the rollout API wait for the CI pipeline (deferred 15 Dec) and the operator API (P3-S08-T03)."
+  },
+  "P6-S08-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs the monthly AI allowance of the plan (E05-S07) and billing contacts (E05)."
   }
  },
  "log": [
@@ -7147,6 +7165,51 @@
    "status": "done",
    "commit": "54df778",
    "note": "eval_hindi.py (8 scenarios) and eval_suites.py; the gate runs every registered suite and reports per category. Live: 7/8 then HI-03 passed on rerun (flaky: asks for a time when told any time works). Path tests/integration/, not tests/evals/hindi/."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T05"
+   ],
+   "status": "done",
+   "commit": "54df778",
+   "note": "Reviewed: only assistant/infra/vertex.py and Phase 1 agent/llm.py import google (import-linter google-sdk contract, 3 kept); every Phase 2 call goes through ModelGateway; the fallback is the routing table's hard-tier model of the same gateway (same provider, region); routing and prompt versions are used only when their hash matches the registry; production gets no gateway and refuses GEMINI_API_KEY until the Vertex AI client (P6-S01). No open findings."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S10-T06"
+   ],
+   "status": "blocked",
+   "commit": "52a09d3",
+   "note": "Kill switch confirmed per tenant and audited (test_ai_switch.py passed on set h 23 Dec). Gate in CI and in the rollout API wait for the CI pipeline (deferred 15 Dec) and the operator API (P3-S08-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Chain-admin switch done (1baf733). The operator endpoint POST /api/ops/v1/tenants/{tenant_id}/ai/kill-switch and its notice wait for the operator API sign-in (P3-S08-T03, builder A)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T05"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "AI switch and usage screen done (94281d3); the 80% allowance notice waits for the E05 allowance (P6-S08-T02, E05-S07)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T02"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs the monthly AI allowance of the plan (E05-S07) and billing contacts (E05)."
   }
  ]
 }
