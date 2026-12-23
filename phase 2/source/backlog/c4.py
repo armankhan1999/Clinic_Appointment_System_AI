@@ -256,7 +256,7 @@ E19 = {
                  "each is listed under one category: paid not booked, booked not paid, missing HIS receipt, amount mismatch, refund mismatch, settlement differs, unknown payment; with amounts in INR"),
                 ("a gap",
                  "the finance manager assigns an owner and records a resolution note",
-                 "the gap closes and audit `recon.resolve` records actor and note; open gaps older than 2 working days are highlighted"),
+                 "the gap closes and audit `recon.resolve` records the actor, the owner and the note's length (the note itself stays on the gap, so the audit trail holds no free text); open gaps older than 2 working days are highlighted"),
                 ("the gateway report API is unavailable",
                  "the job runs",
                  "it retries hourly up to 6 times, then alerts the finance manager and SlotSense operations; the previous day stays marked Not reconciled"),

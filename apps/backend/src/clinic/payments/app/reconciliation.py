@@ -448,7 +448,7 @@ class Reconciliation:
                         "item_id": str(row.id),
                         "category": row.category,
                         "owner_staff_user_id": str(owner),
-                        "note": note,
+                        "note_chars": len(note),  # the text stays in resolution_note, not the audit trail
                         "actor": actor_of(principal),
                     },
                 ),

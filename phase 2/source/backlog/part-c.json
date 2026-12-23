@@ -3846,7 +3846,7 @@
             {
               "given": "a gap",
               "when": "the finance manager assigns an owner and records a resolution note",
-              "then": "the gap closes and audit `recon.resolve` records actor and note; open gaps older than 2 working days are highlighted"
+              "then": "the gap closes and audit `recon.resolve` records the actor, the owner and the note's length (the note itself stays on the gap, so the audit trail holds no free text); open gaps older than 2 working days are highlighted"
             },
             {
               "given": "the gateway report API is unavailable",

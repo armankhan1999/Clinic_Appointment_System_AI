@@ -166,7 +166,8 @@ async def test_a_gap_closes_with_an_owner_and_a_note_on_the_version_read(session
     async with session_factory() as session:
         audit = await session.scalar(select(AuditLog.args_json).where(AuditLog.action == "recon.resolve"))
     assert audit is not None
-    assert audit["note"] == "Bank credit found"
+    assert "note" not in audit
+    assert audit["note_chars"] == len("Bank credit found")
     assert audit["owner_staff_user_id"] == str(finance.user_id)
     csv = await recon.export_csv(finance, run.id)
     assert "unknown_payment,pay_stranger,,50.00,resolved,no" in csv

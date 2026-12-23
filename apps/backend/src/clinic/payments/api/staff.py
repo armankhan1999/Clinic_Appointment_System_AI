@@ -98,8 +98,9 @@ async def connect_razorpay(
     return ConnectOut(started.authorize_url)
 
 
+# A sign-in-like step (LLD 7.2 blank): the single-use OAuth state already makes a repeat a no-op `try_again`.
 @router.get("/payment-gateways/razorpay/callback", response_class=RedirectResponse, status_code=303)
-@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="A")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="A")
 async def razorpay_callback(
     query: Annotated[CallbackParams, Query()], principal: GatewayManager, payments: Payments
 ) -> RedirectResponse:
