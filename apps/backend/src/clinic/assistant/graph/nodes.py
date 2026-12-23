@@ -47,7 +47,7 @@ from clinic.assistant.graph.state import AssistantState, Exchange, Offer, Pendin
 from clinic.assistant.graph.subgraphs import ROUTES, Route, route_for
 from clinic.assistant.guards.injection import screen
 from clinic.assistant.guards.redaction import IdentifierPattern, Redacted, Redactor
-from clinic.assistant.prompts.routing import RoutingTable
+from clinic.assistant.prompts.routing import ModelTier, RoutingTable
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_date_long, format_time_12h
 
@@ -170,6 +170,8 @@ class TurnContext:
     messages: list[UserMessage | ModelMessage | ToolResponses] = field(default_factory=list)
     requested: tuple[ToolCall, ...] = ()
     calls: int = 0
+    failed_tool_calls: int = 0  # this turn's, counted by run_tools
+    tier: ModelTier | None = None  # chosen at the turn's first model call
     # The hospital's approved fixed texts in the turn's language (`platform.app.texts.served_texts`)
     texts: Mapping[str, str] = field(default_factory=dict)
     # The conversation's locale with its script, such as hi-Latn (`assistant.app.locale`); "" means

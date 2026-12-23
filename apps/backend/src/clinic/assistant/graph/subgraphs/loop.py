@@ -60,7 +60,7 @@ from clinic.assistant.graph.nodes import (
 from clinic.assistant.graph.state import AssistantState, Exchange, Offer
 from clinic.assistant.graph.subgraphs import SUBGRAPHS, TEST_BOOKING, Route
 from clinic.assistant.guards.redaction import RedactionFailedError
-from clinic.domain.results import ResultCode
+from clinic.domain.results import FAILURE_CODES, ResultCode
 
 log = structlog.get_logger(__name__)
 
@@ -118,10 +118,17 @@ def build_subgraph(name: Route) -> CompiledStateGraph[Any, Any, Any, Any]:
     graph = StateGraph(AssistantState)
 
     async def call_model(state: AssistantState, config: RunnableConfig) -> dict[str, Any]:
-        return await _call_model(name, state, turn_of(config))
+        turn = turn_of(config)
+        counts = _choose_tier(state, turn)
+        return {**counts, **await _call_model(name, state, turn)}
 
     async def run_tools(state: AssistantState, config: RunnableConfig) -> dict[str, Any]:
-        return await _run_tools(name, turn_of(config))
+        turn = turn_of(config)
+        before = turn.failed_tool_calls
+        update = await _run_tools(name, turn)
+        if failed := turn.failed_tool_calls - before:
+            update = {**update, "failed_tools": (state.get("failed_tools") or 0) + failed}
+        return update
 
     graph.add_node("call_model", call_model)
     graph.add_node("run_tools", run_tools)
@@ -137,6 +144,21 @@ def build_subgraph(name: Route) -> CompiledStateGraph[Any, Any, Any, Any]:
         {"model": "call_model", "done": END},
     )
     return graph.compile()
+
+
+def _choose_tier(state: AssistantState, turn: TurnContext) -> dict[str, int]:
+    """The turn's model, once, from what the tools returned and never from anyone's words (E10-S03-AC1):
+    the larger one after enough failed tool calls, at most a set number of turns per conversation. Taking it
+    starts the count again, so a hard turn that fails too does not keep the conversation on it."""
+    if turn.tier is not None:
+        return {}
+    rule = turn.routing.patient_turn
+    failed, hard = state.get("failed_tools") or 0, state.get("hard_turns") or 0
+    if failed >= rule.hard_after_failed_tool_calls and hard < rule.max_hard_turns_per_conversation:
+        turn.tier = "hard"
+        return {"failed_tools": 0, "hard_turns": hard + 1}
+    turn.tier = "default"
+    return {}
 
 
 async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> dict[str, Any]:
@@ -155,7 +177,7 @@ async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> 
         for exchange in state.get("exchanges") or []:
             turn.messages += [UserMessage(exchange["user"]), ModelMessage(exchange["reply"])]
         turn.messages.append(UserMessage(turn.redacted.text))
-    route = turn.routing.route("patient_turn", "default")
+    route = turn.routing.route("patient_turn", turn.tier or "default")
     turn.model = route.model
     system = turn.systems.get(name, turn.system)
     if turn.language_retry:
@@ -203,6 +225,7 @@ async def _run_tools(name: Route, turn: TurnContext) -> dict[str, Any]:
     for i, call in enumerate(batch):  # a write is staged after the reads it may depend on, one at a time
         if i not in results:
             results[i] = await _execute(name, turn, call)
+    turn.failed_tool_calls += sum(1 for result in results.values() if result.code in FAILURE_CODES)
     responses = []
     for i, call in enumerate(batch):
         payload = results[i].payload()

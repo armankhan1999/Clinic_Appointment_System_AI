@@ -43,6 +43,10 @@ class AssistantState(TypedDict, total=False):
     pending: Pending | None
     offer: Offer | None
     route: str | None  # the last turn's subgraph: a message no rule routes continues there
+    # Counts only (backend LLD 9.10): failed tool calls since the conversation began or since its last turn
+    # on the larger model, and how many turns used it, which bounds what one patient spends on it.
+    failed_tools: int
+    hard_turns: int
     language: str
     # This turn: a button payload, fixed button rows and how the turn ended; never the patient's words
     action: str | None

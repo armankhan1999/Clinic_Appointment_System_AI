@@ -334,3 +334,22 @@ async def test_the_confirmation_shows_the_staged_change_whatever_the_model_wrote
     second = ctx.messages[-1]
     assert isinstance(second, ToolResponses)
     assert second.responses[1].payload["code"] == ResultCode.INVALID_ARGS.value
+
+
+async def test_after_two_failed_tool_calls_the_next_turn_uses_the_larger_model_once() -> None:
+    """E10-S03-AC1 (backend LLD 9.10): the tier comes from what the tools returned, never from the words."""
+    routing = load_routing()
+    rule = routing.patient_turn
+    fail = ModelMessage(None, (ToolCall("c1", "list_doctors", {"doctor": "Rao"}),))
+    gateway = Script(fail, fail, ModelMessage("Sorry."), ModelMessage("Sorry."), ModelMessage("Sorry."))
+    graph, conversation = build_graph(InMemorySaver()), uuid.uuid7()
+    for text in ("Book Dr. Rao", "Book Dr. Rao again", "And now?"):
+        await run(graph, turn(gateway, Gate(), TENANT_A, conversation), text=text)
+
+    models = [request.route.model for request in gateway.requests]
+    default, hard = (
+        routing.route("patient_turn", "default").model,
+        routing.route("patient_turn", "hard").model,
+    )
+    assert rule.hard_after_failed_tool_calls == 2
+    assert models == [default, default, default, hard, default]
