@@ -23,6 +23,7 @@ from clinic.shared.db.router import POOLED_ROUTE, DbRouter, UnknownDbRouteError
 from clinic.shared.db.tenant_context import (
     MISSING_CONTEXT_MESSAGE,
     SET_CONTEXT,
+    TRANSACTION_TIMEOUT,
     context_parameters,
     is_missing_tenant_context,
 )
@@ -98,6 +99,12 @@ def test_set_context_sets_three_transaction_local_settings_from_bound_parameters
     ]
     assert sql.startswith("select ")
     assert set(SET_CONTEXT.compile().params) == {"tenant_id", "actor", "request_id"}
+
+
+def test_the_context_statement_also_limits_the_transaction_to_transaction_timeout() -> None:
+    # The audit sealer's margin relies on it (compliance/app/audit_chain.py).
+    sql = " ".join(str(SET_CONTEXT).split())
+    assert f"set_config('transaction_timeout', '{TRANSACTION_TIMEOUT.seconds}s', true)" in sql
 
 
 def test_context_parameters_come_from_the_tenant_context_only() -> None:

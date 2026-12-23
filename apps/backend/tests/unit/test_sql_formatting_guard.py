@@ -534,6 +534,10 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             1, "names taken from the module constant AUDIT_COLUMNS"
         ),
     },
+    "migrations/tenant/versions/0047_audit_log_ts_by_database.py": {
+        "where.writers": Checked(4, _CHECKED_NEWTABLES + "; the app and maintenance roles, joined"),
+        "', '.join(WRITABLE)": Checked(1, "module constant: the audit_log column names writers may set"),
+    },
     "migrations/tenant/versions/0023_engagement.py": {
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "', '.join(REMINDER_COLUMNS)": Checked(1, "module constant: the column clauses of reminders"),

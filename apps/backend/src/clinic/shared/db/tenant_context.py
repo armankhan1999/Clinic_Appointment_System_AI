@@ -5,6 +5,7 @@ The unit of work's first statement in every transaction is `SET_CONTEXT`. Row-le
 the setting is missing or empty, so a statement without a context fails instead of returning rows.
 """
 
+from datetime import timedelta
 from typing import Final
 
 from sqlalchemy import TextClause, text
@@ -17,10 +18,14 @@ from clinic.shared.tenancy import TenantContext
 # session-level form is refused by tests/unit/test_session_settings_guard.py. The execution option marks the
 # statement for the connection guard (context_guard.py), which reports a transaction that runs without it.
 TENANT_CONTEXT_OPTION: Final = "clinic_tenant_context"
+# Postgres ends the session of a tenant transaction that runs longer (transaction_timeout, Postgres 17), so an
+# audit row, stamped with its transaction's start, commits within the audit sealer's margin (audit_chain.py).
+TRANSACTION_TIMEOUT: Final = timedelta(seconds=90)
 SET_CONTEXT: Final[TextClause] = text(
     "select set_config('app.tenant_id', :tenant_id, true),"
     " set_config('app.actor', :actor, true),"
-    " set_config('app.request_id', :request_id, true)"
+    " set_config('app.request_id', :request_id, true),"
+    " set_config('transaction_timeout', '90s', true)"
 ).execution_options(**{TENANT_CONTEXT_OPTION: True})
 
 # Marks the lookup that finds a request's tenant (lookup.py): the guard does not report it.

@@ -32,6 +32,7 @@ PHASE1_TABLES = (
 ROOT_TABLES = ("organisations", "tenant_counters")
 KERNEL_TABLES = tuple(KERNEL_ROWS)
 APPEND_ONLY = "audit_log"
+AUDIT_WRITABLE = sorted({column.name for column in Base.metadata.tables[APPEND_ONLY].columns} - {"id", "ts"})
 TENANT_TABLES = (*ROOT_TABLES, *PHASE1_TABLES, *KERNEL_TABLES)
 # The tables of the contexts, from revision 0010 on.
 NEW_TABLES = tuple(table.name for table in CONTEXT_TABLES)
@@ -327,7 +328,12 @@ def expected_grants(roles: SchemaSet) -> Grants:
         # The nightly job alone extends the audit chain.
         ("table", "audit_chain", app): ("SELECT",),
         ("table", "audit_chain", maintenance): ("SELECT", "INSERT"),
-        **{("table", APPEND_ONLY, role): ("SELECT", "INSERT") for role in (app, maintenance)},
+        # Writers set every audit_log column but id and ts, which only the database stamps (revision 0047).
+        **{("table", APPEND_ONLY, role): ("SELECT",) for role in (app, maintenance)},
+        **{
+            ("column", f"{APPEND_ONLY}.{column}", role): ("INSERT",)
+            for column in AUDIT_WRITABLE for role in (app, maintenance)
+        },
         **{("table", table, app): ("SELECT", "UPDATE") for table in ROOT_TABLES},
         **{("table", table, maintenance): ("SELECT", "INSERT", "UPDATE") for table in ROOT_TABLES},
         ("table", "webhook_inbox", gateway): ("INSERT",),

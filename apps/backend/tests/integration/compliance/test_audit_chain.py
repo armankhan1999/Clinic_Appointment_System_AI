@@ -1,7 +1,8 @@
 """The audit hash chain's sealer (E02-S09-T02; E02-S09-AC1, AC2; data LLD 5.7): rows older than the sealing
 margin are chained in id order with no gap, each hash covering the previous one; 50 concurrent writers stay
 fast because they only insert, and two sealers at once never fork the chain. Only the maintenance role adds
-to the chain."""
+to the chain, only the database stamps a row's ts and id, every unit of work has a time limit, and a row the
+per-minute sealer cannot reach is chained by the daily sweep with an alert."""
 
 import asyncio
 import statistics
@@ -9,15 +10,25 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from structlog.testing import capture_logs
 
-from clinic.compliance.app.audit_chain import AUDIT_COLUMNS, GENESIS, SEAL_MARGIN, row_hash, seal
+from clinic.compliance.app.audit_chain import (
+    AUDIT_COLUMNS,
+    GENESIS,
+    LATE_COMMIT,
+    SEAL_MARGIN,
+    row_hash,
+    seal,
+    sweep,
+)
 from clinic.compliance.infra.models import AuditChain
 from clinic.config import DbTarget, Settings
 from clinic.db.models import AuditLog
 from clinic.shared.db import DbRouter, UnitOfWork
+from clinic.shared.db.tenant_context import TRANSACTION_TIMEOUT
 from clinic.shared.tenancy import TENANT_1_ID, current_tenant
 
 from ..test_outbox_relay import context
@@ -133,3 +144,74 @@ async def test_the_application_role_cannot_add_to_or_change_the_chain(
     # INSERT is revoked from the application role; the append-only trigger refuses the other two.
     assert refused[0] == "42501"
     assert await chain_is_sound(session_factory) == [audit_id]
+
+
+async def test_only_the_database_stamps_an_audit_rows_time_and_id(
+    session_factory: async_sessionmaker[AsyncSession], settings: Settings
+) -> None:
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        writable = set(
+            await uow.session.scalars(
+                text(
+                    "SELECT attname::text FROM pg_attribute WHERE attrelid = CAST(:table AS regclass) "
+                    "AND attnum > 0 AND NOT attisdropped AND has_column_privilege(attrelid, attnum, 'INSERT')"
+                ),
+                {"table": f"{settings.db_test_schema}.audit_log"},
+            )
+        )
+        limit = await uow.session.scalar(
+            text("SELECT extract(epoch FROM CAST(current_setting('transaction_timeout') AS interval))")
+        )
+    # A revision that adds an audit_log column must grant INSERT on it (revision 0047).
+    assert writable == {column.name for column in AuditLog.__table__.columns} - {"id", "ts"}
+    assert limit == TRANSACTION_TIMEOUT.total_seconds()
+
+    refused = []
+    for statement in (
+        "INSERT INTO audit_log (ts, actor_type, actor_id, action, result) "
+        "VALUES (now() - interval '1 day', 'staff', 'staff:1', 'tests.audit_chain', 'ok')",
+        "INSERT INTO audit_log (id, actor_type, actor_id, action, result) OVERRIDING SYSTEM VALUE "
+        "VALUES (1, 'staff', 'staff:1', 'tests.audit_chain', 'ok')",
+    ):
+        with pytest.raises(DBAPIError) as caught:
+            async with UnitOfWork(session_factory, current_tenant()) as uow:
+                await uow.session.execute(text(statement))
+        refused.append(getattr(caught.value.orig, "sqlstate", None))
+    assert refused == ["42501", "42501"]
+
+
+async def test_a_row_the_sealer_cannot_reach_is_chained_by_the_sweep_with_an_alert(
+    session_factory: async_sessionmaker[AsyncSession], maintenance: DbRouter, migrator_engine: AsyncEngine
+) -> None:
+    ids, _ = await write(session_factory, 2)
+    written = await database_now(session_factory)
+    now = written + SEAL_MARGIN + timedelta(seconds=1)
+    async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
+        assert await seal(uow, now) == 2
+    # As a transaction that outlived its limit would leave it: committed now, stamped long before the chain.
+    async with AsyncSession(migrator_engine) as session, session.begin():
+        await session.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
+        late = await session.scalar(
+            insert(AuditLog)
+            .values(
+                ts=written - LATE_COMMIT - SEAL_MARGIN,
+                actor_type="staff",
+                actor_id="staff:late",
+                action="tests.audit_chain",
+                result="ok",
+            )
+            .returning(AuditLog.id)
+        )
+
+    async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
+        assert await seal(uow, now) == 0  # behind the per-minute window
+    with capture_logs() as logs:
+        async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
+            assert await sweep(uow, now) == 1
+        async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
+            assert await sweep(uow, now) == 0
+
+    assert [entry["event"] for entry in logs if entry["log_level"] == "error"] == [
+        "audit_rows_missed_by_sealer"
+    ]
+    assert await chain_is_sound(session_factory) == [*sorted(ids), late]

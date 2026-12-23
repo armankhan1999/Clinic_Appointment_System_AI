@@ -63,7 +63,6 @@ sources_s12 = [
 
 not_verified_s12 = [
     "Same extension versions (btree_gist, vector, pg_trgm) on Amazon RDS and Aurora in Mumbai (2.1)",
-    "transaction_timeout as a role setting on the Supabase Postgres 17 build (2.3)",
     "Per-role log_statement = 'none' can be set by the Supabase project owner (2.3, 5.8)",
     "clinic.current_tenant_id() under a forced parallel plan, until the isolation test exists (2.4)",
     "asyncpg named prepared statements on the dedicated PgBouncer pooler (2.6)",

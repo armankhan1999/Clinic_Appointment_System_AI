@@ -4,14 +4,14 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 from clinic.db.models import Appointment, AuditLog, Doctor, Notification, OutboxEvent
 from clinic.org.infra.models import DoctorBranch
 from clinic.services.doctors import DoctorService
-from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
 
 from .api_harness import add_staff, api_client, login
 from .factories import add_schedule, make_appointment, make_clinic_settings, make_doctor, make_patient
@@ -395,13 +395,14 @@ async def test_faq_and_staff_lists_are_paginated(settings: Settings, session_fac
 
 
 async def test_audit_dates_are_whole_days_in_clinic_time(
-    settings: Settings, session_factory: Factory
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
 ) -> None:
     await _clinic(session_factory)
-    async with session_factory() as session:
+    # Only the owner can stamp an audit row's time (revision 0047): the application cannot backdate one.
+    async with AsyncSession(migrator_engine) as session, session.begin():
+        await session.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_1_ID)})
         for moment in (at(6, 23, 30), at(7, 0, 15), at(7, 23, 45), at(8, 0, 5)):
             session.add(AuditLog(ts=moment, actor_type="system", action="test.marker", result="OK"))
-        await session.commit()
     async with api_client(settings, session_factory, lambda: NOW) as client:
         await login(client, "admin")
         page = (

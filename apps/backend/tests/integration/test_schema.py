@@ -234,7 +234,8 @@ async def test_audit_log_grants_are_insert_and_select_only(
             )
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
         }
-    assert rights == {"SELECT": True, "INSERT": True, "UPDATE": False, "DELETE": False, "TRUNCATE": False}
+    # INSERT is granted per column, all but id and ts (revision 0047; test_audit_chain checks the columns).
+    assert rights == {"SELECT": True, "INSERT": False, "UPDATE": False, "DELETE": False, "TRUNCATE": False}
 
 
 async def test_audit_log_trigger_blocks_changes_even_for_the_owner(
