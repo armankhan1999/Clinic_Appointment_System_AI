@@ -26,9 +26,10 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.assistant.contracts import Embedder, ModelCallFailedError
+from clinic.assistant.contracts import Embedder, ModelCallFailedError, UsageMeter, UsageRecord
 from clinic.knowledge.infra.models import KnowledgeGap
 from clinic.shared.db import tenant_session
+from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.tenancy import current_tenant
 
 log = structlog.get_logger(__name__)
@@ -149,24 +150,35 @@ def _vector_literal(vector: Sequence[float] | None) -> str | None:
 
 
 class KnowledgeSearch:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession], embedder: Embedder | None) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        embedder: Embedder | None,
+        meter: UsageMeter | None = None,
+    ) -> None:
         self._sessions = sessions
         self._embedder = embedder
+        self._meter = meter  # the query embedding is metered in the search's own transaction
 
     async def search(self, question: str, *, locale: str) -> tuple[Passage, ...]:
         """Relevant passages, best first; empty when nothing clears the floor. `question` is redacted."""
         terms = query_terms(question)
         vector: Sequence[float] | None = None
+        spent: list[UsageRecord] = []
         if self._embedder is not None:
             try:
-                [vector] = await self._embedder.embed([question], task="query")
+                [vector] = await self._embedder.embed([question], task="query", usage=spent)
             except ModelCallFailedError as failure:  # text search still answers
                 log.warning("knowledge_query_not_embedded", reason=failure.reason)
         if not terms and vector is None:
             return ()
         tenant = current_tenant().tenant_id
         params = {"tenant": tenant, "terms": terms, "top_k": TOP_K, "rrf_k": RRF_K}
-        async with tenant_session(self._sessions) as session:
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            session = uow.session
+            if self._meter is not None:
+                for record in spent:
+                    self._meter.record(uow, record)
             # The queries are text, which the schema map does not reach: name the tenant schema for this
             # transaction only (the ORM's statements stay schema-qualified).
             await session.execute(SEARCH_SETTINGS, {"schema": _schema(session)})

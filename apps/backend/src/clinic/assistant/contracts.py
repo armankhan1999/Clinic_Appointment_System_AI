@@ -189,8 +189,15 @@ EMBEDDING_DIMENSIONS: Final = 768  # knowledge_chunks.embedding is halfvec(768) 
 class Embedder(Protocol):
     """Vectors for knowledge search (E10-S04). Only redacted or staff-approved text is ever sent."""
 
-    async def embed(self, texts: Sequence[str], *, task: Literal["query", "document"]) -> list[list[float]]:
-        """One vector of EMBEDDING_DIMENSIONS per text; raises ModelCallFailedError."""
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        task: Literal["query", "document"],
+        usage: list[UsageRecord] | None = None,
+    ) -> list[list[float]]:
+        """One vector of EMBEDDING_DIMENSIONS per text; raises ModelCallFailedError. A billed call appends its
+        `UsageRecord` (purpose `embedding`) to `usage`, for the caller to meter in its unit of work."""
         ...
 
 

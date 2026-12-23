@@ -13,7 +13,7 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from clinic.assistant.contracts import EMBEDDING_DIMENSIONS
+from clinic.assistant.contracts import EMBEDDING_DIMENSIONS, UsageRecord
 from clinic.config import Settings
 from clinic.knowledge.app.indexer import retract_document
 from clinic.knowledge.app.retrieval import SEARCH_SETTINGS, KnowledgeSearch, Passage
@@ -56,7 +56,13 @@ ROWS = (
 class FixedEmbedder:
     """A stand-in for the model: every text maps to the vector the chunks hold."""
 
-    async def embed(self, texts: Sequence[str], *, task: Literal["query", "document"]) -> list[list[float]]:
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        task: Literal["query", "document"],
+        usage: list[UsageRecord] | None = None,
+    ) -> list[list[float]]:
         return [list(VECTOR) for _ in texts]
 
 

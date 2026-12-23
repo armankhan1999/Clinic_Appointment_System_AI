@@ -43,6 +43,7 @@ from clinic.assistant.contracts import (
     TokenUsage,
     ToolCall,
     ToolResponses,
+    UsageRecord,
     UserMessage,
 )
 from clinic.shared.observability import safe_exception_fields
@@ -194,7 +195,13 @@ class GeminiGateway:
     async def aclose(self) -> None:
         await self._client.aio.aclose()
 
-    async def embed(self, texts: Sequence[str], *, task: Literal["query", "document"]) -> list[list[float]]:
+    async def embed(
+        self,
+        texts: Sequence[str],
+        *,
+        task: Literal["query", "document"],
+        usage: list[UsageRecord] | None = None,
+    ) -> list[list[float]]:
         """`Embedder` for knowledge search (E10-S04): one call for the batch, no retry, a short timeout."""
         started = self._clock()
         config = types.EmbedContentConfig(
@@ -217,9 +224,32 @@ class GeminiGateway:
             )
             raise self._failed(failure.reason, None, EMBEDDING_MODEL, latency_ms) from exc
         vectors = [list(each.values or []) for each in response.embeddings or []]
+        latency_ms = int((self._clock() - started) * 1000)
         if len(vectors) != len(texts) or any(len(v) != EMBEDDING_DIMENSIONS for v in vectors):
-            raise self._failed("empty", None, EMBEDDING_MODEL, int((self._clock() - started) * 1000))
+            raise self._failed("empty", None, EMBEDDING_MODEL, latency_ms)
+        if usage is not None:
+            usage.append(self._embedding_usage(texts, response, latency_ms))
         return vectors
+
+    def _embedding_usage(
+        self, texts: Sequence[str], response: types.EmbedContentResponse, latency_ms: int
+    ) -> UsageRecord:
+        reported = sum(
+            int(each.statistics.token_count or 0) for each in response.embeddings or [] if each.statistics
+        )
+        # Vertex AI reports each input's token count; the Developer API does not (google-genai 2.34 fills
+        # `statistics` on Vertex AI only). Then the input's characters are counted instead, so for this
+        # model tokens_in holds characters, the unit Vertex AI prices text embeddings in.
+        counted = reported or sum(len(text) for text in texts)
+        return UsageRecord(
+            "embedding",
+            TokenUsage(counted, 0),
+            "ok",
+            self._provider,
+            self._region,
+            EMBEDDING_MODEL,
+            latency_ms,
+        )
 
     async def generate(self, request: ModelRequest) -> ModelReply:
         route = request.route

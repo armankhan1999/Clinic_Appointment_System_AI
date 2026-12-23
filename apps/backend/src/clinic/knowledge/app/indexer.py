@@ -21,7 +21,7 @@ from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from clinic.assistant.contracts import Embedder, ModelCallFailedError
+from clinic.assistant.contracts import Embedder, ModelCallFailedError, UsageRecord
 from clinic.knowledge.infra.models import KnowledgeChunk, KnowledgeDocumentVersion
 
 log = structlog.get_logger(__name__)
@@ -73,10 +73,12 @@ async def index_version(
     audience: str,
     branch_id: uuid.UUID | None = None,
     department_id: uuid.UUID | None = None,
+    usage: list[UsageRecord] | None = None,
 ) -> int:
     """Write the approved version's chunks, active, and retire the document's earlier ones.
 
-    The caller holds the approval's transaction, so the swap is atomic for readers."""
+    The caller holds the approval's transaction, so the swap is atomic for readers; it meters the embedding
+    call that `usage` receives in that unit of work."""
     if version.status != "approved":
         raise ValueError("only an approved version is indexed")
     parts = chunk_text(content)
@@ -84,7 +86,7 @@ async def index_version(
     # English text only: no India-committed model is assumed for other scripts (E10-S04-T02).
     if embedder is not None and parts and not _DEVANAGARI.search(content):
         try:
-            vectors = await embedder.embed(parts, task="document")
+            vectors = await embedder.embed(parts, task="document", usage=usage)
         except ModelCallFailedError as failure:
             log.warning("knowledge_not_embedded", version_id=str(version.id), reason=failure.reason)
     await _deactivate(session, version.document_id)

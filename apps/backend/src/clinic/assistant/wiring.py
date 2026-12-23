@@ -252,7 +252,7 @@ def chat_assistant(
         alerts=AlertService(sessions),
         faq=FaqService(sessions),
         handoff=HandoffService(sessions),
-        knowledge=KnowledgeSearch(sessions, models.embedder),
+        knowledge=KnowledgeSearch(sessions, models.embedder, models.meter),
         fees=VisitFees(sessions, fee_master, clinic_settings),
         directory=ListedDoctors(directory),
     )
