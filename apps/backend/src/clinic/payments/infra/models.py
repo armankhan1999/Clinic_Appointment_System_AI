@@ -105,6 +105,11 @@ class PaymentIntent(MutableRow, Base):
         ),
         # Revision 0041: an appointment is never charged twice through us.
         Index(
+            "ix_payment_intents_cancel_pending",
+            "link_cancel_pending_since",
+            postgresql_where=text("link_cancel_pending_since IS NOT NULL"),
+        ),
+        Index(
             "ux_payment_intents_appointment_live",
             "tenant_id",
             "appointment_id",
@@ -133,6 +138,8 @@ class PaymentIntent(MutableRow, Base):
     idempotency_key: Mapped[str]
     request_hash: Mapped[bytes]
     create_attempts: Mapped[int] = mapped_column(SmallInteger, server_default=text("0"))
+    # Revision 0041: the intent ended here but the gateway has not confirmed its link is cancelled.
+    link_cancel_pending_since: Mapped[datetime | None]
 
 
 class Payment(MutableRow, Base):

@@ -339,3 +339,31 @@ async def test_a_refresh_with_the_breaker_open_waits_for_the_next_run_and_keeps_
     async with session_factory() as session:
         status = await session.scalar(select(PaymentGatewayAccount.status))
     assert status == "active"
+
+
+async def test_a_failed_link_cancel_blocks_a_new_intent_until_the_retry_succeeds(
+    session_factory: Factory,
+) -> None:
+    desk = await open_desk(session_factory)
+    intents, cashier = desk.intents(), desk.staff(COLLECTOR)
+    first = await intents.create(cashier, desk.appointment_id, "first-request")
+    desk.gateway.down = True  # one timeout: the breaker stays closed, the cancel is simply not confirmed
+
+    cancelled = await intents.cancel(cashier, first.intent.id)
+
+    assert (cancelled.status, cancelled.link_cancel_pending) == ("cancelled", True)
+    with pytest.raises(Conflict) as blocked:
+        await intents.create(cashier, desk.appointment_id, "second-request")
+    assert blocked.value.extensions["reason"] == "cancel_pending"
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        assert await intents.retry_link_cancels(job, datetime.now(UTC)) == 0  # still down: still pending
+    with pytest.raises(Conflict):
+        await intents.create(cashier, desk.appointment_id, "third-request")
+
+    desk.gateway.down = False
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        assert await intents.retry_link_cancels(job, datetime.now(UTC)) == 1
+
+    second = await intents.create(cashier, desk.appointment_id, "fourth-request")
+    assert second.intent.id != first.intent.id
+    assert desk.gateway.calls.count("cancel_link") == 3

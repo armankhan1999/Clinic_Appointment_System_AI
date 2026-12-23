@@ -74,6 +74,7 @@ class IntentView:
     branch_id: uuid.UUID | None
     expires_at: datetime
     link_sent: bool
+    link_cancel_pending: bool  # ended here, but the gateway has not confirmed its link is cancelled
     created_at: datetime
     version: int
 
@@ -315,20 +316,24 @@ class Intents:
             )
 
     async def cancel(self, principal: StaffPrincipal, intent_id: uuid.UUID) -> IntentView:
-        """POST /payment-intents/{id}/cancel: an unpaid request ends, its link is cancelled at the gateway."""
+        """POST /payment-intents/{id}/cancel: an unpaid request ends, its link is cancelled at the gateway.
+        The answer's `link_cancel_pending` says the gateway has not confirmed that yet: the link may still be
+        paid, so the appointment takes no new request until it does (the retry job keeps asking)."""
         await self._entitlements.require(FEATURE)
         reach = principal.access.authorize(Permission.PAYMENTS_COLLECT)
         ctx = current_tenant()
         async with UnitOfWork(self._router, ctx) as uow:
             row = await _intent_within(uow.session, intent_id, reach, lock=True)
             if row.status in OPEN_INTENT:
-                await end_intent(uow, row, "cancelled", self._audit, actor="staff")
-            view = await _view(uow.session, row)
-            link = row.provider_link_id
-            account_id = row.gateway_account_id
-        if link is not None:
-            await self._cancel_at_gateway(ctx, account_id, link)
-        return view
+                await end_intent(uow, row, "cancelled", self._audit, actor="staff", link_to_cancel=True)
+            pending = row.link_cancel_pending_since is not None
+        if pending:
+            await self._cancel_link(ctx, intent_id)
+        async with UnitOfWork(self._router, ctx) as uow:
+            found = await uow.session.get(PaymentIntent, intent_id, populate_existing=True)
+            if found is None:
+                raise NotFound("Payment request not found.")
+            return await _view(uow.session, found)
 
     # --- after commit: the link ----------------------------------------------------------------------------
 
@@ -449,15 +454,18 @@ class Intents:
             return None
         return sent.channel
 
-    async def _cancel_at_gateway(self, ctx: TenantContext, account_id: uuid.UUID, link_ref: str) -> None:
-        """Best effort, after our change is committed: a link that cannot be cancelled now expires at the
-        gateway on its own, and a payment made on it meanwhile is a late capture (refunded if the slot
-        went)."""
+    async def _cancel_link(self, ctx: TenantContext, intent_id: uuid.UUID) -> bool:
+        """Ask the gateway to cancel an ended intent's link, after our change is committed. Only its answer
+        clears the pending mark; a failure or an open breaker leaves it for `retry_link_cancels`."""
         async with UnitOfWork(self._router, ctx) as uow:
-            account = await _account_by_id(uow.session, account_id)
+            row = await uow.session.get(PaymentIntent, intent_id)
+            if row is None or row.link_cancel_pending_since is None or row.provider_link_id is None:
+                return True
+            account = await _account_by_id(uow.session, row.gateway_account_id)
             if account is None or account.access_token_ct is None:
-                return
+                return False  # disconnected: the link stays pending until its own expiry passes
             call = await self._runner.call_for(uow, account)
+            link_ref, account_id, since = row.provider_link_id, account.id, row.link_cancel_pending_since
         done = await self._runner.attempt(
             ctx.tenant_id,
             account_id,
@@ -465,7 +473,15 @@ class Intents:
             partial(self._runner.gateway.cancel_link, call, link_ref),
         )
         if not done:
-            log.warning("payment_link_not_cancelled", gateway_account_id=str(account_id))
+            log.warning("payment_link_cancel_pending", intent_id=str(intent_id))
+            return False
+        async with UnitOfWork(self._router, ctx) as uow:
+            await uow.session.execute(
+                update(PaymentIntent)
+                .where(PaymentIntent.id == intent_id, PaymentIntent.link_cancel_pending_since == since)
+                .values(link_cancel_pending_since=None)
+            )
+        return True
 
     # --- jobs ----------------------------------------------------------------------------------------------
 
@@ -483,15 +499,37 @@ class Intents:
                     .with_for_update(skip_locked=True)
                 )
             )
-            links: list[tuple[uuid.UUID, str]] = []
+            pending: list[uuid.UUID] = []
             for row in rows:
-                await end_intent(own, row, "expired", self._audit, actor="system")
+                await end_intent(own, row, "expired", self._audit, actor="system", link_to_cancel=True)
                 await self._tell(own, row, None, failed=True)
-                if row.provider_link_id is not None:
-                    links.append((row.gateway_account_id, row.provider_link_id))
-        for account_id, link_ref in links:
-            await self._cancel_at_gateway(uow.context, account_id, link_ref)
+                if row.link_cancel_pending_since is not None:
+                    pending.append(row.id)
+        for intent_id in pending:
+            await self._cancel_link(uow.context, intent_id)
         return len(rows)
+
+    async def retry_link_cancels(self, uow: UnitOfWork, now: datetime) -> int:
+        """`payments.link_cancel_retry` (every 5 minutes): ask again for each unconfirmed link cancel until
+        the gateway confirms it, or the link's own expiry passes and nobody can pay it any more."""
+        async with UnitOfWork(self._router, uow.context) as own:
+            await own.session.execute(
+                update(PaymentIntent)
+                .where(PaymentIntent.link_cancel_pending_since.is_not(None), PaymentIntent.expires_at <= now)
+                .values(link_cancel_pending_since=None)
+            )
+            due = list(
+                await own.session.scalars(
+                    select(PaymentIntent.id)
+                    .where(PaymentIntent.link_cancel_pending_since.is_not(None))
+                    .order_by(PaymentIntent.link_cancel_pending_since)
+                    .limit(EXPIRY_BATCH)
+                )
+            )
+        confirmed = 0
+        for intent_id in due:
+            confirmed += 1 if await self._cancel_link(uow.context, intent_id) else 0
+        return confirmed
 
 
 async def end_intent(
@@ -501,12 +539,16 @@ async def end_intent(
     audit: AuditWriter,
     *,
     actor: str,
+    link_to_cancel: bool = False,
 ) -> None:
-    """An open intent ends unpaid: a pay-to-confirm appointment's hold is released and its slot freed."""
+    """An open intent ends unpaid: a pay-to-confirm appointment's hold is released and its slot freed. With
+    `link_to_cancel`, a link it has is marked as still to be cancelled at the gateway, in this transaction."""
     session = uow.session
     old = row.status
     row.status = status
     row.version += 1
+    if link_to_cancel and row.provider_link_id is not None:
+        row.link_cancel_pending_since = await session.scalar(select(func.now()))
     session.add(
         PaymentEvent(
             payment_intent_id=row.id,
@@ -545,7 +587,24 @@ async def end_intent(
 
 
 async def _refuse_live_intent(session: AsyncSession, appointment_id: uuid.UUID) -> None:
-    """An appointment is charged once: not while a request is open, and never again once paid."""
+    """An appointment is charged once: not while a request is open, never again once paid, and not while an
+    ended request's link may still be paid at the gateway."""
+    pending = await session.scalar(
+        select(PaymentIntent.id)
+        .where(
+            PaymentIntent.appointment_id == appointment_id,
+            PaymentIntent.link_cancel_pending_since.is_not(None),
+            PaymentIntent.expires_at > func.now(),
+        )
+        .limit(1)
+    )
+    if pending is not None:
+        raise Conflict(
+            "The last payment link for this appointment may still be paid; the gateway has not confirmed "
+            "it is cancelled. Try again in a few minutes.",
+            reason="cancel_pending",
+            intent_id=str(pending),
+        )
     live = (
         await session.execute(
             select(PaymentIntent.id, PaymentIntent.status)
@@ -636,6 +695,7 @@ async def _view(session: AsyncSession, row: PaymentIntent) -> IntentView:
         branch_id=appointment.branch_id if appointment else None,
         expires_at=row.expires_at,
         link_sent=row.provider_link_id is not None,
+        link_cancel_pending=row.link_cancel_pending_since is not None,
         created_at=row.created_at,
         version=row.version,
     )
