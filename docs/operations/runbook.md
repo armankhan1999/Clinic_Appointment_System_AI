@@ -112,6 +112,21 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 
 Logs never contain chat text, names, phone numbers or secrets (redaction in `observability.py`).
 
+## Slow assistant replies
+
+The reply-latency alarm (E10-S03-AC4: p95 above 4 s for 10 minutes) is not wired yet; it needs the cloud
+monitoring of P6-S01 and P6-S04. Until then, read the same signal from the logs.
+
+1. `agent_turn_completed` carries `latency_ms`, `outcome` and `model` per patient turn, and `agent_runs.latency_ms`
+   holds it per tenant. A few slow turns are normal; most turns of one tenant above 4 s is the alarm condition.
+2. Tell the model from the rest: if `llm_retry`, `llm_unavailable` or `agent_budget_exhausted` lines rise with
+   it, the model is slow; if `queue_message_returned`, `worker_receiving_paused` or `readiness_failed` rise, it is
+   the queue or the database (check `/readyz` and the Supabase status).
+3. If the model stays slow for one tenant, switch that tenant to menu mode: an admin turns the assistant off in
+   Settings, AI assistant (`/settings/ai`). Within 60 s every model call of that tenant is refused and patients
+   get the fixed menu with the staff button (guard `gate.ai_off`). Turn it back on once
+   `agent_turn_completed` latencies are normal again.
+
 ## Known issues on this PC
 
 | Symptom | Cause | Fix |
