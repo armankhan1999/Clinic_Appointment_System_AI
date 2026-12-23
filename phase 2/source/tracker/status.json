@@ -4655,6 +4655,30 @@
    "date": "24 Dec 2026",
    "commit": "30c45ce",
    "note": "staff-api.md desk routes; LLD source rows re-keyed by doctor (no rooms table)"
+  },
+  "E02-S09-T02": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "c233a2b",
+   "note": "Sealer job audit.chain + RFC 8785 JCS (22 unit passed, RFC App. B vectors); test_audit_chain.py written; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  "E02-S09-T03": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Needs P5-S07-T01's S3 Object Lock bucket (deferred 15 Dec) and the platform.audit_anchors table, which no revision creates yet (data LLD 3.2)"
+  },
+  "E02-S09-T04": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Needs P5-S07-T01's S3 Object Lock bucket (deferred 15 Dec) and the platform.audit_anchors table, which no revision creates yet (data LLD 3.2)"
+  },
+  "E02-S02-T03": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
   }
  },
  "log": [
@@ -8464,6 +8488,34 @@
    "status": "review",
    "commit": "4720198",
    "note": "Link sent after commit, failure releases the hold; doctor leave cancels pending_payment holds; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S09-T02"
+   ],
+   "status": "review",
+   "commit": "c233a2b",
+   "note": "Sealer job audit.chain + RFC 8785 JCS (22 unit passed, RFC App. B vectors); test_audit_chain.py written; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S09-T03",
+    "E02-S09-T04"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs P5-S07-T01's S3 Object Lock bucket (deferred 15 Dec) and the platform.audit_anchors table, which no revision creates yet (data LLD 3.2)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S02-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
   }
  ]
 }
