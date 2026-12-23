@@ -73,6 +73,8 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "staff can also help you here.",
         "menu": "Our assistant is not available right now. Tap 'Talk to staff' and a member of our staff "
         "will reply here.",
+        "unavailable": "Our assistant is not available right now. Call us on {phone}, or tap 'Talk to "
+        "staff' and a member of our staff will reply here.",
         "too_long": "Your message is too long. Please keep it under 2,000 characters.",
         "handoff": "Thank you. A member of our staff will reply here soon.",
         "change": "No problem. Tell me what you would like to change.",
@@ -90,6 +92,8 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "fallback": "क्षमा करें, हमारी ओर से कुछ गड़बड़ हुई। हमारे कर्मचारी जल्द ही यहाँ जवाब देंगे।",
         "blocked": "मैं केवल अपॉइंटमेंट और अस्पताल से जुड़े सवालों में मदद कर सकता हूँ। हमारे कर्मचारी भी यहाँ मदद कर सकते हैं।",
         "menu": "हमारा सहायक अभी उपलब्ध नहीं है। 'कर्मचारी से बात करें' पर टैप करें, हमारे कर्मचारी यहाँ जवाब देंगे।",
+        "unavailable": "हमारा सहायक अभी उपलब्ध नहीं है। हमें {phone} पर कॉल करें, या 'कर्मचारी से बात करें' पर टैप करें, "
+        "हमारे कर्मचारी यहाँ जवाब देंगे।",
         "too_long": "आपका संदेश बहुत लंबा है। कृपया 2,000 अक्षरों से कम लिखें।",
         "handoff": "धन्यवाद। हमारे कर्मचारी जल्द ही यहाँ जवाब देंगे।",
         "change": "ठीक है। बताइए आप क्या बदलना चाहते हैं।",
@@ -180,6 +184,7 @@ class TurnContext:
     # `language`. Output guard step 5 checks the reply against it, after one stricter try (E10-S05-AC1).
     locale: str = ""
     language_retry: bool = False
+    phone: str = ""  # the hospital's, for the reply while no model is available
 
     @property
     def reply_locale(self) -> str:

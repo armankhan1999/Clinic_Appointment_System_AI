@@ -106,6 +106,15 @@ class RoutingTable:
             routing_version=self.version,
         )
 
+    def fallback(self, task: ModelTask, tier: ModelTier) -> ModelRoute | None:
+        """The model a call may use while its own is unavailable (P6-S02-AC4): the hard tier falls back to
+        the default tier, flash to flash-lite. The default tier and the tasks have none, and no route ever
+        names another provider or region (ADR-228), so the caller's deterministic path takes over."""
+        if task != "patient_turn" or tier != "hard":
+            return None
+        default = self.route(task, "default")
+        return None if default.model == self.route(task, "hard").model else default
+
     def require_turn_budget(self, seconds: float) -> None:
         """A turn must have time for at least one whole model call, on either tier."""
         longest = max(

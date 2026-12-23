@@ -48,6 +48,7 @@ type ModelFailure = Literal[
     "rejected",
     "empty",
     "unexpected",
+    "circuit_open",  # the model's breaker is open and no fallback model could take the call: not sent
 ]
 type AiTaskOutcome = Literal[
     "ok",
@@ -142,6 +143,8 @@ class ModelRequest:
     # D-79: a patient turn is sent once more after a timeout, a 5xx, a connection error or a short 429. The
     # LLD 9.10 routes for drafts, tags, summaries and translations are sent once.
     retry_once: bool = True
+    # The configured model for while route.model's breaker is open (P6-S02-AC4); None: no other model.
+    fallback: ModelRoute | None = None
 
 
 @dataclass(frozen=True, slots=True)

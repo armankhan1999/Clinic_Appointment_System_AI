@@ -12,6 +12,12 @@ available. Phase 1's bot keeps its own client (clinic.agent.llm) unchanged.
 
 Retries follow D-79, as Phase 1's client does: when the request asks for it, one more attempt after a timeout,
 a 5xx, a connection error or a 429 whose wait is at most 2 s; never after a daily quota or another 4xx.
+
+Each model has its own circuit breaker with the semantics of `shared/http.py` (P4-S05; P6-S02-T04): a
+timeout, a 5xx, a connection error or a 429 counts against the model, since Google rations and fails per
+model. While a model's breaker is open its calls are not sent: the request's configured fallback model takes
+the call if its own breaker admits it, otherwise the call fails as `circuit_open` and the caller answers
+without a model. The fallback is another model of the same provider and region only (ADR-228).
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ import structlog
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from opentelemetry import metrics
 from pydantic import SecretStr
 
 from clinic.assistant.contracts import (
@@ -46,6 +53,7 @@ from clinic.assistant.contracts import (
     UsageRecord,
     UserMessage,
 )
+from clinic.shared.http import Admission, BreakerPolicy, CircuitBreaker
 from clinic.shared.observability import safe_exception_fields
 
 log = structlog.get_logger(__name__)
@@ -60,6 +68,10 @@ _SDK_RETRIES_OFF: Final = types.HttpRetryOptions(attempts=1)
 _RETRY_WAIT_S: Final = 0.5
 _RETRY_JITTER_S: Final = 0.25
 _MAX_RETRY_WAIT_S: Final = 2.0
+# Outcomes that say the model is not serving; any other answer, a refusal included, says it is.
+_MODEL_DOWN: Final[frozenset[ModelFailure]] = frozenset(
+    {"timeout", "server_error", "connection", "rate_limited", "quota_exhausted"}
+)
 _jitter = random.SystemRandom()
 
 
@@ -175,22 +187,35 @@ class GeminiGateway:
         provider: str,
         region: str,
         clock: Callable[[], float] = time.perf_counter,
+        breaker: BreakerPolicy | None = None,
+        breaker_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
         self._provider = provider
         self._region = region
         self._clock = clock
+        self._breaker_policy = breaker or BreakerPolicy()
+        self._breaker_clock = breaker_clock
+        self._transitions = metrics.get_meter(__name__).create_counter(
+            "circuit_breaker_transitions",
+            description="Circuit breaker state changes per provider and account",
+        )
+        self._breakers: dict[str, CircuitBreaker] = {}
 
     @classmethod
     def developer_api(
-        cls, api_key: SecretStr, *, http_client: httpx.AsyncClient | None = None
+        cls,
+        api_key: SecretStr,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+        breaker: BreakerPolicy | None = None,
     ) -> GeminiGateway:
         client = genai.Client(
             api_key=api_key.get_secret_value(),
             http_options=types.HttpOptions(retry_options=_SDK_RETRIES_OFF, httpx_async_client=http_client),
         )
         provider, region = DEVELOPER_API
-        return cls(client, provider=provider, region=region)
+        return cls(client, provider=provider, region=region, breaker=breaker)
 
     async def aclose(self) -> None:
         await self._client.aio.aclose()
@@ -251,7 +276,54 @@ class GeminiGateway:
             latency_ms,
         )
 
+    def breaker(self, model: str) -> CircuitBreaker:
+        """The model's breaker; its account label is the model's name."""
+        if (found := self._breakers.get(model)) is None:
+            found = CircuitBreaker(
+                self._provider, model, self._breaker_policy, self._breaker_clock, self._transitions
+            )
+            self._breakers[model] = found
+        return found
+
     async def generate(self, request: ModelRequest) -> ModelReply:
+        route = request.route
+        admission = self._admit(request)
+        if admission is None and request.fallback is not None:
+            fallback = ModelRequest(
+                request.fallback,
+                request.system,
+                request.messages,
+                request.tools,
+                request.temperature,
+                request.retry_once,
+            )
+            if (admission := self._admit(fallback)) is not None:
+                log.warning(
+                    "model_fallback", task=route.task, model=route.model, fallback=fallback.route.model
+                )
+                request = fallback
+        if admission is None:
+            log.warning("model_circuit_open", task=route.task, model=route.model)
+            raise self._failed("circuit_open", None, route.model, 0)
+        failed: bool | None = None
+        try:
+            reply = await self._generate(request)
+        except ModelCallFailedError as failure:
+            failed = failure.reason in _MODEL_DOWN
+            raise
+        else:
+            failed = False
+            return reply
+        finally:
+            self.breaker(request.route.model).record(admission, failed=failed)
+
+    def _admit(self, request: ModelRequest) -> Admission | None:
+        route = request.route
+        attempts = 2 if request.retry_once else 1
+        # A probe is given up for lost after its whole call could have ended: every attempt and the wait.
+        return self.breaker(route.model).admit(attempts * route.timeout_seconds + _MAX_RETRY_WAIT_S)
+
+    async def _generate(self, request: ModelRequest) -> ModelReply:
         route = request.route
         started = self._clock()
         response = await self._send(request, to_contents(request.messages, route.model), _config(request))

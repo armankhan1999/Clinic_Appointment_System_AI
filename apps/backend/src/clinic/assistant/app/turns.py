@@ -210,6 +210,7 @@ class TurnRunner:
             text=text,
             routes=routes,
             texts=texts,
+            phone=view.phone,
         )
         config = {"configurable": {"thread_id": thread, "turn": turn}}
         state_in = {"action": action if isinstance(action, str) else None, "language": language}

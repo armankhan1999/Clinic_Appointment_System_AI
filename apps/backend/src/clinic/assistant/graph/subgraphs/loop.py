@@ -177,7 +177,8 @@ async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> 
         for exchange in state.get("exchanges") or []:
             turn.messages += [UserMessage(exchange["user"]), ModelMessage(exchange["reply"])]
         turn.messages.append(UserMessage(turn.redacted.text))
-    route = turn.routing.route("patient_turn", turn.tier or "default")
+    tier = turn.tier or "default"
+    route = turn.routing.route("patient_turn", tier)
     turn.model = route.model
     system = turn.systems.get(name, turn.system)
     if turn.language_retry:
@@ -190,14 +191,25 @@ async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> 
                 tuple(turn.messages),
                 tools=_declarations(name, turn),
                 temperature=turn.temperature,
+                fallback=turn.routing.fallback("patient_turn", tier),
             )
         )
     except ModelCallFailedError as failure:
         if (record := UsageRecord.of_failure(failure, "chat", thread_id=turn.thread_id)) is not None:
             turn.usage.append(record)
         log.warning("turn_model_failed", reason=failure.reason, subgraph=name)
+        if failure.reason == "circuit_open":
+            # No model can take turns now: menu mode with the hospital's phone, as when AI is off
+            # (P6-S02-AC4). The patient chooses a person; nobody is called in for every message meanwhile.
+            turn.reply = text_for("unavailable", turn.language, turn.texts).replace("{phone}", turn.phone)
+            return {
+                "outcome": "fixed",
+                "guard": "model.circuit_open",
+                "buttons": staff_button(turn.language, turn.texts),
+            }
         turn.handoff_reason = "agent_failed"
         return _fixed("fallback", turn, guard=f"model.{failure.reason}")
+    turn.model = reply.model  # the fallback model's name when it answered instead
     if (record := UsageRecord.of_reply(reply, "chat", thread_id=turn.thread_id)) is not None:
         turn.usage.append(record)
     message = reply.message
