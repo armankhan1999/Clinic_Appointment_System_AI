@@ -4721,6 +4721,30 @@
    "date": "24 Dec 2026",
    "commit": "5d093ee",
    "note": "Patient and staff API docs; booking answer carries the payment due"
+  },
+  "E13-S02-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0a85cbf",
+   "note": "No optimistic writes, one key per intent reused on Retry; vitest proves AC5; board read gains with_doctor and recall; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  "E13-S02-T06": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0a85cbf",
+   "note": "Doctor view on /queue, 44 px targets, Not saved and Retry; Pause waits for E13-S03-T03, staff Hindi for LLD 12.14, Playwright and axe run pending"
+  },
+  "E13-S03-T03": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "7697595",
+   "note": "Pause and resume with key replay, one break at a time, 404 outside scope, F13, audit; ETA shift waits for E13-S07; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  "E13-S03-T07": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "7697595",
+   "note": "Pause and resume rows in docs/api/staff-api.md; override and transfer rows follow with E13-S03-T02"
   }
  },
  "log": [
@@ -8713,6 +8737,42 @@
    "status": "doing",
    "commit": "988d6f8",
    "note": "Server draws the QR as SVG (qr_svg); counter-api.ts with SSE and 5 s polling still to build"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S02-T05"
+   ],
+   "status": "review",
+   "commit": "0a85cbf",
+   "note": "No optimistic writes, one key per intent reused on Retry; vitest proves AC5; board read gains with_doctor and recall; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S02-T06"
+   ],
+   "status": "review",
+   "commit": "0a85cbf",
+   "note": "Doctor view on /queue, 44 px targets, Not saved and Retry; Pause waits for E13-S03-T03, staff Hindi for LLD 12.14, Playwright and axe run pending"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T03"
+   ],
+   "status": "review",
+   "commit": "7697595",
+   "note": "Pause and resume with key replay, one break at a time, 404 outside scope, F13, audit; ETA shift waits for E13-S07; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T07"
+   ],
+   "status": "doing",
+   "commit": "7697595",
+   "note": "Pause and resume rows in docs/api/staff-api.md; override and transfer rows follow with E13-S03-T02"
   }
  ]
 }
