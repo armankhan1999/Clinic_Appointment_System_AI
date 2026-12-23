@@ -37,6 +37,7 @@ type Purpose = Literal[
     "journey_step",
     "alert",
     "marketing",
+    "family_update",  # the desk approved or rejected the holder's family change request (E06-S08-AC3)
 ]
 type SendChannel = Literal["whatsapp", "telegram", "sms", "email"]
 type SkipReason = Literal[
@@ -66,6 +67,7 @@ PURPOSES: Final[tuple[Purpose, ...]] = (
     "journey_step",
     "alert",
     "marketing",
+    "family_update",
 )
 FALLBACK_ORDER: Final[tuple[SendChannel, ...]] = ("whatsapp", "telegram", "sms", "email")
 CONVERSATION_PURPOSES: Final = frozenset({"reply", "staff_reply"})
@@ -91,6 +93,7 @@ STORED_PURPOSE: Final[Mapping[Purpose, str]] = {
     "journey_step": "journey",
     "alert": "notification",
     "marketing": "other",
+    "family_update": "notification",
 }
 # Revision 0016's `notifications.kind` values for the sends that are notices, not conversation replies.
 NOTICE_KIND: Final[Mapping[Purpose, str]] = {
@@ -107,6 +110,7 @@ NOTICE_KIND: Final[Mapping[Purpose, str]] = {
     "journey_step": "journey_step",
     "alert": "staff_alert",
     "marketing": "staff_alert",
+    "family_update": "family_update",  # revision 0043
 }
 CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "reply": None,
@@ -124,6 +128,8 @@ CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "survey": "survey",
     "journey_step": "journey",
     "marketing": "marketing",
+    # The outcome of a change the holder asked for: like a booking notice, only a withdrawal stops it.
+    "family_update": "booking_and_reminders",
 }
 
 _PLACEHOLDER: Final = re.compile(r"\{\{\s*([0-9]{1,2})\s*\}\}")

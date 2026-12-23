@@ -435,6 +435,17 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     "migrations/tenant/versions/0036_registration_enterers.py": {
         "column": Checked(2, "loops over the module constant ENTERERS (and the literal profile_editors)"),
     },
+    "migrations/tenant/versions/0037_checkpoint_prune.py": {
+        "schema": Checked(3, _CHECKED_NEWTABLES + "; schema is where.schema, passed to _functions()"),
+        "state": Checked(
+            9, "roles.agent_state_schema, checked with newtables.checked() before any statement"
+        ),
+        "INDEX": Checked(3, "module constant: checkpoints_thread_ts_idx"),
+        "where.schema": Checked(3, _CHECKED_NEWTABLES),
+        "each": Checked(3, "loops over the module constant SIGNATURES"),
+        "INDEX_LOCK_TIMEOUT": Checked(2, "constant of steps: '10min'"),
+        "roles.maintenance_role": Checked(1, _CHECKED_NEWTABLES),
+    },
     "migrations/tenant/versions/0040_booking_holds.py": {
         "{s}": Checked(2, _CHECKED_NEWTABLES + "; the schema, in APPOINTMENT_GUARD and HOLD_GUARD"),
         "{lock}": Checked(2, "module constant DOCTOR_LOCK"),

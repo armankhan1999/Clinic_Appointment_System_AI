@@ -7,7 +7,7 @@ tenant's time zone, on the database's clock. A tenant with no runtime row reads 
 
 from typing import Any
 
-from sqlalchemy import Boolean, Select, column, func, select, text
+from sqlalchemy import Boolean, Select, column, func, select
 
 from clinic.assistant.app.gate import TenantAiState
 from clinic.assistant.infra.models import AiUsage
@@ -52,6 +52,6 @@ async def set_ai_enabled(
     uow: UnitOfWork, platform_schema: str, *, enabled: bool, reason: str | None, actor: str
 ) -> bool:
     """Switch AI for the tenant in context (`platform.set_tenant_ai_enabled`, p010); the value before."""
-    statement = text(f"SELECT {platform_schema}.set_tenant_ai_enabled(:enabled, :reason, :actor)")
-    before = await uow.session.scalar(statement, {"enabled": enabled, "reason": reason, "actor": actor})
+    switch = getattr(func, platform_schema).set_tenant_ai_enabled(enabled, reason, actor, type_=Boolean())
+    before = await uow.session.scalar(select(switch))
     return bool(before)
