@@ -49,6 +49,7 @@ type SkipReason = Literal[
     "template_not_approved",
     "sms_template_not_registered",
     "outside_service_window",
+    "link_ended",  # a family notice whose holder is no longer linked to the person when it goes out
 ]
 
 PURPOSES: Final[tuple[Purpose, ...]] = (

@@ -71,3 +71,16 @@ async def reminder_recipients(session: AsyncSession, person_ids: Sequence[UUID])
         frozenset(row.patient_id for row in rows),
         {person: tuple(recipients) for person, recipients in by_person.items()},
     )
+
+
+async def linked(session: AsyncSession, account_holder_id: UUID, person_id: UUID) -> bool:
+    """Whether the holder's link to the person is still active, read at the moment a notice about the person
+    goes out (security checklist 4): a link can end while the notice waits for quiet hours."""
+    found = await session.scalar(
+        select(FamilyLink.id).where(
+            FamilyLink.account_holder_id == account_holder_id,
+            FamilyLink.patient_id == person_id,
+            FamilyLink.status == "active",
+        )
+    )
+    return found is not None

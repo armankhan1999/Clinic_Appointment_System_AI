@@ -1,7 +1,11 @@
 """An adult dependant claims their own profile through the real patient API and database (E06-S06-AC1 to
 AC3, AC5): a wrong detail says nothing about which one, the third refuses the claim, under 18 is 422, and a
-claim moves the person to the claimant's number and ends the caregiver's link."""
+claim moves the person to the claimant's number and ends the caregiver's link. The security review's checks:
+attempts at one code take turns, a stale consent text is refused before any record is read, a blocked
+number and another record group never claim, and a claim closes the caregiver's waiting requests."""
 
+import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from datetime import date
 from typing import Any
@@ -13,6 +17,7 @@ from clinic.config import Settings
 
 from .factories import fictional_phone
 from .family_harness import FAMILY, Clinic, open_clinic, outside, years_ago
+from .test_family_edit import ask_birth_date, family_of_three
 
 CLAIMS = "/api/patient/v1/family/claims"
 
@@ -123,3 +128,88 @@ async def test_an_adult_dependant_claims_their_profile_and_wrong_details_say_not
     # AC4: the caregiver's family no longer offers Rohan for new bookings.
     members = (await outside(clinic.phone.get(FAMILY))).json()["members"]
     assert [m["full_name"] for m in members] == ["Meera Verma"]
+
+
+async def test_claim_attempts_take_turns_and_blocked_or_other_group_claims_fail(clinic: Clinic) -> None:
+    csrf, today, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    waiting = await ask_birth_date(clinic, csrf, kamla["person_id"], years_ago(today, 67))
+    adult = clinic.notices["consent_text"]
+
+    async with clinic.another_phone() as phone:
+
+        async def start(number: str) -> tuple[str, dict[str, object]]:
+            started = await outside(phone.post(CLAIMS, json={"phone": number}))
+            assert started.status_code == 201, started.text
+            body: dict[str, object] = {"phone": number, "code": clinic.sender.last_code()}
+            body |= {
+                "notice_version_id": adult,
+                "full_name": "Kamla Devi",
+                "date_of_birth": kamla["date_of_birth"],
+            }
+            return str(started.json()["challenge"]["challenge_id"]), body
+
+        async def verify(claim_id: str, body: dict[str, object]) -> tuple[int, str]:
+            answer = await outside(phone.post(f"{CLAIMS}/{claim_id}/verify", json=body))
+            errors = answer.json().get("errors") or [{"code": answer.json()["code"]}]
+            return answer.status_code, str(errors[0]["code"])
+
+        async def untouched(claim_id: str) -> None:
+            [challenge] = await clinic.rows(
+                "SELECT consumed_at, attempts FROM otp_challenges WHERE id = :id", id=claim_id
+            )
+            assert tuple(challenge) == (None, 0)
+
+        # A stale consent text is refused before the code or any record is read: no oracle, nothing used.
+        claim, body = await start(fictional_phone())
+        stale = {**body, "notice_version_id": str(uuid.uuid7())}
+        assert await verify(claim, stale) == (422, "consent_changed")
+        await untouched(claim)
+
+        # Five wrong attempts at once with the right code: counted one after another, so exactly three.
+        answers = await asyncio.gather(
+            *(verify(claim, {**body, "full_name": "Kamla Devii"}) for _ in range(5))
+        )
+        assert sorted(answers) == sorted(
+            [(422, "claim_not_matched")] * 2 + [(422, "claim_refused")] + [(400, "OTP_EXPIRED")] * 2
+        )
+        counted = await clinic.rows(
+            "SELECT result FROM audit_log WHERE action = 'family.profile_claimed' AND entity_id = :id",
+            id=claim,
+        )
+        assert sorted(row.result for row in counted) == ["CLAIM_NOT_MATCHED"] * 2 + ["CLAIM_REFUSED"]
+
+        # A blocked number claims nothing, and its code stays as it was.
+        blocked = fictional_phone()
+        await clinic.sign_in(blocked, phone)
+        await clinic.rows(
+            "UPDATE account_holders SET status = 'blocked' "
+            "WHERE id = (SELECT id FROM account_holders ORDER BY id DESC LIMIT 1) RETURNING id"
+        )
+        claim, body = await start(blocked)
+        assert await verify(claim, body) == (403, "FORBIDDEN")
+        await untouched(claim)
+
+        # A person in another record group is never matched from this one.
+        await clinic.rows(
+            "UPDATE patients SET record_group = 'LE-2' WHERE id = :id RETURNING id", id=kamla["person_id"]
+        )
+        claim, body = await start(fictional_phone())
+        assert await verify(claim, body) == (422, "claim_not_matched")
+        await clinic.rows(
+            "UPDATE patients SET record_group = 'default' WHERE id = :id RETURNING id", id=kamla["person_id"]
+        )
+
+        # The right details: the caregiver's waiting date-of-birth request closes with the claim.
+        assert (await verify(claim, body))[0] == 200
+    [request] = await clinic.rows(
+        "SELECT status, reason FROM patient_change_requests WHERE id = :id", id=waiting
+    )
+    assert (request.status, request.reason) == (
+        "rejected", "The person took over their own profile, so the request was closed."
+    )  # fmt: skip
+    [claimed] = await clinic.rows(
+        "SELECT args_json::text AS args FROM audit_log "
+        "WHERE action = 'family.profile_claimed' AND result = 'OK'"
+    )
+    assert f'"closed_change_requests": ["{waiting}"]' in claimed.args

@@ -55,6 +55,7 @@ from clinic.channels.domain.outbound import (
 )
 from clinic.channels.infra.models import ChannelAccount, ChannelOptOut, Conversation, Message, MessageTemplate
 from clinic.db.models import Notification, Patient
+from clinic.patients.contracts import linked
 from clinic.patients.infra.models import AccountHolder
 from clinic.services.availability import utc_now
 from clinic.services.clinic_settings import ClinicSettingsView
@@ -271,6 +272,12 @@ class Outbound:
         (DPDP s.6(4); E03-S06-AC6). A genuinely urgent alert still passes an opt-out."""
         if row.account_holder_id is None:
             return "no_channel"
+        if (
+            _purpose_of(row) == "family_update"
+            and row.patient_id is not None
+            and not await linked(uow.session, row.account_holder_id, row.patient_id)
+        ):
+            return "link_ended"
         notice = Notice(
             purpose=_purpose_of(row),
             account_holder_id=row.account_holder_id,

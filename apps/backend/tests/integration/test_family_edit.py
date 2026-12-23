@@ -292,3 +292,26 @@ async def test_nothing_changes_when_neither_channel_sends_the_code(clinic: Clini
     assert not await clinic.rows("select 1 from patient_change_requests")
     [name] = await clinic.rows("select full_name from patients where id = :id", id=rohan["person_id"])
     assert name.full_name == "Rohan Verma"
+
+
+async def test_a_holder_whose_link_ended_is_not_told_the_desks_decision(clinic: Clinic) -> None:
+    """Security review: the decision notice goes only to a holder still linked to the person."""
+    csrf, today, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    waiting = await ask_birth_date(clinic, csrf, kamla["person_id"], years_ago(today, 67))
+    desk = await login(clinic.desk, "desk")
+    etag = (await outside(clinic.desk.get(QUEUE))).json()["etags"][waiting]
+    # Ended by a path that left the request open, as a claim did before the security review.
+    await clinic.rows(
+        "update family_links set status = 'revoked', revoked_at = now() where id = :id returning id",
+        id=kamla["link_id"],
+    )
+    rejected = await outside(
+        clinic.desk.post(
+            f"{QUEUE}/{waiting}/reject",
+            json={"reason": "Not our patient."},
+            headers={**desk, "If-Match": etag},
+        )
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert not await clinic.rows("select 1 from notifications where kind = 'family_update'")

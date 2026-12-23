@@ -13,8 +13,9 @@ and the stored date must still be the one the caregiver asked against, else 409.
 family link, person, request, the same as a caregiver's edit, so the two cannot deadlock.
 
 The account holder who asked is told the decision (purpose `family_update`) in the same transaction, so a
-rolled-back decision sends nothing. A hospital with no approved template for it still decides: the skip is
-logged and the family page shows the outcome.
+rolled-back decision sends nothing, and only while their link to the person is active; the send checks the
+link again, for a notice held over quiet hours. A hospital with no approved template for it still decides:
+the skip is logged and the family page shows the outcome.
 """
 
 from dataclasses import dataclass
@@ -225,7 +226,8 @@ class ChangeRequests:
                     )
                 )
             log.info(UPDATED, source="change_request", decision=decision)
-            await self._tell_holder(uow, request, person, decision)
+            if linked is not None:  # a holder whose link ended hears nothing more about the person
+                await self._tell_holder(uow, request, person, decision)
             holder_last4 = await session.scalar(
                 select(AccountHolder.phone_last4).where(AccountHolder.id == request.requested_by)
             )

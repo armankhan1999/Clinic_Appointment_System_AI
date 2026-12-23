@@ -360,3 +360,34 @@ async def test_an_urgent_alert_still_falls_back_to_a_channel_the_person_opted_ou
     fallback = await w.fall_back(failed)
     assert fallback is not None
     assert await w.fallbacks_of(failed) == [fallback]
+
+
+async def test_a_family_notice_goes_out_only_while_the_holder_is_still_linked(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Security review: a family_update notice held over quiet hours checks the family link at send."""
+    w = await world(session_factory)
+    await w.consent("given")
+    ended = await w.notice(
+        "telegram", kind="family_update", reason="family_update", urgency="normal", chain=["telegram"],
+        status="queued",
+    )  # fmt: skip
+    await w.deliver(ended)  # the holder has no active link to the person
+    assert w.sender.sent == []
+    assert await w.state(ended) == ("failed", "link_ended", "skipped", "link_ended")
+
+    async with session_factory() as session, session.begin():
+        await _tenant(session)
+        await session.execute(
+            text(
+                "insert into family_links (id, account_holder_id, patient_id, relationship) "
+                "values (:id, :h, :p, 'self')"
+            ),
+            {"id": uuid.uuid7(), "h": w.holder, "p": w.patient},
+        )
+    linked = await w.notice(
+        "telegram", kind="family_update", reason="family_update", urgency="normal", chain=["telegram"],
+        status="queued",
+    )  # fmt: skip
+    await w.deliver(linked)
+    assert w.sender.sent == [linked]
