@@ -3805,40 +3805,40 @@
    "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
   },
   "E19-S01-T02": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S01-T03": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S02-T02": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S02-T04": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "4720198",
+   "note": "Link sent after commit, failure releases the hold; doctor leave cancels pending_payment holds; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S07-T01": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S09-T02": {
-   "status": "doing",
-   "date": "23 Dec 2026",
-   "commit": "31ebe38",
-   "note": "Staff routes and payments jobs built; mounting in api/app.py and the scheduler waits on another builder's uncommitted edits"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E03-S07-T01": {
    "status": "done",
@@ -8442,6 +8442,28 @@
    "status": "review",
    "commit": "794c3d1",
    "note": "HI-03 fix: booking prompt v002 offers the earliest times when any time suits (794c3d1); eval rerun pending: DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S01-T02",
+    "E19-S01-T03",
+    "E19-S02-T02",
+    "E19-S07-T01",
+    "E19-S09-T02"
+   ],
+   "status": "review",
+   "commit": "f569350",
+   "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S02-T04"
+   ],
+   "status": "review",
+   "commit": "4720198",
+   "note": "Link sent after commit, failure releases the hold; doctor leave cancels pending_payment holds; DB tests pending (Supabase overloaded 24 Dec)"
   }
  ]
 }
