@@ -172,6 +172,23 @@ sender and a registered DLT template.
 | `POST /persons/search` | `patients.search` for the whole hospital | `{ mobile, branch_id? }`; the number only in the body | `{ families, unlinked, records_not_shared }`. With `branch_id`, only that branch's record group is searched; when the number has a record only in another group, `families` and `unlinked` are empty and `records_not_shared` is `true` (the screen's "Records not shared" notice). A branch of another tenant or an unknown one → `404` | E01-S07-AC2, AC5 |
 | `GET /persons/{person_id}?before=` | `patients.read` | `before`: the `next_before` of the newer page, a day `YYYY-MM-DD` (a time is refused with `422`) | `{ person_id, full_name, date_of_birth, sex, phone_last4, preferred_locale, appointments: [{ branch_id, branch_name, date, department_name, full, appointment_id, ref, start_time, status, doctor_name, consult_mode }], next_before }`, newest first, about 50 a page; a page ends at a whole day of the hospital's calendar and `next_before` is that day, so paging never reveals the time of a minimised row. At a branch or department the caller's `appointments.read` does not reach, `full` is `false` and only branch, date and department are set; each such branch shown writes audit `patient.cross_branch_viewed` (viewer, branch, patient). Hospital-wide roles such as the call centre see every row in full | E01-S07-AC3, AC4 |
 
+Family at the front desk (E06-S09). `POST /persons/search` finds a number by equality on its blind index: the
+number travels in the body only and is never in SQL text, a URL or a log; every search writes audit
+`patients.searched` with the holder and person ids it returned, never the number.
+
+| Method & path | Permission | Request | Response |
+|---|---|---|---|
+| `GET /account-holders/{holder_id}/persons?locale=` | `patients.search` | | the holder's family as in `GET /family` of the patient API; audited `family.viewed`; another tenant's holder `404` |
+| `POST /account-holders/{holder_id}/consent-codes` | `patients.write` | | `201 { challenge_id, expires_in_seconds, channel, destination_last4 }`: a code to the holder's own number for consent at the counter; `503 PROVIDER_UNAVAILABLE` when neither WhatsApp nor SMS sends it |
+| `POST /account-holders/{holder_id}/persons` | `patients.write`; `Idempotency-Key` | the member fields of `POST /family`, plus `consent_method`: `verbal` with `verbal_consent_recorded: true` (the holder agreed aloud; the staff member is recorded as the witness), or `otp` with `challenge_id` and `code` | `201 Member`; the same refusals as `POST /family`, plus `400 OTP_INVALID` for a wrong code (the attempt counts) and `OTP_EXPIRED` for a code sent to another number. The consent record stores the method as its evidence: `verbal:<request id>` or `otp:<challenge id>` |
+
+Family settings of the hospital (E06-S10), kept in the hospital settings document under `family`:
+
+| Method & path | Permission | Request | Response |
+|---|---|---|---|
+| `GET /tenant/settings/family` | `settings.read` | | `{ relationships: [{ code, offered, label_en, label_hi }], max_members, accounts_over_limit }` with an `ETag` |
+| `PATCH /tenant/settings/family` | `settings.write`; `If-Match` | any of `{ relationships: [{ code, offered, label_en?, label_hi? }], max_members }` | the settings with a new `ETag`; `422` per field: `max_members` outside 1 to 6 (`out_of_range`: ABDM allows six ABHA numbers per mobile number), `unknown_code` (codes cannot be added or renamed), `duplicate`, `label_needs_both_languages` (a label is English and Hindi, up to 40 characters each), `none_offered`. `412` on a stale version. Lowering the limit removes nobody: `accounts_over_limit` counts the numbers above it, which can add no one until they are under it. Audited `settings.family.updated` with before and after |
+
 Corrections and date-of-birth reviews (E06-S08), each person scoped by the caller's record-group reach (`404`
 outside it):
 

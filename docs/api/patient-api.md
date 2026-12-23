@@ -96,6 +96,29 @@ the phone's clock. A holder keeps one time: a new hold lets go of the previous o
 is `409 CONFLICT` reason `hold_exists`. A time held or booked by someone else is `409 SLOT_TAKEN` with
 `alternatives[]`. `DELETE` lets the time go (`204`); another holder's hold is `404`.
 
+## `GET /family` and `POST /family`
+
+Signed-in holder; `POST` needs `X-CSRF-Token` and `Idempotency-Key`; rate class P (E06-S02). The holder is the
+session's account holder, never a value in the body.
+
+`GET /family?locale=` answers `{ members: [Member], max_members, room_left, relationships: [{ code, label }],
+consent_texts: [{ kind, notice_version_id, version_no, locale, body }], today }`: the relationships this hospital
+offers in the asked language (`self` only while the holder is not on the list) and the adult and guardian consent
+texts in force. `today` is the hospital's date, for the date-of-birth limits.
+
+`POST /family` body `{ full_name, date_of_birth, sex, relationship, notice_version_id }` answers `201 Member`
+(`{ person_id, link_id, full_name, relationship, date_of_birth, sex, can_book, is_guardian,
+date_of_birth_waiting }`). One unit of work writes the person, the link and the consent record with the exact
+notice version shown (the guardian text for a member under 18). A replay of the same key answers the first result
+with `Idempotent-Replayed: true`. Refusals save nothing:
+
+| Status and code | When |
+|---|---|
+| `422 VALIDATION_ERROR` | per field in `errors`: `required`, `invalid_name` (2 to 100 letters, no digits), `in_future`, `too_old`, `invalid_choice` (a sex or a relationship the hospital does not offer), `self_exists` on `/relationship`; `consent_changed` or `no_consent_text` on `/notice_version_id` |
+| `409 MEMBER_EXISTS` | the same name and date of birth are already on this number; `member_id` names that member |
+| `409 PLAN_LIMIT_REACHED` | reason `family_members` with `limit`: the hospital's limit per number (E06-S10). The screen says to ask at the front desk and never offers an upgrade |
+| `409 CONFLICT` | reason `holder_not_active`: the number is blocked or erased |
+
 ## `PATCH /family/{person_id}` and `DELETE /family/{link_id}`
 
 Signed-in holder, `X-CSRF-Token`, `Idempotency-Key` on the PATCH, rate class P (E06-S08).

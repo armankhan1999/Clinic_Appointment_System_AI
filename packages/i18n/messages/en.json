@@ -157,6 +157,7 @@
         "no_consent_text": "Family members can't be added online yet. Ask at the front desk.",
         "exists": "This person is already in your family.",
         "not_active": "This number can't be used to add family members. Ask at the front desk.",
+        "family_full": "Your family list is full. To change who is on your number, ask at the front desk.",
         "not_sent": "We couldn't send the code. Try again in a few minutes, or ask at the front desk.",
         "self_link": "You can't remove yourself from your own number. Ask at the front desk.",
         "no_change": "Nothing was changed."

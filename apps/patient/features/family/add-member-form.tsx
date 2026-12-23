@@ -52,6 +52,10 @@ export function refusalProblems(error: unknown): { fields: Problems; form: Probl
   if (!isApiError(error)) return { fields: {}, form: null };
   if (error.code === "MEMBER_EXISTS") return { fields: { full_name: "exists" }, form: null };
   if (error.code === "CONFLICT" && error.details.reason === "holder_not_active") return { fields: {}, form: "not_active" };
+  // The hospital's limit, filled since the page loaded: never an upgrade offer (E06-S02-AC4).
+  if (error.code === "PLAN_LIMIT_REACHED" && error.details.reason === "family_members") {
+    return { fields: {}, form: "family_full" };
+  }
   const fields: Problems = {};
   let form: ProblemCode | null = null;
   for (const { pointer, code } of error.fieldProblems) {
@@ -65,7 +69,7 @@ export function refusalProblems(error: unknown): { fields: Problems; form: Probl
 
 const PROBLEM_CODES: readonly ProblemCode[] = [
   "required", "invalid_name", "in_future", "too_old", "invalid_choice", "self_exists", "agree", "consent_changed",
-  "no_consent_text", "exists", "not_active",
+  "no_consent_text", "exists", "not_active", "family_full",
 ];
 const isProblemCode = (code: string): code is ProblemCode => (PROBLEM_CODES as readonly string[]).includes(code);
 const isApiField = (name: string): name is Exclude<FieldName, "agree"> =>
