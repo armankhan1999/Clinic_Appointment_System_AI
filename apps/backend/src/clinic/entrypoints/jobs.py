@@ -4,6 +4,9 @@ them, so both read this one list; a feature adds its own jobs here.
 `timers.fire_due` (clinic.shared.timers) fires the one-off timers whose kind is in TIMER_WORK; the worker
 builds it with its own lease (TIMER_LEASE_SECONDS) and also runs `timers.run`. The scheduler only starts the
 runs, so JOBS carries the default lease.
+
+The payments jobs (`clinic.payments.jobs`) need the payments services, which the worker connects before it
+consumes; the scheduler only starts their runs, so JOBS carries an unconnected copy.
 """
 
 from collections.abc import Mapping
@@ -18,6 +21,7 @@ from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
 from clinic.org.app.claims_recheck import recheck_published
 from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
 from clinic.patients.app.majority import flag_new_adults
+from clinic.payments.jobs import PaymentJobs
 from clinic.services.notifications import queue_due
 from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
 from clinic.shared.messaging.purge import purge_consumed, purge_outbox
@@ -30,8 +34,8 @@ TIMER_WORK: Final[Mapping[str, TimerWork]] = {
 }
 
 
-def release_jobs(timers: Timers) -> tuple[Job, ...]:
-    """This release's jobs, with `timers.fire_due` from `timers`."""
+def release_jobs(timers: Timers, payments: PaymentJobs) -> tuple[Job, ...]:
+    """This release's jobs, with `timers.fire_due` from `timers` and the payments jobs from `payments`."""
     return jobs(
         # Retries of clinic notices, and any whose message was lost (P4-S01-T05). They concern appointments
         # that are already booked, so a suspended tenant keeps them (D-72).
@@ -51,8 +55,10 @@ def release_jobs(timers: Timers) -> tuple[Job, ...]:
         Job("job_runs.purge", Daily(time(2, 30)), "compliance", OnPlatform(purge_runs), role="maintenance"),
         # Assistant checkpoints older than 30 days (E10-S08-T05, HLD RET-AI).
         Job("checkpoints.prune", Daily(time(2, 40)), "compliance", prune_checkpoints, role="maintenance"),
+        # Payment holds, link cancels, the status poll and gateway tokens (E19).
+        *payments.jobs,
         timers.job,
     )
 
 
-JOBS: Final[tuple[Job, ...]] = release_jobs(Timers(TIMER_WORK))
+JOBS: Final[tuple[Job, ...]] = release_jobs(Timers(TIMER_WORK), PaymentJobs())

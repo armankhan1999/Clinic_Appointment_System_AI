@@ -71,8 +71,8 @@ class ConnectOut:
 
 
 class CallbackParams(QueryParams):
-    state: str | None = Field(default=None, pattern=OAUTH_VALUE)
-    code: str | None = Field(default=None, pattern=OAUTH_VALUE)
+    state: str | None = Field(default=None, max_length=512, pattern=OAUTH_VALUE)
+    code: str | None = Field(default=None, max_length=512, pattern=OAUTH_VALUE)
     error: str | None = Field(default=None, max_length=200)
     error_description: str | None = Field(default=None, max_length=500)
 
@@ -242,7 +242,7 @@ class CounterQrIn(RequestBody):
 class ExternalIn(RequestBody):
     # Cash is recorded as `other`; the HIS receipt number is the proof (E19-S05-AC3).
     method: Literal["card", "other"]
-    his_receipt_ref: str = Field(pattern=HIS_RECEIPT)
+    his_receipt_ref: str = Field(max_length=100, pattern=HIS_RECEIPT)
 
 
 @router.post("/counter-qr", status_code=201)
@@ -273,13 +273,13 @@ async def record_external_payment(
 
 class RefundIn(RequestBody):
     payment_id: Identifier
-    reason_code: str = Field(pattern=REASON_CODE)
+    reason_code: str = Field(max_length=40, pattern=REASON_CODE)
     # None: what the hospital's refund rule allows now.
     amount_paise: int | None = Field(default=None, ge=1, le=100_000_000_00)
 
 
 class RejectIn(RequestBody):
-    reason_code: str = Field(pattern=REASON_CODE)
+    reason_code: str = Field(max_length=40, pattern=REASON_CODE)
 
 
 class RefundListParams(CursorQuery):

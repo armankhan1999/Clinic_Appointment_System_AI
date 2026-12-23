@@ -9,8 +9,10 @@ Scheduling's `Booking` asks `PaymentHolds` inside its own transaction whether a 
   applies: Pay at counter books `booked_pay_at_counter`, Pause refuses with PAYMENT_UNAVAILABLE and books
   nothing. No payment state is ever guessed (CTL-35).
 - `hold` runs after the appointment row is written: one `slot_holds` row of kind payment and one intent of
-  purpose `opd_pay_to_confirm` for the fee the booking took from the fee master. The link is made after the
-  booking commits (`Intents.send_link`), so a gateway call never holds the slot's locks.
+  purpose `opd_pay_to_confirm` for the fee the booking took from the fee master.
+- `send_link` runs after the booking commits, so a gateway call never holds the slot's locks: the link is
+  made and sent to the patient (`Intents.send_link`). When the gateway refuses it or does not answer three
+  times the hold is released and the patient is told to try again (E19-S02-T04).
 """
 
 import hashlib
@@ -18,7 +20,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final, Literal
+from typing import Final, Literal, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +34,7 @@ from clinic.payments.infra.models import PaymentIntent
 from clinic.scheduling.infra.models import SlotHold
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.ports import AuditEntry, AuditWriter
+from clinic.shared.tenancy import TenantContext
 
 MIN_PAISE: Final = 100  # the smallest amount a gateway takes (payment_intents CHECK)
 PAY_AT_COUNTER: Final = "pay_at_counter"
@@ -55,10 +58,17 @@ class HeldPayment:
     expires_at: datetime
 
 
+class LinkSender(Protocol):
+    async def send_link(self, ctx: TenantContext, intent_id: uuid.UUID) -> object | None:
+        """The intent's link made and sent; None when the gateway refused it or did not answer."""
+        ...
+
+
 class PaymentHolds:
-    def __init__(self, runner: GatewayRunner, audit: AuditWriter) -> None:
+    def __init__(self, runner: GatewayRunner, audit: AuditWriter, links: LinkSender | None = None) -> None:
         self._runner = runner
         self._audit = audit
+        self._links = links
 
     async def decide(
         self,
@@ -168,6 +178,12 @@ class PaymentHolds:
         await session.flush()
         self._audit.write(session, intent_created(intent, "booking"))
         return HeldPayment(intent.id, intent.amount_paise, intent.expires_at)
+
+    async def send_link(self, ctx: TenantContext, payment: HeldPayment) -> bool:
+        """After the booking committed: False when no link could be made, so the hold was released."""
+        if self._links is None:
+            raise RuntimeError("this app holds slots for payment without sending payment links")
+        return await self._links.send_link(ctx, payment.intent_id) is not None
 
 
 def request_hash(body: dict[str, object]) -> bytes:

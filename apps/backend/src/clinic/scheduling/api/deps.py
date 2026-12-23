@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from clinic.org.contracts import Fees
+from clinic.payments.contracts import PaymentHolds
 from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.app.booking import Booking
 from clinic.scheduling.app.holds import SlotHolds
@@ -34,10 +35,12 @@ def build_scheduling(
     audit: AuditWriter,
     *,
     clock: Callable[[], datetime],
+    payments: PaymentHolds | None = None,
 ) -> SchedulingServices:
+    """`payments`: patients' bookings in a pay-to-confirm department wait for payment (E19-S02)."""
     availability = Availability(router, settings, clock=clock)
     holds = SlotHolds(router, settings, availability, audit)
-    booking = Booking(router, settings, availability, fees, audit, holds=holds)
+    booking = Booking(router, settings, availability, fees, audit, payments, holds=holds)
     queue = OpdQueue(router, settings, audit, clock=clock)
     desk = DoctorDesk(router, settings, audit, clock=clock)
     return SchedulingServices(availability, booking, holds, queue, desk)

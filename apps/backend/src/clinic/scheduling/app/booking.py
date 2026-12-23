@@ -9,8 +9,9 @@ of the same search, read after the losing transaction rolled back.
 
 Pay-to-confirm (E19-S02, E19-S10): when the app wires in `payments` and a patient books a department that
 takes payment first, the appointment is `pending_payment` with a payment hold and an intent, or
-`booked_pay_at_counter` when the gateway cannot take it now; `payments` decides, in this transaction. Staff at
-the desk or the contact centre book as before: the patient pays at the counter.
+`booked_pay_at_counter` when the gateway cannot take it now; `payments` decides, in this transaction, and
+sends the payment link once it has committed. Staff at the desk or the contact centre book as before: the
+patient pays at the counter.
 
 Not here yet: the HIS hold-then-confirm flow (E04-S04 books `pending_his`). Until a HIS connector exists a
 HIS-mastered branch cannot be booked instantly.
@@ -181,8 +182,9 @@ class Booking:
             raise SlotUnavailableError("That slot is not at a branch you can book for.")
         view = await self._settings.get()
         window = await self._availability.window(view.booking_window_days + 1)
+        ctx = current_tenant()
         try:
-            async with UnitOfWork(self._router, current_tenant()) as uow:
+            async with UnitOfWork(self._router, ctx) as uow:
                 if once is not None:
                     replay = await claim(
                         uow.session,
@@ -203,12 +205,16 @@ class Booking:
                         resource_type="appointment",
                         resource_id=booked.appointment_id,
                     )
-                return booked
         except _SlotBusyError:
             pass  # another booking committed before this one read the calendar
         except IntegrityError as exc:  # another booking committed while this one was inserting
             if constraint_name(exc) not in DOUBLE_BOOKING_CONSTRAINTS:
                 raise
+        else:
+            payments, payment = self._payments, booked.payment
+            if payments is not None and payment is not None and not await payments.send_link(ctx, payment):
+                return replace(booked, status="hold_expired", payment=None)  # told to try again
+            return booked
         raise SlotTaken("That time was just booked.", alternatives=await self._alternatives(request))
 
     async def book_staged(

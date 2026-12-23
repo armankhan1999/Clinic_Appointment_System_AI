@@ -69,6 +69,9 @@ from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
 from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.app.registry import PersonDirectory, Registry
+from clinic.payments.api import staff as payments_staff
+from clinic.payments.contracts import PaymentHolds
+from clinic.payments.wiring import payment_services
 from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.patient_site import PatientSites
@@ -174,11 +177,16 @@ def _services(
 
 
 def _scheduling(
-    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: Callable[[], datetime],
+    payments: PaymentHolds,
 ) -> SchedulingServices:
     audit = SqlAuditWriter(settings.auth_secret.get_secret_value().encode())
     fees = FeeMaster(last_visit=last_completed_visit)
-    return build_scheduling(session_factory, ClinicSettingsService(session_factory), fees, audit, clock=clock)
+    return build_scheduling(
+        session_factory, ClinicSettingsService(session_factory), fees, audit, clock=clock, payments=payments
+    )
 
 
 def _doctor_services(
@@ -248,7 +256,19 @@ def create_app(
         claims=ProfileClaims(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
     )
     clinic_settings = ClinicSettingsService(session_factory)
-    scheduling = _scheduling(settings, session_factory, clock)
+    payments = payment_services(
+        settings,
+        session_factory,
+        crypto,
+        audit,
+        Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
+        secret,
+        step_up_max_age=timedelta(seconds=settings.step_up_max_age_seconds),
+        clock=clock,
+    )
+    scheduling = _scheduling(
+        settings, session_factory, clock, PaymentHolds(payments.runner, audit, payments.intents)
+    )
     directory = Directory(
         session_factory,
         clinic_settings,
@@ -309,6 +329,7 @@ def create_app(
     app.state.channels = channels
     app.state.assistant = assistant
     app.state.compliance = staff_compliance(settings, session_factory, audit, sender)
+    app.state.payments = payments
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -335,6 +356,7 @@ def create_app(
     app.include_router(channels_staff.router, prefix="/api/v1")
     app.include_router(assistant_staff.router, prefix="/api/v1")
     app.include_router(compliance_staff.router, prefix="/api/v1")
+    app.include_router(payments_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")

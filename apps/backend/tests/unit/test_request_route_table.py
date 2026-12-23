@@ -335,6 +335,25 @@ PHASE2_ENDPOINTS = {
     "PUT /api/v1/retention-policies",
     "GET /api/v1/privacy-contacts",
     "PUT /api/v1/privacy-contacts",
+    # E19: gateway accounts, payment rules, payment requests, the counter QR and refunds
+    "GET /api/v1/payment-gateways",
+    "POST /api/v1/payment-gateways/razorpay/connect",
+    "GET /api/v1/payment-gateways/razorpay/callback",
+    "POST /api/v1/payment-gateways/{gateway_account_id}/disconnect",
+    "GET /api/v1/payment-rules",
+    "PUT /api/v1/payment-rules",
+    "POST /api/v1/payment-intents",
+    "GET /api/v1/payment-intents",
+    "GET /api/v1/payment-intents/{intent_id}",
+    "POST /api/v1/payment-intents/{intent_id}/links",
+    "POST /api/v1/payment-intents/{intent_id}/cancel",
+    "POST /api/v1/counter-qr",
+    "POST /api/v1/payment-intents/{intent_id}/external",
+    "GET /api/v1/payments/{payment_id}/refund-quote",
+    "GET /api/v1/refund-requests",
+    "POST /api/v1/refund-requests",
+    "POST /api/v1/refund-requests/{refund_id}/approve",
+    "POST /api/v1/refund-requests/{refund_id}/reject",
 }
 
 

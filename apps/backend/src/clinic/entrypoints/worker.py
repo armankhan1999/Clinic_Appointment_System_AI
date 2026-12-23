@@ -9,7 +9,8 @@ whose `/readyz` also reports the relay and the last successful poll of each queu
 `release_subscriptions` lists the handlers of this release; a feature adds its own. The runs of the recurring
 jobs (`clinic.entrypoints.jobs`) have theirs too, the one-off timers theirs (`timers.run`, with the lease of
 TIMER_LEASE_SECONDS), and so do clinic notices when TELEGRAM_BOT_TOKEN is set
-(`clinic.entrypoints.notices`); without it they wait for a worker that has it. The worker refuses to start
+(`clinic.entrypoints.notices`); without it they wait for a worker that has it. The payments jobs get their
+services here too (`clinic.payments.wiring`), with the channels' outbound sender. The worker refuses to start
 for a queue without a handler: configured and silently not consumed, it would look healthy. A worker that
 consumes inbox-messaging also runs the inbox pump (P4-S04-T04), which announces stored webhooks.
 
@@ -52,6 +53,8 @@ from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.payments.app.processing import PaymentProcessor
+from clinic.payments.jobs import PaymentJobs
+from clinic.payments.wiring import payment_services
 from clinic.shared.crypto import build_crypto
 from clinic.shared.db import POOLED_ROUTE, DbRouter
 from clinic.shared.events import WEBHOOK_RECEIVED
@@ -79,9 +82,10 @@ def release_subscriptions(
     settings: WorkerSettings,
     router: DbRouter,
     closers: list[Callable[[], Coroutine[Any, Any, None]]] | None = None,
+    payments: PaymentJobs | None = None,
 ) -> tuple[Subscription, ...]:
     """The handlers of this release, over the databases of `router`. Clients to close at the end go to
-    `closers`."""
+    `closers`; `payments`, the payments jobs of this worker, are connected to their services."""
     crypto = build_crypto(settings, router, settings.db_platform_schema)
     inbound = InboundProcessor(crypto)
     sessions = make_session_factory(router.engine_for(POOLED_ROUTE))
@@ -97,6 +101,20 @@ def release_subscriptions(
     if closers is not None:
         closers.extend(channels.closers)
         closers.extend(assistant.closers)
+    if payments is not None:
+        # The jobs make no staff change, so no OAuth state, list cursor or before-and-after hash is made or
+        # checked here (random keys), and no step-up counts as fresh.
+        payments.connect(
+            payment_services(
+                settings,
+                sessions,
+                crypto,
+                SqlAuditWriter(secrets.token_bytes(32)),
+                channels.outbound,
+                secrets.token_bytes(32),
+                step_up_max_age=timedelta(0),
+            )
+        )
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
@@ -230,9 +248,11 @@ def main(
     defaults = handlers is None
     notices = ClinicNotices() if defaults and settings.telegram_bot_token is not None else None
     timers = None
+    payments = None
     if items is None:
         timers = Timers(TIMER_WORK, lease=timedelta(seconds=settings.timer_lease_seconds))
-        items = release_jobs(timers)
+        payments = PaymentJobs()
+        items = release_jobs(timers, payments)
     # Every handler but this release's own, which need the database; those run as the app role.
     known = subscriptions(
         *(handlers or ()),
@@ -268,7 +288,11 @@ def main(
         return EXIT_CONFIG
     router = DbRouter.from_settings(settings, DbTarget.app(settings))
     closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
-    handlers = subscriptions(*release_subscriptions(settings, router, closers), *known) if defaults else known
+    handlers = (
+        subscriptions(*release_subscriptions(settings, router, closers, payments), *known)
+        if defaults
+        else known
+    )
     maintenance = None
     if _maintenance(handlers):
         maintenance = DbRouter.from_settings(settings, DbTarget.worker_maintenance(settings))
