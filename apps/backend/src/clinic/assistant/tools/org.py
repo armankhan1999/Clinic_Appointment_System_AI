@@ -17,6 +17,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from clinic.agent.tools import LIST_DOCTORS as PHASE1_LIST_DOCTORS
 from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolResult, ToolSpec, not_listed, unlisted
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_date_long, format_time_12h
@@ -174,12 +175,11 @@ async def list_doctors(ctx: ToolContext, args: ListDoctorsArgs) -> ToolResult:
     )
 
 
+# Phase 1's description and arguments, word for word: they are part of the content hash the booking and
+# knowledge prompt versions were evaluated with (prompts/changes.toml), so only the executor changes.
 LIST_DOCTORS = ToolSpec(
-    name="list_doctors",
-    description=(
-        "List the hospital's doctors with their specialty, branches and next free time. "
-        "Use it whenever the patient asks which doctors or specialties are available."
-    ),
+    name=PHASE1_LIST_DOCTORS.name,
+    description=PHASE1_LIST_DOCTORS.description,
     args_model=ListDoctorsArgs,
     executor=list_doctors,
 )

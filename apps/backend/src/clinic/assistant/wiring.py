@@ -194,6 +194,13 @@ class StatelessAuditWriter:
         self._rows.write(session, entry)
 
 
+def chat_registry() -> ToolRegistry:
+    """The chat's tools: Phase 1's, with list_doctors reading the published directory, and the knowledge
+    subgraph's two."""
+    kept = (spec for spec in build_registry().specs if spec.name != LIST_DOCTORS.name)
+    return ToolRegistry([*kept, LIST_DOCTORS, SEARCH_KNOWLEDGE, GET_FEE])
+
+
 @dataclass(frozen=True, slots=True)
 class ChatAssistant:
     turns: TurnRunner
@@ -218,9 +225,7 @@ def chat_assistant(
     phase1 = build_registry()
     prompt = load_prompt(CHAT_PROMPT[0], CHAT_PROMPT[1])
     prompt.require_tools(phase1.specs)
-    # Phase 1's list_doctors read every active doctor; the assistant names published ones only.
-    phase1_kept = (spec for spec in phase1.specs if spec.name != LIST_DOCTORS.name)
-    registry = ToolRegistry([*phase1_kept, LIST_DOCTORS, SEARCH_KNOWLEDGE, GET_FEE])
+    registry = chat_registry()
     knowledge_prompt = load_prompt(*KNOWLEDGE_PROMPT)
     knowledge_prompt.require_tools(s for s in registry.specs if s.name in SUBGRAPHS["knowledge"].tools)
     clinic_settings = ClinicSettingsService(sessions)

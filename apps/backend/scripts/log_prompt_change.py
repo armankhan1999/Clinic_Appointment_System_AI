@@ -17,15 +17,15 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from clinic.agent.tools import build_registry
 from clinic.assistant.prompts.registry import CHANGE_LOG, FILES, Change, PromptError, hashes, read_change_log
+from clinic.assistant.wiring import chat_registry
 
 
 def new_entry(args: argparse.Namespace, root: Path) -> Change:
     last = max((c.version for c in read_change_log(root) if c.key == args.key), default=0)
     if args.version != last + 1:
         raise PromptError(f"the next version of {args.key} to log is {last + 1}, not {args.version}")
-    file_sha256, content_sha256 = hashes(args.key, args.version, build_registry().specs, root)
+    file_sha256, content_sha256 = hashes(args.key, args.version, chat_registry().specs, root)
     return Change(
         key=args.key,
         version=args.version,

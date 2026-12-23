@@ -25,12 +25,15 @@ from clinic.assistant.prompts.registry import (
     read_change_log,
 )
 from clinic.assistant.prompts.routing import ACTIVE_ROUTING_VERSION, ROUTING_KEY
+from clinic.assistant.wiring import chat_registry
 from clinic.runtime import build_bot_runtime
 
 from .test_agent_parts import VIEW
 from .test_config import make_settings
 
 TOOLS = build_registry().specs
+# What the chat sends with each prompt: Phase 1's tools and the knowledge subgraph's.
+CHAT_TOOLS = chat_registry().specs
 V1 = "booking/v001.md"
 PROMPT_FILE = """+++
 task = "patient_turn"
@@ -43,7 +46,7 @@ Help the patients of $clinic_name.
 
 
 def test_every_version_is_logged_and_unchanged() -> None:
-    assert change_log_problems(TOOLS) == []
+    assert change_log_problems(CHAT_TOOLS) == []
 
 
 def test_the_versions_the_bot_runs_are_logged() -> None:
@@ -102,7 +105,7 @@ def test_editing_a_logged_version_is_refused(
 ) -> None:
     """The next version to add is the one after the newest logged, not after the edited one."""
     edit(files / file, old, new)
-    [problem] = change_log_problems(TOOLS, files)
+    [problem] = change_log_problems(CHAT_TOOLS, files)
     assert problem.endswith(expected)
 
 
@@ -133,17 +136,17 @@ def test_a_new_version_needs_an_entry_with_its_author_and_evaluation_run(
     """P6-S05-AC1 from edit to merge: new file, refused; logged, accepted under its new version id."""
     (files / "booking/v002.md").write_text((files / V1).read_text(encoding="utf-8"), encoding="utf-8")
     edit(files / "booking/v002.md", "Politely decline", "Decline")
-    assert change_log_problems(TOOLS, files) == [f"booking v002 has no entry in {CHANGE_LOG}"]
+    assert change_log_problems(CHAT_TOOLS, files) == [f"booking v002 has no entry in {CHANGE_LOG}"]
 
     added = ["--author", 'Asha "QA" Rao', "--eval-run", "AEV-PROD-08", "--summary", "Shorter refusal"]
     assert log_prompt_change.main(["booking", "2", *added], files=files) == 0
     assert "logged booking v002" in capsys.readouterr().out
 
-    assert change_log_problems(TOOLS, files) == []
+    assert change_log_problems(CHAT_TOOLS, files) == []
     entry = read_change_log(files)[-1]
     assert (entry.key, entry.version, entry.eval_run) == ("booking", 2, "AEV-PROD-08")
     assert (entry.author, entry.summary) == ('Asha "QA" Rao', "Shorter refusal")
-    assert (entry.file_sha256, entry.content_sha256) == hashes("booking", 2, TOOLS, files)
+    assert (entry.file_sha256, entry.content_sha256) == hashes("booking", 2, CHAT_TOOLS, files)
 
 
 def test_a_tool_change_is_settled_by_the_new_version_alone(files: Path) -> None:
@@ -154,7 +157,7 @@ def test_a_tool_change_is_settled_by_the_new_version_alone(files: Path) -> None:
     log = files / CHANGE_LOG
     entries = tomllib.loads(log.read_text(encoding="utf-8"))["change"]
     edit(log, entries[0]["content_sha256"], "0" * 64)
-    assert change_log_problems(TOOLS, files) == []
+    assert change_log_problems(CHAT_TOOLS, files) == []
 
 
 @pytest.mark.parametrize(
@@ -178,7 +181,7 @@ def test_the_script_refuses_what_it_cannot_log(
 
 def test_an_entry_without_its_file_is_a_problem(files: Path) -> None:
     (files / V1).unlink()
-    assert change_log_problems(TOOLS, files) == ["booking v001 is logged but has no file"]
+    assert change_log_problems(CHAT_TOOLS, files) == ["booking v001 is logged but has no file"]
 
 
 @pytest.mark.parametrize("field", ["author", "eval_run", "file_sha256"])
@@ -187,7 +190,7 @@ def test_an_entry_must_be_complete(files: Path, field: str) -> None:
     first = next(i for i, line in enumerate(lines) if line.startswith(f"{field} ="))
     (files / CHANGE_LOG).write_text("".join(lines[:first] + lines[first + 1 :]), encoding="utf-8")
     with pytest.raises(PromptError, match=field):
-        change_log_problems(TOOLS, files)
+        change_log_problems(CHAT_TOOLS, files)
 
 
 # ---- a file that cannot be used --------------------------------------------------------------------
