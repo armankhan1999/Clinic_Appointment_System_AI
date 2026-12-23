@@ -1,6 +1,7 @@
 /*
  * Stands in for the patient API where there is no database (CI): the same answers, statuses and content types as
- * apps/backend/src/clinic/platform/api/{patient,csp_reports}.py. Usage: node contract-api.mjs <port>
+ * apps/backend/src/clinic/platform/api/{patient,csp_reports}.py, the directory, the family and a doctor's free times.
+ * Usage: node contract-api.mjs <port>
  */
 import http from "node:http";
 
@@ -36,6 +37,31 @@ const DOCTORS = Array.from({ length: 50 }, (_, index) => ({
   distance_km: null,
 }));
 const PAGE = 20;
+
+// GET /family of clinic/patients/api/patient.py for a signed-in holder: Asha and her son Rohan.
+const SESSION_COOKIE = "__Host-ss_pt=";
+const FAMILY = {
+  members: [
+    { person_id: "0190a000-0000-7000-8000-000000000001", full_name: "Asha Verma", relationship: "self", date_of_birth: "1985-02-14", can_book: true, is_guardian: false },
+    { person_id: "0190a000-0000-7000-8000-000000000002", full_name: "Rohan Verma", relationship: "child", date_of_birth: "2015-07-03", can_book: true, is_guardian: true },
+  ],
+  max_members: 6,
+  room_left: 4,
+  relationships: [],
+  consent_texts: [],
+  today: "2031-03-16",
+};
+
+// GET /availability of clinic/scheduling/api/patient.py: three free times of any listed doctor at one branch.
+const BRANCH = "0190a000-0000-7000-8000-0000000000b1";
+const freeTime = (day, hour, minute) => ({
+  branch_id: BRANCH,
+  branch_name: "Indiranagar",
+  start: new Date(Date.UTC(2031, 2, day, hour - 5, minute - 30)).toISOString(),
+  end: new Date(Date.UTC(2031, 2, day, hour - 5, minute)).toISOString(),
+  time_zone: "Asia/Kolkata",
+});
+const TIMES = [freeTime(17, 9, 30), freeTime(17, 10, 0), freeTime(18, 9, 30)];
 
 const json = (response, body) => {
   response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -73,6 +99,15 @@ http
     const slug = known ? /^\/api\/patient\/v1\/doctors\/([a-z0-9-]{3,80})$/.exec(path ?? "")?.[1] : undefined;
     const doctor = DOCTORS.find((each) => each.slug === slug);
     if (doctor) return json(response, doctor);
+    if (known && path === "/api/patient/v1/family") {
+      if (!(request.headers.cookie ?? "").includes(SESSION_COOKIE)) return problem(response, 401, "Sign in", "UNAUTHENTICATED");
+      return json(response, FAMILY);
+    }
+    if (known && path === "/api/patient/v1/availability") {
+      const listed = DOCTORS.find((each) => each.slug === url.searchParams.get("doctor"));
+      if (!listed) return problem(response, 404, "Doctor not found", "NOT_FOUND");
+      return json(response, { doctor_name: listed.name, slots: TIMES });
+    }
     const hospital = path === "/api/patient/v1/tenant" ? known : undefined;
     if (!hospital) return problem(response, 404, "Not found", "NOT_FOUND");
     response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });

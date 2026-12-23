@@ -69,7 +69,7 @@ from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfil
 from clinic.platform.infra.queued_messages import SqlQueuedMessages
 from clinic.scheduling.api import staff as routes_scheduling
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
-from clinic.scheduling.app.availability import Availability
+from clinic.scheduling.app.patient_booking import PatientBooking
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
@@ -217,11 +217,12 @@ def create_app(
         record=PersonRecord(session_factory, audit),
     )
     clinic_settings = ClinicSettingsService(session_factory)
+    scheduling = _scheduling(settings, session_factory, clock)
     directory = Directory(
         session_factory,
         clinic_settings,
         FeeMaster(last_visit=last_completed_visit),
-        Availability(session_factory, clinic_settings, clock=clock).next_free,
+        scheduling.availability.next_free,
         Cursors(secret, "doctor-directory"),
     )
     patient_app = create_patient_app(
@@ -229,6 +230,9 @@ def create_app(
         patient_sessions=patient_sessions,
         patients=patients,
         directory=directory,
+        booking=PatientBooking(
+            directory, scheduling.availability, scheduling.booking, patients.family, clinic_settings
+        ),
         development=development,
     )
     channels = staff_channels(settings, session_factory, crypto, audit, secret, clock=clock)
@@ -262,7 +266,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
-    app.state.scheduling = _scheduling(settings, session_factory, clock)
+    app.state.scheduling = scheduling
     app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.state.patients = patients
     app.state.channels = channels

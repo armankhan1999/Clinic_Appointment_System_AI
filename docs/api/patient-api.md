@@ -1,8 +1,9 @@
-# Patient API: doctor directory
+# Patient API: doctor directory and booking
 
 The patient API is mounted at `/api/patient/v1` (`apps/backend/src/clinic/api/patient_app.py`). The hospital is
 taken from the request's `Host` only (backend LLD 7.4). Errors are RFC 9457 problem details with an UPPER_SNAKE
-`code`. This page covers the doctor directory of E09-S03 (`clinic/org/api/patient_directory.py`).
+`code`. This page covers the doctor directory of E09-S03 (`clinic/org/api/patient_directory.py`) and booking
+from it (E06-S03-T04, `clinic/scheduling/api/patient.py`).
 
 ## The order rule (E09-S03-AC1)
 
@@ -51,3 +52,37 @@ A cursor of another list, or of a doctor who has left the list, answers `422 INV
 
 The same `Doctor` for one published profile. Anything else, including another hospital's doctor, is
 `404 NOT_FOUND`.
+
+## `GET /availability?doctor={slug}`
+
+No sign-in, rate class P (E06-S03-T04). The free, bookable times of one published doctor in the hospital's
+booking window, in time order, at branches whose patient channels are open. No patient data.
+
+Answer `200`: `{ "doctor_name": string, "slots": [{ "branch_id", "branch_name", "start", "end", "time_zone" }] }`.
+`start` and `end` are UTC instants; show them on the clock of `time_zone`, the branch's. A doctor who is not
+published is `404 NOT_FOUND`.
+
+## `POST /appointments`
+
+Signed-in holder (OTP session), `X-CSRF-Token`, `Idempotency-Key` required, rate class P (E06-S03-AC3, AC5).
+
+Body: `{ "person_id": uuid, "doctor": slug, "branch_id": uuid, "start": instant }`. `person_id` is the picker's
+choice and is bound to the signed-in holder: a person this holder may not book for answers `404 NOT_FOUND`, the
+same as one that does not exist, and is audited as `security.idor_attempt`. Nothing is booked before this call,
+which the patient app sends only from its Confirm button.
+
+Answer `201`: `{ appointment_id, reference, status, person_name, relationship, date_of_birth, doctor_name,
+slot {branch_id, branch_name, start, end, time_zone}, fee_paise }`, so the confirmation names the person.
+A retry with the same key answers the same booking with `Idempotent-Replayed: true`; the same key with another
+body is `409 IDEMPOTENCY_CONFLICT`.
+
+| Problem | When |
+|---|---|
+| `409 SLOT_TAKEN` | another booking took the time first; `alternatives[]` lists the next free times |
+| `409 SLOT_UNAVAILABLE` | the time is not open: outside hours, on leave or a holiday, past or outside the window |
+| `409 LIMIT_REACHED` | the person's limits, counted per person: `reason` `max_upcoming` or `same_doctor_same_day` |
+| `503 HIS_UNAVAILABLE` | the branch's hospital system masters its slots and does not answer |
+
+Not yet: the LLD's slot hold (`POST /slot-holds`, a countdown while the patient confirms) comes with the
+widget's booking (E03-S07-T01). Without it the Confirm can lose a race, never double-book: the database's slot
+guard settles it and the answer is `SLOT_TAKEN`.

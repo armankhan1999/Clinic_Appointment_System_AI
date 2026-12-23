@@ -7,6 +7,8 @@ interface Seen {
   problems: string[];
   /** Every URL the page asked for. */
   requested: string[];
+  /** API paths a test expects to answer with an error status, which the browser also logs as an error. */
+  refusals: string[];
 }
 
 /**
@@ -16,11 +18,13 @@ interface Seen {
 export const test = base.extend<{ cleanBrowser: Seen }>({
   cleanBrowser: [
     async ({ page }, use) => {
-      const seen: Seen = { problems: [], requested: [] };
+      const seen: Seen = { problems: [], requested: [], refusals: [] };
       page.on("console", (message) => {
         // A 404 or 503 page is a result some tests ask for; the browser reports its status as an error.
-        const ownStatus = message.text().startsWith("Failed to load resource") && message.location().url === page.url();
-        if (["error", "warning"].includes(message.type()) && !ownStatus) seen.problems.push(message.text());
+        const failedLoad = message.text().startsWith("Failed to load resource");
+        const ownStatus = failedLoad && message.location().url === page.url();
+        const refusal = failedLoad && seen.refusals.some((path) => message.location().url.endsWith(path));
+        if (["error", "warning"].includes(message.type()) && !ownStatus && !refusal) seen.problems.push(message.text());
       });
       page.on("pageerror", (error) => seen.problems.push(String(error)));
       page.on("request", (request) => seen.requested.push(request.url()));

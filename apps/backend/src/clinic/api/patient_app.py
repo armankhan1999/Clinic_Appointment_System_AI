@@ -26,6 +26,8 @@ from clinic.platform.api import csp_reports, patient
 from clinic.platform.api.csp_reports import CspViolations
 from clinic.platform.api.patient import PatientApiServices
 from clinic.platform.app.patient_site import PatientSites
+from clinic.scheduling.api import patient as patient_booking
+from clinic.scheduling.app.patient_booking import PatientBooking
 from clinic.shared.api.validation import rejected_fields
 from clinic.shared.db import is_database_unreachable
 from clinic.shared.errors import (
@@ -88,6 +90,7 @@ def create_patient_app(
     patient_sessions: PatientSessions,
     patients: PatientsServices,
     directory: Directory,
+    booking: PatientBooking,
     development: bool,
 ) -> FastAPI:
     violations = CspViolations()
@@ -111,6 +114,7 @@ def create_patient_app(
     )
     app.state.patients = patients
     app.state.directory = directory
+    app.state.booking = booking
     app.add_exception_handler(HTTPException, _not_routed)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(ProblemError, problem_handler)
@@ -121,5 +125,6 @@ def create_patient_app(
     app.include_router(patient_session.router)
     app.include_router(patient_family.router)
     app.include_router(patient_directory.router)
+    app.include_router(patient_booking.router)
     app.include_router(csp_reports.router)
     return app

@@ -74,7 +74,7 @@ export default async function DoctorPage({ params }: Props) {
           )}
         </section>
       )}
-      <a href={localePath(locale, "/book")} className={cn(buttonVariants({ size: "lg" }), "h-auto min-h-12")}>
+      <a href={`${localePath(locale, "/book")}?doctor=${doctor.slug}`} className={cn(buttonVariants({ size: "lg" }), "h-auto min-h-12")}>
         {texts.book}
       </a>
     </div>

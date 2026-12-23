@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Appointment, Doctor, Patient
 from clinic.org.contracts import FeeQuery, FeeQuote, Fees, VisitType
-from clinic.org.infra.models import DoctorDepartment
+from clinic.org.infra.models import Branch, DoctorDepartment
 from clinic.scheduling.app.availability import (
     Availability,
     EarliestQuery,
@@ -42,6 +42,7 @@ from clinic.scheduling.domain.errors import (
 from clinic.scheduling.infra.availability_repo import SLOT_HOLDING, Audience, Scope
 from clinic.services.booking import DOUBLE_BOOKING_CONSTRAINTS, constraint_name
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db import UnitOfWork
 from clinic.shared.db.counters import allocate_appointment_ref
 from clinic.shared.db.unit_of_work import SessionSource
@@ -102,6 +103,16 @@ class Booked:
     fee_schedule_id: UUID | None
     fee_paise: int | None
     currency: str | None
+    replayed: bool = False  # a retry with the same Idempotency-Key: the booking the first request made
+
+
+@dataclass(frozen=True, slots=True)
+class OnceOnly:
+    """An Idempotency-Key claimed in the booking's own transaction, so a refused booking frees the key."""
+
+    scope: str
+    key: str
+    actor: str
 
 
 class Booking:
@@ -119,14 +130,34 @@ class Booking:
         self._fees = fees
         self._audit = audit
 
-    async def book(self, request: BookingRequest) -> Booked:
+    async def book(self, request: BookingRequest, once: OnceOnly | None = None) -> Booked:
         if request.branch_ids is not None and request.branch_id not in request.branch_ids:
             raise SlotUnavailableError("That slot is not at a branch you can book for.")
         view = await self._settings.get()
         window = await self._availability.window(view.booking_window_days + 1)
         try:
             async with UnitOfWork(self._router, current_tenant()) as uow:
-                return await self._book(uow, request, window)
+                if once is not None:
+                    replay = await claim(
+                        uow.session,
+                        scope=once.scope,
+                        key=once.key,
+                        actor=once.actor,
+                        body=_fingerprint(request),
+                    )
+                    if replay is not None and replay.resource_id is not None:
+                        return await _replayed(uow.session, replay.resource_id, view.tz.key)
+                booked = await self._book(uow, request, window)
+                if once is not None:
+                    await complete(
+                        uow.session,
+                        scope=once.scope,
+                        key=once.key,
+                        status=201,
+                        resource_type="appointment",
+                        resource_id=booked.appointment_id,
+                    )
+                return booked
         except _SlotBusyError:
             pass  # another booking committed before this one read the calendar
         except IntegrityError as exc:  # another booking committed while this one was inserting
@@ -269,6 +300,52 @@ def _shown(offers: Sequence[SlotOffer]) -> list[dict[str, str]]:
         }
         for item in offers
     ]
+
+
+def _fingerprint(request: BookingRequest) -> dict[str, object]:
+    return {
+        "patient_id": request.patient_id,
+        "doctor_id": request.doctor_id,
+        "branch_id": request.branch_id,
+        "start": request.start.astimezone(UTC).isoformat(),
+        "visit_type": request.visit_type,
+    }
+
+
+async def _replayed(session: AsyncSession, appointment_id: UUID, default_zone: str) -> Booked:
+    """The booking an earlier request with the same key made, as that request answered it."""
+    row = (
+        await session.execute(
+            select(Appointment, Doctor.name, Branch.name, Branch.timezone)
+            .join(Doctor, Doctor.id == Appointment.doctor_id)
+            .join(Branch, Branch.id == Appointment.branch_id)
+            .where(Appointment.id == appointment_id)
+        )
+    ).one()
+    appointment, doctor_name, branch_name, zone = row
+    slot = SlotOffer(
+        doctor_id=appointment.doctor_id,
+        doctor_name=doctor_name,
+        branch_id=appointment.branch_id,
+        branch_name=branch_name,
+        department_id=appointment.department_id,
+        start=appointment.start_time.astimezone(UTC),
+        end=appointment.end_time.astimezone(UTC),
+        time_zone=zone or default_zone,
+        distance_km=None,
+        language_match=False,
+        unconfirmed=False,
+    )
+    return Booked(
+        appointment_id=appointment.id,
+        reference=appointment.ref,
+        status=appointment.status,
+        slot=slot,
+        fee_schedule_id=appointment.fee_schedule_id,
+        fee_paise=appointment.fee_paise,
+        currency=None,
+        replayed=True,
+    )
 
 
 async def _primary_department(session: AsyncSession, doctor_id: UUID) -> UUID | None:

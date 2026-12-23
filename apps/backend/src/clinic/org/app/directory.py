@@ -154,6 +154,19 @@ class Directory:
         [entry] = await self._entries(found, slots, DirectoryQuery())
         return entry
 
+    async def published_doctor(self, slug: str) -> tuple[UUID, str]:
+        """The id and name of the published, active doctor with this public page, for booking from it."""
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            found = await uow.session.execute(
+                select(Doctor.id, Doctor.name).where(
+                    Doctor.slug == slug, Doctor.profile_status == "published", Doctor.active
+                )
+            )
+            row = found.one_or_none()
+        if row is None:
+            raise NotFound("Doctor not found.")
+        return row.id, row.name
+
     def _start(self, ranked: list[_Found], cursor: str | None) -> int:
         """After the doctor the cursor names; INVALID_CURSOR when that doctor left the list meanwhile."""
         if cursor is None:
