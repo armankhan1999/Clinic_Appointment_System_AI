@@ -14,6 +14,12 @@ for other fields (quality and account updates, E03-S11) are counted, not stored.
 
 Telegram: the update is stored whole; `{bot_id}:{update_id}` is its event id (E03-S08-AC3).
 
+Neither keeps an Aadhaar number (NFR-PRIV-7): before a body is stored, an Aadhaar number in the message's
+text fields (`MESSAGE_TEXT_KEYS`) is replaced with `[AADHAAR]`. Only those fields are read: a 12-digit Indian
+phone number with its 91 prefix can pass the Aadhaar checksum, so `from`, `wa_id`, `phone_number` and the
+other identity fields are never touched. A Telegram update without one keeps its own bytes; after a
+replacement its `entities` offsets past the number no longer line up, which no processor reads.
+
 A delivery that verifies but cannot be read is acknowledged and logged without its content: Meta and
 Telegram would send the same bytes again, which cannot help.
 """
@@ -26,6 +32,7 @@ from typing import Any, Final
 
 import structlog
 
+from clinic.shared.aadhaar import scrub_aadhaar
 from clinic.shared.webhooks.inbox import InboundEvent
 
 log = structlog.get_logger(__name__)
@@ -37,6 +44,15 @@ _BOT_ID: Final = re.compile(r"[0-9]{1,20}")
 _UPDATE_KINDS: Final = re.compile(r"[a-z_]{1,40}")
 _TEMPLATE_EVENT: Final = re.compile(r"[A-Z_]{1,40}")
 TEMPLATE_FIELD: Final = "message_template_status_update"
+# Keys whose string values are words a person typed, in a WhatsApp message object (text.body, captions,
+# interactive and button replies, flow replies, location names, referral texts) and in a Telegram update
+# (text, caption, inline query, poll question, quoted text).
+MESSAGE_TEXT_KEYS: Final = {
+    "whatsapp": frozenset(
+        {"body", "caption", "title", "description", "text", "response_json", "headline", "address"}
+    ),
+    "telegram": frozenset({"text", "caption", "query", "question", "quote"}),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +71,17 @@ class WhatsAppDelivery:
 
 def _compact(value: Mapping[str, Any]) -> bytes:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def scrubbed(value: Any, keys: frozenset[str], key: str | None = None) -> Any:
+    """`value` with every Aadhaar number in a string under one of `keys` replaced; nothing else changes."""
+    if isinstance(value, dict):
+        return {name: scrubbed(item, keys, name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [scrubbed(item, keys, key) for item in value]
+    if isinstance(value, str) and key in keys:
+        return scrub_aadhaar(value)
+    return value
 
 
 def _dicts(value: object) -> Iterator[dict[str, Any]]:
@@ -124,7 +151,8 @@ def _change_events(number_id: str, metadata: dict[str, Any], value: dict[str, An
             log.warning("webhook_event_unreadable", provider="whatsapp", event_type="message")
             continue
         sender = [each for each in contacts if each.get("wa_id") == message.get("from")]
-        body = _compact({"metadata": metadata, "contacts": sender, "message": message})
+        kept = scrubbed(message, MESSAGE_TEXT_KEYS["whatsapp"])
+        body = _compact({"metadata": metadata, "contacts": sender, "message": kept})
         yield RoutedEvent(number_id, InboundEvent("whatsapp", wamid, "message", body))
     for status in _dicts(value.get("statuses")):
         wamid, state = status.get("id"), status.get("status")
@@ -155,4 +183,6 @@ def telegram_event(bot_id: str, body: bytes) -> InboundEvent | None:
         log.warning("webhook_unreadable", provider="telegram")
         return None
     kinds = [key for key in update if key != "update_id" and _UPDATE_KINDS.fullmatch(key)]
-    return InboundEvent("telegram", f"{bot_id}:{update_id}", kinds[0] if kinds else None, body)
+    kept = scrubbed(update, MESSAGE_TEXT_KEYS["telegram"])
+    stored = body if kept == update else _compact(kept)
+    return InboundEvent("telegram", f"{bot_id}:{update_id}", kinds[0] if kinds else None, stored)
