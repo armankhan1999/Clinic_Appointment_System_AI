@@ -1,5 +1,5 @@
 """Privacy settings: notice versions, the retention floor, contacts and their audit and mail (E02-S01-AC1 to
-AC5; revisions 0012, 0022, 0044 and platform p012)."""
+AC5; revisions 0012, 0022, 0044 and platform p012), and the old DPO address hearing of its replacement."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -19,7 +19,7 @@ from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import Settings
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
 from clinic.shared.db.unit_of_work import UnitOfWork
-from clinic.shared.errors import Forbidden, PreconditionFailed
+from clinic.shared.errors import Forbidden, PreconditionFailed, StepUpRequired
 from clinic.shared.mail import Mail
 from clinic.shared.origin import Origin
 from clinic.shared.ports import AuditEntry, ConsentGiven
@@ -46,12 +46,14 @@ class KeptMail:
         self.sent.append(mail)
 
 
-def principal(user_id: uuid.UUID, role: str, permissions: frozenset[str]) -> StaffPrincipal:
+def principal(
+    user_id: uuid.UUID, role: str, permissions: frozenset[str], *, signed_in_ago: timedelta = timedelta()
+) -> StaffPrincipal:
     now = datetime.now(UTC)
     return StaffPrincipal(
         user_id, "meena", "Meena Joshi", "admin", uuid.uuid7(), current_tenant().tenant_id,
         Access([RoleGrant(role, permissions, None)]),
-        SessionFacts("passkey", now + timedelta(hours=8), mfa_at=now),
+        SessionFacts("passkey", now + timedelta(hours=8), mfa_at=now - signed_in_ago),
     )  # fmt: skip
 
 
@@ -166,7 +168,7 @@ async def test_ac4_a_branch_admin_without_the_dpo_role_gets_403(
     retention = RetentionPolicies(
         session_factory, audit, PrivacyMail(mail), settings.db_test_platform_schema, step_up_max_age=STEP_UP
     )
-    contacts = PrivacyContacts(session_factory, audit, PrivacyMail(mail))
+    contacts = PrivacyContacts(session_factory, audit, PrivacyMail(mail), step_up_max_age=STEP_UP)
     notices = Notices(session_factory, audit, PrivacyMail(mail), step_up_max_age=STEP_UP)
     with pytest.raises(Forbidden):
         await retention.update(branch_admin, [PolicyChange("audit_log", 400, "delete")], 1, ORIGIN)
@@ -188,7 +190,7 @@ async def test_ac3_ac5_contacts_are_audited_as_hashes_and_mailed_to_the_dpo_and_
     dpo = principal(
         await staff(session_factory, "meena@hospital.example"), "data_protection_officer", DPO_PERMISSIONS
     )
-    contacts = PrivacyContacts(session_factory, audit, PrivacyMail(mail))
+    contacts = PrivacyContacts(session_factory, audit, PrivacyMail(mail), step_up_max_age=STEP_UP)
     async with UnitOfWork(session_factory, current_tenant()) as uow:
         assert await missing_contacts(uow.session) == ("dpo", "breach_contact")
         assert await Compliance().checklist_items(uow.session) == (
@@ -218,3 +220,33 @@ async def test_ac3_ac5_contacts_are_audited_as_hashes_and_mailed_to_the_dpo_and_
     assert entry.args == {"roles": ["breach_contact", "dpo"]}
     assert sorted(m.to for m in mail.sent) == ["dpo@hospital.example", "owner@hospital.example"]
     assert all("Meena Joshi" in m.text and "+91" not in m.text for m in mail.sent)
+
+
+async def test_replacing_the_dpo_address_needs_a_fresh_sign_in_and_mails_the_old_and_the_new_address(
+    session_factory: async_sessionmaker[AsyncSession], kept: tuple[KeptAudit, KeptMail]
+) -> None:
+    audit, mail = kept
+    user = await staff(session_factory, "meena@hospital.example")
+    dpo = principal(user, "data_protection_officer", DPO_PERMISSIONS)
+    contacts = PrivacyContacts(session_factory, audit, PrivacyMail(mail), step_up_max_age=STEP_UP)
+    first = await contacts.update(
+        dpo,
+        {"dpo": Contact("dpo", "Meena Joshi", "dpo@hospital.example", None, True)},
+        (await contacts.read(dpo)).version,
+        ORIGIN,
+    )
+    mail.sent.clear()
+
+    stale = principal(user, "data_protection_officer", DPO_PERMISSIONS, signed_in_ago=STEP_UP * 2)
+    taken = Contact("dpo", "Someone", "dpo@elsewhere.example", None, True)
+    with pytest.raises(StepUpRequired):
+        await contacts.update(stale, {"dpo": taken}, first.version, ORIGIN)
+    assert (await contacts.read(dpo)).version == first.version
+    assert mail.sent == []
+    assert len(audit.entries) == 1
+
+    replaced = Contact("dpo", "Ravi Iyer", "New-DPO@hospital.example", None, True)
+    second = await contacts.update(dpo, {"dpo": replaced}, first.version, ORIGIN)
+
+    assert second.version == first.version + 1
+    assert sorted(m.to for m in mail.sent) == ["dpo@hospital.example", "new-dpo@hospital.example"]

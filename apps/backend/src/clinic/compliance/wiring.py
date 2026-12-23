@@ -30,5 +30,5 @@ def staff_compliance(
         retention=RetentionPolicies(
             sessions, audit, mail_notice, settings.db_platform_schema, step_up_max_age=step_up
         ),
-        contacts=PrivacyContacts(sessions, audit, mail_notice),
+        contacts=PrivacyContacts(sessions, audit, mail_notice, step_up_max_age=step_up),
     )

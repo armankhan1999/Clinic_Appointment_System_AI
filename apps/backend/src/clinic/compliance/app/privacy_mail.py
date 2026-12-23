@@ -1,11 +1,13 @@
 """The mail that tells a hospital's DPO and chain admins a privacy setting changed (E02-S01-AC5).
 
-The recipients are read in the transaction of the change (the DPO contact as saved, and every active
-chain admin of the whole hospital with a work email); the mails go out after it commits, from the platform's
+The recipients are read in the transaction of the change (the DPO contact as saved, the DPO address it
+replaced, and every active chain admin of the whole hospital with a work email), so a changed DPO address
+cannot hide its own change; the mails go out after it commits, from the platform's
 sender. A mail that cannot be handed over is logged and does not undo the change: the audit row is the
 record, the mail only a notice.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -35,8 +37,11 @@ class PrivacyMail:
     def __init__(self, mail: MailSender) -> None:
         self._mail = mail
 
-    async def prepare(self, uow: UnitOfWork, what: str, by: str) -> PendingNotice:
-        """`what` names the setting, `by` the staff member's display name; neither holds patient data."""
+    async def prepare(
+        self, uow: UnitOfWork, what: str, by: str, *, also_to: Iterable[str | None] = ()
+    ) -> PendingNotice:
+        """`what` names the setting, `by` the staff member's display name; neither holds patient data.
+        `also_to` adds addresses read before the change, such as the DPO's old email when it is replaced."""
         session = uow.session
         dpo = await session.scalars(
             select(PrivacyContact.email).where(PrivacyContact.role == "dpo").limit(MAX_RECIPIENTS)
@@ -56,7 +61,7 @@ class PrivacyMail:
             .distinct()
             .limit(MAX_RECIPIENTS)
         )
-        recipients = tuple(dict.fromkeys(email.lower() for email in (*dpo, *admins) if email))
+        recipients = tuple(dict.fromkeys(email.lower() for email in (*also_to, *dpo, *admins) if email))
         return PendingNotice(
             recipients,
             f"Privacy settings changed: {what}",

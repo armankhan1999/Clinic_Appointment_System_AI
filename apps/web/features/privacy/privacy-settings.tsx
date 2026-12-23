@@ -169,7 +169,7 @@ function ContactsPanel({ editable }: { editable: boolean }) {
               </div>
             </fieldset>
           ))}
-          <InlineError title="The contacts were not saved" error={save.error} />
+          {needsFreshSignIn(save.error) ? <StepUpNotice /> : <InlineError title="The contacts were not saved" error={save.error} />}
           <Button type="submit" disabled={save.isPending || Object.keys(edits).length === 0}>
             {save.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Save aria-hidden />}
             Save contacts

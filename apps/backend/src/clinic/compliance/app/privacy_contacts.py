@@ -1,6 +1,7 @@
 """The hospital's DPO, grievance officer and breach contact (E02-S01-T02, T03, AC3, AC5; backend LLD 7.3).
 
-Every staff member may read them; the DPO and the chain admin change them. A role is replaced, never
+Every staff member may read them; the DPO and the chain admin change them after a fresh sign-in, and the
+change is mailed to the old DPO address as well as the new one. A role is replaced, never
 cleared: go-live needs a DPO email and a breach contact (`missing_contacts`, the 'Privacy contacts missing'
 item of the onboarding checklist and the branch go-live gate). The collection's ETag is one more than the
 sum of its rows' versions, which only grows because rows are never deleted here.
@@ -8,6 +9,7 @@ sum of its rows' versions, which only grows because rows are never deleted here.
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Final
 from uuid import uuid7
 
@@ -21,6 +23,7 @@ from clinic.compliance.domain.privacy import ContactRole, is_contact_role
 from clinic.compliance.infra.models import PrivacyContact
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
+from clinic.payments.app.common import require_fresh_sign_in
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import PreconditionFailed
 from clinic.shared.origin import Origin
@@ -49,10 +52,13 @@ class ContactsView:
 
 
 class PrivacyContacts:
-    def __init__(self, sessions: SessionSource, audit: AuditWriter, mail: PrivacyMail) -> None:
+    def __init__(
+        self, sessions: SessionSource, audit: AuditWriter, mail: PrivacyMail, *, step_up_max_age: timedelta
+    ) -> None:
         self._sessions = sessions
         self._audit = audit
         self._mail = mail
+        self._step_up_max_age = step_up_max_age
 
     async def read(self, principal: StaffPrincipal) -> ContactsView:
         principal.access.authorize(Permission.TENANT_READ, HOSPITAL)
@@ -69,10 +75,15 @@ class PrivacyContacts:
         principal.access.authorize(Permission.PRIVACY_CONTACTS_MANAGE, HOSPITAL)
         try:
             async with UnitOfWork(self._sessions, current_tenant()) as uow:
+                await require_fresh_sign_in(
+                    uow, principal, self._step_up_max_age, "Please sign in again to change the contacts."
+                )
                 rows = await _rows(uow.session, lock=True)
                 if _version(rows.values()) != expected_version:
                     raise PreconditionFailed()
                 before: dict[str, object] = {role: _image(row) for role, row in rows.items()}
+                # Read under the lock: the DPO being replaced hears of it too, so a takeover is not silent.
+                old_dpo = rows["dpo"].email if "dpo" in rows else None
                 changed = []
                 for role, contact in contacts.items():
                     row = rows.get(role)
@@ -111,7 +122,9 @@ class PrivacyContacts:
                             user_agent=origin.user_agent,
                         ),
                     )
-                    pending = await self._mail.prepare(uow, "privacy contacts", principal.display_name)
+                    pending = await self._mail.prepare(
+                        uow, "privacy contacts", principal.display_name, also_to=(old_dpo,)
+                    )
                 view = _view(rows)
         except IntegrityError as exc:  # another change added the same role meanwhile
             raise PreconditionFailed() from exc

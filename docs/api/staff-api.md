@@ -290,7 +290,7 @@ images only) and mailed to the DPO and the chain admins.
 | `GET /retention-policies` | `retention.manage` | Each category with its class, floor, default and period; `ETag` |
 | `PUT /retention-policies` | `retention.manage` | `{policies: [{data_category, period_days, action}]}`, `If-Match`, sign-in within 5 minutes; below the floor `422 RETENTION_BELOW_MINIMUM` with `data_category` and `minimum_days` (audit and security logs: 365); a changed rule goes back to `draft` until a dry run and the DPO enable it |
 | `GET /privacy-contacts` | any staff | DPO, grievance officer and breach contact; `ETag` |
-| `PUT /privacy-contacts` | `privacy_contacts.manage` | `{dpo?, grievance_officer?, breach_contact?}` each `{name, email, phone?, is_public}`, `If-Match`; only the roles given change and none can be cleared |
+| `PUT /privacy-contacts` | `privacy_contacts.manage` | `{dpo?, grievance_officer?, breach_contact?}` each `{name, email, phone?, is_public}`, `If-Match`; sign-in within 5 minutes (`STEP_UP_REQUIRED`); only the roles given change and none can be cleared; the change notice also goes to the DPO address it replaces |
 
 Go-live needs a DPO and a breach contact: until both are saved, `Compliance.checklist_items` reports the item
 `privacy_contacts` as blocked with "Privacy contacts missing".

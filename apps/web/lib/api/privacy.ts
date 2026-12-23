@@ -7,7 +7,7 @@ import { apiRequest, apiRequestWithEtag } from "./staff-client";
 /*
  * Privacy settings (E02-S01; backend LLD 7.3): notice wording per language, retention per data category and the
  * privacy contacts. Retention and contacts are saved with the ETag they were read at (`If-Match`); publishing
- * wording and changing retention need a sign-in within the last 5 minutes (STEP_UP_REQUIRED).
+ * wording, changing retention and changing the contacts need a sign-in within the last 5 minutes (STEP_UP_REQUIRED).
  */
 
 export const noticeKinds = ["privacy_notice", "consent_text", "recording_notice", "teleconsult_consent", "guardian_consent"] as const;
