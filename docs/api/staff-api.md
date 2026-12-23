@@ -295,6 +295,45 @@ images only) and mailed to the DPO and the chain admins.
 Go-live needs a DPO and a breach contact: until both are saved, `Compliance.checklist_items` reports the item
 `privacy_contacts` as blocked with "Privacy contacts missing".
 
+### Payments (Phase 2, E19; plan feature `F19`)
+
+Amounts are integer paise. Every route names its permission and the service checks it again with the caller's
+branch reach, so another branch's or tenant's record is `404`. Writes that start something take
+`Idempotency-Key`; writes to a versioned record take `If-Match` (`412` on a stale version, `428` without it).
+Gateway tokens and webhook secrets never leave the server.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `GET /payment-gateways` | `payments.gateways.manage` | Connected accounts with status and merchant name; no token |
+| `POST /payment-gateways/razorpay/connect` | `payments.gateways.manage` | Sign-in within 5 minutes; `{authorize_url}` |
+| `GET /payment-gateways/razorpay/callback` | `payments.gateways.manage` | The gateway's browser redirect: back to `/settings/payments` with `connected`, `failed` or `try_again`; never a problem |
+| `POST /payment-gateways/{id}/disconnect` | `payments.gateways.manage` | `If-Match`, sign-in within 5 minutes |
+| `GET /payment-rules`, `PUT /payment-rules` | `payments.rules.read`, `payments.rules.manage` | Hold 15-30 minutes, refund tiers, fallback, counter QR expiry, pay-to-confirm per branch department; `If-Match` on PUT; pay-to-confirm on an emergency department is `422 EMERGENCY_NOT_GATED` |
+| `POST /payment-intents` | `payments.collect` | `{appointment_id}`, `Idempotency-Key`; see below |
+| `GET /payment-intents`, `GET /payment-intents/{id}` | `payments.read` | `status` `open`, `paid`, `closed` or `all`, cursor pages; the detail has its payments and refunds and an `ETag` |
+| `POST /payment-intents/{id}/links` | `payments.collect` | Send the link again; `Idempotency-Key` |
+| `POST /payment-intents/{id}/cancel` | `payments.collect` | Ends an open request and cancels its link at the gateway |
+| `POST /counter-qr` | `payments.counter` | Single-use UPI QR for the visit's fee; `Idempotency-Key` |
+| `POST /payment-intents/{id}/external` | `payments.counter` | Cash or card taken on the HIS, with its receipt number |
+| `GET /payments/{id}/refund-quote` | `refunds.request` | What the hospital's refund rule allows for this payment now |
+| `GET /refund-requests` | `refunds.read` | Refunds by status, cursor pages |
+| `POST /refund-requests` | `refunds.request` | `{payment_id, reason_code, amount_paise?}`, `Idempotency-Key`; never to another account; over the capture `422 REFUND_EXCEEDS_CAPTURED` |
+| `POST /refund-requests/{id}/approve`, `.../reject` | `refunds.approve` | `If-Match`; not by the requester; approve needs sign-in within 5 minutes |
+| `GET /reconciliation/runs` | `reconciliation.manage` | Daily runs per gateway account: `completed`, `failed` (retrying hourly), `not_reconciled`; counts per category and open gaps |
+| `GET /reconciliation/runs/{id}/items` | `reconciliation.manage` | `status` `open`, `resolved` or `all`, optional `category`, cursor pages; each item has expected and gateway paise and `aged` (open over 2 working days) |
+| `GET /reconciliation/runs/{id}/items.csv` | `reconciliation.manage` | Every item of the run in INR; a formula-like cell is prefixed with `'` |
+| `POST /reconciliation/items/{id}/resolve` | `reconciliation.manage` | `{owner_staff_user_id, note}` (1-2000 visible characters), `If-Match`; audit `recon.resolve` with actor, owner and note |
+
+`POST /payment-intents` (E19-S02-AC1, AC2, AC6): the amount is the appointment's fee from the fee master, never
+a field of the request. A pay-to-confirm appointment (`pending_payment`) gets an intent of purpose
+`opd_pay_to_confirm` expiring with its hold. Answer `201 {intent, replayed}`; the same `Idempotency-Key` returns
+the same intent and link (`Idempotent-Replayed: true`), and the same key for another request is
+`409 IDEMPOTENCY_CONFLICT`. A visit without a fee is `422 VALIDATION_ERROR` (`nothing_to_pay`); one that is not
+waiting for a payment is `409 CONFLICT` (`not_payable`); no connected account is `409 GATEWAY_NOT_CONNECTED`.
+Enabling pay-to-confirm for an emergency department through `PUT /payment-rules` is `422 EMERGENCY_NOT_GATED`.
+The intent is committed before the gateway is called; the link is made after, with up to 3 attempts on the same
+reference. Only a verified capture marks it paid.
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 

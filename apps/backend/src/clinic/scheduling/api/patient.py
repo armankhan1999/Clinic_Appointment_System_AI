@@ -67,6 +67,15 @@ class BookingBody(RequestBody):
 
 
 @dataclass(frozen=True)
+class PaymentDueOut:
+    """Pay-to-confirm (E19-S02): what the patient pays before the hold ends; the link goes by message."""
+
+    intent_id: UUID
+    amount_paise: int
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
 class BookedOut:
     appointment_id: UUID
     reference: str
@@ -77,6 +86,7 @@ class BookedOut:
     doctor_name: str
     slot: TimeOut
     fee_paise: int | None
+    payment: PaymentDueOut | None = None  # set while the status is pending_payment
 
 
 def booking(request: Request) -> PatientBooking:
@@ -177,4 +187,7 @@ async def book(
         doctor_name=booked.slot.doctor_name,
         slot=_time(booked.slot),
         fee_paise=booked.fee_paise,
+        payment=None
+        if booked.payment is None
+        else PaymentDueOut(booked.payment.intent_id, booked.payment.amount_paise, booked.payment.expires_at),
     )

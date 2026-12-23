@@ -72,7 +72,17 @@ same as one that does not exist, and is audited as `security.idor_attempt`. Noth
 which the patient app sends only from its Confirm button.
 
 Answer `201`: `{ appointment_id, reference, status, person_name, relationship, date_of_birth, doctor_name,
-slot {branch_id, branch_name, start, end, time_zone}, fee_paise }`, so the confirmation names the person.
+slot {branch_id, branch_name, start, end, time_zone}, fee_paise, payment }`, so the confirmation names the person.
+
+Pay-to-confirm (E19-S02): in a department the hospital set to take payment first, `status` is `pending_payment`
+and `payment` is `{ intent_id, amount_paise, expires_at }`: the fee from the fee master (never the client's), and
+the end of the hold, after which the slot is released. The payment link is made after the booking commits and is
+sent to the patient by message; it is never in this answer. When the gateway does not make the link after 3
+attempts the hold is released at once and the answer is `status: hold_expired` with `payment: null` (the patient
+is told to try again). When the gateway cannot take payments now the hospital's fallback applies: `status:
+booked_pay_at_counter` (pay at the counter), or `503 PAYMENT_UNAVAILABLE` with nothing booked and a call-back
+offered. Only a verified gateway capture turns `pending_payment` into `booked`; a browser's return from the
+payment page changes nothing. Otherwise `payment` is `null`.
 A retry with the same key answers the same booking with `Idempotent-Replayed: true`; the same key with another
 body is `409 IDEMPOTENCY_CONFLICT`.
 
@@ -82,6 +92,7 @@ body is `409 IDEMPOTENCY_CONFLICT`.
 | `409 SLOT_UNAVAILABLE` | the time is not open: outside hours, on leave or a holiday, past or outside the window |
 | `409 LIMIT_REACHED` | the person's limits, counted per person: `reason` `max_upcoming` or `same_doctor_same_day` |
 | `503 HIS_UNAVAILABLE` | the branch's hospital system masters its slots and does not answer |
+| `503 PAYMENT_UNAVAILABLE` | the department takes payment first, the gateway cannot take it now and the hospital's fallback is Pause |
 
 `hold_id` (from `POST /slot-holds`) is required: the booking converts that hold. A used or lapsed hold is
 `409 HOLD_EXPIRED`. The family link is checked again inside the booking's transaction, so a person removed
