@@ -566,6 +566,10 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "key.table": Checked(1, "the constant EARLIER_KEYS"),
         "key.name": Checked(1, "the constant EARLIER_KEYS"),
     },
+    "migrations/tenant/versions/0042_payment_webhook_binding.py": {
+        "COLUMNS": Checked(1, "module constant: the column list of the gateway role's grant"),
+        "gateway": Checked(2, _CHECKED_NEWTABLES + "; the SchemaSet's gateway role"),
+    },
     "migrations/tenant/versions/0029_inbox_lookups.py": {
         "{s}": Checked(3, "_BODY and query templates, formatted with s=where.schema"),
         "{name}": Checked(1, "_BODY template, formatted with a key of the module constant FUNCTIONS"),

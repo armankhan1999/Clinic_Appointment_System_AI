@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.db.models import Appointment, Patient
 from clinic.domain.patients import first_name
 from clinic.patients.infra.models import AccountHolder, FamilyLink
+from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService
 from clinic.services.tickets import TicketService
 from clinic.shared.db import tenant_session
@@ -220,6 +221,7 @@ class PatientService:
                 appointment.cancelled_at = now
                 appointment.cancelled_by_kind = "patient"
                 appointment.cancel_reason = "Patient deleted their data"
+                await end_open_intents(session, appointment.id, actor="patient")  # E19
             # GAP-25: Telegram ID cleared too, so the sender is treated as a new user (E1-S4-AC3).
             patient.full_name = "Deleted patient"
             patient.phone = None

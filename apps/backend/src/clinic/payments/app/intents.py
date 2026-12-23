@@ -33,13 +33,13 @@ from clinic.identity.app.access import Place, Reach, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
 from clinic.payments.app.common import GatewayRunner, active_account, holder_for
+from clinic.payments.app.ending import end_intent, mark_cancel_pending
 from clinic.payments.app.ports import GatewayCallFailed, IntentRef
 from clinic.payments.contracts import MIN_PAISE, intent_created, request_hash
 from clinic.payments.domain.errors import PaymentRejected, PaymentUnavailable
 from clinic.payments.domain.state_machine import OPEN_INTENT
-from clinic.payments.infra.models import Payment, PaymentEvent, PaymentGatewayAccount, PaymentIntent, Refund
+from clinic.payments.infra.models import Payment, PaymentGatewayAccount, PaymentIntent, Refund
 from clinic.platform.app.entitlements import Entitlements
-from clinic.scheduling.infra.models import SlotHold
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
 from clinic.shared.api.pagination import CursorPage, Cursors
@@ -330,7 +330,9 @@ class Intents:
             if row is None:
                 raise NotFound("Payment request not found.")
             if row.status in OPEN_INTENT:
-                await end_intent(uow, row, "cancelled", self._audit, actor="staff", link_to_cancel=True)
+                await end_intent(
+                    uow.session, row, "cancelled", self._audit, actor="staff", link_to_cancel=True
+                )
             pending = row.link_cancel_pending_since is not None
         if pending:
             await self._cancel_link(ctx, intent_id)
@@ -399,7 +401,7 @@ class Intents:
                 if row.provider_link_id is None:
                     if row.create_attempts >= LINK_ATTEMPTS:
                         await end_intent(
-                            uow, row, "failed", self._audit, actor="system", link_to_cancel=unknown
+                            uow.session, row, "failed", self._audit, actor="system", link_to_cancel=unknown
                         )
                         await self._tell(uow, row, None, failed=True)
                     return None
@@ -566,7 +568,9 @@ class Intents:
                 if row is None or row.status not in OPEN_INTENT or row.expires_at > now:
                     continue  # paid or ended meanwhile
                 rows.append(row)
-                await end_intent(own, row, "expired", self._audit, actor="system", link_to_cancel=True)
+                await end_intent(
+                    own.session, row, "expired", self._audit, actor="system", link_to_cancel=True
+                )
                 await self._tell(own, row, None, failed=True)
                 if row.link_cancel_pending_since is not None:
                     pending.append(row.id)
@@ -595,62 +599,6 @@ class Intents:
         for intent_id in due:
             confirmed += 1 if await self._cancel_link(uow.context, intent_id) else 0
         return confirmed
-
-
-async def end_intent(
-    uow: UnitOfWork,
-    row: PaymentIntent,
-    status: Literal["expired", "cancelled", "failed"],
-    audit: AuditWriter,
-    *,
-    actor: str,
-    link_to_cancel: bool = False,
-) -> None:
-    """An open intent ends unpaid: a pay-to-confirm appointment's hold is released and its slot freed. With
-    `link_to_cancel`, its link is marked as still to be cancelled at the gateway, in this transaction. The
-    caller holds the appointment's lock, then the intent's (`lock_intent`)."""
-    session = uow.session
-    old = row.status
-    row.status = status
-    row.version += 1
-    if link_to_cancel:
-        # Also without a link id: its creation may be in flight, or timed out after the gateway made it.
-        await mark_cancel_pending(session, row)
-    session.add(
-        PaymentEvent(
-            payment_intent_id=row.id,
-            source="api_response",
-            event_type=f"intent.{status}",
-            old_status=old,
-            new_status=status,
-            occurred_at=await session.scalar(select(func.now())),
-        )
-    )
-    if row.purpose == "opd_pay_to_confirm" and row.appointment_id is not None:
-        await session.execute(
-            update(Appointment)
-            .where(Appointment.id == row.appointment_id, Appointment.status == "pending_payment")
-            .values(status="hold_expired", hold_expires_at=None)
-        )
-        await session.execute(
-            update(SlotHold)
-            .where(SlotHold.appointment_id == row.appointment_id, SlotHold.status == "active")
-            .values(
-                status="expired" if status == "expired" else "released",
-                release_reason="expired" if status == "expired" else "payment_failed",
-            )
-        )
-    await session.flush()
-    audit.write(
-        session,
-        AuditEntry(
-            action="payment.state_change",
-            entity_type="payment_intent",
-            entity_id=str(row.id),
-            patient_id=row.patient_id,
-            args={"intent_id": str(row.id), "from": old, "to": status, "actor": actor},
-        ),
-    )
 
 
 async def _refuse_live_intent(session: AsyncSession, appointment_id: uuid.UUID) -> None:
@@ -705,15 +653,6 @@ async def lock_intent(session: AsyncSession, intent_id: uuid.UUID) -> PaymentInt
         .execution_options(populate_existing=True)
     )
     return found
-
-
-async def mark_cancel_pending(session: AsyncSession, row: PaymentIntent) -> bool:
-    """Mark the intent's link as still to be cancelled at the gateway; True when it was not marked yet."""
-    if row.link_cancel_pending_since is not None:
-        return False
-    row.link_cancel_pending_since = await session.scalar(select(func.now()))
-    await session.flush()
-    return True
 
 
 async def _by_key(session: AsyncSession, key: str) -> PaymentIntent | None:

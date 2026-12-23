@@ -30,6 +30,7 @@ from clinic.domain.slots import format_time_12h
 from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
 from clinic.org.infra.models import Branch
 from clinic.patients.app.chain_record import branch_groups, group_of_slot, record_group_for, records_shared
+from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService, fingerprint
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -555,6 +556,7 @@ class StaffOpsService:
             appointment.cancelled_at = now
             appointment.cancelled_by_kind = "staff"
             appointment.cancel_reason = reason
+            await end_open_intents(session, appointment.id, actor="staff")  # E19: no payment for it
             patient = await session.get_one(Patient, appointment.patient_id)
             if patient.telegram_user_id is not None and patient.deleted_at is None:
                 queue_notice(

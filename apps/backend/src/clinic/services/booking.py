@@ -33,6 +33,7 @@ from clinic.domain.appointments import within_cutoff
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import DateWindow, Slot, booking_window
 from clinic.org.infra.models import Branch
+from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import ActorType, AuditService
 from clinic.services.availability import DoctorCalendar, Listing, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -561,6 +562,7 @@ class BookingService:
                 row.status = "cancelled"
                 row.cancelled_at = now
                 row.cancelled_by_kind = "patient"
+                await end_open_intents(session, appointment_id, actor="patient")  # E19: no payment for it
             self._audit_change(session, "appointment.cancel", appointment, code, patient_id)
             return ChangeOutcome(code, appointment, reference=appointment.reference)
 
@@ -607,6 +609,7 @@ class BookingService:
                     old.cancelled_by_kind = "patient"
                     old.cancel_reason = "Rescheduled by the patient"
                     await session.flush()
+                    await end_open_intents(session, appointment_id, actor="patient")  # E19: not for the old
                     new = Appointment(
                         ref=ref,
                         patient_id=patient_id,

@@ -55,6 +55,7 @@ class PaymentGatewayAccount(MutableRow, Base):
     revoked_at: Mapped[datetime | None]
     connected_by: Mapped[uuid.UUID | None]
     last_verified_at: Mapped[datetime | None]
+    connected_at: Mapped[datetime | None]  # the latest connection; older revocations are ignored
 
 
 class PaymentIntent(MutableRow, Base):

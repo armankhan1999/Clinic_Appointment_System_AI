@@ -18,6 +18,7 @@ Each applied change is a `payment_events` row and an audit `payment.state_change
 applied is skipped, so a replay from the dead-letter queue applies it exactly once.
 """
 
+import hashlib
 import uuid
 from datetime import date, datetime
 from typing import Final
@@ -28,9 +29,10 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from clinic.db.models import Appointment
+from clinic.db.models import Appointment, WebhookInbox
+from clinic.payments.app.ending import end_intent
 from clinic.payments.app.gateway_accounts import revoke_account
-from clinic.payments.app.intents import LIVE_INTENT, end_intent, lock_intent
+from clinic.payments.app.intents import LIVE_INTENT, lock_intent
 from clinic.payments.app.refunds import auto_refund, settle_refund
 from clinic.payments.domain.state_machine import (
     CaptureDecision,
@@ -81,15 +83,27 @@ class PaymentProcessor:
                 PaymentEvent.source == "webhook", PaymentEvent.provider_event_id == event.provider_event_id
             )
         )
-        if seen is not None:
+        if seen is not None or await _replayed(uow, item):
+            return "ignored"
+        account = await session.scalar(
+            select(PaymentGatewayAccount)
+            .where(
+                PaymentGatewayAccount.provider == PROVIDER,
+                PaymentGatewayAccount.merchant_account_id == event.account_ref,
+            )
+            .with_for_update()
+        )
+        if account is None or event.account_ref is None:
+            # The gateway process stores only bodies signed for the routed account; this names none of ours.
+            log.error("payment_event_account_unknown", provider_event_id=event.provider_event_id)
             return "ignored"
         if event.kind == "captured":
-            return await self._captured(uow, event, item.id)
+            return await self._captured(uow, event, item.id, account)
         if event.kind in ("refund_processed", "refund_failed"):
-            return await self._refund(uow, event)
+            return await self._refund(uow, event, account)
         if event.kind in ("link_expired", "link_cancelled"):
             intent = await _intent_for(uow, event)
-            if intent is None:
+            if intent is None or intent.gateway_account_id != account.id:
                 return "ignored"
             if intent.link_cancel_pending_since is not None:
                 intent.link_cancel_pending_since = None  # the gateway says the link can no longer be paid
@@ -97,7 +111,7 @@ class PaymentProcessor:
                 await session.flush()
                 return "processed"
             await end_intent(
-                uow,
+                session,
                 intent,
                 "expired" if event.kind == "link_expired" else "cancelled",
                 self._audit,
@@ -105,22 +119,16 @@ class PaymentProcessor:
             )
             return "processed"
         if event.kind == "authorization_revoked":
-            accounts = list(
-                await session.scalars(
-                    select(PaymentGatewayAccount)
-                    .where(
-                        PaymentGatewayAccount.provider == PROVIDER, PaymentGatewayAccount.status != "revoked"
-                    )
-                    .with_for_update()
-                )
-            )
-            # The endpoint's route names one tenant; its accounts at this gateway stop being used at once.
-            for account in accounts:
-                await revoke_account(uow, account, self._audit, source="gateway")
-            return "processed" if accounts else "ignored"
+            # Only the account the signed body names; a revocation from before its latest connection is old.
+            connected = account.connected_at or account.created_at
+            if account.status == "revoked" or event.occurred_at < connected:
+                log.warning("payment_revocation_ignored", gateway_account_id=str(account.id))
+                return "ignored"
+            await revoke_account(uow, account, self._audit, source="gateway")
+            return "processed"
         if event.kind == "failed":
             intent = await _intent_for(uow, event)
-            if intent is None:
+            if intent is None or intent.gateway_account_id != account.id:
                 return "ignored"
             # The patient may try again on the same link until it expires; only the event is kept.
             await _record_event(
@@ -129,10 +137,12 @@ class PaymentProcessor:
             return "processed"
         return "ignored"
 
-    async def _captured(self, uow: UnitOfWork, event: GatewayEvent, inbox_id: uuid.UUID) -> Outcome:
+    async def _captured(
+        self, uow: UnitOfWork, event: GatewayEvent, inbox_id: uuid.UUID, account: PaymentGatewayAccount
+    ) -> Outcome:
         session = uow.session
         intent = await _intent_for(uow, event)
-        if intent is None or event.provider_payment_id is None:
+        if intent is None or event.provider_payment_id is None or intent.gateway_account_id != account.id:
             log.error("payment_capture_unmatched", provider_event_id=event.provider_event_id)
             return "ignored"
         if event.amount_paise is None:
@@ -198,7 +208,8 @@ class PaymentProcessor:
         intent.link_cancel_pending_since = None  # the link was used: nothing is left to cancel
         intent.version += 1
         booked = await self._confirm(uow, intent, late=decision is CaptureDecision.LATE)
-        if not booked and decision is CaptureDecision.LATE:
+        if not booked:
+            # Paid for a visit we could not book (its slot went, or it was cancelled meanwhile): back in full.
             refund = await auto_refund(uow, payment, "auto_late_payment", self._audit)
             await _gap(uow, intent, payment, "paid_not_booked", event.occurred_at, refund_id=refund.id)
         await session.flush()
@@ -252,9 +263,10 @@ class PaymentProcessor:
         )
         return True
 
-    async def _refund(self, uow: UnitOfWork, event: GatewayEvent) -> Outcome:
+    async def _refund(self, uow: UnitOfWork, event: GatewayEvent, account: PaymentGatewayAccount) -> Outcome:
         session = uow.session
         refund = None
+        by_receipt = False
         if event.provider_refund_id is not None:
             refund = await session.scalar(
                 select(Refund).where(Refund.provider_refund_id == event.provider_refund_id).with_for_update()
@@ -266,8 +278,31 @@ class PaymentProcessor:
                 ours = None
             if ours is not None:
                 refund = await session.scalar(select(Refund).where(Refund.id == ours).with_for_update())
+                by_receipt = refund is not None
         if refund is None:
             raise RefundNotYetKnownError
+        payment = await session.get(Payment, refund.payment_id)
+        if (
+            payment is None
+            or payment.gateway_account_id != account.id
+            or event.amount_paise != refund.amount_paise
+            or event.provider_payment_id != payment.provider_payment_id
+            or (by_receipt and refund.provider_refund_id not in (None, event.provider_refund_id))
+        ):
+            # Not the refund we asked for: it stays unsettled, and finance sees the gateway's figures.
+            log.error("payment_refund_mismatch", refund_id=str(refund.id))
+            if payment is not None:
+                intent = await session.get_one(PaymentIntent, payment.payment_intent_id)
+                await _gap(
+                    uow,
+                    intent,
+                    payment,
+                    "refund_mismatch",
+                    event.occurred_at,
+                    refund_id=refund.id,
+                    actual_paise=event.amount_paise,
+                )
+            return "processed"
         await settle_refund(
             uow,
             refund,
@@ -278,6 +313,20 @@ class PaymentProcessor:
             provider_event_id=event.provider_event_id,
         )
         return "processed"
+
+
+async def _replayed(uow: UnitOfWork, item: InboxItem) -> bool:
+    """The same signed body arrived earlier under another event id: the id header is not signed."""
+    earlier = await uow.session.scalar(
+        select(WebhookInbox.id)
+        .where(
+            WebhookInbox.provider == item.provider,
+            WebhookInbox.payload_sha256 == hashlib.sha256(item.body).digest(),
+            WebhookInbox.id < item.id,
+        )
+        .limit(1)
+    )
+    return earlier is not None
 
 
 async def _intent_for(uow: UnitOfWork, event: GatewayEvent) -> PaymentIntent | None:
@@ -337,8 +386,10 @@ async def _gap(
     at: datetime,
     *,
     refund_id: uuid.UUID | None = None,
+    actual_paise: int | None = None,
 ) -> None:
-    """A reconciliation item for finance, in the run of the payment's business day."""
+    """A reconciliation item for finance, in the run of the payment's business day. `actual_paise` is the
+    gateway's figure when it is not the payment's own amount."""
     session = uow.session
     business_date: date = at.astimezone(BUSINESS_ZONE).date()
     await session.execute(
@@ -366,7 +417,7 @@ async def _gap(
             appointment_id=intent.appointment_id,
             provider_payment_id=payment.provider_payment_id,
             expected_paise=intent.amount_paise,
-            actual_paise=payment.amount_paise,
+            actual_paise=payment.amount_paise if actual_paise is None else actual_paise,
         )
     )
     await session.flush()

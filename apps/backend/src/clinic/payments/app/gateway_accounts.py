@@ -346,7 +346,7 @@ class GatewayAccounts:
         row.revoked_at = None
         row.connected_by = principal.user_id
         row.updated_by = principal.user_id
-        row.last_verified_at = self._clock()
+        row.last_verified_at = row.connected_at = self._clock()
         await session.flush()
         return row
 

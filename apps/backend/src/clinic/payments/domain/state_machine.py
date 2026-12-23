@@ -59,6 +59,7 @@ class GatewayEvent:
     amount_paise: int | None = None
     currency: str | None = None
     method: str | None = None
+    account_ref: str | None = None  # the merchant account the gateway signed it for (top-level account_id)
 
 
 class CaptureDecision(StrEnum):

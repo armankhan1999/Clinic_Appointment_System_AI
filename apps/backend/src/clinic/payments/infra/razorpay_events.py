@@ -12,6 +12,8 @@ Which events count:
 - `payment_link.expired` and `payment_link.cancelled` end the link; `refund.processed` and `refund.failed`
   settle a refund, matched by its id or by the receipt we sent (our refund id);
   `account.app.authorization_revoked` is the merchant disconnecting our app.
+- Every body names the merchant account it was sent for (top-level `account_id`): the gateway process refuses
+  one that is not the routed account's, and the processor acts only on that account.
 
 Not verified (backend LLD 10.9): the exact event names for QR codes and partner-app revocation, and whether a
 partner app's webhooks carry one secret per app or per merchant. Unknown events return None and are stored as
@@ -20,6 +22,7 @@ ignored.
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -53,7 +56,21 @@ def event_type_of(body: bytes) -> str | None:
     return found if isinstance(found, str) and 0 < len(found) <= 100 else None
 
 
+def account_of(body: bytes) -> str | None:
+    """The merchant account a body was sent for (its top-level `account_id`); None when it names none."""
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return None
+    return _text(doc.get("account_id")) if isinstance(doc, dict) else None
+
+
 def parse_event(body: bytes, headers: Mapping[str, str]) -> GatewayEvent | None:
+    found = _parse(body, headers)
+    return None if found is None else replace(found, account_ref=account_of(body))
+
+
+def _parse(body: bytes, headers: Mapping[str, str]) -> GatewayEvent | None:
     try:
         doc = json.loads(body)
     except ValueError as error:

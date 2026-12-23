@@ -187,6 +187,24 @@ class WebhookVerifier:
             raise self._signature_invalid(request, provider, reason)
         return body
 
+    async def body_to_verify(self, request: Request, provider: str) -> bytes:
+        """The raw body, for a provider whose secret belongs to the account the path names: the signature
+        header's shape is checked first (401), then the body is read (413). Nothing may act on the body
+        before `require_signature` passes."""
+        early = PROVIDERS[provider].received_signature(request.headers.getlist(PROVIDERS[provider].header))
+        if isinstance(early, Rejection):
+            raise self._signature_invalid(request, provider, early)
+        return await self.capped_body(request, provider)
+
+    def require_signature(
+        self, request: Request, provider: str, body: bytes, secrets: Sequence[SecretStr]
+    ) -> None:
+        """Raises WebhookRejectedError (401) unless one of the account's `secrets` signed `body`."""
+        scheme = PROVIDERS[provider]
+        reason = scheme.check(body, request.headers.getlist(scheme.header), secrets)
+        if reason is not None:
+            raise self._signature_invalid(request, provider, reason)
+
     async def body_with_secret(
         self, request: Request, provider: str, header: str, expected: Sequence[str]
     ) -> bytes:

@@ -926,6 +926,8 @@ class WebhookInbox(Base):
             postgresql_where=text("status IN ('received', 'failed')"),
         ),
         Index("ix_webhook_inbox_purge", "purge_after", postgresql_where=text("payload_ct IS NOT NULL")),
+        # A replayed payment body under another event id (E19-S03; revision 0042).
+        Index("ix_webhook_inbox_payload", "tenant_id", "provider", "payload_sha256"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()

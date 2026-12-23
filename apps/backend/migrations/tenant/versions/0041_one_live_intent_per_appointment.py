@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from alembic import op
 
 from clinic.db.unfinished import step_by_step
-from newtables import count_rows, refuse_data_loss, target
+from newtables import count_rows, has_column, refuse_data_loss, target
 from steps import Steps
 
 revision: str = "0041"
@@ -73,7 +73,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     where = target()
-    refuse_data_loss(revision, {"payment_intents": "link_cancel_pending_since IS NOT NULL"})
+    # A run that stopped part way may have dropped the column already.
+    if has_column(op.get_bind(), "payment_intents", "link_cancel_pending_since"):
+        refuse_data_loss(revision, {"payment_intents": "link_cancel_pending_since IS NOT NULL"})
     with step_by_step(op.get_context(), where.schema, "downgrade", revision, "0040"):
         steps = Steps(revision, "downgrade", where)
         steps.drop_index(INDEX)
