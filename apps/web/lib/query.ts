@@ -9,6 +9,7 @@ export const queryKeys = {
   session: ["session"] as const,
   clinicToday: ["clinic-today"] as const,
   schedule: (date: string) => ["schedule", date] as const,
+  queue: (branchId: string, doctorId: string) => ["queue", branchId, doctorId] as const,
   scheduleAll: ["schedule"] as const,
   attention: ["attention"] as const,
   moveTargets: (ticketId: string) => ["move-targets", ticketId] as const,

@@ -13,6 +13,7 @@ import {
   Inbox,
   KeyRound,
   Languages,
+  ListOrdered,
   LoaderCircle,
   LogOut,
   Menu,
@@ -52,6 +53,7 @@ type NavItem = { href: string; label: string; icon: LucideIcon; anyOf?: Permissi
 const DAILY: NavItem[] = [
   { href: "/", label: "Today", icon: CalendarDays, anyOf: ["appointments.read"] },
   { href: "/book", label: "Book appointment", icon: CalendarPlus, anyOf: ["appointments.book"] },
+  { href: "/queue", label: "OPD check-in", icon: ListOrdered, anyOf: ["appointments.arrive", "queue.read"] },
   { href: "/patients", label: "Patients and families", icon: UsersRound, anyOf: ["patients.search"] },
   { href: "/inbox", label: "Inbox", icon: Inbox, anyOf: ["conversations.read"] },
   { href: "/payments", label: "Payments", icon: CreditCard, anyOf: ["payments.read"] },

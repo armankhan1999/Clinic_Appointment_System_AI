@@ -7,6 +7,7 @@ import type { Session } from "@/lib/api/schemas";
 export type PermissionCode =
   | "analytics.read"
   | "answers.manage"
+  | "appointments.arrive"
   | "appointments.book"
   | "appointments.read"
   | "assistant.settings.manage"
@@ -37,6 +38,7 @@ export type PermissionCode =
   | "payments.rules.read"
   | "privacy_contacts.manage"
   | "profile.publish"
+  | "queue.read"
   | "refunds.approve"
   | "refunds.read"
   | "refunds.request"
