@@ -2979,8 +2979,8 @@
   "E01-S07-T04": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "83d5278",
-   "note": "Probed: other tenant 404, other record group 404, setting needs organisation.manage, blind index per tenant; tests in test_chain_record.py"
+   "commit": "da5d704",
+   "note": "Review fixes: walk-ins take the slot branch's record group; person paging by whole days (no time leak); tests pass on set g"
   },
   "E01-S07-T06": {
    "status": "done",
@@ -2989,10 +2989,10 @@
    "note": "AC1-AC5 automated in test_chain_record.py (set g, passed); Playwright patient-record.spec.ts written, run waits for dev migrations"
   },
   "E01-S06-T02": {
-   "status": "doing",
+   "status": "review",
    "date": "23 Dec 2026",
-   "commit": "d795d20",
-   "note": "Revision 0035 adds the emergency_escalation timer kind"
+   "commit": "da5d704",
+   "note": "Escalation timer (0035), escalated state and audit, ack cancels; POST /tickets/{id}/move with audit. Not connected: escalation SMS (no staff SMS sender or DLT template). No integration test yet"
   },
   "E10-S11-T06": {
    "status": "done",
@@ -3029,6 +3029,36 @@
    "date": "23 Dec 2026",
    "commit": "a34b04a",
    "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
+  },
+  "E01-S06-T01": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "da5d704",
+   "note": "AC1/AC5 branch scoping and 404 by id already in staff_ops; AC2 central queue (handoff.central_queue_id) not built"
+  },
+  "E01-S09-T01": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
+  },
+  "E01-S09-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
+  },
+  "E01-S09-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
+  },
+  "E01-S09-T05": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
   }
  },
  "log": [
@@ -4853,6 +4883,45 @@
    "status": "done",
    "commit": "b35118c",
    "note": "Security fix: an edit clears the Meta id; status events move submitted versions only (test on set h)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S07-T04"
+   ],
+   "status": "done",
+   "commit": "da5d704",
+   "note": "Review fixes: walk-ins take the slot branch's record group; person paging by whole days (no time leak); tests pass on set g"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T02"
+   ],
+   "status": "review",
+   "commit": "da5d704",
+   "note": "Escalation timer (0035), escalated state and audit, ack cancels; POST /tickets/{id}/move with audit. Not connected: escalation SMS (no staff SMS sender or DLT template). No integration test yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T01"
+   ],
+   "status": "doing",
+   "commit": "da5d704",
+   "note": "AC1/AC5 branch scoping and 404 by id already in staff_ops; AC2 central queue (handoff.central_queue_id) not built"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S09-T01",
+    "E01-S09-T02",
+    "E01-S09-T04",
+    "E01-S09-T05"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
   }
  ]
 }
