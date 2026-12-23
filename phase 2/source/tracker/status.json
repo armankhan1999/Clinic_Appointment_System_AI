@@ -3839,6 +3839,66 @@
    "date": "23 Dec 2026",
    "commit": "9b28ce8",
    "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E03-S07-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "dbf7225",
+   "note": "Scheduling side and patient Confirm step: POST/DELETE /slot-holds, 5-minute hold converted by the booking, one active hold per holder enforced by ux_slot_holds_booking_holder (rev 0040); booking and schema tests 141 passed on set g; booking.spec 8 passed."
+  },
+  "E06-S08-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f00f6e3",
+   "note": "Edit, removal and date of birth by OTP, desk corrections and change-request review; test_family_edit.py passed on set g. Not done: telling the holder of a decision (needs a channels message purpose)."
+  },
+  "E06-S08-T08": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f00f6e3",
+   "note": "Edit, removal and date of birth by OTP, desk corrections and change-request review; test_family_edit.py passed on set g. Not done: telling the holder of a decision (needs a channels message purpose)."
+  },
+  "E06-S08-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f00f6e3",
+   "note": "Patient /family change and remove with the code step; family.spec.ts and booking.spec.ts 12 passed. Vitest for the message mapping skipped per user 21 Dec 2026 (low-risk screen code)."
+  },
+  "E06-S08-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "f00f6e3",
+   "note": "Patient /family change and remove with the code step; family.spec.ts and booking.spec.ts 12 passed. Vitest for the message mapping skipped per user 21 Dec 2026 (low-risk screen code)."
+  },
+  "E06-S08-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "bf4a978",
+   "note": "Security review fixes: booking re-checks the family link in its own transaction (share lock); unlink closes the holder's waiting requests; approval refuses link_ended and record_changed; desk correction closes waiting requests. One integration test each, 6 passed on set g."
+  },
+  "E06-S08-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "bf4a978",
+   "note": "docs/api/patient-api.md and staff-api.md: family edit and removal, slot holds, change-request endpoints and the 409 reasons."
+  },
+  "E06-S08-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass. test_family_edit.py covers AC1 to AC5 in part (one slot-occupying status, no per-provider count check)."
+  },
+  "E06-S08-T09": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "0e7e793",
+   "note": "Staff /patients/change-requests with If-Match decisions; tsc, lint and build clean. Vitest skipped per user 21 Dec 2026. Live browser check waits for the dev DB to reach Phase 2 revisions (at 0006)."
+  },
+  "E06-S08-T10": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "0e7e793",
+   "note": "Staff /patients/change-requests with If-Match decisions; tsc, lint and build clean. Vitest skipped per user 21 Dec 2026. Live browser check waits for the dev DB to reach Phase 2 revisions (at 0006)."
   }
  },
  "log": [
@@ -6507,6 +6567,72 @@
    "status": "done",
    "commit": "e161872",
    "note": "Phase 1 PATCH /settings now raises tenant.settings_changed per section, drops the cache and bumps the version; test passes"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E03-S07-T01"
+   ],
+   "status": "done",
+   "commit": "dbf7225",
+   "note": "Scheduling side and patient Confirm step: POST/DELETE /slot-holds, 5-minute hold converted by the booking, one active hold per holder enforced by ux_slot_holds_booking_holder (rev 0040); booking and schema tests 141 passed on set g; booking.spec 8 passed."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T01",
+    "E06-S08-T08"
+   ],
+   "status": "done",
+   "commit": "f00f6e3",
+   "note": "Edit, removal and date of birth by OTP, desk corrections and change-request review; test_family_edit.py passed on set g. Not done: telling the holder of a decision (needs a channels message purpose)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T02",
+    "E06-S08-T03"
+   ],
+   "status": "done",
+   "commit": "f00f6e3",
+   "note": "Patient /family change and remove with the code step; family.spec.ts and booking.spec.ts 12 passed. Vitest for the message mapping skipped per user 21 Dec 2026 (low-risk screen code)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T04"
+   ],
+   "status": "done",
+   "commit": "bf4a978",
+   "note": "Security review fixes: booking re-checks the family link in its own transaction (share lock); unlink closes the holder's waiting requests; approval refuses link_ended and record_changed; desk correction closes waiting requests. One integration test each, 6 passed on set g."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T05"
+   ],
+   "status": "done",
+   "commit": "bf4a978",
+   "note": "docs/api/patient-api.md and staff-api.md: family edit and removal, slot holds, change-request endpoints and the 409 reasons."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T06"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass. test_family_edit.py covers AC1 to AC5 in part (one slot-occupying status, no per-provider count check)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S08-T09",
+    "E06-S08-T10"
+   ],
+   "status": "done",
+   "commit": "0e7e793",
+   "note": "Staff /patients/change-requests with If-Match decisions; tsc, lint and build clean. Vitest skipped per user 21 Dec 2026. Live browser check waits for the dev DB to reach Phase 2 revisions (at 0006)."
   }
  ]
 }
