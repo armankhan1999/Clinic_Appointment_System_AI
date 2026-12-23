@@ -28,6 +28,7 @@ from clinic.db.session import make_engine, make_session_factory
 from clinic.entrypoints.lifecycle import serve_http
 from clinic.entrypoints.startup import HOST, KEEP_ALIVE_SECONDS, load_settings, proxy_options
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
+from clinic.payments.api.webhooks import payment_hooks_router
 from clinic.shared.crypto import KeyUnavailableError, build_crypto
 from clinic.shared.db.readiness import database_probe
 from clinic.shared.health import Readiness, is_ready
@@ -99,6 +100,7 @@ def create_gateway_app(
     app.add_exception_handler(WebhookRejectedError, WebhookRejectedError.handler)
     if hooks is not None:
         app.include_router(hooks_router(hooks))
+        app.include_router(payment_hooks_router(hooks))
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:

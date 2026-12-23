@@ -40,8 +40,9 @@ from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
 
 log = structlog.get_logger(__name__)
 
-# Values of platform.channel_routes.channel that a message webhook resolves.
-type ChannelKind = Literal["whatsapp", "telegram", "sms"]
+# Values of platform.channel_routes.channel that a webhook resolves: messages, and a hospital's payment
+# gateway account (E19-S03).
+type ChannelKind = Literal["whatsapp", "telegram", "sms", "razorpay"]
 type TenantStatus = Literal["onboarding", "active", "suspended", "offboarding", "closed"]
 
 # How long an answer is reused, counted from the start of its query: an approved route change takes effect

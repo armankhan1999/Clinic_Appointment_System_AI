@@ -23,6 +23,7 @@ only, so the container can be deployed and checked.
 
 import argparse
 import asyncio
+import secrets
 import sys
 from collections.abc import Callable, Coroutine, Sequence
 from datetime import timedelta
@@ -34,6 +35,7 @@ from clinic.assistant.app.turns import AGENT_TURNS
 from clinic.assistant.wiring import chat_assistant
 from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
+from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import DbTarget, WorkerSettings
 from clinic.db.session import make_session_factory
 from clinic.entrypoints.jobs import TIMER_WORK, release_jobs
@@ -49,6 +51,7 @@ from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.payments.app.processing import PaymentProcessor
 from clinic.shared.crypto import build_crypto
 from clinic.shared.db import POOLED_ROUTE, DbRouter
 from clinic.shared.events import WEBHOOK_RECEIVED
@@ -67,8 +70,9 @@ log = structlog.get_logger(__name__)
 
 
 INBOX_QUEUE: Final = "inbox-messaging"
+PAYMENTS_INBOX_QUEUE: Final = "inbox-payments"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications", AGENT_TURNS, "events")
+RELEASE_QUEUES: Final = (INBOX_QUEUE, PAYMENTS_INBOX_QUEUE, "notifications", AGENT_TURNS, "events")
 
 
 def release_subscriptions(
@@ -96,6 +100,14 @@ def release_subscriptions(
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
+        ),
+        # Verified gateway events (E19-S03). Its audit rows carry no before or after state, so the hash key
+        # is never used.
+        Subscription(
+            "payments.inbox",
+            PAYMENTS_INBOX_QUEUE,
+            (WEBHOOK_RECEIVED,),
+            InboxHandler(crypto, {"razorpay": PaymentProcessor(SqlAuditWriter(secrets.token_bytes(32)))}),
         ),
         *channels.deliveries.subscriptions(),
         assistant.turns.subscription(),
