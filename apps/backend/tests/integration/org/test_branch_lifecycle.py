@@ -75,9 +75,19 @@ class Chain:
         return {row.code: row.status for row in rows}
 
 
-async def chain_of(hospitals: Hospitals, *, features: dict[str, int | None]) -> Chain:
+async def chain_of(
+    hospitals: Hospitals, *, features: dict[str, int | None], privacy_contacts: bool = True
+) -> Chain:
+    """North's chain admin; with the DPO and breach contacts compliance asks for before go-live by default."""
     for code, limit in features.items():
         await hospitals.entitle(hospitals.world.north, code, limit)
+    if privacy_contacts:
+        await hospitals.run(
+            hospitals.world.north,
+            "insert into privacy_contacts (role, name, email) values "
+            "('dpo', 'Data Officer', 'dpo@north.example'), "
+            "('breach_contact', 'Security Desk', 'security@north.example')",
+        )
     principal = await hospitals.principal("chain_admin")
     return Chain(hospitals, principal, hospitals.branches())
 
@@ -156,6 +166,18 @@ async def test_ac2_open_go_live_items_block_activation(hospitals: Hospitals) -> 
         {"item_code": "doctors_added", "status": "pending"},
         {"item_code": "payments_ready", "status": "blocked"},
     ]
+    assert (await chain.statuses())["hebbal"] == "setup"
+
+
+async def test_missing_privacy_contacts_block_go_live(hospitals: Hospitals) -> None:
+    """Security review: the gate also reads compliance's items, so a hospital with no DPO or breach contact
+    cannot take a branch live (E02-S01-AC3)."""
+    features: dict[str, int | None] = {"F1.chain": None, "limit.branches": 5}
+    chain = await chain_of(hospitals, features=features, privacy_contacts=False)
+    hebbal = await setup_branch(hospitals, "hebbal")
+    with pytest.raises(GoLiveChecklistIncomplete) as refused:
+        await chain.activate(hebbal)
+    assert refused.value.extensions["open_items"] == [{"item_code": "privacy_contacts", "status": "blocked"}]
     assert (await chain.statuses())["hebbal"] == "setup"
 
 

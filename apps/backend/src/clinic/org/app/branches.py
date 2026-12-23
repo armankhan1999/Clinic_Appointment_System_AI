@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clinic.compliance.contracts import Compliance
 from clinic.db.models import Appointment, Organisation
 from clinic.identity.app.access import HOSPITAL, Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
@@ -114,6 +115,7 @@ class Branches:
         self._sessions = sessions
         self._settings = settings
         self._entitlements = entitlements
+        self._compliance = Compliance()
         self._clock = clock
         self._security_log = security_log or log.warning
 
@@ -266,7 +268,8 @@ class Branches:
 
     async def activate(self, principal: StaffPrincipal, branch_id: UUID, origin: Origin) -> BranchView:
         """Go-live gate, then the facility limit, then the change, in one transaction under the tenant's root
-        row lock so that two activations cannot both pass the limit (E01-S02-AC2, AC3, AC6; P2-S07-AC4)."""
+        row lock so that two activations cannot both pass the limit (E01-S02-AC2, AC3, AC6; P2-S07-AC4).
+        The gate is the branch's open checklist rows plus the items compliance blocks (E02-S01-AC3)."""
         principal.access.authorize(Permission.ORGANISATION_MANAGE, HOSPITAL)
         limit = await self._entitlements.limit(BRANCH_LIMIT)
         ctx = current_tenant()
@@ -275,7 +278,7 @@ class Branches:
             row = await self._find(uow.session, principal, branch_id, origin, lock=True)
             if row.status == "active":
                 return view(row)
-            open_items = (
+            rows = (
                 await uow.session.execute(
                     select(OnboardingChecklistItem.item_code, OnboardingChecklistItem.status)
                     .where(
@@ -285,10 +288,14 @@ class Branches:
                     .order_by(OnboardingChecklistItem.item_code)
                 )
             ).all()
+            open_items = [{"item_code": code, "status": status} for code, status in rows] + [
+                {"item_code": item.item_code, "status": item.status}
+                for item in await self._compliance.checklist_items(uow.session)
+                if item.status == "blocked"
+            ]
             if open_items:
                 raise GoLiveChecklistIncomplete(
-                    f"{len(open_items)} go-live checklist items are still open.",
-                    open_items=[{"item_code": code, "status": status} for code, status in open_items],
+                    f"{len(open_items)} go-live checklist items are still open.", open_items=open_items
                 )
             active = await uow.session.scalar(
                 select(func.count()).select_from(Branch).where(Branch.status == "active")
