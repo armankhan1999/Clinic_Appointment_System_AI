@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.channels.app.outbound import Outbound
 from clinic.config import AppRoleSettings
 from clinic.payments.app.common import GatewayRunner
+from clinic.payments.app.finance_notice import FinanceNotice
 from clinic.payments.app.gateway_accounts import GatewayAccounts, OauthStates
 from clinic.payments.app.intents import Intents
 from clinic.payments.app.polling import IntentPoller
@@ -29,6 +30,7 @@ from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.services.availability import utc_now
 from clinic.shared.api.pagination import Cursors
 from clinic.shared.crypto import Crypto
+from clinic.shared.mail import MailSender
 from clinic.shared.ports import AuditWriter
 
 
@@ -59,10 +61,13 @@ def payment_services(
     *,
     step_up_max_age: timedelta,
     gateway: PaymentGateway | None = None,
+    mail: MailSender | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> PaymentServices:
-    """`secret` signs the OAuth states and the list cursors."""
+    """`secret` signs the OAuth states and the list cursors. `mail`, in the worker, sends the finance
+    managers' notices of the reconciliation and token-refresh jobs."""
     runner = GatewayRunner(gateway or payment_gateway(settings), crypto)
+    notice = None if mail is None else FinanceNotice(mail)
     entitlements = Entitlements(SqlEntitlementStore(sessions, settings.db_platform_schema))
     accounts = GatewayAccounts(
         sessions,
@@ -74,6 +79,7 @@ def payment_services(
         redirect_uri=settings.razorpay_oauth_redirect_uri,
         step_up_max_age=step_up_max_age,
         hooks_base_url=settings.hooks_base_url,
+        notice=notice,
         clock=clock,
     )
     intents = Intents(
@@ -97,6 +103,7 @@ def payment_services(
         audit,
         Cursors(secret, "reconciliation-runs"),
         Cursors(secret, "reconciliation-items"),
+        notice=notice,
         clock=clock,
     )
     return PaymentServices(runner, accounts, intents, refunds, rules, poller, reconciliation)

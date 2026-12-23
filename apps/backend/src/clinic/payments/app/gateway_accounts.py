@@ -50,6 +50,7 @@ from clinic.payments.app.common import (
     actor_of,
     require_fresh_sign_in,
 )
+from clinic.payments.app.finance_notice import FinanceNotice
 from clinic.payments.app.ports import GatewayCallFailed, GatewayCapabilities, GatewayTokens
 from clinic.payments.domain.errors import GatewayNotConnected, PaymentUnavailable
 from clinic.payments.infra.models import Payment, PaymentGatewayAccount, PaymentIntent, Refund
@@ -147,9 +148,11 @@ class GatewayAccounts:
         redirect_uri: str | None,
         step_up_max_age: timedelta,
         hooks_base_url: str | None = None,
+        notice: FinanceNotice | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._router = router
+        self._notice = notice
         self._runner = runner
         self._entitlements = entitlements
         self._audit = audit
@@ -285,13 +288,22 @@ class GatewayAccounts:
                 if not error.rejected:
                     log.warning("payments_gateway_refresh_deferred", gateway_account_id=str(row.id))
                     continue
-                await uow.session.execute(
-                    update(PaymentGatewayAccount)
-                    .where(PaymentGatewayAccount.id == row.id, PaymentGatewayAccount.version == row.version)
-                    .values(status="error", version=row.version + 1)
-                )
+                # Its own transaction, so the finance managers are mailed only once the account is marked.
+                async with uow.separate() as own:
+                    same = (PaymentGatewayAccount.id == row.id, PaymentGatewayAccount.version == row.version)
+                    marked = await own.session.execute(
+                        update(PaymentGatewayAccount)
+                        .where(*same)
+                        .values(status="error", version=row.version + 1)
+                        .returning(PaymentGatewayAccount.id)
+                    )
+                    notice = None
+                    if self._notice is not None and marked.first() is not None:
+                        notice = await self._notice.refresh_failed(own.session, row.branch_id)
                 # The alarm on this event pages SlotSense operations; bookings take the hospital's fallback.
                 log.error("payments_gateway_refresh_failed", gateway_account_id=str(row.id))
+                if self._notice is not None and notice is not None:
+                    await self._notice.send(notice)
                 continue
             changed = await uow.session.execute(
                 update(PaymentGatewayAccount)

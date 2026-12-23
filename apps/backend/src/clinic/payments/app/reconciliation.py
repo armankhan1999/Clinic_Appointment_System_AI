@@ -7,8 +7,8 @@ rows), outside any transaction, and matched against our records by `payments.dom
 row per account and day (`uq_reconciliation_runs_day`) holds the outcome. When the report cannot be read the
 run is `failed` and tried again at the next hourly run, six times; after that it is `not_reconciled` and
 `payments_reconciliation_not_reconciled` is logged at error, the line SlotSense operations alert on, while the
-finance manager sees the day as Not reconciled. A gateway without a report waits for its settlement file
-(E19-S08-T09).
+finance managers are mailed (`payments.app.finance_notice`) and see the day as Not reconciled. A gateway
+without a report waits for its settlement file (E19-S08-T09).
 
 The finance manager works each gap to closure: an owner and a note close it (`recon.resolve`, If-Match). An
 open gap older than two working days (Monday to Friday, less the hospital-wide holidays) is shown as aged. The
@@ -35,6 +35,7 @@ from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
 from clinic.org.infra.models import Branch, Holiday
 from clinic.payments.app.common import GatewayRunner, actor_of
+from clinic.payments.app.finance_notice import FinanceNotice, PendingNotice
 from clinic.payments.app.ports import GatewayCallFailed, SettlementLine
 from clinic.payments.domain.errors import PaymentUnavailable
 from clinic.payments.domain.reconciliation import (
@@ -124,9 +125,11 @@ class Reconciliation:
         runs: Cursors,
         items: Cursors,
         *,
+        notice: FinanceNotice | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._router = router
+        self._notice = notice
         self._runner = runner
         self._entitlements = entitlements
         self._audit = audit
@@ -197,6 +200,7 @@ class Reconciliation:
         return 1
 
     async def _failed(self, ctx: TenantContext, account_id: uuid.UUID, day: date, now: datetime) -> int:
+        pending: PendingNotice | None = None
         async with UnitOfWork(self._router, ctx) as uow:
             run = await _run_for(uow.session, account_id, day)
             if run.status in DONE:
@@ -221,7 +225,14 @@ class Reconciliation:
                 business_date=day.isoformat(),
                 attempts=run.attempts,
             )
-            return 1
+            if self._notice is not None:
+                branch_id = await uow.session.scalar(
+                    select(PaymentGatewayAccount.branch_id).where(PaymentGatewayAccount.id == account_id)
+                )
+                pending = await self._notice.not_reconciled(uow.session, branch_id, day, run.attempts)
+        if self._notice is not None and pending is not None:
+            await self._notice.send(pending)  # after the commit: the mail is a notice, the run row the record
+        return 1
 
     async def _match(
         self,

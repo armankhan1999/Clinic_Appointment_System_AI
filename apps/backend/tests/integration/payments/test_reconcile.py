@@ -1,6 +1,8 @@
 """E19-S08-T03: the daily run reads the day's report with the hospital's own token from 06:00 local, writes
 one item per gap, retries a report that is down hourly six times and then leaves the day Not reconciled; a
-gap closes with an owner and a note, audited as `recon.resolve` (E19-S08-AC1 to AC4)."""
+gap closes with an owner and a note, audited as `recon.resolve` (E19-S08-AC1 to AC4). A day left Not
+reconciled is mailed to the staff who manage the account's reconciliation, and to nobody else; a refused token
+refresh, to who may connect the account again (E19-S01-AC4)."""
 
 import os
 import uuid
@@ -9,17 +11,34 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
-from clinic.db.models import Appointment, AuditLog
+from clinic.db.models import Appointment, AuditLog, StaffUser
 from clinic.identity.app.access import Access, RoleGrant
-from clinic.payments.app.ports import GatewayCall, GatewayCapabilities, SettlementLine
+from clinic.identity.infra.models import Membership, Role, RolePermission
+from clinic.payments.app.finance_notice import FinanceNotice
+from clinic.payments.app.gateway_accounts import GatewayAccounts, OauthStates
+from clinic.payments.app.ports import (
+    GatewayCall,
+    GatewayCallFailed,
+    GatewayCapabilities,
+    GatewayTokens,
+    SettlementLine,
+)
 from clinic.payments.app.reconciliation import Reconciliation
-from clinic.payments.infra.models import Payment, PaymentIntent, ReconciliationItem, ReconciliationRun
+from clinic.payments.infra.models import (
+    Payment,
+    PaymentGatewayAccount,
+    PaymentIntent,
+    ReconciliationItem,
+    ReconciliationRun,
+)
 from clinic.shared.api.pagination import Cursors
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.errors import NotFound, PreconditionFailed
+from clinic.shared.mail import Mail
 from clinic.shared.tenancy import current_tenant
 
 from .test_payment_safety import AUDIT_KEY, FEE, Desk, Factory, Gateway, _entitlements, open_desk
@@ -47,7 +66,25 @@ class ReportGateway(Gateway):
         return self.report
 
 
-async def _recon(sessions: Factory) -> tuple[Desk, ReportGateway, Reconciliation]:
+class RefusingGateway(Gateway):
+    """The gateway refuses the refresh token: the merchant removed our app, or the token was revoked."""
+
+    async def refresh(self, refresh_token: SecretStr) -> GatewayTokens:
+        self._reach("refresh")
+        raise GatewayCallFailed("invalid_grant", rejected=True)
+
+
+class Mailbox:
+    def __init__(self) -> None:
+        self.mails: list[Mail] = []
+
+    async def send(self, mail: Mail) -> None:
+        self.mails.append(mail)
+
+
+async def _recon(
+    sessions: Factory, notice: FinanceNotice | None = None
+) -> tuple[Desk, ReportGateway, Reconciliation]:
     desk = await open_desk(sessions)
     gateway = ReportGateway()
     desk.runner.gateway = gateway
@@ -58,15 +95,34 @@ async def _recon(sessions: Factory) -> tuple[Desk, ReportGateway, Reconciliation
         SqlAuditWriter(AUDIT_KEY),
         Cursors(os.urandom(32), "reconciliation-runs"),
         Cursors(os.urandom(32), "reconciliation-items"),
+        notice=notice,
         clock=lambda: MORNING,
     )
     return desk, gateway, recon
 
 
-async def _paid_yesterday(sessions: Factory, desk: Desk, ref: str) -> uuid.UUID:
+async def _paid_yesterday(sessions: Factory, desk: Desk, ref: str, *, hours_later: int = 0) -> uuid.UUID:
+    """A paid intent and its capture. A visit holds one live intent (revision 0041), so `hours_later` > 0
+    books another visit of the same patient that many hours after the desk's."""
     async with sessions() as session:
         visit = await session.get(Appointment, desk.appointment_id)
         assert visit is not None
+        if hours_later:
+            later = timedelta(hours=hours_later)
+            visit = Appointment(
+                id=uuid.uuid7(),
+                patient_id=visit.patient_id,
+                doctor_id=visit.doctor_id,
+                branch_id=visit.branch_id,
+                department_id=visit.department_id,
+                start_time=visit.start_time + later,
+                end_time=visit.end_time + later,
+                status=visit.status,
+                source="staff",
+                fee_paise=visit.fee_paise,
+            )
+            session.add(visit)
+            await session.flush()
         intent = PaymentIntent(
             id=uuid.uuid7(),
             gateway_account_id=desk.account_id,
@@ -105,8 +161,8 @@ async def _job(recon: Reconciliation, sessions: Factory, now: datetime) -> int:
 async def test_the_run_starts_at_06_00_and_lists_each_gap_once(session_factory: Factory) -> None:
     desk, gateway, recon = await _recon(session_factory)
     await _paid_yesterday(session_factory, desk, "pay_matched")
-    await _paid_yesterday(session_factory, desk, "pay_short")
-    await _paid_yesterday(session_factory, desk, "pay_unseen")
+    await _paid_yesterday(session_factory, desk, "pay_short", hours_later=1)
+    await _paid_yesterday(session_factory, desk, "pay_unseen", hours_later=2)
     gateway.report = [
         SettlementLine("payment", "pay_matched", FEE),
         SettlementLine("payment", "pay_short", FEE - 100),
@@ -133,7 +189,9 @@ async def test_the_run_starts_at_06_00_and_lists_each_gap_once(session_factory: 
 async def test_a_report_that_stays_down_is_retried_six_times_then_not_reconciled(
     session_factory: Factory,
 ) -> None:
-    _, gateway, recon = await _recon(session_factory)
+    mailbox = Mailbox()
+    desk, gateway, recon = await _recon(session_factory, FinanceNotice(mailbox))
+    await _finance_managers(session_factory, desk)
     gateway.down = True
 
     ended = [await _job(recon, session_factory, MORNING + timedelta(hours=hour)) for hour in range(8)]
@@ -144,6 +202,70 @@ async def test_a_report_that_stays_down_is_retried_six_times_then_not_reconciled
     async with session_factory() as session:
         run = (await session.scalars(select(ReconciliationRun))).one()
     assert (run.status, run.attempts) == ("not_reconciled", 7)
+    # The hospital's account: its whole-hospital manager, not the branch's nor the department's.
+    assert [(mail.to, mail.subject) for mail in mailbox.mails] == [
+        ("fin-hospital@hospital.example", "Payments not reconciled: 23 Dec 2026")
+    ]
+
+
+async def test_a_refused_token_refresh_marks_the_account_and_mails_who_can_connect_it(
+    session_factory: Factory,
+) -> None:
+    desk = await open_desk(session_factory)
+    await _finance_managers(session_factory, desk, "payments.gateways.manage")
+    desk.runner.gateway = RefusingGateway()
+    mailbox = Mailbox()
+    accounts = GatewayAccounts(
+        session_factory,
+        desk.runner,
+        _entitlements(),
+        SqlAuditWriter(AUDIT_KEY),
+        OauthStates(os.urandom(32)),
+        platform_schema="unused",
+        redirect_uri=None,
+        step_up_max_age=timedelta(minutes=5),
+        notice=FinanceNotice(mailbox),
+    )
+
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        assert await accounts.refresh_due(job, datetime.now(UTC)) == 0
+
+    async with session_factory() as session:
+        assert await session.scalar(select(PaymentGatewayAccount.status)) == "error"
+    assert [(mail.to, mail.subject) for mail in mailbox.mails] == [
+        ("fin-hospital@hospital.example", "Payment gateway needs to be connected again")
+    ]
+
+
+async def _finance_managers(sessions: Factory, desk: Desk, permission: str = "reconciliation.manage") -> None:
+    async with sessions() as session:
+        visit = await session.get(Appointment, desk.appointment_id)
+        assert visit is not None
+        role = Role(id=uuid.uuid7(), code="finance_manager", name="Finance manager")
+        session.add(role)
+        await session.flush()
+        session.add(RolePermission(role_id=role.id, permission_code=permission))
+        for name, branch, department in (
+            ("hospital", None, None),
+            ("branch", visit.branch_id, None),
+            ("department", None, visit.department_id),
+        ):
+            person = StaffUser(
+                id=uuid.uuid7(),
+                username=f"fin-{name}",
+                display_name=f"Finance {name}",
+                email=f"fin-{name}@hospital.example",
+                password_hash="x",
+                role="admin",
+            )
+            session.add(person)
+            await session.flush()
+            session.add(
+                Membership(
+                    staff_user_id=person.id, role_id=role.id, branch_id=branch, department_id=department
+                )
+            )
+        await session.commit()
 
 
 async def test_a_gap_closes_with_an_owner_and_a_note_on_the_version_read(session_factory: Factory) -> None:

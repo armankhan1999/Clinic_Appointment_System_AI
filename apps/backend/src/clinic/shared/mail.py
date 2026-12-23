@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 
 import structlog
 
-from clinic.config import Settings
+from clinic.config import MailSettings
 from clinic.shared.observability import safe_exception_fields
 
 log = structlog.get_logger(__name__)
@@ -123,7 +123,7 @@ class NoMailSender:
         raise MailUnavailableError("no mail server is configured")
 
 
-def mail_sender(settings: Settings) -> MailSender:
+def mail_sender(settings: MailSettings) -> MailSender:
     sender = settings.platform_email_from
     if settings.smtp_host is not None and sender is not None:
         password = settings.smtp_password

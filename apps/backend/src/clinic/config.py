@@ -286,6 +286,51 @@ class AppRoleSettings(DatabaseSettings):
         return value
 
 
+class MailSettings(AppRoleSettings):
+    """The platform's transactional mail, for the api (sign-in codes, invitations) and the worker (notices to
+    staff, such as a day the payments could not be reconciled)."""
+
+    # The mail server for staff mail. Without SMTP_HOST, development writes each mail to LOCAL_MAIL_DIR
+    # instead and every other environment refuses to send (the api requires it in production).
+    smtp_host: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    platform_email_from: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
+    local_mail_dir: Path = LOCAL_MAIL_DIR
+
+    @field_validator("local_mail_dir")
+    @classmethod
+    def _mail_folder_is_absolute(cls, value: Path) -> Path:
+        if not value.is_absolute():
+            raise ValueError("must be a full path, or each program would look in its own working folder")
+        return value
+
+    @field_validator("platform_email_from")
+    @classmethod
+    def _sender_is_one_address(cls, value: str | None) -> str | None:
+        if value is not None and (value.count("@") != 1 or not value.isprintable()):
+            raise ValueError("must be one address, such as SlotSense AI <no-reply@example.com>")
+        return value
+
+    @field_validator("smtp_password")
+    @classmethod
+    def _smtp_password_is_not_a_placeholder(cls, value: SecretStr | None) -> SecretStr | None:
+        return None if value is None else _not_a_placeholder(value)
+
+    @model_validator(mode="after")
+    def _mail_is_consistent(self) -> Self:
+        if (self.smtp_username is None) != (self.smtp_password is None):
+            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD are set together or not at all")
+        if self.smtp_host is not None and self.platform_email_from is None:
+            raise ValueError("SMTP_HOST needs PLATFORM_EMAIL_FROM, the sender address")
+        if self.env == "production" and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY=none is refused when ENV=production: codes would travel in clear")
+        return self
+
+
 class GatewaySettings(DatabaseSettings):
     """The webhook gateway on the hooks host (backend LLD 6.8, 7.6, 11.2 "gateway")."""
 
@@ -310,7 +355,7 @@ def _known_queue(value: str) -> str:
     return queue_spec(value).name
 
 
-class WorkerSettings(AppRoleSettings):
+class WorkerSettings(MailSettings):
     """The worker: outbox relay and queue consumers (backend LLD 6.8, 8.4, 11.2 "worker")."""
 
     # The queues this worker consumes; `--queues` replaces the list. Empty: none.
@@ -387,7 +432,7 @@ class SchedulerSettings(AppRoleSettings):
         return self.model_copy(update={"db_host": self.db_direct_host, "db_port": self.db_direct_port})
 
 
-class Settings(AppRoleSettings):
+class Settings(MailSettings):
     db_migrator_password: SecretStr
     db_test_app_password: SecretStr
     # clinic_maintenance and its test twin create a tenant's root rows (scripts/seed.py); the API and the bot
@@ -413,17 +458,6 @@ class Settings(AppRoleSettings):
 
     # Keeps the Phase 1 username sign-in for tenant 1 until every account there has a work email (P3-S03).
     legacy_password_login: bool = True
-    # The mail server for staff sign-in codes and invitations. Without SMTP_HOST, development writes each mail
-    # to LOCAL_MAIL_DIR instead and every other environment refuses to send.
-    smtp_host: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
-    smtp_port: int = Field(default=587, ge=1, le=65535)
-    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
-    smtp_username: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
-    smtp_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
-    smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
-    platform_email_from: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
-    local_mail_dir: Path = LOCAL_MAIL_DIR
-
     # Where staff open the dashboard; the link of an invitation starts with it.
     staff_app_origin: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
     # A change that takes somebody's access away needs a sign-in with a code this many seconds ago or less.
@@ -441,39 +475,14 @@ class Settings(AppRoleSettings):
             raise ValueError("must not hold a username")
         return value
 
-    @field_validator("local_mail_dir")
-    @classmethod
-    def _mail_folder_is_absolute(cls, value: Path) -> Path:
-        if not value.is_absolute():
-            raise ValueError("must be a full path, or each program would look in its own working folder")
-        return value
-
-    @field_validator("platform_email_from")
-    @classmethod
-    def _sender_is_one_address(cls, value: str | None) -> str | None:
-        if value is not None and (value.count("@") != 1 or not value.isprintable()):
-            raise ValueError("must be one address, such as SlotSense AI <no-reply@example.com>")
-        return value
-
-    @field_validator("smtp_password")
-    @classmethod
-    def _smtp_password_is_not_a_placeholder(cls, value: SecretStr | None) -> SecretStr | None:
-        return None if value is None else _not_a_placeholder(value)
-
     @model_validator(mode="after")
     def _mail_is_complete(self) -> Settings:
-        if (self.smtp_username is None) != (self.smtp_password is None):
-            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD are set together or not at all")
-        if self.smtp_host is not None and self.platform_email_from is None:
-            raise ValueError("SMTP_HOST needs PLATFORM_EMAIL_FROM, the sender address")
         if self.env == "production" and self.smtp_host is None:
             raise ValueError("SMTP_HOST is required when ENV=production: staff sign in with an emailed code")
         if self.env == "production" and not (self.staff_app_origin or "").startswith("https://"):
             raise ValueError(
                 "STAFF_APP_ORIGIN with https is required when ENV=production: invitations link to it"
             )
-        if self.env == "production" and self.smtp_security == "none":
-            raise ValueError("SMTP_SECURITY=none is refused when ENV=production: codes would travel in clear")
         return self
 
     @field_validator("auth_secret")

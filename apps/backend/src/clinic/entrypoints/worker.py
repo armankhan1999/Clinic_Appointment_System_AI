@@ -60,6 +60,7 @@ from clinic.shared.db import POOLED_ROUTE, DbRouter
 from clinic.shared.events import WEBHOOK_RECEIVED
 from clinic.shared.jobs import Job, job_subscriptions
 from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.mail import mail_sender
 from clinic.shared.messaging.local_queue import LocalQueue
 from clinic.shared.messaging.producer import QueueProducer
 from clinic.shared.messaging.queue_table import QUEUES
@@ -113,6 +114,7 @@ def release_subscriptions(
                 channels.outbound,
                 secrets.token_bytes(32),
                 step_up_max_age=timedelta(0),
+                mail=mail_sender(settings),
             )
         )
     return subscriptions(
