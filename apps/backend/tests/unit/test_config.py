@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from clinic.config import DbTarget, SchemaSet, Settings
+from clinic.config import DbTarget, SchemaSet, Settings, WorkerSettings
 
 SECRET_TOKEN = "123456:secret-telegram-token-value"
 SECRET_KEY = "gemini-secret-key-value"
@@ -299,3 +299,11 @@ def test_maintenance_target_names_the_variable_that_is_missing(
     with pytest.raises(ValueError, match=f"^{variable} is not set") as caught:
         DbTarget.maintenance(settings, schema)
     assert "other-password-value" not in str(caught.value)
+
+
+def test_production_workers_refuse_the_free_tier_model_key() -> None:
+    """E10-S03-AC5 (ADR-213): the worker that runs patient turns never starts with the Developer API key."""
+    base = {"db_host": "db.example.test", "db_app_password": "made-up-app-password", "gemini_api_key": "k"}
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY is refused"):
+        WorkerSettings.model_validate({"env": "production", **base})
+    assert WorkerSettings.model_validate({"env": "test", **base}).gemini_api_key is not None

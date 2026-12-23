@@ -320,6 +320,16 @@ class WorkerSettings(AppRoleSettings):
     # Tenant 1's bot, which sends clinic notices (E4-S4, clinic.entrypoints.notices). Unset: none are sent.
     telegram_bot_token: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
 
+    @field_validator("gemini_api_key")
+    @classmethod
+    def _no_free_tier_in_production(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        # ADR-213, E10-S03-AC5: patient text never goes to the Developer API's free tier in production.
+        if value is not None and info.data.get("env") == "production":
+            raise ValueError(
+                "GEMINI_API_KEY is refused when ENV=production: patient turns use Vertex AI only"
+            )
+        return value
+
     @field_validator("local_object_dir")
     @classmethod
     def _local_objects_are_for_development(cls, value: Path | None, info: ValidationInfo) -> Path | None:
