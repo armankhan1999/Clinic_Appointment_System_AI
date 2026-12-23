@@ -4195,10 +4195,10 @@
    "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
   },
   "E19-S05-T03": {
-   "status": "todo",
+   "status": "doing",
    "date": "24 Dec 2026",
-   "commit": "a39d6a3",
-   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
+   "commit": "988d6f8",
+   "note": "Server draws the QR as SVG (qr_svg); counter-api.ts with SSE and 5 s polling still to build"
   },
   "E19-S06-T01": {
    "status": "todo",
@@ -8704,6 +8704,15 @@
    "status": "review",
    "commit": "1e77fec",
    "note": "SEC: go-live gate adds compliance's blocked items (privacy contacts); DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T03"
+   ],
+   "status": "doing",
+   "commit": "988d6f8",
+   "note": "Server draws the QR as SVG (qr_svg); counter-api.ts with SSE and 5 s polling still to build"
   }
  ]
 }
