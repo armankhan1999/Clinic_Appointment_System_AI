@@ -3935,6 +3935,90 @@
    "date": "23 Dec 2026",
    "commit": "cbe1b14",
    "note": "Five redaction points reviewed; finding closed: the chat output guard had no leak check (AI tasks did); added, plus Aadhaar scrub of knowledge-gap questions. Unit tests pass."
+  },
+  "E06-S01-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fcf2788",
+   "note": "backfill_account_holders in the migrate job (row-locked batches of 1,000, erasure-safe), dual write on the holder's own person, Phase 1 lookups via the blind index; test_backfill_account_holders.py passed on set g"
+  },
+  "E06-S01-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fcf2788",
+   "note": "Reviewed 23 Dec: FORCE RLS on 0013 tables, runtime role, AAD tenant|table|column|row, per-tenant blind-index key, counts-only logs, hide_parameters; erasure race found and fixed in fcf2788"
+  },
+  "E06-S01-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "0bdb959",
+   "note": "Runbook Database section: order, checks, downgrade window, dual write; linked from the release checklist Migrations gate"
+  },
+  "E06-S01-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs a staging environment (P1-S08-T01 deferred by the user, 15 Dec)"
+  },
+  "E06-S01-T07": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "AC1-AC4 covered by test_consent_patients_channels.py (0013 round trip, counts, null DOB) and test_backfill_account_holders.py; the AC5 staging check waits for staging (with T04)"
+  },
+  "E06-S01-T08": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Waits for E03-S08-T03 (Telegram adapter resolves users by account holder); Phase 1 lookups already match the blind index (fcf2788)"
+  },
+  "E06-S01-T09": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Waits for T08 and the 7-day migration gate (P1-S06-T03 deferred)"
+  },
+  "E06-S02-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "Add-member mutation with Idempotency-Key existed; PLAN_LIMIT_REACHED family_members now maps to the hospital-limit message. No packages/schemas package exists: the form's rules live in add-member-form.tsx with the backend's limits"
+  },
+  "E06-S02-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "docs/api/patient-api.md and staff-api.md"
+  },
+  "E06-S09-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "docs/api/patient-api.md and staff-api.md"
+  },
+  "E06-S10-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "docs/api/patient-api.md and staff-api.md"
+  },
+  "E06-S02-T06": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "API endpoints reviewed 23 Dec, no finding (holder from session, hospital-wide permission, exact notice version, audit without phone or OTP); the Flow handler part waits for E06-S02-T03"
+  },
+  "E06-S09-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "15ef61b",
+   "note": "Reviewed 23 Dec: search by blind-index equality, number only in the body, audit with ids only; desk family reads need a hospital-wide grant (branch grants get 403, fail closed); verbal consent records the witness and request id"
+  },
+  "E06-S02-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs the WhatsApp Flows endpoint of E03-S03-T01 (builder B's epic)"
   }
  },
  "log": [
@@ -6743,6 +6827,116 @@
    "status": "done",
    "commit": "cbe1b14",
    "note": "Five redaction points reviewed; finding closed: the chat output guard had no leak check (AI tasks did); added, plus Aadhaar scrub of knowledge-gap questions. Unit tests pass."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T03"
+   ],
+   "status": "done",
+   "commit": "fcf2788",
+   "note": "backfill_account_holders in the migrate job (row-locked batches of 1,000, erasure-safe), dual write on the holder's own person, Phase 1 lookups via the blind index; test_backfill_account_holders.py passed on set g"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T05"
+   ],
+   "status": "done",
+   "commit": "fcf2788",
+   "note": "Reviewed 23 Dec: FORCE RLS on 0013 tables, runtime role, AAD tenant|table|column|row, per-tenant blind-index key, counts-only logs, hide_parameters; erasure race found and fixed in fcf2788"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T06"
+   ],
+   "status": "done",
+   "commit": "0bdb959",
+   "note": "Runbook Database section: order, checks, downgrade window, dual write; linked from the release checklist Migrations gate"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T04"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs a staging environment (P1-S08-T01 deferred by the user, 15 Dec)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T07"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "AC1-AC4 covered by test_consent_patients_channels.py (0013 round trip, counts, null DOB) and test_backfill_account_holders.py; the AC5 staging check waits for staging (with T04)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T08"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for E03-S08-T03 (Telegram adapter resolves users by account holder); Phase 1 lookups already match the blind index (fcf2788)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S01-T09"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for T08 and the 7-day migration gate (P1-S06-T03 deferred)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T04"
+   ],
+   "status": "done",
+   "commit": "15ef61b",
+   "note": "Add-member mutation with Idempotency-Key existed; PLAN_LIMIT_REACHED family_members now maps to the hospital-limit message. No packages/schemas package exists: the form's rules live in add-member-form.tsx with the backend's limits"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T07",
+    "E06-S09-T07",
+    "E06-S10-T05"
+   ],
+   "status": "done",
+   "commit": "15ef61b",
+   "note": "docs/api/patient-api.md and staff-api.md"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T06"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "API endpoints reviewed 23 Dec, no finding (holder from session, hospital-wide permission, exact notice version, audit without phone or OTP); the Flow handler part waits for E06-S02-T03"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S09-T06"
+   ],
+   "status": "done",
+   "commit": "15ef61b",
+   "note": "Reviewed 23 Dec: search by blind-index equality, number only in the body, audit with ids only; desk family reads need a hospital-wide grant (branch grants get 403, fail closed); verbal consent records the witness and request id"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S02-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs the WhatsApp Flows endpoint of E03-S03-T01 (builder B's epic)"
   }
  ]
 }
