@@ -127,6 +127,47 @@ monitoring of P6-S01 and P6-S04. Until then, read the same signal from the logs.
    get the fixed menu with the staff button (guard `gate.ai_off`). Turn it back on once
    `agent_turn_completed` latencies are normal again.
 
+## Harmful AI output reported by a hospital
+
+E10-S10-AC4. Contain first, then investigate. Nothing here needs a deploy.
+
+1. **Switch the tenant's AI off.** An admin of that hospital (or the hospital's own admin on the phone with
+   us) opens Settings, AI assistant (`/settings/ai`) and switches it off with a reason; it asks for the second
+   factor again. The call is `POST /api/v1/assistant/kill-switch`, audited as `ai.kill_switch_changed`. Other
+   tenants are not affected.
+2. **Confirm menu mode.** Within 60 s every model call of that tenant is refused: turns end on the menu with
+   guard `gate.ai_off` and patients get the fixed menu with the staff button. Emergency
+   phrases, Flows and "Talk to staff" keep working. Staff reply drafts return `AI_DISABLED`.
+3. **Find the turn.** From the conversation the hospital names, read its `agent_runs` rows (tenant context
+   set): `started_at`, `graph_name`, `model`, `guard_outcome`, `input_message_id`. The prompt version is the
+   one the release runs (`CHAT_PROMPT` and `KNOWLEDGE_PROMPT` in `assistant/wiring.py`, each in
+   `assistant/prompts/changes.toml` with its evaluation run). Not recorded yet: `agent_runs.prompt_version_id`
+   and `langfuse_trace_id` stay empty until tracing is hosted (E10-S10-T02, deferred), so use the
+   `request_id` of the turn's log lines.
+4. **Roll back.** There is no per-tenant prompt pin: a tenant runs the release's prompt. Keep the tenant on
+   menu mode, add the bad reply as an evaluation case (`eval_cases`), and ship the fix as a new prompt version
+   through the evaluation gate. If the previous release did not show the fault, redeploy it for everyone.
+5. **Record the incident** in [`incident-response.md`](incident-response.md): tenant, conversation id (never
+   the text), times of report, switch-off and switch-on, the prompt version and the new eval case. Switch the
+   AI back on only after the new version passes.
+
+## Conversation checkpoints: prune and erasure
+
+E10-S08-AC3, AC4. The assistant keeps each conversation's LangGraph checkpoints, redacted text only, in the
+tenant schema for 30 days of handoff context (HLD RET-AI).
+
+| Step | When | How | Re-run |
+|---|---|---|---|
+| `checkpoints.prune` | daily 02:40, per tenant, queue `compliance`, maintenance role | `assistant/app/retention.py` `prune_checkpoints`: threads idle 30 days, batches of 500, at most 20 batches (10,000 threads) a run; a busy thread is skipped, not waited on | Safe: a second run finds nothing more to delete; the rest of a big backlog goes the next night |
+| Erasure of one conversation | inside the erasure request (E02-S07) | `delete_checkpoint_thread(session, thread_id)`, maintenance role, the tenant in context only | Safe: deleting a deleted thread changes nothing |
+
+- Metric: `assistant_checkpoint_threads_pruned_total`; the run's count and any failure are in
+  `platform.job_runs`, and a failed run is retried by the queue.
+- The app role cannot call either function (permission denied, SQLSTATE 42501); only the maintenance role
+  has EXECUTE (`tests/integration/test_tenant_policies.py`).
+- Not built yet: the erasure workflow (E02-S07) that calls `delete_checkpoint_thread`. Until it exists, an
+  erasure is done by an operator as the maintenance role with the conversation's thread id.
+
 ## Known issues on this PC
 
 | Symptom | Cause | Fix |
