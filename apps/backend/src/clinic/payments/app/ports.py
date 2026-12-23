@@ -85,6 +85,7 @@ class GatewayStatus:
     method: str | None = None
     captured_at: datetime | None = None
     link_expired: bool = False
+    link_ref: str | None = None  # the gateway's link for the reference, when it made one
 
 
 type RefundState = Literal["pending", "processed", "failed"]

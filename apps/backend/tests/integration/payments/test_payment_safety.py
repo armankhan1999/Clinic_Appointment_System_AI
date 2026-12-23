@@ -26,7 +26,14 @@ from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPri
 from clinic.payments.app.common import ACCESS_TOKEN, REFRESH_TOKEN, WEBHOOK_SECRET, GatewayRunner
 from clinic.payments.app.gateway_accounts import GatewayAccounts, OauthStates
 from clinic.payments.app.intents import IntentCreated, Intents
-from clinic.payments.app.ports import GatewayCall, GatewayCallFailed, GatewayLink, GatewayTokens, IntentRef
+from clinic.payments.app.ports import (
+    GatewayCall,
+    GatewayCallFailed,
+    GatewayLink,
+    GatewayStatus,
+    GatewayTokens,
+    IntentRef,
+)
 from clinic.payments.contracts import HoldDecision, PaymentHolds, request_hash
 from clinic.payments.domain.errors import GatewayNotConnected
 from clinic.payments.infra.local_gateway import LocalGateway
@@ -59,21 +66,37 @@ class Gateway(LocalGateway):
     def __init__(self) -> None:
         super().__init__()
         self.down = False
+        self.failing: set[str] = set()  # operations that time out while the rest answer
         self.calls: list[str] = []
+        self.links: dict[str, str] = {}  # our reference -> the link made for it
+        self.cancelled: set[str] = set()
+        self.hold: asyncio.Event | None = None  # keeps a link creation in flight
+        self.creating = asyncio.Event()
 
     def _reach(self, name: str) -> None:
         self.calls.append(name)
-        if self.down:
+        if self.down or name in self.failing:
             raise GatewayCallFailed("timeout", unknown=True)
 
     async def create_link(
         self, call: GatewayCall, intent: IntentRef, *, expire_by: datetime, upi_only: bool
     ) -> GatewayLink:
         self._reach("create_link")
-        return await super().create_link(call, intent, expire_by=expire_by, upi_only=upi_only)
+        self.creating.set()
+        if self.hold is not None:
+            await self.hold.wait()
+        link = await super().create_link(call, intent, expire_by=expire_by, upi_only=upi_only)
+        self.links[str(intent.intent_id)] = link.link_ref
+        return link
 
     async def cancel_link(self, call: GatewayCall, link_ref: str) -> None:
         self._reach("cancel_link")
+        self.cancelled.add(link_ref)
+
+    async def fetch_by_reference(self, call: GatewayCall, reference: str) -> GatewayStatus | None:
+        self._reach("fetch_by_reference")
+        link = self.links.get(reference)
+        return None if link is None else GatewayStatus(reference, paid=False, link_ref=link)
 
     async def revoke(self, call: GatewayCall) -> None:
         self._reach("revoke")
@@ -367,3 +390,41 @@ async def test_a_failed_link_cancel_blocks_a_new_intent_until_the_retry_succeeds
     second = await intents.create(cashier, desk.appointment_id, "fourth-request")
     assert second.intent.id != first.intent.id
     assert desk.gateway.calls.count("cancel_link") == 3
+
+
+async def test_a_cancel_racing_the_link_leaves_no_payable_link_and_blocks_a_new_intent(
+    session_factory: Factory,
+) -> None:
+    desk = await open_desk(session_factory)
+    intents, cashier = desk.intents(), desk.staff(COLLECTOR)
+    desk.gateway.hold = asyncio.Event()
+    desk.gateway.failing = {"cancel_link"}
+    creating = asyncio.create_task(intents.create(cashier, desk.appointment_id, "racing"))
+    await asyncio.wait_for(desk.gateway.creating.wait(), timeout=60)
+    [ended] = await _intents_of(session_factory, desk.appointment_id)
+
+    cancelled = await intents.cancel(cashier, ended.id)  # while the gateway is still making the link
+
+    assert (cancelled.status, cancelled.link_sent, cancelled.link_cancel_pending) == (
+        "cancelled",
+        False,
+        True,
+    )
+    desk.gateway.hold.set()
+    await creating
+    [row] = await _intents_of(session_factory, desk.appointment_id)
+    link = desk.gateway.links[str(row.id)]
+    assert (row.status, row.provider_link_id) == ("cancelled", link)
+    assert row.link_cancel_pending_since is not None
+    assert link not in desk.gateway.cancelled  # still payable at the gateway, so nothing new is asked for
+    with pytest.raises(Conflict) as blocked:
+        await intents.create(cashier, desk.appointment_id, "while-payable")
+    assert blocked.value.extensions["reason"] == "cancel_pending"
+
+    desk.gateway.failing = set()
+    async with UnitOfWork(session_factory, current_tenant()) as job:
+        assert await intents.retry_link_cancels(job, datetime.now(UTC)) == 1
+
+    assert link in desk.gateway.cancelled
+    after = await intents.create(cashier, desk.appointment_id, "after-confirmed")
+    assert after.intent.id != row.id
