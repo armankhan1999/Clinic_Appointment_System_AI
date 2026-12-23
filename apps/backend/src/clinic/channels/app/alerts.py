@@ -12,6 +12,7 @@ from typing import Final
 import structlog
 from sqlalchemy import select
 
+from clinic.channels.app.escalation import schedule_escalation
 from clinic.channels.infra.models import Conversation
 from clinic.db.models import EmergencyAlert
 from clinic.shared.db.unit_of_work import UnitOfWork
@@ -59,6 +60,7 @@ async def raise_emergency(
             created_at=now,
         )
     )
+    await schedule_escalation(uow, alert_id, conversation.branch_id, now)  # E01-S06-AC3
     uow.outbox.add(
         DomainEvent.of(
             EMERGENCY_DETECTED, alert_id, {"alert_id": alert_id, "conversation_id": conversation.id}

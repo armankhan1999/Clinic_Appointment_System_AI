@@ -32,7 +32,7 @@ from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Identifier, Instant, PatchBody, PlainText, QueryParams, RequestBody
+from clinic.shared.api.schemas import Identifier, IsoDate, PatchBody, PlainText, QueryParams, RequestBody
 from clinic.shared.tenancy import current_tenant
 
 router = APIRouter(route_class=StrictRoute, tags=["family"])
@@ -173,11 +173,11 @@ class PersonOut:
     phone_last4: str | None
     preferred_locale: str | None
     appointments: list[PersonAppointmentOut]
-    next_before: datetime | None
+    next_before: date | None
 
 
 class PersonQuery(QueryParams):
-    before: Instant | None = None  # the `next_before` of the newer page
+    before: IsoDate | None = None  # the `next_before` of the newer page: a day, never a time
 
 
 @router.get("/persons/{person_id}", openapi_extra=rate_class("R"))

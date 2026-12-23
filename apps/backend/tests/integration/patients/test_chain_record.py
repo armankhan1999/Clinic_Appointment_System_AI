@@ -6,13 +6,16 @@ group. South Hospital is another tenant with the same phone number.
 
 import uuid
 from dataclasses import replace
+from datetime import UTC, date, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.identity.app.access import Access
 from clinic.identity.app.staff_auth import Client, staff_context
-from clinic.patients.app.chain_record import CROSS_BRANCH_VIEWED, PersonRecord
+from clinic.patients.api.staff import PersonQuery
+from clinic.patients.app.chain_record import CROSS_BRANCH_VIEWED, PersonRecord, group_of_slot
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
@@ -185,3 +188,64 @@ async def test_a_branch_admin_cannot_turn_record_sharing_on(hospitals: Hospitals
         await hospitals.service().update_tenant(
             admin, 1, {"share_patient_record_across_branches": True}, Origin("203.0.113.9", "pytest")
         )
+
+
+async def test_a_walk_in_takes_the_record_group_of_the_branch_of_the_slot(hospitals: Hospitals) -> None:
+    """A person first registered by booking them belongs to the group of the roster's branch (E01-S07-AC1)."""
+    north, doctor = hospitals.world.north, uuid.uuid7()
+    await hospitals.run(north, "update branches set legal_entity_code = 'kor_llp' where code = 'koramangala'")
+    await hospitals.run(
+        north, "insert into doctors (id, name, specialty) values (:id, 'Dr. Rao', 'Ortho')", id=doctor
+    )
+    await hospitals.run(
+        north,
+        "insert into doctor_branches (doctor_id, branch_id) "
+        "values (:doctor, :koramangala), (:doctor, :whitefield)",
+        doctor=doctor,
+        koramangala=hospitals.ids["koramangala"],
+        whitefield=hospitals.ids["whitefield"],
+    )
+    await hospitals.run(
+        north,
+        "insert into doctor_schedules (doctor_id, weekday, start_time, end_time, branch_id) values "
+        "(:doctor, 0, '09:00', '13:00', :koramangala), (:doctor, 1, '09:00', '13:00', :whitefield)",
+        doctor=doctor,
+        koramangala=hospitals.ids["koramangala"],
+        whitefield=hospitals.ids["whitefield"],
+    )
+    monday, tuesday = datetime(2031, 1, 6, 4, 30, tzinfo=UTC), datetime(2031, 1, 7, 4, 30, tzinfo=UTC)
+    with tenant_scope(staff_context(north, uuid.uuid7())):
+        async with UnitOfWork(hospitals.factory, current_tenant()) as uow:
+            assert await group_of_slot(uow.session, doctor, monday) == "kor_llp"
+            assert await group_of_slot(uow.session, doctor, tuesday) == "default"
+            with pytest.raises(LookupError):
+                await group_of_slot(uow.session, doctor, monday.replace(hour=12))
+
+
+async def test_pages_end_at_whole_days_and_the_cursor_is_a_day(hospitals: Hospitals) -> None:
+    """A minimised appointment's time cannot be found by paging: the cursor is a hospital day only."""
+    north, ids, person = hospitals.world.north, hospitals.ids, uuid.uuid7()
+    await visits(hospitals, person)  # one at Whitefield on 6 Jan and one at Koramangala on 7 Jan
+    await hospitals.run(
+        north,
+        "insert into appointments (patient_id, doctor_id, branch_id, start_time, end_time, source, status) "
+        "select :person, doctor_id, branch_id, start_time - n * interval '1 day', "
+        "end_time - n * interval '1 day', 'staff', 'completed' "
+        "from appointments, generate_series(1, 60) as n "
+        "where patient_id = :person and branch_id = :whitefield",
+        person=person,
+        whitefield=ids["whitefield"],
+    )
+    record = PersonRecord(hospitals.factory, SqlAuditWriter(b"test-secret"))
+    desk = await hospitals.principal("front_desk_executive", "koramangala")
+    with tenant_scope(staff_context(north, desk.user_id)):
+        first = await record.view(desk, person, CLIENT)
+        assert first.next_before is not None
+        assert isinstance(first.next_before, date)
+        assert not isinstance(first.next_before, datetime)
+        second = await record.view(desk, person, CLIENT, before=first.next_before)
+    assert first.next_before in {each.on for each in first.appointments}
+    assert all(each.on < first.next_before for each in second.appointments)
+    assert len(first.appointments) + len(second.appointments) == 62
+    with pytest.raises(ValidationError):
+        PersonQuery.model_validate({"before": "2031-01-06T04:30:00+00:00"})

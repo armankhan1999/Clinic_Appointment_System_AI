@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from clinic.channels.app.escalation import cancel_escalation
 from clinic.db.models import (
     Appointment,
     Doctor,
@@ -26,7 +27,9 @@ from clinic.domain.patients import InvalidNameError, InvalidPhoneError, normalis
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_time_12h
 from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
-from clinic.services.audit import AuditService
+from clinic.org.infra.models import Branch
+from clinic.patients.app.chain_record import group_of_slot
+from clinic.services.audit import AuditService, fingerprint
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -364,7 +367,7 @@ class StaffOpsService:
         if not await self._doctor_exists(doctor_id, doctors_within(reach)):  # before a walk-in is registered
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor or patient not found.")
         if walk_in is not None:
-            patient_id = await self._create_walk_in(principal, *walk_in)
+            patient_id = await self._create_walk_in(principal, *walk_in, doctor_id=doctor_id, start=start)
         if patient_id is None:
             raise OperationRefusedError(ResultCode.VALIDATION_ERROR, "Choose a patient or enter a new one.")
         outcome = await self._booking.book(
@@ -393,8 +396,16 @@ class StaffOpsService:
             )
         return await self._appointment(outcome.appointment_id)
 
-    async def _create_walk_in(self, principal: StaffPrincipal, full_name: str, phone: str) -> UUID:
+    async def _create_walk_in(
+        self, principal: StaffPrincipal, full_name: str, phone: str, *, doctor_id: UUID, start: datetime
+    ) -> UUID:
         async with tenant_session(self._session_factory) as session:
+            try:  # the record group of the branch the slot is at (E01-S07-AC1)
+                group = await group_of_slot(session, doctor_id, start)
+            except LookupError:
+                raise OperationRefusedError(
+                    ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
+                ) from None
             if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
                 raise OperationRefusedError(
                     "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
@@ -405,6 +416,7 @@ class StaffOpsService:
                 consent_at=self._clock(),
                 consent_source="staff_verbal",
                 registered_via="staff",
+                record_group=group,
             )
             session.add(patient)
             await session.flush()
@@ -527,6 +539,45 @@ class StaffOpsService:
                 "resolved_at": ticket.resolved_at,
             }
 
+    async def move_ticket(
+        self, principal: StaffPrincipal, ticket_id: UUID, branch_id: UUID, reason: str
+    ) -> dict[str, Any]:
+        """E01-S06-AC4: an open ticket goes to another branch's queue with a reason. The reason is free text,
+        so the audit row keeps its hash only."""
+        principal.access.authorize(Permission.TICKETS_RESOLVE)
+        async with tenant_session(self._session_factory) as session:
+            ticket = await session.scalar(
+                select(HandoffTicket)
+                .where(HandoffTicket.id == ticket_id, _tickets_for(principal.access))
+                .with_for_update()
+            )
+            if ticket is None:
+                raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
+            target = await session.scalar(
+                select(Branch.id).where(Branch.id == branch_id, Branch.status == "active")
+            )
+            if target is None:
+                raise OperationRefusedError(ResultCode.NOT_FOUND, "Branch not found.")
+            if ticket.status != "open":
+                raise OperationRefusedError("CONFLICT", "Only an open ticket can be moved.")
+            if ticket.branch_id != branch_id:
+                before = ticket.branch_id
+                ticket.branch_id, ticket.work_queue_id = branch_id, None
+                self._audit(
+                    session,
+                    principal,
+                    "handoff.moved",
+                    {
+                        "ticket_id": str(ticket.id),
+                        "from_branch_id": str(before) if before else "not_chosen",
+                        "to_branch_id": str(branch_id),
+                        "reason_sha256": fingerprint({"reason": reason}),
+                    },
+                    "OK",
+                    ticket.patient_id,
+                )
+            return {"id": ticket.id, "status": ticket.status, "branch_id": ticket.branch_id}
+
     async def acknowledge_alert(self, principal: StaffPrincipal, alert_id: UUID) -> dict[str, Any]:
         principal.access.authorize(Permission.ALERTS_ACKNOWLEDGE)
         now = self._clock()
@@ -540,6 +591,7 @@ class StaffOpsService:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Alert not found.")
             if alert.acknowledged_at is None:
                 alert.acknowledged_by, alert.acknowledged_at = principal.user_id, now
+                await cancel_escalation(session, alert.id)  # E01-S06-AC3
                 self._audit(
                     session,
                     principal,

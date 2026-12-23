@@ -12,16 +12,16 @@ department (E01-S07-AC3, Proposed), and each such branch shown is audited (AC4).
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Final
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import Text, func, select
+from sqlalchemy import Text, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from clinic.db.models import Appointment, ClinicSettings, Doctor, Patient
+from clinic.db.models import Appointment, ClinicSettings, Doctor, DoctorSchedule, Patient
 from clinic.identity.app.access import Place, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
@@ -36,6 +36,7 @@ log = structlog.get_logger(__name__)
 
 DEFAULT_TIMEZONE: Final = "Asia/Kolkata"
 PAGE_SIZE: Final = 50
+DEFAULT_RECORD_GROUP: Final = "default"  # the hospital's primary legal entity (revision 0013's default)
 CROSS_BRANCH_VIEWED: Final = "patient.cross_branch_viewed"
 
 
@@ -48,6 +49,37 @@ async def record_group_for(session: AsyncSession, branch_id: UUID) -> str | None
     """The record group of a branch, or None for a branch this tenant does not have."""
     call = getattr(func, _schema(session)).record_group_for(branch_id, type_=Text())
     group: str | None = await session.scalar(select(call))
+    return group
+
+
+async def group_of_slot(session: AsyncSession, doctor_id: UUID, start: datetime) -> str:
+    """The record group of the branch where the doctor's roster has `start` (E01-S07-AC1), for a person first
+    registered by booking them. A Phase 1 roster names no branch: its one clinic is the default group. Raises
+    LookupError when no roster session covers `start`."""
+    zone = ZoneInfo(await session.scalar(select(ClinicSettings.timezone)) or DEFAULT_TIMEZONE)
+    local = start.astimezone(zone)
+    session_row = (
+        await session.execute(
+            select(DoctorSchedule.branch_id)
+            .where(
+                DoctorSchedule.doctor_id == doctor_id,
+                DoctorSchedule.weekday == local.weekday(),
+                DoctorSchedule.start_time <= local.time(),
+                DoctorSchedule.end_time > local.time(),
+                or_(DoctorSchedule.valid_from.is_(None), DoctorSchedule.valid_from <= local.date()),
+                or_(DoctorSchedule.valid_to.is_(None), DoctorSchedule.valid_to >= local.date()),
+            )
+            .order_by(DoctorSchedule.branch_id.is_(None))
+            .limit(1)
+        )
+    ).first()
+    if session_row is None:
+        raise LookupError("no roster session covers this slot")
+    if session_row.branch_id is None:
+        return DEFAULT_RECORD_GROUP
+    group = await record_group_for(session, session_row.branch_id)
+    if group is None:
+        raise LookupError("the roster names a branch this tenant does not have")
     return group
 
 
@@ -89,7 +121,7 @@ class PersonView:
     phone_last4: str | None
     preferred_locale: str | None
     appointments: tuple[PersonAppointment, ...]
-    next_before: datetime | None  # pass as `before` for the older page; None when this is the last
+    next_before: date | None  # a hospital day: pass as `before` for the older page; None on the last page
 
 
 class PersonRecord:
@@ -100,7 +132,7 @@ class PersonRecord:
         self._audit = audit
 
     async def view(
-        self, principal: StaffPrincipal, person_id: UUID, client: Client, *, before: datetime | None = None
+        self, principal: StaffPrincipal, person_id: UUID, client: Client, *, before: date | None = None
     ) -> PersonView:
         patients = principal.access.authorize(Permission.PATIENTS_READ)
         reads = principal.access.reach(Permission.APPOINTMENTS_READ)
@@ -133,14 +165,20 @@ class PersonRecord:
                 .outerjoin(Department, Department.id == Appointment.department_id)
                 .where(Appointment.patient_id == person_id)
                 .order_by(Appointment.start_time.desc(), Appointment.id.desc())
-                .limit(PAGE_SIZE + 1)
             )
             if before is not None:
-                query = query.where(Appointment.start_time < before)
+                query = query.where(Appointment.start_time < _midnight(before, zone))
             if same_group is not None:
                 query = query.where(Appointment.branch_id.in_(same_group))
-            rows = (await session.execute(query)).all()
-            page = rows[:PAGE_SIZE]
+            rows = (await session.execute(query.limit(PAGE_SIZE + 1))).all()
+            # Pages end at a whole day of the hospital's calendar and the cursor is that day, so paging never
+            # reveals the time of a minimised appointment (E01-S07-AC3).
+            last_day: date | None = None
+            page = rows
+            if len(rows) > PAGE_SIZE:
+                last_day = rows[PAGE_SIZE - 1].Appointment.start_time.astimezone(zone).date()
+                whole_day = query.where(Appointment.start_time >= _midnight(last_day, zone))
+                page = (await session.execute(whole_day)).all()
             doctors = await _doctor_names(session, {row.Appointment.doctor_id for row in page})
             shown: list[PersonAppointment] = []
             elsewhere: set[UUID] = set()
@@ -183,7 +221,6 @@ class PersonRecord:
                         user_agent=client.user_agent,
                     ),
                 )
-        more = len(rows) > PAGE_SIZE
         return PersonView(
             person.id,
             person.full_name or "",
@@ -192,8 +229,12 @@ class PersonRecord:
             person.phone_last4,
             person.preferred_locale,
             tuple(shown),
-            page[-1].Appointment.start_time if more and page else None,
+            last_day,
         )
+
+
+def _midnight(day: date, zone: ZoneInfo) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=zone)
 
 
 async def _doctor_names(session: AsyncSession, ids: Sequence[UUID] | set[UUID]) -> dict[UUID, str]:

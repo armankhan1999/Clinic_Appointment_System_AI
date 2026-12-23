@@ -21,7 +21,7 @@ from clinic.identity.app.patient_ports import HolderRef, HolderSummary
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.patient_otp import NotAMobileNumberError, last4, mobile_number
 from clinic.identity.domain.permissions import Permission
-from clinic.patients.app.chain_record import record_group_for
+from clinic.patients.app.chain_record import DEFAULT_RECORD_GROUP, record_group_for
 from clinic.patients.app.family import HOLDER_PHONE, Member, members_of
 from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.shared.crypto import Crypto, TenantKeys
@@ -30,8 +30,6 @@ from clinic.shared.errors import FieldProblem, NotFound, ValidationProblem
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.tenancy import current_tenant
 
-# The record group of every holder until chains share records by legal entity (E01-S07, R3).
-DEFAULT_RECORD_GROUP: Final = "default"
 # One number is one family per record group; Phase 1 records that share it are few. The cap keeps a
 # mistyped shared number (a hospital's own line, say) from returning a ward.
 SEARCH_LIMIT: Final = 20

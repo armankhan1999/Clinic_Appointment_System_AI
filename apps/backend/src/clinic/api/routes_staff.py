@@ -229,6 +229,20 @@ async def resolve_ticket(ticket_id: UUID, principal: TicketResolver, api: Api) -
     return await api.ops.resolve_ticket(principal, ticket_id)
 
 
+class MoveTicketIn(RequestBody):
+    branch_id: Identifier
+    reason: PlainText = Field(min_length=3, max_length=500)
+
+
+@router.post("/tickets/{ticket_id}/move")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def move_ticket(
+    ticket_id: UUID, body: MoveTicketIn, principal: TicketResolver, api: Api
+) -> dict[str, Any]:
+    """E01-S06-AC4: to another branch's queue, with a reason."""
+    return await api.ops.move_ticket(principal, ticket_id, body.branch_id, body.reason)
+
+
 @router.post("/alerts/{alert_id}/acknowledge")
 @endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def acknowledge_alert(alert_id: UUID, principal: AlertAcknowledger, api: Api) -> dict[str, Any]:

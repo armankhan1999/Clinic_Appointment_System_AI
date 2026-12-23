@@ -11,6 +11,7 @@ from datetime import time
 from typing import Final
 
 from clinic.channels.app.delivery import release_held
+from clinic.channels.app.escalation import EmergencyEscalation
 from clinic.channels.app.inbox import HandoffSla
 from clinic.services.notifications import queue_due
 from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
@@ -18,7 +19,10 @@ from clinic.shared.messaging.purge import purge_consumed, purge_outbox
 from clinic.shared.timers import Timers, TimerWork, purge_ended
 
 # The work of each kind of one-off timer (revision 0004's kinds); a feature adds its own.
-TIMER_WORK: Final[Mapping[str, TimerWork]] = {"handoff_sla": HandoffSla()}
+TIMER_WORK: Final[Mapping[str, TimerWork]] = {
+    "handoff_sla": HandoffSla(),
+    "emergency_escalation": EmergencyEscalation(),
+}
 
 
 def release_jobs(timers: Timers) -> tuple[Job, ...]:
