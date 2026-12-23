@@ -76,7 +76,7 @@ type Closer = Callable[[], Coroutine[Any, Any, None]]
 
 
 # The chat reuses the evaluated Phase 1 booking prompt and its eight tools until the Phase 2 routes ship.
-CHAT_PROMPT: Final = ("booking", 1)
+CHAT_PROMPT: Final = ("booking", 2)
 KNOWLEDGE_PROMPT: Final = ("knowledge", 1)
 
 

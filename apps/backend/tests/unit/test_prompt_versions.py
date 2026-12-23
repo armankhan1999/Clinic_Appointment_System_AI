@@ -35,6 +35,7 @@ TOOLS = build_registry().specs
 # What the chat sends with each prompt: Phase 1's tools and the knowledge subgraph's.
 CHAT_TOOLS = chat_registry().specs
 V1 = "booking/v001.md"
+V2 = "booking/v002.md"
 PROMPT_FILE = """+++
 task = "patient_turn"
 temperature = 0.2
@@ -62,7 +63,7 @@ def test_the_prompt_is_filled_from_the_tenants_settings_and_names_its_version() 
     )
     assert VIEW.phone in prompt.text
     assert "$" not in prompt.text
-    assert (prompt.version_id, prompt.temperature) == ("booking.v001", 0.2)
+    assert (prompt.version_id, prompt.temperature) == ("booking.v002", 0.2)
 
 
 # ---- what makes a new version ----------------------------------------------------------------------
@@ -85,12 +86,12 @@ def edit(path: Path, old: str, new: str) -> None:
 @pytest.mark.parametrize(
     ("file", "old", "new", "expected"),
     [
-        (V1, "Politely decline", "Decline", "booking v001 changed after it was logged: make it v002 instead"),
+        (V1, "Politely decline", "Decline", "booking v001 changed after it was logged: make it v003 instead"),
         (
             V1,
             "temperature = 0.2",
             "temperature = 0.3",
-            "booking v001 changed after it was logged: make it v002 instead",
+            "booking v001 changed after it was logged: make it v003 instead",
         ),
         (
             "routing.models/v001.toml",
@@ -125,7 +126,7 @@ def test_changing_a_tool_needs_a_new_prompt_version(changed: ToolSpec[Any]) -> N
     tools = [changed, *TOOLS[1:]]
     # list_doctors is in both prompts that name it (the knowledge subgraph finds a doctor for get_fee).
     assert change_log_problems(tools) == [
-        "a tool of booking v001 changed: add v002 and run the evaluation suite",
+        "a tool of booking v002 changed: add v003 and run the evaluation suite",
         "a tool of knowledge v001 changed: add v002 and run the evaluation suite",
     ]
 
@@ -134,26 +135,26 @@ def test_a_new_version_needs_an_entry_with_its_author_and_evaluation_run(
     files: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """P6-S05-AC1 from edit to merge: new file, refused; logged, accepted under its new version id."""
-    (files / "booking/v002.md").write_text((files / V1).read_text(encoding="utf-8"), encoding="utf-8")
-    edit(files / "booking/v002.md", "Politely decline", "Decline")
-    assert change_log_problems(CHAT_TOOLS, files) == [f"booking v002 has no entry in {CHANGE_LOG}"]
+    (files / "booking/v003.md").write_text((files / V2).read_text(encoding="utf-8"), encoding="utf-8")
+    edit(files / "booking/v003.md", "Politely decline", "Decline")
+    assert change_log_problems(CHAT_TOOLS, files) == [f"booking v003 has no entry in {CHANGE_LOG}"]
 
     added = ["--author", 'Asha "QA" Rao', "--eval-run", "AEV-PROD-08", "--summary", "Shorter refusal"]
-    assert log_prompt_change.main(["booking", "2", *added], files=files) == 0
-    assert "logged booking v002" in capsys.readouterr().out
+    assert log_prompt_change.main(["booking", "3", *added], files=files) == 0
+    assert "logged booking v003" in capsys.readouterr().out
 
     assert change_log_problems(CHAT_TOOLS, files) == []
     entry = read_change_log(files)[-1]
-    assert (entry.key, entry.version, entry.eval_run) == ("booking", 2, "AEV-PROD-08")
+    assert (entry.key, entry.version, entry.eval_run) == ("booking", 3, "AEV-PROD-08")
     assert (entry.author, entry.summary) == ('Asha "QA" Rao', "Shorter refusal")
-    assert (entry.file_sha256, entry.content_sha256) == hashes("booking", 2, CHAT_TOOLS, files)
+    assert (entry.file_sha256, entry.content_sha256) == hashes("booking", 3, CHAT_TOOLS, files)
 
 
 def test_a_tool_change_is_settled_by_the_new_version_alone(files: Path) -> None:
     """The old version stays in the image for a rollback; its entry is history and is not rewritten."""
-    shutil.copy(files / V1, files / "booking/v002.md")
+    shutil.copy(files / V2, files / "booking/v003.md")
     added = ["--author", "Asha", "--eval-run", "pending", "--summary", "Same text, new tools"]
-    assert log_prompt_change.main(["booking", "2", *added], files=files) == 0
+    assert log_prompt_change.main(["booking", "3", *added], files=files) == 0
     log = files / CHANGE_LOG
     entries = tomllib.loads(log.read_text(encoding="utf-8"))["change"]
     edit(log, entries[0]["content_sha256"], "0" * 64)
@@ -163,9 +164,9 @@ def test_a_tool_change_is_settled_by_the_new_version_alone(files: Path) -> None:
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        (["booking", "1"], "the next version of booking to log is 2, not 1"),
-        (["booking", "3"], "the next version of booking to log is 2, not 3"),
-        (["booking", "2"], "booking has no version 2"),
+        (["booking", "2"], "the next version of booking to log is 3, not 2"),
+        (["booking", "4"], "the next version of booking to log is 3, not 4"),
+        (["booking", "3"], "booking has no version 3"),
         (["router", "1"], "router has no version 1"),
     ],
 )
@@ -219,6 +220,6 @@ def test_the_bot_does_not_start_when_the_prompt_and_the_tools_differ(monkeypatch
     """The version was evaluated with exactly the tools its front matter names."""
     monkeypatch.setattr("clinic.runtime.build_registry", lambda: ToolRegistry(TOOLS[1:]))
     with pytest.raises(
-        PromptError, match=r"booking\.v001 and the tool registry differ in \['list_doctors'\]"
+        PromptError, match=r"booking\.v002 and the tool registry differ in \['list_doctors'\]"
     ):
         build_bot_runtime(make_settings())

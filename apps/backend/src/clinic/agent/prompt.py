@@ -8,7 +8,7 @@ from clinic.domain.slots import format_date_long
 from clinic.services.clinic_settings import ClinicSettingsView
 
 # Per-tenant rollouts (P6-S05-T02) replace this constant with the version the tenant is on.
-ACTIVE_PROMPT = load_prompt("booking", 1)
+ACTIVE_PROMPT = load_prompt("booking", 2)
 
 
 @dataclass(frozen=True)
