@@ -120,8 +120,10 @@ class OtherArgs(BaseModel):
 )
 def test_changing_a_tool_needs_a_new_prompt_version(changed: ToolSpec[Any]) -> None:
     tools = [changed, *TOOLS[1:]]
+    # list_doctors is in both prompts that name it (the knowledge subgraph finds a doctor for get_fee).
     assert change_log_problems(tools) == [
-        "a tool of booking v001 changed: add v002 and run the evaluation suite"
+        "a tool of booking v001 changed: add v002 and run the evaluation suite",
+        "a tool of knowledge v001 changed: add v002 and run the evaluation suite",
     ]
 
 

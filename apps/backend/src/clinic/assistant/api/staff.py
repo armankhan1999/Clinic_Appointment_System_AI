@@ -19,6 +19,7 @@ from clinic.assistant.wiring import StaffAssistant
 from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
+from clinic.knowledge.api.answers import router as answers_router
 from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
@@ -26,6 +27,8 @@ from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import ClockTime, IsoDate, PlainText, QueryParams, RequestBody
 
 router = APIRouter(tags=["assistant"], route_class=StrictRoute)
+# Approved answers (E10-S12-T03) are served with the assistant's staff routes, from its services.
+router.include_router(answers_router)
 
 AssistantManager = Annotated[StaffPrincipal, requires(Permission.ASSISTANT_SETTINGS_MANAGE)]
 UsageReader = Annotated[StaffPrincipal, requires(Permission.ASSISTANT_USAGE_READ)]

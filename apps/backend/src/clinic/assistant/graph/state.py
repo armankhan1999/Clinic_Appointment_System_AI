@@ -24,6 +24,15 @@ class Pending(TypedDict):
     expires_at: str  # ISO 8601, UTC
 
 
+class Offer(TypedDict):
+    """Choices a code-rendered list offered as buttons (E10-S01-T03): ids and ISO times only."""
+
+    token: str
+    kind: str  # slot
+    options: list[dict[str, str]]
+    expires_at: str  # ISO 8601, UTC
+
+
 def keep_last_exchanges(current: list[Exchange] | None, new: list[Exchange] | None) -> list[Exchange]:
     """The reducer of `exchanges`: a turn appends its exchange; only the last ten stay."""
     return [*(current or []), *(new or [])][-MAX_EXCHANGES:]
@@ -32,6 +41,8 @@ def keep_last_exchanges(current: list[Exchange] | None, new: list[Exchange] | No
 class AssistantState(TypedDict, total=False):
     exchanges: Annotated[list[Exchange], keep_last_exchanges]
     pending: Pending | None
+    offer: Offer | None
+    route: str | None  # the last turn's subgraph: a message no rule routes continues there
     language: str
     # This turn: a button payload, fixed button rows and how the turn ended; never the patient's words
     action: str | None

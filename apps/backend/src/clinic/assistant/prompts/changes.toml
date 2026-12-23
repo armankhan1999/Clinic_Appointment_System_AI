@@ -30,3 +30,13 @@ author = "Claude"
 date = 2026-12-19
 eval_run = "pending"
 summary = "Adds the draft and summary routes of AiTasks (flash-lite, sent once); patient_turn unchanged"
+
+[[change]]
+key = "knowledge"
+version = 1
+file_sha256 = "d96eceab6bde16780859b799425f7ae9b3d2d7d08edaa0c38ac383b88e43b500"
+content_sha256 = "74bce5ff822a65c2f9f0a82fe8c11b698dea695952212ce5976b5a61f0619860"
+author = "Claude"
+date = 2026-12-23
+eval_run = "pending"
+summary = "Knowledge subgraph: approved answers first, then search_knowledge passages with code-rendered sources; fees only from get_fee, never from passages"

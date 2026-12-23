@@ -23,7 +23,7 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 import httpx
 import structlog
@@ -33,6 +33,7 @@ from google.genai import types
 from pydantic import SecretStr
 
 from clinic.assistant.contracts import (
+    EMBEDDING_DIMENSIONS,
     Message,
     ModelCallFailedError,
     ModelFailure,
@@ -50,6 +51,9 @@ log = structlog.get_logger(__name__)
 
 # What ai_usage records for a call through the Developer API: it has no region of its own.
 DEVELOPER_API: Final = ("gemini_api", "global")
+# The Developer API's embedding model; Vertex AI's text-embedding-005 in asia-south1 replaces it with P6-S01.
+EMBEDDING_MODEL: Final = "gemini-embedding-001"
+EMBED_TIMEOUT_S: Final = 3.0
 # A model call is sent at most twice (P6-S01-AC4), so the SDK's own retries are off.
 _SDK_RETRIES_OFF: Final = types.HttpRetryOptions(attempts=1)
 _RETRY_WAIT_S: Final = 0.5
@@ -189,6 +193,33 @@ class GeminiGateway:
 
     async def aclose(self) -> None:
         await self._client.aio.aclose()
+
+    async def embed(self, texts: Sequence[str], *, task: Literal["query", "document"]) -> list[list[float]]:
+        """`Embedder` for knowledge search (E10-S04): one call for the batch, no retry, a short timeout."""
+        started = self._clock()
+        config = types.EmbedContentConfig(
+            task_type="RETRIEVAL_QUERY" if task == "query" else "RETRIEVAL_DOCUMENT",
+            output_dimensionality=EMBEDDING_DIMENSIONS,
+        )
+        try:
+            async with asyncio.timeout(EMBED_TIMEOUT_S):
+                response = await self._client.aio.models.embed_content(
+                    model=EMBEDDING_MODEL, contents=list(texts), config=config
+                )
+        except Exception as exc:  # the caller searches by text alone; cancellation still propagates
+            failure = _failure(exc)
+            latency_ms = int((self._clock() - started) * 1000)
+            log.warning(
+                "embedding_unavailable",
+                reason=failure.reason,
+                status=failure.status,
+                **safe_exception_fields(exc),
+            )
+            raise self._failed(failure.reason, None, EMBEDDING_MODEL, latency_ms) from exc
+        vectors = [list(each.values or []) for each in response.embeddings or []]
+        if len(vectors) != len(texts) or any(len(v) != EMBEDDING_DIMENSIONS for v in vectors):
+            raise self._failed("empty", None, EMBEDDING_MODEL, int((self._clock() - started) * 1000))
+        return vectors
 
     async def generate(self, request: ModelRequest) -> ModelReply:
         route = request.route

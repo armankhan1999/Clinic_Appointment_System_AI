@@ -1,0 +1,283 @@
+"""Approved answers: an edit waits for a second staff member (E10-S12-T03, E10-S12-AC4, AC5; backend LLD 9.3).
+
+The assistant quotes `clinic_info.answer` verbatim. Changing that text is two steps by two people:
+
+1. `propose`: the editor's text is stored as a draft version in `translation_strings` (kind `answer`, key the
+   answer's id, its locale). A newer proposal replaces an open draft; drafts are not versions of record.
+2. `approve`: someone other than the draft's author makes it current. The version it replaces is kept with
+   status `retired`, so the history shows every text patients were given. Revision 0027's check refuses an
+   approved answer whose approver is its author, so the rule holds even outside this service.
+
+Every step is audited as `settings.assistant.updated` with hashes of the texts only, never the text itself.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final
+
+import structlog
+from sqlalchemy import ColumnElement, delete, func, select
+
+from clinic.db.models import ClinicInfo
+from clinic.identity.app.access import HOSPITAL, StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.knowledge.domain.errors import SegregationOfDuties
+from clinic.platform.infra.models import TranslationString
+from clinic.services.availability import utc_now
+from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
+from clinic.shared.errors import NotFound, PreconditionFailed
+from clinic.shared.origin import Origin
+from clinic.shared.ports import AuditEntry, AuditWriter
+from clinic.shared.tenancy import current_tenant
+
+log = structlog.get_logger(__name__)
+
+KIND: Final = "answer"
+AUDIT_ACTION: Final = "settings.assistant.updated"
+MAX_ANSWERS: Final = 500  # one hospital's answers: Phase 1 hospitals have a few dozen
+MAX_VERSIONS: Final = 50
+
+
+@dataclass(frozen=True, slots=True)
+class DraftView:
+    id: uuid.UUID
+    text: str
+    by_you: bool  # the author cannot approve it
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerView:
+    id: uuid.UUID
+    topic: str
+    locale: str
+    branch_id: uuid.UUID | None
+    text: str
+    version: int
+    updated_at: datetime
+    draft: DraftView | None
+
+
+@dataclass(frozen=True, slots=True)
+class VersionView:
+    id: uuid.UUID
+    status: str  # draft, approved (current) or retired
+    text: str
+    created_at: datetime
+    created_by: uuid.UUID | None
+    approved_by: uuid.UUID | None
+    approved_at: datetime | None
+
+
+class AnswerApprovals:
+    def __init__(
+        self, sessions: SessionSource, audit: AuditWriter, *, clock: Callable[[], datetime] = utc_now
+    ) -> None:
+        self._sessions = sessions
+        self._audit = audit
+        self._clock = clock
+
+    async def list(self, principal: StaffPrincipal) -> tuple[AnswerView, ...]:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answers = (
+                await uow.session.scalars(
+                    select(ClinicInfo).order_by(ClinicInfo.topic, ClinicInfo.locale).limit(MAX_ANSWERS)
+                )
+            ).all()
+            drafts = {
+                (row.message_key, row.locale): row
+                for row in await uow.session.scalars(
+                    select(TranslationString).where(
+                        TranslationString.kind == KIND, TranslationString.status == "draft"
+                    )
+                )
+            }
+        return tuple(_view(a, drafts.get((str(a.id), a.locale)), principal) for a in answers)
+
+    async def propose(
+        self,
+        principal: StaffPrincipal,
+        answer_id: uuid.UUID,
+        text: str,
+        origin: Origin,
+        expected_version: int,
+    ) -> AnswerView:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, expected_version)
+            key = str(answer.id)
+            await uow.session.execute(
+                delete(TranslationString).where(*_of(key, answer.locale), TranslationString.status == "draft")
+            )
+            draft = TranslationString(
+                kind=KIND,
+                message_key=key,
+                locale=answer.locale,
+                text_value=text,
+                status="draft",
+                created_by=principal.user_id,
+                updated_by=principal.user_id,
+            )
+            uow.session.add(draft)
+            await uow.session.flush()
+            self._write_audit(uow, answer, origin, step="draft", before=answer.answer, after=text)
+            view = _view(answer, draft, principal)
+        log.info("answer_draft_saved", answer_id=str(answer_id))
+        return view
+
+    async def discard(self, principal: StaffPrincipal, answer_id: uuid.UUID, origin: Origin) -> None:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, None)
+            removed = await uow.session.execute(
+                delete(TranslationString)
+                .where(*_of(str(answer.id), answer.locale), TranslationString.status == "draft")
+                .returning(TranslationString.text_value)
+            )
+            dropped = removed.scalar_one_or_none()
+            if dropped is None:
+                raise NotFound()
+            self._write_audit(uow, answer, origin, step="discard", before=dropped, after=answer.answer)
+
+    async def approve(
+        self,
+        principal: StaffPrincipal,
+        answer_id: uuid.UUID,
+        draft_id: uuid.UUID,
+        origin: Origin,
+        expected_version: int,
+    ) -> AnswerView:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, expected_version)
+            key = str(answer.id)
+            draft = await uow.session.scalar(
+                select(TranslationString)
+                .where(
+                    *_of(key, answer.locale),
+                    TranslationString.id == draft_id,
+                    TranslationString.status == "draft",
+                )
+                .with_for_update()
+            )
+            if draft is None:
+                raise NotFound()
+            if draft.created_by == principal.user_id:
+                raise SegregationOfDuties("Someone other than the author of this text must approve it.")
+            now = await uow.session.scalar(select(func.now())) or self._clock()
+            current = await uow.session.scalar(
+                select(TranslationString)
+                .where(*_of(key, answer.locale), TranslationString.status == "approved")
+                .with_for_update()
+            )
+            if current is not None:
+                current.status, current.updated_by = "retired", principal.user_id
+            else:
+                # The first edit of a Phase 1 answer: keep the text patients were given until now.
+                uow.session.add(
+                    TranslationString(
+                        kind=KIND,
+                        message_key=key,
+                        locale=answer.locale,
+                        text_value=answer.answer,
+                        status="retired",
+                        created_by=answer.updated_by,
+                        updated_by=principal.user_id,
+                    )
+                )
+            await uow.session.flush()  # the partial unique index allows one approved row per answer
+            before = answer.answer
+            draft.status, draft.approved_by, draft.approved_at = "approved", principal.user_id, now
+            draft.updated_by = principal.user_id
+            answer.answer, answer.updated_by = draft.text_value, principal.user_id
+            answer.version += 1
+            await uow.session.flush()
+            await uow.session.refresh(answer)
+            self._write_audit(uow, answer, origin, step="approve", before=before, after=answer.answer)
+            view = _view(answer, None, principal)
+        log.info("answer_approved", answer_id=str(answer_id), version=view.version)
+        return view
+
+    async def versions(self, principal: StaffPrincipal, answer_id: uuid.UUID) -> tuple[VersionView, ...]:
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, None, lock=False)
+            rows = (
+                await uow.session.scalars(
+                    select(TranslationString)
+                    .where(*_of(str(answer.id), answer.locale))
+                    .order_by(TranslationString.created_at.desc(), TranslationString.id)
+                    .limit(MAX_VERSIONS)
+                )
+            ).all()
+        return tuple(
+            VersionView(
+                id=row.id,
+                status=row.status,
+                text=row.text_value,
+                created_at=row.created_at,
+                created_by=row.created_by,
+                approved_by=row.approved_by,
+                approved_at=row.approved_at,
+            )
+            for row in rows
+        )
+
+    def _write_audit(
+        self, uow: UnitOfWork, answer: ClinicInfo, origin: Origin, *, step: str, before: str, after: str
+    ) -> None:
+        # The texts are hashed by the audit writer; the row proves what changed without holding them.
+        self._audit.write(
+            uow.session,
+            AuditEntry(
+                action=AUDIT_ACTION,
+                entity_type="clinic_info",
+                entity_id=str(answer.id),
+                branch_id=answer.branch_id,
+                before={"answer": before},
+                after={"answer": after},
+                args={"step": step, "locale": answer.locale},
+                ip=origin.ip,
+                user_agent=origin.user_agent,
+            ),
+        )
+
+
+def _of(key: str, locale: str) -> tuple[ColumnElement[bool], ...]:
+    return (
+        TranslationString.kind == KIND,
+        TranslationString.message_key == key,
+        TranslationString.locale == locale,
+    )
+
+
+async def _answer(
+    uow: UnitOfWork, answer_id: uuid.UUID, expected_version: int | None, *, lock: bool = True
+) -> ClinicInfo:
+    query = select(ClinicInfo).where(ClinicInfo.id == answer_id)
+    answer = await uow.session.scalar(query.with_for_update() if lock else query)
+    if answer is None:
+        raise NotFound()
+    if expected_version is not None and answer.version != expected_version:
+        raise PreconditionFailed()
+    return answer
+
+
+def _view(answer: ClinicInfo, draft: TranslationString | None, principal: StaffPrincipal) -> AnswerView:
+    return AnswerView(
+        id=answer.id,
+        topic=answer.topic,
+        locale=answer.locale,
+        branch_id=answer.branch_id,
+        text=answer.answer,
+        version=answer.version,
+        updated_at=answer.updated_at,
+        draft=DraftView(draft.id, draft.text_value, draft.created_by == principal.user_id, draft.created_at)
+        if draft is not None
+        else None,
+    )

@@ -20,7 +20,7 @@ import asyncio
 import json
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -31,7 +31,8 @@ from sqlalchemy.dialects.postgresql import insert
 from clinic.agent.tools import AgentServices, ToolRegistry
 from clinic.assistant.app.locale import reply_language
 from clinic.assistant.domain.settings import section_of
-from clinic.assistant.graph.nodes import TurnContext, staff_button, text_for
+from clinic.assistant.graph.nodes import ROUTE_NAMES, TurnContext, staff_button, text_for
+from clinic.assistant.graph.subgraphs import Route
 from clinic.assistant.guards.emergency import emergency_reply, matched_phrase, phrase_code
 from clinic.assistant.infra.checkpointer import thread_id
 from clinic.assistant.infra.models import AgentRun
@@ -77,6 +78,8 @@ class TurnRunner:
         *,
         clock: Callable[[], datetime] = utc_now,
         budget_s: float = TURN_BUDGET_S,
+        routes: Callable[[], Awaitable[frozenset[Route]]] | None = None,
+        route_prompts: Mapping[Route, Prompt] | None = None,
     ) -> None:
         self._crypto = crypto
         self._audit = audit
@@ -89,6 +92,10 @@ class TurnRunner:
         self._prompt = prompt
         self._clock = clock
         self._budget_s = budget_s
+        # The subgraphs the tenant's plan includes; every one when no plan source is given (tests).
+        self._routes = routes
+        # A subgraph with its own prompt (E10-S01-T06); the others use the booking prompt.
+        self._route_prompts = dict(route_prompts or {})
 
     def subscription(self) -> Subscription:
         return Subscription("assistant.turn", AGENT_TURNS, (MESSAGE_RECEIVED,), self.__call__)
@@ -154,11 +161,16 @@ class TurnRunner:
             await self._finish(uow, run_id, conversation.id, "completed", "not_configured", started=now)
             return
         patterns = await models.patterns.active(uow)
+        routes = await self._routes() if self._routes is not None else ROUTE_NAMES
         turn = TurnContext(
             patient_id=conversation.patient_id,
             request_id=str(run_id),
             language=language,
-            system=self._system(view, language, now),
+            system=self._system(self._prompt, view, language, now),
+            systems={
+                route: self._system(prompt, view, language, now)
+                for route, prompt in self._route_prompts.items()
+            },
             gateway=models.gateway,
             gate=models.gate,
             redactor=models.redactor(),
@@ -170,6 +182,7 @@ class TurnRunner:
             thread_id=thread,
             now=now,
             text=text,
+            routes=routes,
         )
         config = {"configurable": {"thread_id": thread, "turn": turn}}
         state_in = {"action": action if isinstance(action, str) else None, "language": language}
@@ -214,9 +227,9 @@ class TurnRunner:
             tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
         )
 
-    def _system(self, view: Any, language: str, now: datetime) -> str:
+    def _system(self, prompt: Prompt, view: Any, language: str, now: datetime) -> str:
         local = now.astimezone(view.tz)
-        base = self._prompt.render(
+        base = prompt.render(
             clinic_name=view.clinic_name,
             today=f"{local:%A}, {local.date().isoformat()}",
             time_zone=str(view.tz),

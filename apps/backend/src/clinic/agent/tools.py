@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -23,6 +23,10 @@ from clinic.services.doctors import DoctorService
 from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
 
+if TYPE_CHECKING:
+    from clinic.assistant.tools.org import VisitFees
+    from clinic.knowledge.app.retrieval import KnowledgeLookup
+
 WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -34,6 +38,8 @@ class AgentServices:
     alerts: AlertService
     faq: FaqService
     handoff: HandoffService
+    knowledge: KnowledgeLookup | None = None  # E10-S04: the knowledge subgraph's search
+    fees: VisitFees | None = None  # E10-S04-T04: fees only from the fee master
 
 
 type Stager = Callable[[PendingKind, Mapping[str, Any]], PendingAction]
@@ -47,6 +53,7 @@ class ToolContext:
     request_id: str
     services: AgentServices | None = None
     stage: Stager | None = None  # stages a write for the patient's Confirm tap (AGT-11)
+    language: str = "en"  # the conversation's language, for knowledge passages in it
 
     def require_services(self) -> AgentServices:
         if self.services is None:

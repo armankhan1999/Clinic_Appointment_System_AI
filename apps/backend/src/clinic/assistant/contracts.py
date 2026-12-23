@@ -183,6 +183,17 @@ class ModelGateway(Protocol):
         ...
 
 
+EMBEDDING_DIMENSIONS: Final = 768  # knowledge_chunks.embedding is halfvec(768) (data LLD 3.9)
+
+
+class Embedder(Protocol):
+    """Vectors for knowledge search (E10-S04). Only redacted or staff-approved text is ever sent."""
+
+    async def embed(self, texts: Sequence[str], *, task: Literal["query", "document"]) -> list[list[float]]:
+        """One vector of EMBEDDING_DIMENSIONS per text; raises ModelCallFailedError."""
+        ...
+
+
 # --- before the call: the AI switch and the tenant's limits ---
 
 

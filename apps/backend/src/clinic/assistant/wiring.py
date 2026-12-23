@@ -1,8 +1,9 @@
 """The assistant's objects for each process (backend LLD 9; ADR-213).
 
-The API gets the staff side: settings, the AI switch, usage and reply drafts. The worker gets the chat turn
-runner (`assistant.app.turns`). Each process builds one gate, one meter and one model gateway; the redactor
-loads its language model on first use, so a process that never calls a model never loads it.
+The API gets the staff side: settings, the AI switch, usage, reply drafts and approved answers. The worker
+gets the chat turn runner (`assistant.app.turns`). Each process builds one gate, one meter and one model
+gateway; the redactor loads its language model on first use, so a process that never calls a model never
+loads it.
 """
 
 from __future__ import annotations
@@ -17,14 +18,15 @@ from typing import Any, Final
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.agent.tools import AgentServices, build_registry
+from clinic.agent.tools import AgentServices, ToolRegistry, build_registry
 from clinic.assistant.app.admin import AssistantAdmin
 from clinic.assistant.app.drafts import ReplyDrafts
 from clinic.assistant.app.gate import TenantAiGate
 from clinic.assistant.app.metering import AiUsageMeter
 from clinic.assistant.app.tasks import GuardedAiTasks
 from clinic.assistant.app.turns import TurnRunner
-from clinic.assistant.contracts import AiGate, ModelGateway
+from clinic.assistant.contracts import AiGate, Embedder, ModelGateway
+from clinic.assistant.graph.subgraphs import SUBGRAPHS, Route, entitled_routes
 from clinic.assistant.graph.supervisor import build_graph
 from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
@@ -33,11 +35,17 @@ from clinic.assistant.infra.presidio import TenantPatterns, build_redactor
 from clinic.assistant.infra.vertex import build_model_gateway
 from clinic.assistant.prompts.registry import load_prompt
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
+from clinic.assistant.tools.knowledge import SEARCH_KNOWLEDGE
+from clinic.assistant.tools.org import GET_FEE, VisitFees
 from clinic.channels.app.outbound import Outbound
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import AppRoleSettings
+from clinic.knowledge.app.answers import AnswerApprovals
+from clinic.knowledge.app.retrieval import KnowledgeSearch
+from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.infra.entitlements import SqlEntitlementStore
+from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.alerts import AlertService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -53,6 +61,7 @@ type Closer = Callable[[], Coroutine[Any, Any, None]]
 
 # The chat reuses the evaluated Phase 1 booking prompt and its eight tools until the Phase 2 routes ship.
 CHAT_PROMPT: Final = ("booking", 1)
+KNOWLEDGE_PROMPT: Final = ("knowledge", 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +69,7 @@ class ModelServices:
     """What every model call of a process goes through."""
 
     gateway: ModelGateway | None
+    embedder: Embedder | None
     gate: AiGate
     meter: AiUsageMeter
     tasks: GuardedAiTasks
@@ -86,13 +96,14 @@ def model_services(
     patterns = TenantPatterns()
     tasks = GuardedAiTasks(sessions, gateway, gate, redactor, meter, routing, patterns)
     closers: tuple[Closer, ...] = (gateway.aclose,) if gateway is not None else ()
-    return ModelServices(gateway, gate, meter, tasks, redactor, routing, patterns, closers)
+    return ModelServices(gateway, gateway, gate, meter, tasks, redactor, routing, patterns, closers)
 
 
 @dataclass(frozen=True, slots=True)
 class StaffAssistant:
     admin: AssistantAdmin
     drafts: ReplyDrafts
+    answers: AnswerApprovals
     closers: tuple[Closer, ...]
 
 
@@ -119,7 +130,17 @@ def staff_assistant(
         clock=clock,
     )
     drafts = ReplyDrafts(sessions, crypto, audit, models.tasks, ClinicSettingsService(sessions), clock=clock)
-    return StaffAssistant(admin, drafts, models.closers)
+    answers = AnswerApprovals(sessions, audit, clock=clock)
+    return StaffAssistant(admin, drafts, answers, models.closers)
+
+
+def plan_routes(entitlements: Entitlements) -> Callable[[], Coroutine[Any, Any, frozenset[Route]]]:
+    """The subgraphs of the tenant in context, from its plan switches (cached up to 60 s)."""
+
+    async def routes() -> frozenset[Route]:
+        return entitled_routes(await entitlements.enabled())
+
+    return routes
 
 
 class StatelessAuditWriter:
@@ -155,9 +176,12 @@ def chat_assistant(
     """The patient chat assistant of the worker's agent-turns queue (E10-S01-T05)."""
     models = model_services(settings, sessions, api_key, timeout_override=timeout_override)
     checkpoints = build_checkpointer(settings, agent_state_password, schema=settings.db_agent_state_schema)
-    registry = build_registry()
+    phase1 = build_registry()
     prompt = load_prompt(CHAT_PROMPT[0], CHAT_PROMPT[1])
-    prompt.require_tools(registry.specs)
+    prompt.require_tools(phase1.specs)
+    registry = ToolRegistry([*phase1.specs, SEARCH_KNOWLEDGE, GET_FEE])
+    knowledge_prompt = load_prompt(*KNOWLEDGE_PROMPT)
+    knowledge_prompt.require_tools(s for s in registry.specs if s.name in SUBGRAPHS["knowledge"].tools)
     clinic_settings = ClinicSettingsService(sessions)
     services = AgentServices(
         doctors=DoctorService(sessions),
@@ -166,6 +190,8 @@ def chat_assistant(
         alerts=AlertService(sessions),
         faq=FaqService(sessions),
         handoff=HandoffService(sessions),
+        knowledge=KnowledgeSearch(sessions, models.embedder),
+        fees=VisitFees(sessions, FeeMaster(last_visit=last_completed_visit), clinic_settings),
     )
     turns = TurnRunner(
         crypto,
@@ -178,5 +204,7 @@ def chat_assistant(
         registry,
         prompt,
         clock=clock,
+        routes=plan_routes(Entitlements(SqlEntitlementStore(sessions, settings.db_platform_schema))),
+        route_prompts={"knowledge": knowledge_prompt},
     )
     return ChatAssistant(turns, models.closers + checkpoints.closers)

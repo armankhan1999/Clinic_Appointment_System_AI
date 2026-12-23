@@ -29,7 +29,7 @@ from clinic.assistant.contracts import (
     UserMessage,
 )
 from clinic.assistant.graph.nodes import CONFIRM, TurnContext, text_for
-from clinic.assistant.graph.supervisor import INPUT_GUARD, MODEL_NODES, OUTPUT_GUARD, build_graph
+from clinic.assistant.graph.supervisor import INPUT_GUARD, MODEL_NODES, OUTPUT_GUARD, ROUTER, build_graph
 from clinic.assistant.guards.redaction import Finding, IdentifierPattern, Redactor
 from clinic.assistant.infra.checkpointer import TenantCheckpointer, thread_id
 from clinic.assistant.prompts.routing import load_routing
@@ -186,10 +186,13 @@ async def run(
 def test_every_model_node_sits_between_both_guards() -> None:
     drawn = build_graph(None).get_graph()
     edges = {(edge.source, edge.target) for edge in drawn.edges}
+    # The router calls no model; only input_guard leads to it, and it leads only to the subgraphs.
+    assert {source for source, target in edges if target == ROUTER} == {INPUT_GUARD}
+    assert {target for source, target in edges if source == ROUTER} == MODEL_NODES
     for node in MODEL_NODES:
         into = {source for source, target in edges if target == node}
         out_of = {target for source, target in edges if source == node}
-        assert into == {INPUT_GUARD}
+        assert into == {ROUTER}
         assert OUTPUT_GUARD in out_of
         assert out_of <= {OUTPUT_GUARD, "__end__"}  # the end only for a fixed fallback the model never wrote
 
@@ -241,7 +244,8 @@ async def test_a_staged_booking_waits_in_its_own_thread_for_the_confirm_tap() ->
     assert pending["kind"] == "book"
     assert pending["params"]["slot_start"] == SLOT
     assert state["buttons"][0][0]["payload"] == CONFIRM + pending["token"]
-    assert len(gateway.requests) == 2
+    # The Confirm summary is rendered by code, so the model is not called again to word it (LLD 9.3).
+    assert len(gateway.requests) == 1
 
     # The same conversation id under another tenant is another thread: nothing staged there to confirm.
     other = await run(
@@ -326,6 +330,7 @@ async def test_the_confirmation_shows_the_staged_change_whatever_the_model_wrote
     assert state["reply"] == "Please confirm your appointment:\nDoctor: Dr. Rao\nDate: 12 Jan\nTime: 10:30 AM"
     assert [button["label"] for button in state["buttons"][0]] == ["Confirm booking", "Change"]
     assert state["pending"]["params"]["doctor"] == "Dr. Rao"
-    second = gateway.requests[1].messages[-1]
+    assert len(gateway.requests) == 1  # the summary is code: the model's later words are never asked for
+    second = ctx.messages[-1]
     assert isinstance(second, ToolResponses)
     assert second.responses[1].payload["code"] == ResultCode.INVALID_ARGS.value

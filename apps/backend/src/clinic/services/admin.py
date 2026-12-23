@@ -26,6 +26,8 @@ from clinic.db.models import (
 from clinic.domain.results import ResultCode
 from clinic.identity.contracts import HOSPITAL, Permission, Place, StaffPrincipal, manages
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
+from clinic.knowledge.domain.errors import AnswerApprovalRequired
+from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
@@ -156,11 +158,18 @@ class AdminService:
     ) -> DoctorOut:
         async with tenant_session(self._session_factory) as session:
             doctor = await self._whole_doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
+            before = (doctor.name, doctor.specialty)
             for key in ("name", "specialty", "active"):
                 if key in changes and changes[key] is not None:
                     setattr(
                         doctor, key, changes[key].strip() if isinstance(changes[key], str) else changes[key]
                     )
+            if (doctor.name, doctor.specialty) != before:
+                # The name and specialty are profile content: this edit takes the profile's own path back to
+                # draft, so it cannot change a published profile without review (security review, E09-S01).
+                return_to_draft(
+                    doctor, principal.user_id, self._clock(), clear_check=doctor.name != before[0]
+                )
             self._audit(
                 session, principal, "doctor.update", {"doctor_id": str(doctor.id), "fields": sorted(changes)}
             )
@@ -391,6 +400,11 @@ class AdminService:
                 if found is None:
                     raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
                 entry = found
+                if changes.get("answer") is not None and changes["answer"] != entry.answer:
+                    # The assistant quotes this text: a change waits for a second person (E10-S12-AC4).
+                    raise AnswerApprovalRequired(
+                        "Save the new text as a draft in Approved answers; another staff member approves it."
+                    )
                 for key, value in changes.items():
                     setattr(entry, key, value)
                 entry.updated_by = principal.user_id

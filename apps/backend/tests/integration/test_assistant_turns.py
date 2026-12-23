@@ -51,6 +51,7 @@ def runner(w: World, gateway: Script, gate: Gate) -> TurnRunner:
     meter = AiUsageMeter(gate)
     models = ModelServices(
         gateway,
+        None,  # no knowledge search in these turns
         gate,
         meter,
         GuardedAiTasks(w.factory, gateway, gate, lambda: redactor, meter, routing),

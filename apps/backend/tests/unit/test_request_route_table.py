@@ -299,6 +299,12 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/assistant/kill-switch",
     "GET /api/v1/assistant/usage",
     "POST /api/v1/conversations/{conversation_id}/reply-drafts",
+    # E10-S12-T03: approved answers change only after a second staff member approves
+    "GET /api/v1/answers",
+    "PATCH /api/v1/answers/{answer_id}",
+    "DELETE /api/v1/answers/{answer_id}/draft",
+    "POST /api/v1/answers/{answer_id}/approve",
+    "GET /api/v1/answers/{answer_id}/versions",
 }
 
 
