@@ -210,6 +210,28 @@ tenant is one group (`record_group_for(branch_id)`, revision 0034). A person fir
 legal basis for one record across separately incorporated branches; the chain's DPO and counsel confirm it before
 the setting is turned on.
 
+### AI assistant and knowledge (Phase 2, P6, E10)
+
+Every route needs a staff session; the permission is checked at the route and again in the service for the whole
+hospital. A missing permission is `403`; a record outside the caller's reach is `404`.
+
+| Method & path | Permission | Request | Response |
+|---|---|---|---|
+| `GET /assistant/settings` | `assistant.settings.manage` | | `{ enabled, languages, handoff_hours: { time_zone, days, start, end }, emergency_number, emergency_phrase_count, version }` with an `ETag` |
+| `PATCH /assistant/settings` | `assistant.settings.manage`; `If-Match` | any of `{ enabled, languages (1 to 8), handoff_hours }` | the settings with a new `ETag`; `412` on a stale version |
+| `GET /assistant/kill-switch` | `assistant.settings.manage` | | `{ ai_enabled }` |
+| `POST /assistant/kill-switch` | `assistant.settings.manage`; a sign-in or re-authentication within the step-up window | `{ ai_enabled, reason }`; `reason` (up to 500 characters) is required to switch off | `{ ai_enabled }`; `422` `/reason` `required` or `too_long`; a stale sign-in is refused as a step-up. Audited `ai.kill_switch_changed` with before and after and the reason's length only; the tenant's gate is dropped at once, so the next turn sees it (P6-S08-AC1, AC4) |
+| `GET /assistant/usage?from=&to=` | `assistant.usage.read` | days `YYYY-MM-DD`; default the last 30 days, at most 92 | `{ start, end, rows: [{ day, channel, purpose, calls, tokens_in, tokens_out, conversations, cost_paise }], priced: false }`; `422` `/to` `out_of_range`. Read through row-level security alone: only the caller's tenant. Rows hold counts, never prompt or reply text. `purpose` is `chat`, `draft`, `translation` or `embedding`; for `embedding` on the Gemini Developer API `tokens_in` counts characters (the API reports no tokens). Prices arrive with the rate cards (E05-S07); until then `cost_paise` is 0 (P6-S07-AC4) |
+| `POST /conversations/{conversation_id}/reply-drafts` | `conversations.reply` | | `201 { id, text, status }`; with AI off, over the limit or no model available the screen keeps the manual reply. Audited `assistant.draft_suggested` with the model and prompt version |
+| `GET /knowledge/documents` | `knowledge.read` | | `[{ id, doc_code, title, category, audience, branch_id, department_id, status, version, review_due_date, updated_at, can_retire }]`, the caller's reach only, by code, at most 500 |
+| `POST /knowledge/documents/{document_id}/retire` | `knowledge.publish` at the document's branch and department; `If-Match` | | the document (`archived`) with a new `ETag`; its passages leave retrieval in the same transaction. Retiring an archived document changes nothing. `412` stale, `404` outside reach. Audited `document.retired` |
+
+What keeps working with AI off, over the daily limit, or with no model available: patients get the menu text and a
+Talk to staff button (with no model available, also the hospital's phone number); emergencies are still detected
+and alerted without a model; staff reply by hand, and every AI screen says AI is not available. Limits: at most 3
+turns per conversation on the larger model, a daily token allowance per tenant, and the kill switch per tenant.
+The 80% allowance notice waits for the plan allowance of E05 (P6-S08-T02).
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 

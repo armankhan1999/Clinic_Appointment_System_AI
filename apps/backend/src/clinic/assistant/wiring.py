@@ -38,6 +38,7 @@ from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
 from clinic.assistant.infra.checkpointer import build_checkpointer
 from clinic.assistant.infra.presidio import TenantPatterns, build_redactor
+from clinic.assistant.infra.prompt_cohorts import PromptCohorts
 from clinic.assistant.infra.prompt_versions import PromptVersionIds
 from clinic.assistant.infra.routing_cohorts import RoutingCohorts
 from clinic.assistant.infra.vertex import build_model_gateway
@@ -280,6 +281,7 @@ def chat_assistant(
                 for p in (prompt, knowledge_prompt)
             },
         ),
+        cohorts=PromptCohorts(settings.db_platform_schema, registry.specs),
     )
     # The turns' settings cache is dropped on tenant.settings_changed, so the next message reads the change.
     changed = SettingsChanged(crypto, (clinic_settings,))

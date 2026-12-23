@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 import structlog
 
@@ -18,6 +19,7 @@ from clinic.assistant.contracts import (
     AiGate,
     AiTask,
     AiTaskInput,
+    AiTaskOutcome,
     AiTaskResult,
     ModelCallFailedError,
     ModelGateway,
@@ -89,20 +91,28 @@ class GuardedAiTasks:
             system=task.system,
             messages=(UserMessage(redacted.text),),
         )
+        version = task.prompt_version
         try:
             reply = await self._gateway.generate(request)
         except ModelCallFailedError as failure:
-            await self._record(UsageRecord.of_failure(failure, task.purpose, thread_id=inputs.thread_id))
+            failed = UsageRecord.of_failure(failure, task.purpose, thread_id=inputs.thread_id)
+            await self._record(failed and replace(failed, prompt_version=version))
             log.warning("ai_task_model_failed", failure=failure.reason)
-            return AiTaskResult("model_unavailable")
-        usage_id = await self._record(UsageRecord.of_reply(reply, task.purpose, thread_id=inputs.thread_id))
+            return AiTaskResult("model_unavailable", model=failure.model, prompt_version=version)
+        record = UsageRecord.of_reply(reply, task.purpose, thread_id=inputs.thread_id)
+        usage_id = await self._record(record and replace(record, prompt_version=version))
         answer = (reply.message.text or "").strip()
-        if not answer or redacted.leaks(answer):
-            return AiTaskResult("ungrounded", usage_id=usage_id)
+        outcome: AiTaskOutcome = "ok"
         restored = redacted.restore(answer)
-        if not task.grounding(restored, inputs.evidence):
-            return AiTaskResult("ungrounded", usage_id=usage_id)
-        return AiTaskResult("ok", text=restored, usage_id=usage_id)
+        if not answer or redacted.leaks(answer) or not task.grounding(restored, inputs.evidence):
+            outcome = "ungrounded"
+        return AiTaskResult(
+            outcome,
+            text=restored if outcome == "ok" else None,
+            usage_id=usage_id,
+            model=reply.model,
+            prompt_version=version,
+        )
 
     async def _record(self, record: UsageRecord | None) -> uuid.UUID | None:
         if record is None:

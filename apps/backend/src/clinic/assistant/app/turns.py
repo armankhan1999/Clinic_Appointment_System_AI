@@ -21,6 +21,7 @@ import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,6 +43,7 @@ from clinic.assistant.graph.subgraphs import Route
 from clinic.assistant.guards.emergency import emergency_reply, matched_phrase, phrase_code
 from clinic.assistant.infra.checkpointer import thread_id
 from clinic.assistant.infra.models import AgentRun
+from clinic.assistant.infra.prompt_cohorts import ChosenPrompt, PromptCohorts
 from clinic.assistant.infra.prompt_versions import PromptVersionIds
 from clinic.assistant.prompts.registry import Prompt
 from clinic.channels.app.alerts import raise_emergency
@@ -89,6 +91,7 @@ class TurnRunner:
         routes: Callable[[], Awaitable[frozenset[Route]]] | None = None,
         route_prompts: Mapping[Route, Prompt] | None = None,
         prompt_ids: PromptVersionIds | None = None,
+        cohorts: PromptCohorts | None = None,
     ) -> None:
         self._crypto = crypto
         self._audit = audit
@@ -107,6 +110,8 @@ class TurnRunner:
         self._route_prompts = dict(route_prompts or {})
         # agent_runs.prompt_version_id of a run the model answered: the route's prompt, else the booking one.
         self._prompt_ids = prompt_ids
+        # The version of each prompt the tenant's rollout cohort runs (P6-S05-T02); else the shipped ones.
+        self._cohorts = cohorts
 
     def subscription(self) -> Subscription:
         return Subscription("assistant.turn", AGENT_TURNS, (MESSAGE_RECEIVED,), self.__call__)
@@ -183,20 +188,25 @@ class TurnRunner:
             return
         patterns = await models.patterns.active(uow)
         routes = await self._routes() if self._routes is not None else ROUTE_NAMES
+        defaults: dict[str, Prompt] = {"": self._prompt}
+        for route, prompt in self._route_prompts.items():
+            defaults[route] = prompt
+        chosen = (
+            await self._cohorts.choose(uow, defaults)
+            if self._cohorts is not None
+            else {name: ChosenPrompt(prompt, None) for name, prompt in defaults.items()}
+        )
+        main = chosen[""].prompt
         turn = TurnContext(
             patient_id=conversation.patient_id,
             request_id=str(run_id),
             language=language,
             locale=locale,
-            system=self._system(self._prompt, view, locale, now),
+            system=self._system(main, view, locale, now),
             systems={
-                route: self._system(prompt, view, locale, now)
-                for route, prompt in self._route_prompts.items()
+                route: self._system(pick.prompt, view, locale, now) for route, pick in chosen.items() if route
             },
-            prompt_versions={
-                "": self._prompt.version_id,
-                **{route: prompt.version_id for route, prompt in self._route_prompts.items()},
-            },
+            prompt_versions={route: pick.prompt.version_id for route, pick in chosen.items()},
             gateway=models.gateway,
             gate=models.gate,
             redactor=models.redactor(),
@@ -204,7 +214,7 @@ class TurnRunner:
             routing=models.routing if models.cohorts is None else await models.cohorts.table(uow),
             registry=self._registry,
             services=self._services,
-            temperature=self._prompt.front.temperature,
+            temperature=main.front.temperature,
             thread_id=thread,
             now=now,
             text=text,
@@ -223,8 +233,10 @@ class TurnRunner:
             turn.handoff_reason = "agent_failed"
             turn.reply = text_for("fallback", language, texts)
             state = {"buttons": [], "outcome": "failed", "guard": None}
-        for record in turn.usage:
-            models.meter.record(uow, record)
+        pick = chosen.get(turn.route or "") or chosen[""]
+        version = pick.prompt.version_id
+        for record in turn.usage:  # each call reaches the run, and so the prompt version and model
+            models.meter.record(uow, replace(record, agent_run_id=run_id, prompt_version=version))
         reply = turn.reply or text_for("fallback", language, texts)
         if offer is not None:
             reply = f"{offer}\n\n{reply}"
@@ -255,13 +267,12 @@ class TurnRunner:
             model=turn.model,
             latency_ms=int((time.perf_counter() - started) * 1000),
             tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
-            prompt_version_id=await self._prompt_id(uow, turn.route),
+            prompt_version_id=pick.version_id or await self._prompt_id(uow, pick.prompt),
         )
 
-    async def _prompt_id(self, uow: UnitOfWork, route: str | None) -> uuid.UUID | None:
+    async def _prompt_id(self, uow: UnitOfWork, prompt: Prompt) -> uuid.UUID | None:
         if self._prompt_ids is None:
             return None
-        prompt = next((p for name, p in self._route_prompts.items() if name == route), self._prompt)
         return await self._prompt_ids.id_of(uow, prompt)
 
     def _system(self, prompt: Prompt, view: Any, locale: str, now: datetime) -> str:

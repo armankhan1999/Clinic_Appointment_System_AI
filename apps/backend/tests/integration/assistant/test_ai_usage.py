@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.assistant.app.metering import USAGE_EVENT
 from clinic.assistant.contracts import ModelMessage, ToolCall
-from clinic.assistant.infra.models import AiUsage
+from clinic.assistant.infra.models import AgentRun, AiUsage
 from clinic.config import Settings
 from clinic.db.models import OutboxEvent
 from clinic.identity.app.access import Access, RoleGrant, StaffPrincipal
@@ -84,6 +84,11 @@ async def test_ac2_each_model_call_is_one_row_that_matches_its_trace_event(
         ("chat", "ok", 120, 30),
     ]
     assert all(row.thread_id and row.thread_id.endswith(str(conversation)) for row in rows)
+    # P6-S05-AC4: each row reaches its run, which names the prompt version and model.
+    async with UnitOfWork(w.factory, current_tenant()) as uow:
+        run_ids = list(await uow.session.scalars(select(AgentRun.id)))
+    assert len(run_ids) == 1
+    assert {row.agent_run_id for row in rows} == set(run_ids)
     events = [attributes for name, attributes in span.events if name == USAGE_EVENT]
     assert [
         {
@@ -94,6 +99,8 @@ async def test_ac2_each_model_call_is_one_row_that_matches_its_trace_event(
             "slotsense.ai.status": row.status,
             "slotsense.ai.latency_ms": row.latency_ms,
             "slotsense.ai_usage_id": str(row.id),
+            "slotsense.ai.prompt_version": "booking.v001",
+            "slotsense.agent_run_id": str(run_ids[0]),
         }
         for row in rows
     ] == events

@@ -185,7 +185,12 @@ class ReplyDrafts:
                     entity_type="reply_draft",
                     entity_id=str(draft_id),
                     branch_id=branch_id,
-                    args={"conversation_id": str(conversation_id)},
+                    # What answered (P6-S05-AC4); the reply-draft instruction is code, versioned with it.
+                    args={
+                        "conversation_id": str(conversation_id),
+                        "model": result.model,
+                        "prompt_version": result.prompt_version or "code:reply_draft",
+                    },
                     ip=origin.ip,
                     user_agent=origin.user_agent,
                 ),

@@ -251,6 +251,9 @@ class UsageRecord:
     latency_ms: int
     thread_id: str | None = None  # "<tenant_id>:<conversation_id>" for a patient thread (E10-S11)
     agent_run_id: uuid.UUID | None = None
+    # The registry's version id of the prompt sent ("booking.v001"), for the trace (P6-S05-AC4); the ledger
+    # row reaches it through agent_run_id.
+    prompt_version: str | None = None
 
     @classmethod
     def of_reply(
@@ -307,6 +310,8 @@ class AiTask:
     patient_text: bool  # the input holds text a patient wrote: the emergency filter runs first
     grounding: Grounding  # run on the answer, with placeholders restored, against the input's evidence
     allow_names: bool = False  # only for the flows backend LLD 9.8 lists
+    # The registry's version id when `system` is a registered prompt; None for an instruction in the code.
+    prompt_version: str | None = None
 
     def __post_init__(self) -> None:
         if not _TASK_NAME.fullmatch(self.name):
@@ -330,6 +335,9 @@ class AiTaskResult:
     outcome: AiTaskOutcome
     text: str | None = None  # only when outcome is "ok": the answer with the placeholders' values back
     usage_id: uuid.UUID | None = None  # the call's ai_usage row, when the provider billed it
+    # What answered, for the audit row of the action (P6-S05-AC4); None when no model was called.
+    model: str | None = None
+    prompt_version: str | None = None
 
     @property
     def ok(self) -> bool:

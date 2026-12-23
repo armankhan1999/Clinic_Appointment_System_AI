@@ -25,6 +25,7 @@ class Rollout:
     percent: int
     status: str  # active or completed; others never apply
     ended_at: datetime | None
+    version_id: uuid.UUID | None = None  # the platform.prompt_versions row
 
 
 def bucket(key: str, tenant_id: uuid.UUID) -> int:

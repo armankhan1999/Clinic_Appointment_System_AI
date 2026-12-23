@@ -45,9 +45,10 @@ def translation_draft_task() -> AiTask:
         name="translation_draft",
         purpose="translation",
         route="summary",
-        system=load_prompt(PROMPT_KEY, PROMPT_VERSION).render(),
+        system=(prompt := load_prompt(PROMPT_KEY, PROMPT_VERSION)).render(),
         patient_text=False,
         grounding=same_facts,
+        prompt_version=prompt.version_id,
     )
 
 
