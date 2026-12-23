@@ -2,10 +2,12 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  Bot,
   Building2,
   CalendarDays,
   CalendarPlus,
   ChartColumn,
+  ClipboardCheck,
   Inbox,
   KeyRound,
   LoaderCircle,
@@ -13,6 +15,7 @@ import {
   Menu,
   MessageSquareText,
   MessagesSquare,
+  Power,
   ScrollText,
   Settings,
   Stethoscope,
@@ -56,6 +59,9 @@ const ADMIN: NavItem[] = [
   { href: "/settings/organisation", label: "Branches and departments", icon: Building2, anyOf: ["organisation.read"] },
   { href: "/settings/staff", label: "Staff and roles", icon: UserCog, anyOf: ["staff.read"] },
   { href: "/settings/channels", label: "Messaging channels", icon: MessagesSquare, anyOf: ["channels.read"] },
+  { href: "/settings/general", label: "Assistant settings", icon: Bot, anyOf: ["assistant.settings.manage"] },
+  { href: "/settings/answers", label: "Approved answers", icon: ClipboardCheck, anyOf: ["answers.manage"] },
+  { href: "/settings/ai", label: "AI switch and usage", icon: Power, anyOf: ["assistant.settings.manage", "assistant.usage.read"] },
   { href: "/admin/staff", label: "Staff accounts", icon: Users, anyOf: ["staff.manage"] },
   { href: "/admin/settings", label: "Clinic settings", icon: Settings, anyOf: ["settings.read"] },
 ];

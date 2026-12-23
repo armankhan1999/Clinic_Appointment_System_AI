@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, MessageSquareText, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -38,7 +39,8 @@ function FaqDialog({ open, onOpenChange, entry }: { open: boolean; onOpenChange:
   const save = useMutation({
     mutationFn: (values: FaqForm) => {
       const input = { topic: values.topic, aliases: parseAliases(values.aliasesText), answer: values.answer };
-      return entry ? updateFaqEntry(entry.id, input) : createFaqEntry(input);
+      // A saved answer's text changes only through Approved answers, where a second person approves it (E10-S12).
+      return entry ? updateFaqEntry(entry.id, { topic: input.topic, aliases: input.aliases }) : createFaqEntry(input);
     },
     onSuccess: async (saved) => {
       notify({ tone: "success", title: entry ? "Answer updated" : "Answer added", description: saved.topic });
@@ -89,9 +91,28 @@ function FaqDialog({ open, onOpenChange, entry }: { open: boolean; onOpenChange:
             </Field>
             <Field data-invalid={!!errors.answer}>
               <FieldLabel htmlFor="faq-answer">Answer</FieldLabel>
-              <Textarea id="faq-answer" rows={6} maxLength={FAQ_ANSWER_MAX} aria-invalid={!!errors.answer} {...form.register("answer")} />
+              <Textarea
+                id="faq-answer"
+                rows={6}
+                maxLength={FAQ_ANSWER_MAX}
+                readOnly={!!entry}
+                aria-invalid={!!errors.answer}
+                {...form.register("answer")}
+              />
               <FieldDescription>
-                {answer.trim().length}/{FAQ_ANSWER_MAX} characters
+                {entry ? (
+                  <>
+                    To change this text, use{" "}
+                    <Link href="/settings/answers" className="underline underline-offset-2">
+                      Approved answers
+                    </Link>
+                    : another staff member approves it before patients see it.
+                  </>
+                ) : (
+                  <>
+                    {answer.trim().length}/{FAQ_ANSWER_MAX} characters
+                  </>
+                )}
               </FieldDescription>
               <FieldError errors={[errors.answer]} />
             </Field>

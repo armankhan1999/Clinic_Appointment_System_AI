@@ -9,6 +9,8 @@ export type PermissionCode =
   | "answers.manage"
   | "appointments.book"
   | "appointments.read"
+  | "assistant.settings.manage"
+  | "assistant.usage.read"
   | "audit.read"
   | "branches.manage"
   | "channels.manage"
