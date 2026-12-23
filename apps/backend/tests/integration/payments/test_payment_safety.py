@@ -15,13 +15,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import Settings
-from clinic.db.models import Appointment, StaffUser
+from clinic.db.models import Appointment, AuditLog, StaffUser
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.payments.app.common import ACCESS_TOKEN, REFRESH_TOKEN, WEBHOOK_SECRET, GatewayRunner
@@ -392,6 +392,25 @@ async def test_a_doctor_leave_ends_the_open_payment_request_of_each_visit_it_can
     [intent] = await _intents_of(session_factory, desk.appointment_id)
     assert (intent.id, intent.status) == (made.intent.id, "cancelled")
     assert intent.link_cancel_pending_since is not None  # the retry job cancels the link at the gateway
+
+
+async def test_a_resend_retried_with_its_key_sends_the_link_once(session_factory: Factory) -> None:
+    desk = await open_desk(session_factory)
+    intents, cashier = desk.intents(), desk.staff(COLLECTOR)
+    made = await intents.create(cashier, desk.appointment_id, "make-link")
+    first = await intents.resend(cashier, made.intent.id, "resend-click-1")
+
+    again = await intents.resend(cashier, made.intent.id, "resend-click-1")  # the desk's retry
+    assert (again.version, again.status) == (first.version, "link_sent")
+    later = await intents.resend(cashier, made.intent.id, "resend-click-2")
+    assert later.version == first.version + 1
+    async with session_factory() as session:
+        sends = await session.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.action == "payment.link_sent", AuditLog.entity_id == str(made.intent.id))
+        )
+    assert sends == 3  # the first link, the first resend and the second key's resend
 
 
 async def test_a_refresh_with_the_breaker_open_waits_for_the_next_run_and_keeps_the_account(

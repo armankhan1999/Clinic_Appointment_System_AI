@@ -1,0 +1,316 @@
+"""Staff endpoints of the payments context (E19-S01, S02, S04, S07, S09; backend LLD 7.3 payment-gateways,
+payment-rules, payment-intents, refund-requests).
+
+Every route names its permission, and the use case checks it again with the caller's branch reach, so another
+branch's or tenant's record is 404. Tokens and webhook secrets never leave the service. Writes that start
+something take an Idempotency-Key; writes to a record that has a version take If-Match.
+
+The OAuth callback is a browser redirect: it never answers with a problem, only with a redirect to the
+payments settings page carrying the outcome (`connected`, `failed` or `try_again`).
+"""
+
+import uuid
+from dataclasses import dataclass
+from typing import Annotated, Final, Literal
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import Field, SecretStr
+
+from clinic.identity.api.deps import requires
+from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.payments.app.gateway_accounts import GatewayAccountView
+from clinic.payments.app.intents import IntentDetail, IntentFilter, IntentView
+from clinic.payments.app.refunds import QuoteView, RefundFilter, RefundView
+from clinic.payments.app.rules import DepartmentChange, PaymentRulesView, RulesChange
+from clinic.payments.domain.rules import FallbackMode, RefundTier
+from clinic.payments.wiring import PaymentServices
+from clinic.shared.api.concurrency import ExpectedVersion, etag
+from clinic.shared.api.endpoint import endpoint
+from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
+from clinic.shared.api.pagination import CursorQuery
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
+
+router = APIRouter(tags=["payments"], route_class=StrictRoute)
+
+FEATURE: Final = "F19"
+SETTINGS_PAGE: Final = "/settings/payments"
+REASON_CODE: Final = r"^[a-z0-9_]{1,40}$"
+# OAuth parameters as the gateway sends them: URL-safe text, bounded.
+OAUTH_VALUE: Final = r"^[A-Za-z0-9._~-]{1,512}$"
+
+GatewayManager = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_GATEWAYS_MANAGE)]
+RulesReader = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_RULES_READ)]
+RulesManager = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_RULES_MANAGE)]
+PaymentReader = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_READ)]
+Collector = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_COLLECT)]
+RefundReader = Annotated[StaffPrincipal, requires(Permission.REFUNDS_READ)]
+RefundRequester = Annotated[StaffPrincipal, requires(Permission.REFUNDS_REQUEST)]
+RefundApprover = Annotated[StaffPrincipal, requires(Permission.REFUNDS_APPROVE)]
+
+
+def payment_services(request: Request) -> PaymentServices:
+    services: PaymentServices = request.app.state.payments
+    return services
+
+
+Payments = Annotated[PaymentServices, Depends(payment_services)]
+
+
+# --- gateway accounts -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ConnectOut:
+    authorize_url: str
+
+
+class CallbackParams(QueryParams):
+    state: str | None = Field(default=None, pattern=OAUTH_VALUE)
+    code: str | None = Field(default=None, pattern=OAUTH_VALUE)
+    error: str | None = Field(default=None, max_length=200)
+    error_description: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/payment-gateways")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def list_gateways(principal: GatewayManager, payments: Payments) -> list[GatewayAccountView]:
+    return await payments.accounts.list(principal)
+
+
+@router.post("/payment-gateways/razorpay/connect")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def connect_razorpay(
+    key: IdempotencyKeyHeader, principal: GatewayManager, payments: Payments
+) -> ConnectOut:
+    started = await payments.accounts.connect(principal, key)
+    return ConnectOut(started.authorize_url)
+
+
+@router.get("/payment-gateways/razorpay/callback", response_class=RedirectResponse, status_code=303)
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="A")
+async def razorpay_callback(
+    query: Annotated[CallbackParams, Query()], principal: GatewayManager, payments: Payments
+) -> RedirectResponse:
+    code = None if query.error or query.code is None else SecretStr(query.code)
+    outcome = await payments.accounts.callback(principal, query.state, code)
+    return RedirectResponse(f"{SETTINGS_PAGE}?gateway={outcome}", status_code=303)
+
+
+@router.post("/payment-gateways/{gateway_account_id}/disconnect")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="M")
+async def disconnect_gateway(
+    gateway_account_id: uuid.UUID,
+    version: ExpectedVersion,
+    response: Response,
+    principal: GatewayManager,
+    payments: Payments,
+) -> GatewayAccountView:
+    view = await payments.accounts.disconnect(principal, gateway_account_id, version)
+    response.headers["ETag"] = etag(view.version)
+    return view
+
+
+# --- payment rules ----------------------------------------------------------------------------------------
+
+
+class TierIn(RequestBody):
+    min_hours_before: int = Field(ge=0, le=24 * 365)
+    percent: int = Field(ge=0, le=100)
+
+
+class DepartmentRuleIn(RequestBody):
+    branch_id: Identifier
+    department_id: Identifier
+    pay_to_confirm: bool
+    hold_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
+
+
+class RulesIn(RequestBody):
+    hold_minutes: int = Field(ge=1, le=24 * 60)
+    refund_tiers: list[TierIn] = Field(max_length=10)
+    fallback_mode: FallbackMode
+    counter_qr_expiry_minutes: int = Field(ge=1, le=24 * 60)
+    departments: list[DepartmentRuleIn] = Field(max_length=2000)
+
+
+@router.get("/payment-rules")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def get_payment_rules(
+    response: Response, principal: RulesReader, payments: Payments
+) -> PaymentRulesView:
+    view = await payments.rules.get(principal)
+    response.headers["ETag"] = etag(view.version)
+    return view
+
+
+@router.put("/payment-rules")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="natural", rate_limit="W")
+async def replace_payment_rules(
+    body: RulesIn, version: ExpectedVersion, response: Response, principal: RulesManager, payments: Payments
+) -> PaymentRulesView:
+    change = RulesChange(
+        hold_minutes=body.hold_minutes,
+        refund_tiers=tuple(RefundTier(each.min_hours_before, each.percent) for each in body.refund_tiers),
+        fallback_mode=body.fallback_mode,
+        counter_qr_expiry_minutes=body.counter_qr_expiry_minutes,
+        departments=tuple(
+            DepartmentChange(each.branch_id, each.department_id, each.pay_to_confirm, each.hold_minutes)
+            for each in body.departments
+        ),
+    )
+    view = await payments.rules.replace(principal, change, version)
+    response.headers["ETag"] = etag(view.version)
+    return view
+
+
+# --- payment intents --------------------------------------------------------------------------------------
+
+
+class IntentIn(RequestBody):
+    appointment_id: Identifier
+
+
+class IntentListParams(CursorQuery):
+    status: Literal["open", "paid", "closed", "all"] = "open"
+
+
+@dataclass(frozen=True)
+class IntentPageOut:
+    items: list[IntentView]
+    next_cursor: str | None
+
+
+@router.post("/payment-intents", status_code=201)
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def create_intent(
+    body: IntentIn, key: IdempotencyKeyHeader, response: Response, principal: Collector, payments: Payments
+) -> IntentView:
+    created = await payments.intents.create(principal, body.appointment_id, key)
+    response.headers["ETag"] = etag(created.intent.version)
+    if created.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return created.intent
+
+
+@router.get("/payment-intents")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def list_intents(
+    query: Annotated[IntentListParams, Query()], principal: PaymentReader, payments: Payments
+) -> IntentPageOut:
+    which: IntentFilter = query.status
+    page = await payments.intents.list(principal, which, query.cursor, query.limit)
+    return IntentPageOut(list(page.items), page.next_cursor)
+
+
+@router.get("/payment-intents/{intent_id}")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def intent_detail(
+    intent_id: uuid.UUID, response: Response, principal: PaymentReader, payments: Payments
+) -> IntentDetail:
+    detail = await payments.intents.detail(principal, intent_id)
+    response.headers["ETag"] = etag(detail.intent.version)
+    return detail
+
+
+@router.post("/payment-intents/{intent_id}/links")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def send_intent_link(
+    intent_id: uuid.UUID, key: IdempotencyKeyHeader, principal: Collector, payments: Payments
+) -> IntentView:
+    return await payments.intents.resend(principal, intent_id, key)
+
+
+@router.post("/payment-intents/{intent_id}/cancel")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="M")
+async def cancel_intent(intent_id: uuid.UUID, principal: Collector, payments: Payments) -> IntentView:
+    return await payments.intents.cancel(principal, intent_id)
+
+
+# --- refunds ----------------------------------------------------------------------------------------------
+
+
+class RefundIn(RequestBody):
+    payment_id: Identifier
+    reason_code: str = Field(pattern=REASON_CODE)
+    # None: what the hospital's refund rule allows now.
+    amount_paise: int | None = Field(default=None, ge=1, le=100_000_000_00)
+
+
+class RejectIn(RequestBody):
+    reason_code: str = Field(pattern=REASON_CODE)
+
+
+class RefundListParams(CursorQuery):
+    status: Literal["pending_approval", "open", "done", "all"] = "pending_approval"
+
+
+@dataclass(frozen=True)
+class RefundPageOut:
+    items: list[RefundView]
+    next_cursor: str | None
+
+
+@router.get("/payments/{payment_id}/refund-quote")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def refund_quote(payment_id: uuid.UUID, principal: RefundRequester, payments: Payments) -> QuoteView:
+    return await payments.refunds.quote(principal, payment_id)
+
+
+@router.get("/refund-requests")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def list_refunds(
+    query: Annotated[RefundListParams, Query()], principal: RefundReader, payments: Payments
+) -> RefundPageOut:
+    which: RefundFilter = query.status
+    page = await payments.refunds.list(principal, which, query.cursor, query.limit)
+    return RefundPageOut(list(page.items), page.next_cursor)
+
+
+@router.post("/refund-requests", status_code=201)
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def request_refund(
+    body: RefundIn,
+    key: IdempotencyKeyHeader,
+    response: Response,
+    principal: RefundRequester,
+    payments: Payments,
+) -> RefundView:
+    asked = await payments.refunds.request(
+        principal, body.payment_id, body.reason_code, body.amount_paise, key
+    )
+    response.headers["ETag"] = etag(asked.refund.version)
+    if asked.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return asked.refund
+
+
+@router.post("/refund-requests/{refund_id}/approve")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="M")
+async def approve_refund(
+    refund_id: uuid.UUID,
+    version: ExpectedVersion,
+    response: Response,
+    principal: RefundApprover,
+    payments: Payments,
+) -> RefundView:
+    view = await payments.refunds.approve(principal, refund_id, version)
+    response.headers["ETag"] = etag(view.version)
+    return view
+
+
+@router.post("/refund-requests/{refund_id}/reject")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="W")
+async def reject_refund(
+    refund_id: uuid.UUID,
+    body: RejectIn,
+    version: ExpectedVersion,
+    response: Response,
+    principal: RefundApprover,
+    payments: Payments,
+) -> RefundView:
+    view = await payments.refunds.reject(principal, refund_id, version, body.reason_code)
+    response.headers["ETag"] = etag(view.version)
+    return view

@@ -42,6 +42,7 @@ from clinic.payments.infra.models import Payment, PaymentGatewayAccount, Payment
 from clinic.platform.app.entitlements import Entitlements
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
+from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.api.pagination import CursorPage, Cursors
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import Conflict, FieldProblem, IdempotencyConflict, NotFound, ValidationProblem
@@ -54,6 +55,7 @@ FEATURE: Final = "F19"
 LINK_ATTEMPTS: Final = 3
 OTHER_INTENT_HOURS: Final = 24
 EXPIRY_BATCH: Final = 200
+RESEND_SCOPE: Final = "payments.link_resend"
 # Revision 0041's key: open and paid intents, one per appointment.
 LIVE_INTENT: Final = ("created", "link_sent", "paid", "partially_refunded")
 LIVE_INTENT_KEY: Final = "ux_payment_intents_appointment_live"
@@ -221,15 +223,35 @@ class Intents:
         sent = await self.send_link(ctx, created.id)
         return IntentCreated(sent or created, replayed=False)
 
-    async def resend(self, principal: StaffPrincipal, intent_id: uuid.UUID) -> IntentView:
-        """POST /payment-intents/{id}/links: make the link if it failed before, and send it again."""
+    async def resend(
+        self, principal: StaffPrincipal, intent_id: uuid.UUID, idempotency_key: str
+    ) -> IntentView:
+        """POST /payment-intents/{id}/links: make the link if it failed before, and send it again. A retry
+        with the same Idempotency-Key sends nothing again and answers the intent as it is now."""
         await self._entitlements.require(FEATURE)
         reach = principal.access.authorize(Permission.PAYMENTS_COLLECT)
         ctx = current_tenant()
         async with UnitOfWork(self._router, ctx) as uow:
             row = await _intent_within(uow.session, intent_id, reach)
+            replay = await claim(
+                uow.session,
+                scope=RESEND_SCOPE,
+                key=idempotency_key,
+                actor=f"staff:{principal.user_id}",
+                body={"intent_id": str(intent_id)},
+            )
+            if replay is not None:
+                return await _view(uow.session, row)
             if row.status not in OPEN_INTENT:
                 raise Conflict("This payment request is no longer open.", reason="intent_closed")
+            await complete(
+                uow.session,
+                scope=RESEND_SCOPE,
+                key=idempotency_key,
+                status=200,
+                resource_type="payment_intent",
+                resource_id=intent_id,
+            )
         sent = await self.send_link(ctx, intent_id, again=True)
         if sent is None:
             raise PaymentRejected("The payment link could not be made. Take the payment at the counter.")

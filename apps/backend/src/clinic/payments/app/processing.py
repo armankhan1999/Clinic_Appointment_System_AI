@@ -14,6 +14,10 @@ The gateway process verified the signature and stored the event under the tenant
 - A link that expired or was cancelled at the gateway ends an intent still open.
 - `account.app.authorization_revoked` revokes the account at once (E19-S01-AC5).
 
+The status poller (`apply_polled_capture`, E19-S03-AC7) feeds a capture the gateway reports for an open
+intent through the same capture rules, as source `reconciliation`, for when a webhook is late or Razorpay
+disabled it.
+
 Each applied change is a `payment_events` row and an audit `payment.state_change`. An event id already
 applied is skipped, so a replay from the dead-letter queue applies it exactly once.
 """
@@ -21,11 +25,11 @@ applied is skipped, so a replay from the dead-letter queue applies it exactly on
 import hashlib
 import uuid
 from datetime import date, datetime
-from typing import Final
+from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
@@ -33,6 +37,7 @@ from clinic.db.models import Appointment, WebhookInbox
 from clinic.payments.app.ending import end_intent
 from clinic.payments.app.gateway_accounts import revoke_account
 from clinic.payments.app.intents import LIVE_INTENT, lock_intent
+from clinic.payments.app.ports import GatewayStatus
 from clinic.payments.app.refunds import auto_refund, settle_refund
 from clinic.payments.domain.state_machine import (
     CaptureDecision,
@@ -61,6 +66,7 @@ log = structlog.get_logger(__name__)
 
 PROVIDER: Final = "razorpay"
 BUSINESS_ZONE: Final = ZoneInfo("Asia/Kolkata")  # gateway settlement days are Indian days
+type Source = Literal["webhook", "reconciliation"]  # payments.verified_via and payment_events.source
 
 
 class RefundNotYetKnownError(Exception):
@@ -137,8 +143,35 @@ class PaymentProcessor:
             return "processed"
         return "ignored"
 
+    async def apply_polled_capture(
+        self, uow: UnitOfWork, account: PaymentGatewayAccount, status: GatewayStatus, intent_id: uuid.UUID
+    ) -> bool:
+        """A capture the gateway reports for our reference, applied like its webhook; True when it changed
+        anything. A payment already recorded, say from the webhook, is not applied again."""
+        if not status.paid or status.provider_payment_id is None or status.amount_paise is None:
+            return False
+        now: datetime = (await uow.session.execute(select(func.now()))).scalar_one()
+        event = GatewayEvent(
+            provider_event_id=f"poll:{status.provider_payment_id}"[:255],
+            kind="captured",
+            occurred_at=status.captured_at or now,
+            reference=str(intent_id),
+            account_ref=account.merchant_account_id,
+            provider_payment_id=status.provider_payment_id,
+            amount_paise=status.amount_paise,
+            currency=status.currency,
+            method=status.method,
+        )
+        return await self._captured(uow, event, None, account, source="reconciliation") == "processed"
+
     async def _captured(
-        self, uow: UnitOfWork, event: GatewayEvent, inbox_id: uuid.UUID, account: PaymentGatewayAccount
+        self,
+        uow: UnitOfWork,
+        event: GatewayEvent,
+        inbox_id: uuid.UUID | None,
+        account: PaymentGatewayAccount,
+        *,
+        source: Source = "webhook",
     ) -> Outcome:
         session = uow.session
         intent = await _intent_for(uow, event)
@@ -170,7 +203,7 @@ class PaymentProcessor:
             amount_paise=event.amount_paise,
             status="captured",
             captured_at=event.occurred_at,
-            verified_via="webhook",
+            verified_via=source,
         )
         session.add(payment)
         await session.flush()
@@ -192,7 +225,14 @@ class PaymentProcessor:
             await _gap(uow, intent, payment, "paid_not_booked", event.occurred_at, refund_id=refund.id)
             log.error("payment_duplicate_refunded", intent_id=str(intent.id), refund_id=str(refund.id))
             await _record_event(
-                uow, event, inbox_id, intent_id=intent.id, payment_id=payment.id, old=old, new=old
+                uow,
+                event,
+                inbox_id,
+                intent_id=intent.id,
+                payment_id=payment.id,
+                old=old,
+                new=old,
+                source=source,
             )
             self._audit.write(session, _state_change(intent, old, old, "duplicate_refunded"))
             return "processed"
@@ -200,7 +240,14 @@ class PaymentProcessor:
             await _gap(uow, intent, payment, "amount_mismatch", event.occurred_at)
             log.error("payment_amount_mismatch", intent_id=str(intent.id), decision=str(decision))
             await _record_event(
-                uow, event, inbox_id, intent_id=intent.id, payment_id=payment.id, old=old, new=old
+                uow,
+                event,
+                inbox_id,
+                intent_id=intent.id,
+                payment_id=payment.id,
+                old=old,
+                new=old,
+                source=source,
             )
             self._audit.write(session, _state_change(intent, old, old, str(decision)))
             return "processed"
@@ -214,7 +261,14 @@ class PaymentProcessor:
             await _gap(uow, intent, payment, "paid_not_booked", event.occurred_at, refund_id=refund.id)
         await session.flush()
         await _record_event(
-            uow, event, inbox_id, intent_id=intent.id, payment_id=payment.id, old=old, new="paid"
+            uow,
+            event,
+            inbox_id,
+            intent_id=intent.id,
+            payment_id=payment.id,
+            old=old,
+            new="paid",
+            source=source,
         )
         self._audit.write(session, _state_change(intent, old, "paid", str(decision)))
         return "processed"
@@ -354,18 +408,19 @@ async def _intent_for(uow: UnitOfWork, event: GatewayEvent) -> PaymentIntent | N
 async def _record_event(
     uow: UnitOfWork,
     event: GatewayEvent,
-    inbox_id: uuid.UUID,
+    inbox_id: uuid.UUID | None,
     *,
     intent_id: uuid.UUID,
     old: str,
     new: str,
     payment_id: uuid.UUID | None = None,
+    source: Source = "webhook",
 ) -> None:
     uow.session.add(
         PaymentEvent(
             payment_intent_id=intent_id,
             payment_id=payment_id,
-            source="webhook",
+            source=source,
             provider_event_id=event.provider_event_id,
             event_type=f"payment.{event.kind}",
             old_status=old,
