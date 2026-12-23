@@ -21,6 +21,8 @@ export type PermissionCode =
   | "doctors.read"
   | "doctors.schedule.manage"
   | "fees.manage"
+  | "knowledge.publish"
+  | "knowledge.read"
   | "organisation.manage"
   | "organisation.read"
   | "patients.read"

@@ -48,6 +48,7 @@ from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import AppRoleSettings
 from clinic.db.models import ClinicSettings
 from clinic.knowledge.app.answers import AnswerApprovals
+from clinic.knowledge.app.documents import Documents
 from clinic.knowledge.app.retrieval import KnowledgeSearch
 from clinic.org.app.directory import Directory, listed_doctor, patient_roster
 from clinic.org.app.fee_master import FeeMaster
@@ -117,6 +118,7 @@ class StaffAssistant:
     drafts: ReplyDrafts
     answers: AnswerApprovals
     texts: FixedTexts
+    documents: Documents
     closers: tuple[Closer, ...]
 
 
@@ -147,7 +149,8 @@ def staff_assistant(
     texts = FixedTexts(
         sessions, audit, fixed_text_catalogue(), _drafter(models.tasks), assistant_languages, clock=clock
     )
-    return StaffAssistant(admin, drafts, answers, texts, models.closers)
+    documents = Documents(sessions, audit, clock=clock)
+    return StaffAssistant(admin, drafts, answers, texts, documents, models.closers)
 
 
 def fixed_text_catalogue() -> Catalogue:

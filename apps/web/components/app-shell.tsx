@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpen,
   Bot,
   Building2,
   CalendarDays,
@@ -49,6 +50,7 @@ const DAILY: NavItem[] = [
   { href: "/book", label: "Book appointment", icon: CalendarPlus, anyOf: ["appointments.book"] },
   { href: "/patients", label: "Patients and families", icon: UsersRound, anyOf: ["patients.search"] },
   { href: "/inbox", label: "Inbox", icon: Inbox, anyOf: ["conversations.read"] },
+  { href: "/knowledge/documents", label: "Knowledge documents", icon: BookOpen, anyOf: ["knowledge.read"] },
 ];
 
 // The Phase 1 admin pages still check the admin role as well (AdminGate).
