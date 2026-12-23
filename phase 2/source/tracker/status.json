@@ -2371,10 +2371,10 @@
    "note": "Family members, desk search, person binding, family settings, holder-status session fix; merged to dev 21 Dec."
   },
   "E06-S03-T04": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "0631df4",
-   "note": "Person picker step built; doctor and time steps wait for the patient booking route."
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "811cd17",
+   "note": "Doctor, time and confirm steps; GET /availability and POST /appointments (idempotent, family-bound, SLOT_TAKEN alternatives); integration test on set g and patient e2e on phone and desktop passed; dev browser pass waits for migrations; no slot hold yet (E03-S07-T01)."
   },
   "P3-S05-T01": {
    "status": "done",
@@ -3225,8 +3225,8 @@
   "E09-S01-T02": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "04a52d8",
-   "note": "DoctorProfiles: draft on every edit, second-person publish (SEGREGATION_OF_DUTIES), registration check by someone outside registration_enterers and not the last editor (0036, 736d7f6), If-Match on publish and check (412 when changed since read), 404 plus security.cross_tenant_denied for another tenant, audit with hashes/IP/UA, doctor.changed. Verified: test_doctor_profiles.py 2 passed on set g."
+   "commit": "e5bc0d5",
+   "note": "DoctorProfiles: draft on every edit, publish by nobody who edited since the last publish, registration check by nobody who entered the name or a value; If-Match on publish and check; set g tests passed."
   },
   "E09-S01-T03": {
    "status": "done",
@@ -3255,8 +3255,8 @@
   "E09-S01-T07": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "736d7f6",
-   "note": "Security review findings fixed: checker kept out of everyone who entered a registration value (0036 registration_enterers + check constraint), approvals bound to the reviewed version (If-Match, 412), tenant isolation 404 + log, audit rows carry hashes only (test asserts no KMC in args). Photo upload part waits for E09-S01-T04."
+   "commit": "e5bc0d5",
+   "note": "Security reviews 2-4: per-field enterers incl. the name (backfilled from audit, else created_by, else audit actors refused), profile_editors cleared on publish, admin edit takes the draft path, no-op save is no edit; checks in 0036 changed in place."
   },
   "E09-S01-T08": {
    "status": "deferred",
@@ -3309,8 +3309,8 @@
   "E09-S06-T01": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "04a52d8",
-   "note": "claims_check.find_claims + banned_phrases v1 (2026-12-23.1, en/Devanagari/romanised Hindi); publish refuses with 422 banned_claim, pointer, span, rule. Verified: tests/unit/org/test_claims_check.py 10 passed; integration publish refusal in test_doctor_profiles.py."
+   "commit": "e5bc0d5",
+   "note": "Banned claims folded with NFKC and every Default_Ignorable code point removed (second guard); hidden characters refused at input (422 hidden_characters) except ZWJ/ZWNJ between Devanagari."
   },
   "E09-S06-T03": {
    "status": "done",
@@ -6000,6 +6000,42 @@
    "status": "done",
    "commit": "44195b9",
    "note": "Import Linter 2.18 (D-88): google-sdk, shared-kernel, pure-domain contracts kept; tests/unit/test_module_boundaries.py passed (leak module breaks it); CI step added"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E06-S03-T04"
+   ],
+   "status": "done",
+   "commit": "811cd17",
+   "note": "Doctor, time and confirm steps; GET /availability and POST /appointments (idempotent, family-bound, SLOT_TAKEN alternatives); integration test on set g and patient e2e on phone and desktop passed; dev browser pass waits for migrations; no slot hold yet (E03-S07-T01)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T07"
+   ],
+   "status": "done",
+   "commit": "e5bc0d5",
+   "note": "Security reviews 2-4: per-field enterers incl. the name (backfilled from audit, else created_by, else audit actors refused), profile_editors cleared on publish, admin edit takes the draft path, no-op save is no edit; checks in 0036 changed in place."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T02"
+   ],
+   "status": "done",
+   "commit": "e5bc0d5",
+   "note": "DoctorProfiles: draft on every edit, publish by nobody who edited since the last publish, registration check by nobody who entered the name or a value; If-Match on publish and check; set g tests passed."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S06-T01"
+   ],
+   "status": "done",
+   "commit": "e5bc0d5",
+   "note": "Banned claims folded with NFKC and every Default_Ignorable code point removed (second guard); hidden characters refused at input (422 hidden_characters) except ZWJ/ZWNJ between Devanagari."
   }
  ]
 }
