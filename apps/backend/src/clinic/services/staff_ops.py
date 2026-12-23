@@ -535,15 +535,17 @@ class StaffOpsService:
                 ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
             ) from None
         keys = await self._phones.keys()
-        # The plaintext number is unique across the tenant until the contract revision, so that half stays
-        # tenant-wide, as in Phase 1; the sealed copies of family members count only in this record group.
-        taken = or_(Patient.phone == phone, PhoneIndex.matches(keys, phone, (group,)))
-        if await session.scalar(select(Patient.id).where(taken)) is not None:
+        # Only this record group's records count (E01-S07-AC5): another legal entity's patient with the
+        # number is neither found nor revealed by a refusal.
+        if await session.scalar(select(Patient.id).where(PhoneIndex.matches(keys, phone, (group,)))):
             raise OperationRefusedError(
                 "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
             )
+        # The plaintext column is unique across the tenant until the contract revision: when another
+        # group's record holds the number, this one keeps the sealed copy only.
+        free = await PhoneIndex.plaintext_free(session, phone)
         patient = Patient(
-            phone=phone,
+            phone=phone if free else None,
             full_name=full_name,
             consent_at=self._clock(),
             consent_source="staff_verbal",
@@ -552,7 +554,7 @@ class StaffOpsService:
         )
         session.add(patient)
         await session.flush()
-        PhoneIndex.seal(keys, patient)  # dual write (data LLD 4.4): found by the desk's family search
+        PhoneIndex.seal(keys, patient, phone)  # dual write (data LLD 4.4): found by the desk's family search
         await session.flush()
         self._audit(session, principal, "patient.create", {"source": "walk_in"}, "OK", patient.id)
         return patient.id

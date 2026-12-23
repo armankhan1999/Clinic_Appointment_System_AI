@@ -176,3 +176,38 @@ async def test_a_registration_links_a_record_found_by_its_sealed_copy_and_restor
     async with session_factory() as session:
         row = await session.get_one(Patient, walk_in.id)
         assert (row.phone, row.telegram_user_id) == (phone, 7_201)
+
+
+async def test_a_number_another_record_group_holds_registers_like_a_new_number_and_leaves_that_record(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Security review of f7bac08: the plaintext column is unique across the tenant, so a number held by a
+    record of group B must neither fail the bot's registration in group A nor show that B has it."""
+    crypto = local_crypto()
+    held, fresh = fictional_phone(), fictional_phone()
+    async with session_factory() as session, session.begin():
+        theirs = await make_patient(session, phone=held, name="Kamla Rao")
+        theirs.record_group = "kor_llp"
+    service = PatientService(session_factory, PhoneIndex(crypto))
+    before = await service.check_phone(held, telegram_user_id=7_301)
+
+    results = [
+        await service.register_from_telegram(
+            telegram_user_id=user, phone=number, full_name="Asha Rao", consented_at=datetime.now(UTC)
+        )
+        for user, number in ((7_301, held), (7_302, fresh))
+    ]
+
+    assert before is PhoneCheck.AVAILABLE
+    assert [(r.outcome, r.patient.phone if r.patient else None) for r in results] == [
+        (RegistrationOutcome.REGISTERED, held),
+        (RegistrationOutcome.REGISTERED, fresh),
+    ]
+    keys = await crypto.keys(current_tenant())
+    async with session_factory() as session:
+        mine = await session.scalar(select(Patient).where(Patient.telegram_user_id == 7_301))
+        assert mine is not None
+        assert (mine.phone, mine.record_group, mine.phone_ct is not None) == (None, "default", True)
+        assert keys.open_text(PERSON_PHONE, mine.id, mine.phone_ct or b"") == held
+        untouched = await session.get_one(Patient, theirs.id)
+        assert (untouched.phone, untouched.telegram_user_id, untouched.version) == (held, None, 1)

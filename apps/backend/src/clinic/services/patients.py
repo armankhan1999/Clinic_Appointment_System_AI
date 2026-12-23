@@ -28,7 +28,8 @@ from clinic.shared.db import tenant_session
 class PatientView:
     id: UUID
     full_name: str
-    phone: str
+    # None for a record whose number is held only sealed (another record group has it in plain text).
+    phone: str | None
     telegram_user_id: int | None
 
     @property
@@ -56,10 +57,11 @@ class RegistrationResult:
     patient: PatientView | None
 
 
-def _view(patient: Patient) -> PatientView:
-    if patient.full_name is None or patient.phone is None:
-        raise ValueError("a patient of the Phase 1 clinic always has a name and a phone")
-    return PatientView(patient.id, patient.full_name, patient.phone, patient.telegram_user_id)
+def _view(patient: Patient, phone: str | None = None) -> PatientView:
+    """`phone`: the number the patient just gave, for a record that holds it sealed only."""
+    if patient.full_name is None:
+        raise ValueError("a patient of the Phase 1 clinic always has a name")
+    return PatientView(patient.id, patient.full_name, patient.phone or phone, patient.telegram_user_id)
 
 
 async def _erase_own_account_holder(session: AsyncSession, patient_id: UUID, now: datetime) -> None:
@@ -146,10 +148,22 @@ class PatientService:
             return await self._register(telegram_user_id, phone, full_name, consented_at)
         except IntegrityError:
             # Lost a race on the phone or Telegram ID unique constraint; the retry sees the winner's row.
+            pass
+        try:
             return await self._register(telegram_user_id, phone, full_name, consented_at)
+        except IntegrityError:
+            # The plaintext number was taken again in between, by a record this bot does not reach: the
+            # sealed copy alone, so the answer is the one a new number gets.
+            return await self._register(telegram_user_id, phone, full_name, consented_at, plaintext=False)
 
     async def _register(
-        self, telegram_user_id: int, phone: str, full_name: str, consented_at: datetime
+        self,
+        telegram_user_id: int,
+        phone: str,
+        full_name: str,
+        consented_at: datetime,
+        *,
+        plaintext: bool = True,
     ) -> RegistrationResult:
         keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
@@ -159,7 +173,7 @@ class PatientService:
                 )
             )
             if mine is not None:
-                return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine))
+                return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine, phone))
             owner = await session.scalar(
                 select(Patient)
                 .where(PhoneIndex.matches(keys, phone, BOT_GROUPS), Patient.deleted_at.is_(None))
@@ -171,18 +185,22 @@ class PatientService:
                 _audit(session, owner.id, RegistrationOutcome.LINKED_ELSEWHERE)
                 return RegistrationResult(RegistrationOutcome.LINKED_ELSEWHERE, None)
             if owner is not None:  # walk-in record created by staff with the same phone (IMP-14)
-                # A record found by its sealed copy alone gets the plaintext back while Phase 1 reads it: the
-                # order above prefers a record that holds it, so the unique index is free.
-                owner.phone = owner.phone or phone
+                # A record found by its sealed copy alone gets the plaintext back while Phase 1 reads it,
+                # unless a record of another group holds it: that one is never touched nor revealed.
+                if owner.phone is None and plaintext and await PhoneIndex.plaintext_free(session, phone):
+                    owner.phone = phone
                 owner.telegram_user_id = telegram_user_id
                 owner.full_name = full_name
                 owner.consent_at = consented_at
                 owner.consent_source = "telegram"
                 patient, outcome = owner, RegistrationOutcome.LINKED_WALK_IN
             else:
+                # A number held in plain text by another record group: this record keeps it sealed only,
+                # and the patient sees what a new number gets (no hint that another branch has it).
+                free = plaintext and await PhoneIndex.plaintext_free(session, phone)
                 patient = Patient(
                     telegram_user_id=telegram_user_id,
-                    phone=phone,
+                    phone=phone if free else None,
                     full_name=full_name,
                     consent_at=consented_at,
                     consent_source="telegram",
@@ -191,10 +209,10 @@ class PatientService:
                 session.add(patient)
                 outcome = RegistrationOutcome.REGISTERED
             await session.flush()
-            PhoneIndex.seal(keys, patient)  # dual write (data LLD 4.4): found by the desk's family search
+            PhoneIndex.seal(keys, patient, phone)  # dual write (data LLD 4.4): found by the desk's search
             await session.flush()
             _audit(session, patient.id, outcome)
-            return RegistrationResult(outcome, _view(patient))
+            return RegistrationResult(outcome, _view(patient, phone))
 
     async def flag_phone_conflict(self, phone: str) -> None:
         """E1-S2-AC4: the sender's own number belongs to another Telegram account; ask staff to follow up."""

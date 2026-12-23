@@ -11,9 +11,11 @@ plaintext lookups, and the process says so once at start.
 
 from collections.abc import Collection
 from typing import Final
+from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, and_, or_
+from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Patient
 from clinic.patients.app.family import PERSON_PHONE
@@ -47,20 +49,31 @@ class PhoneIndex:
         return found if groups is None else and_(found, Patient.record_group.in_(groups))
 
     @staticmethod
-    def seal(keys: TenantKeys | None, patient: Patient) -> None:
-        """Seals `patient.phone` onto the row (its id must be set). A value that is not E.164 stays
-        unsealed and is counted by the backfill as unreadable."""
-        if keys is None or patient.phone is None or patient.phone_ct is not None:
+    async def plaintext_free(session: AsyncSession, e164: str, other_than: UUID | None = None) -> bool:
+        """Whether `patients.phone` may hold `e164`: its unique index covers the whole tenant, every record
+        group and erased rows too, until the contract revision drops the column. A caller that finds it
+        taken stores the sealed copy alone, so the answer never shows that another branch has the number."""
+        held = select(Patient.id).where(Patient.phone == e164)
+        if other_than is not None:
+            held = held.where(Patient.id != other_than)
+        return await session.scalar(held.limit(1)) is None
+
+    @staticmethod
+    def seal(keys: TenantKeys | None, patient: Patient, e164: str | None = None) -> None:
+        """Seals `e164`, else `patient.phone`, onto the row (its id must be set). A value that is not E.164
+        stays unsealed and is counted by the backfill as unreadable."""
+        number = e164 or patient.phone
+        if keys is None or number is None or patient.phone_ct is not None:
             return
         try:
-            index = keys.blind_index(_DOMAIN, patient.phone)
+            index = keys.blind_index(_DOMAIN, number)
         except ValueError:
             log.warning("phone_not_indexed", reason="not an E.164 number")
             return
-        sealed = keys.seal(PERSON_PHONE, patient.id, patient.phone)
+        sealed = keys.seal(PERSON_PHONE, patient.id, number)
         patient.phone_ct, patient.phone_bidx, patient.phone_last4 = (
             sealed.ciphertext,
             index.value,
-            patient.phone[-4:],
+            number[-4:],
         )
         patient.enc_key_version, patient.bidx_key_version = sealed.key_version, index.key_version
