@@ -28,6 +28,8 @@ export const queryKeys = {
   family: (holderId: string) => ["family", holderId] as const,
   person: (personId: string, before: string | null) => ["person", personId, before] as const,
   familySettings: ["family-settings"] as const,
+  changeRequests: (cursor: string | null) => ["patient-change-requests", cursor] as const,
+  changeRequestsAll: ["patient-change-requests"] as const,
   staff: ["staff"] as const,
   roles: ["roles"] as const,
   mySessions: ["my-sessions"] as const,

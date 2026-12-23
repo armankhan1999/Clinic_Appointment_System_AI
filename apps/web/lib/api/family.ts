@@ -192,3 +192,40 @@ export function familyLimit(error: unknown): number | null {
   const limit = error.details.limit;
   return typeof limit === "number" ? limit : null;
 }
+
+/** A date of birth a caregiver asked for after the holder's code, waiting for the front desk (E06-S08-AC3). */
+export const changeRequestSchema = z.object({
+  change_request_id: z.string(),
+  person_id: z.string(),
+  person_name: z.string(),
+  field: z.literal("date_of_birth"),
+  /** The stored date when the caregiver asked, and now: approval is refused when they differ. */
+  old_value: isoDate.nullable(),
+  current_value: isoDate.nullable(),
+  requested_value: isoDate,
+  holder_phone_last4: z.string().nullable(),
+  requested_at: z.string(),
+  status: z.enum(["pending", "approved", "rejected"]),
+});
+export type ChangeRequest = z.infer<typeof changeRequestSchema>;
+
+const changeRequestPageSchema = z.object({
+  items: z.array(changeRequestSchema),
+  next_cursor: z.string().nullable(),
+  /** Per request id, the If-Match of its approve or reject. */
+  etags: z.record(z.string(), z.string()),
+});
+export type ChangeRequestPage = z.infer<typeof changeRequestPageSchema>;
+
+export const getChangeRequests = (cursor: string | null, signal?: AbortSignal) =>
+  apiRequest(`/patient-change-requests?status=pending${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, changeRequestPageSchema, {
+    signal,
+  });
+
+/** 412 when someone decided or the caregiver asked again meanwhile; 409 when it is already decided. */
+export const decideChangeRequest = (id: string, etag: string, decision: { approve: true } | { reason: string }) =>
+  apiRequestWithEtag(
+    `/patient-change-requests/${encodeURIComponent(id)}/${"approve" in decision ? "approve" : "reject"}`,
+    changeRequestSchema,
+    "approve" in decision ? { method: "POST", ifMatch: etag } : { method: "POST", body: { reason: decision.reason }, ifMatch: etag },
+  );

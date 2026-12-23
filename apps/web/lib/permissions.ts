@@ -25,6 +25,7 @@ export type PermissionCode =
   | "knowledge.read"
   | "organisation.manage"
   | "organisation.read"
+  | "patients.identity.decide"
   | "patients.read"
   | "patients.search"
   | "profile.publish"

@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, MessageSquareText, Search, ShieldAlert, UserPlus, Users } from "lucide-react";
+import { CalendarClock, LoaderCircle, MessageSquareText, Search, ShieldAlert, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -29,9 +29,11 @@ import {
 } from "@/lib/api/family";
 import { getBranches } from "@/lib/api/org";
 import { formatLongDate } from "@/lib/dates";
+import { can } from "@/lib/permissions";
 import { queryKeys } from "@/lib/query";
+import { useSession } from "@/lib/session";
 import { isApiError } from "@slotsense/api-client/errors";
-import { Button } from "@slotsense/ui/button";
+import { Button, buttonVariants } from "@slotsense/ui/button";
 import { Checkbox } from "@slotsense/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@slotsense/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@slotsense/ui/field";
@@ -120,6 +122,7 @@ export function memberLine(member: Pick<Member, "full_name" | "relationship" | "
 const ANY_BRANCH = "any";
 
 export function FamilyPanel() {
+  const session = useSession();
   const form = useForm<MobileSearchForm>({
     resolver: zodResolver(mobileSearchSchema),
     defaultValues: { mobile: "", branch: ANY_BRANCH },
@@ -134,7 +137,18 @@ export function FamilyPanel() {
 
   return (
     <>
-      <PageHeader title="Patients and families" description="Find a family by the mobile number they book with." />
+      <PageHeader
+        title="Patients and families"
+        description="Find a family by the mobile number they book with."
+        actions={
+          can(session.data, "patients.identity.decide") ? (
+            <Link href="/patients/change-requests" className={buttonVariants({ variant: "outline" })}>
+              <CalendarClock aria-hidden />
+              Date-of-birth changes to check
+            </Link>
+          ) : null
+        }
+      />
       <form
         noValidate
         role="search"
