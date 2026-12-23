@@ -103,6 +103,17 @@ class PaymentIntent(MutableRow, Base):
             "expires_at",
             postgresql_where=text("status IN ('created', 'link_sent')"),
         ),
+        # Revision 0041: an appointment is never charged twice through us.
+        Index(
+            "ux_payment_intents_appointment_live",
+            "tenant_id",
+            "appointment_id",
+            unique=True,
+            postgresql_where=text(
+                "appointment_id IS NOT NULL AND status IN "
+                "('created', 'link_sent', 'paid', 'partially_refunded')"
+            ),
+        ),
     )
 
     gateway_account_id: Mapped[uuid.UUID]

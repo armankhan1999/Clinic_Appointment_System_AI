@@ -150,3 +150,18 @@ class GatewayRunner:
             return result
         finally:
             breaker.record(admission, failed=failed)
+
+    async def attempt(
+        self,
+        tenant_id: uuid.UUID,
+        account_id: uuid.UUID,
+        operation: str,
+        call: Callable[[], Awaitable[object]],
+    ) -> bool:
+        """`run` for a call made after our own change is committed, whose failure changes nothing of ours: an
+        open breaker or a failed call is False, never an exception."""
+        try:
+            await self.run(tenant_id, account_id, operation, call)
+        except GatewayCallFailed, PaymentUnavailable:
+            return False
+        return True

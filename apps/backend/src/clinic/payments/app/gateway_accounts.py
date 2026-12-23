@@ -46,7 +46,7 @@ from clinic.payments.app.common import (
     require_fresh_sign_in,
 )
 from clinic.payments.app.ports import GatewayCallFailed, GatewayCapabilities, GatewayTokens
-from clinic.payments.domain.errors import GatewayNotConnected
+from clinic.payments.domain.errors import GatewayNotConnected, PaymentUnavailable
 from clinic.payments.infra.models import PaymentGatewayAccount
 from clinic.payments.infra.routes import routed_tenant
 from clinic.platform.app.entitlements import Entitlements
@@ -223,18 +223,20 @@ class GatewayAccounts:
                 raise NotFound("Gateway account not found.")
             if row.version != expected_version:
                 raise PreconditionFailed("The gateway account changed meanwhile. Reload it and try again.")
-            revoked_there = False
-            if row.access_token_ct is not None:
-                call = await self._runner.call_for(uow, row)
-                try:
-                    await self._runner.run(
-                        ctx.tenant_id, row.id, "revoke", lambda: self._runner.gateway.revoke(call)
-                    )
-                    revoked_there = True
-                except GatewayCallFailed:
-                    revoked_there = False  # logged by the runner; we stop using the tokens either way
-            await revoke_account(uow, row, self._audit, source="staff", revoked_at_gateway=revoked_there)
-            return await self._view(uow, row)
+            call = await self._runner.call_for(uow, row) if row.access_token_ct is not None else None
+            await revoke_account(uow, row, self._audit, source="staff")
+            view = await self._view(uow, row)
+        # Committed: our copy of the tokens is gone whatever the gateway answers, or if it cannot be reached.
+        if call is not None:
+            revoked = await self._runner.attempt(
+                ctx.tenant_id, account_id, "revoke", partial(self._runner.gateway.revoke, call)
+            )
+            if revoked:
+                log.info("payments_gateway_revoked_at_provider", gateway_account_id=str(account_id))
+            else:
+                # The merchant can still remove our app in the gateway's dashboard; we no longer hold tokens.
+                log.warning("payments_gateway_revoke_unconfirmed", gateway_account_id=str(account_id))
+        return view
 
     async def refresh_due(self, uow: UnitOfWork, now: datetime) -> int:
         """The daily `gateway_tokens.refresh` run of one tenant: how many accounts were refreshed."""
@@ -257,7 +259,14 @@ class GatewayAccounts:
                 tokens = await self._runner.run(
                     uow.context.tenant_id, row.id, "refresh", partial(self._runner.gateway.refresh, token)
                 )
-            except GatewayCallFailed:
+            except PaymentUnavailable:
+                # The breaker is open, so no call was made; the tokens have 30 days left for the next runs.
+                log.warning("payments_gateway_refresh_deferred", gateway_account_id=str(row.id))
+                continue
+            except GatewayCallFailed as error:
+                if not error.rejected:
+                    log.warning("payments_gateway_refresh_deferred", gateway_account_id=str(row.id))
+                    continue
                 await uow.session.execute(
                     update(PaymentGatewayAccount)
                     .where(PaymentGatewayAccount.id == row.id, PaymentGatewayAccount.version == row.version)
@@ -379,7 +388,6 @@ async def revoke_account(
     audit: AuditWriter,
     *,
     source: Literal["staff", "gateway"],
-    revoked_at_gateway: bool,
 ) -> None:
     """Stop using the account at once: tokens cleared, `revoked`, audited (E19-S01-AC5)."""
     session: AsyncSession = uow.session
@@ -401,7 +409,6 @@ async def revoke_account(
             entity_id=str(row.id),
             args={
                 "source": source,
-                "revoked_at_gateway": revoked_at_gateway,
                 "gateway_account_id": str(row.id),
             },
         ),

@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.channels.app.outbound import Notice, Outbound
@@ -34,12 +35,13 @@ from clinic.identity.infra.scoping import within
 from clinic.payments.app.common import GatewayRunner, active_account, holder_for
 from clinic.payments.app.ports import GatewayCallFailed, IntentRef
 from clinic.payments.contracts import MIN_PAISE, intent_created, request_hash
-from clinic.payments.domain.errors import PaymentRejected
+from clinic.payments.domain.errors import PaymentRejected, PaymentUnavailable
 from clinic.payments.domain.state_machine import OPEN_INTENT
 from clinic.payments.infra.models import Payment, PaymentEvent, PaymentGatewayAccount, PaymentIntent, Refund
 from clinic.platform.app.entitlements import Entitlements
 from clinic.scheduling.infra.models import SlotHold
 from clinic.services.availability import utc_now
+from clinic.services.booking import constraint_name
 from clinic.shared.api.pagination import CursorPage, Cursors
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import Conflict, FieldProblem, IdempotencyConflict, NotFound, ValidationProblem
@@ -52,6 +54,9 @@ FEATURE: Final = "F19"
 LINK_ATTEMPTS: Final = 3
 OTHER_INTENT_HOURS: Final = 24
 EXPIRY_BATCH: Final = 200
+# Revision 0041's key: open and paid intents, one per appointment.
+LIVE_INTENT: Final = ("created", "link_sent", "paid", "partially_refunded")
+LIVE_INTENT_KEY: Final = "ux_payment_intents_appointment_live"
 
 type IntentFilter = Literal["open", "paid", "closed", "all"]
 
@@ -140,7 +145,8 @@ class Intents:
         ctx = current_tenant()
         async with UnitOfWork(self._router, ctx) as uow:
             session = uow.session
-            appointment = await _appointment_within(session, appointment_id, reach)
+            # Locked first: a second request for this appointment waits here and then finds this one's intent.
+            appointment = await _appointment_within(session, appointment_id, reach, lock=True)
             principal.access.authorize(
                 Permission.PAYMENTS_COLLECT, Place(appointment.branch_id, appointment.department_id)
             )
@@ -163,17 +169,7 @@ class Intents:
                         "This Idempotency-Key was already used for a different payment.", reason="key_reused"
                     )
                 return IntentCreated(await _view(session, existing), replayed=True)
-            open_one = await session.scalar(
-                select(PaymentIntent.id).where(
-                    PaymentIntent.appointment_id == appointment.id, PaymentIntent.status.in_(OPEN_INTENT)
-                )
-            )
-            if open_one is not None:
-                raise Conflict(
-                    "A payment request for this appointment is already open.",
-                    reason="intent_open",
-                    intent_id=str(open_one),
-                )
+            await _refuse_live_intent(session, appointment.id)
             account = await active_account(session, appointment.branch_id)
             now = self._clock()
             expires = (
@@ -182,27 +178,36 @@ class Intents:
                 else now + timedelta(hours=OTHER_INTENT_HOURS)
             )
             intent_id = uuid.uuid7()
-            inserted = await session.scalar(
-                insert(PaymentIntent)
-                .values(
-                    id=intent_id,
-                    tenant_id=ctx.tenant_id,
-                    gateway_account_id=account.id,
-                    purpose=purpose,
-                    appointment_id=appointment.id,
-                    patient_id=appointment.patient_id,
-                    account_holder_id=appointment.booked_by_account_holder_id,
-                    amount_paise=amount,
-                    channel="payment_link",
-                    expires_at=expires,
-                    idempotency_key=idempotency_key,
-                    request_hash=fingerprint,
-                    created_by=principal.user_id,
-                    updated_by=principal.user_id,
-                )
-                .on_conflict_do_nothing(index_elements=["tenant_id", "idempotency_key"])
-                .returning(PaymentIntent.id)
-            )
+            try:
+                async with session.begin_nested():
+                    inserted = await session.scalar(
+                        insert(PaymentIntent)
+                        .values(
+                            id=intent_id,
+                            tenant_id=ctx.tenant_id,
+                            gateway_account_id=account.id,
+                            purpose=purpose,
+                            appointment_id=appointment.id,
+                            patient_id=appointment.patient_id,
+                            account_holder_id=appointment.booked_by_account_holder_id,
+                            amount_paise=amount,
+                            channel="payment_link",
+                            expires_at=expires,
+                            idempotency_key=idempotency_key,
+                            request_hash=fingerprint,
+                            created_by=principal.user_id,
+                            updated_by=principal.user_id,
+                        )
+                        .on_conflict_do_nothing(index_elements=["tenant_id", "idempotency_key"])
+                        .returning(PaymentIntent.id)
+                    )
+            except IntegrityError as error:
+                if constraint_name(error) != LIVE_INTENT_KEY:
+                    raise
+                await _refuse_live_intent(session, appointment.id)
+                raise Conflict(
+                    "A payment request for this appointment is already open.", reason="already_open"
+                ) from error
             if inserted is None:  # a parallel request with the same key committed first
                 raise IdempotencyConflict("This request is still being processed.", reason="in_progress")
             row = await session.get(PaymentIntent, intent_id)
@@ -360,6 +365,8 @@ class Intents:
                 except GatewayCallFailed as error:
                     if error.rejected:
                         attempts = LINK_ATTEMPTS
+                except PaymentUnavailable:
+                    attempts = LINK_ATTEMPTS  # the breaker is open: no call would be made
         async with UnitOfWork(self._router, ctx) as uow:
             session = uow.session
             row = await session.scalar(
@@ -443,56 +450,47 @@ class Intents:
         return sent.channel
 
     async def _cancel_at_gateway(self, ctx: TenantContext, account_id: uuid.UUID, link_ref: str) -> None:
+        """Best effort, after our change is committed: a link that cannot be cancelled now expires at the
+        gateway on its own, and a payment made on it meanwhile is a late capture (refunded if the slot
+        went)."""
         async with UnitOfWork(self._router, ctx) as uow:
             account = await _account_by_id(uow.session, account_id)
             if account is None or account.access_token_ct is None:
                 return
             call = await self._runner.call_for(uow, account)
-        try:
-            await self._runner.run(
-                ctx.tenant_id,
-                account_id,
-                "cancel_link",
-                lambda: self._runner.gateway.cancel_link(call, link_ref),
-            )
-        except GatewayCallFailed:
+        done = await self._runner.attempt(
+            ctx.tenant_id,
+            account_id,
+            "cancel_link",
+            partial(self._runner.gateway.cancel_link, call, link_ref),
+        )
+        if not done:
             log.warning("payment_link_not_cancelled", gateway_account_id=str(account_id))
 
     # --- jobs ----------------------------------------------------------------------------------------------
 
     async def expire_due(self, uow: UnitOfWork, now: datetime) -> int:
         """`holds.expire` (every minute): unpaid intents past their expiry end, their holds are released and
-        the patient is told the booking was not completed (E19-S02-AC4). The links are cancelled at the
-        gateway; one that cannot be cancelled now expires there on its own at the same time."""
-        rows = list(
-            await uow.session.scalars(
-                select(PaymentIntent)
-                .where(PaymentIntent.status.in_(OPEN_INTENT), PaymentIntent.expires_at <= now)
-                .order_by(PaymentIntent.expires_at)
-                .limit(EXPIRY_BATCH)
-                .with_for_update(skip_locked=True)
-            )
-        )
-        links: list[tuple[uuid.UUID, str]] = []
-        for row in rows:
-            await end_intent(uow, row, "expired", self._audit, actor="system")
-            await self._tell(uow, row, None, failed=True)
-            if row.provider_link_id is not None:
-                links.append((row.gateway_account_id, row.provider_link_id))
-        for account_id, link_ref in links:
-            account = await _account_by_id(uow.session, account_id)
-            if account is None or account.access_token_ct is None:
-                continue
-            call = await self._runner.call_for(uow, account)
-            try:
-                await self._runner.run(
-                    uow.context.tenant_id,
-                    account_id,
-                    "cancel_link",
-                    partial(self._runner.gateway.cancel_link, call, link_ref),
+        the patient is told the booking was not completed (E19-S02-AC4). That is committed in its own
+        transaction first, so no gateway answer can keep a slot held; the links are cancelled afterwards."""
+        async with UnitOfWork(self._router, uow.context) as own:
+            rows = list(
+                await own.session.scalars(
+                    select(PaymentIntent)
+                    .where(PaymentIntent.status.in_(OPEN_INTENT), PaymentIntent.expires_at <= now)
+                    .order_by(PaymentIntent.expires_at)
+                    .limit(EXPIRY_BATCH)
+                    .with_for_update(skip_locked=True)
                 )
-            except GatewayCallFailed:
-                log.warning("payment_link_not_cancelled", gateway_account_id=str(account_id))
+            )
+            links: list[tuple[uuid.UUID, str]] = []
+            for row in rows:
+                await end_intent(own, row, "expired", self._audit, actor="system")
+                await self._tell(own, row, None, failed=True)
+                if row.provider_link_id is not None:
+                    links.append((row.gateway_account_id, row.provider_link_id))
+        for account_id, link_ref in links:
+            await self._cancel_at_gateway(uow.context, account_id, link_ref)
         return len(rows)
 
 
@@ -546,6 +544,26 @@ async def end_intent(
     )
 
 
+async def _refuse_live_intent(session: AsyncSession, appointment_id: uuid.UUID) -> None:
+    """An appointment is charged once: not while a request is open, and never again once paid."""
+    live = (
+        await session.execute(
+            select(PaymentIntent.id, PaymentIntent.status)
+            .where(PaymentIntent.appointment_id == appointment_id, PaymentIntent.status.in_(LIVE_INTENT))
+            .limit(1)
+        )
+    ).first()
+    if live is None:
+        return
+    if live.status in OPEN_INTENT:
+        raise Conflict(
+            "A payment request for this appointment is already open.",
+            reason="already_open",
+            intent_id=str(live.id),
+        )
+    raise Conflict("This appointment is already paid.", reason="already_paid", intent_id=str(live.id))
+
+
 async def _by_key(session: AsyncSession, key: str) -> PaymentIntent | None:
     found: PaymentIntent | None = await session.scalar(
         select(PaymentIntent).where(PaymentIntent.idempotency_key == key)
@@ -558,13 +576,14 @@ def _reached(reach: Reach) -> ColumnElement[bool]:
     return within(reach, branch=Appointment.branch_id, department=Appointment.department_id)
 
 
-async def _appointment_within(session: AsyncSession, appointment_id: uuid.UUID, reach: Reach) -> Appointment:
-    found = await session.scalar(
-        select(Appointment).where(
-            Appointment.id == appointment_id,
-            within(reach, branch=Appointment.branch_id, department=Appointment.department_id),
-        )
+async def _appointment_within(
+    session: AsyncSession, appointment_id: uuid.UUID, reach: Reach, *, lock: bool = False
+) -> Appointment:
+    query = select(Appointment).where(
+        Appointment.id == appointment_id,
+        within(reach, branch=Appointment.branch_id, department=Appointment.department_id),
     )
+    found = await session.scalar(query.with_for_update() if lock else query)
     if found is None:
         raise NotFound("Appointment not found.")
     return found

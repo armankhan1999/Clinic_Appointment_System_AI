@@ -35,7 +35,7 @@ from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
 from clinic.payments.app.common import GatewayRunner, actor_of, require_fresh_sign_in
 from clinic.payments.app.ports import GatewayCallFailed, GatewayRefund
-from clinic.payments.domain.errors import RefundExceedsCaptured
+from clinic.payments.domain.errors import PaymentUnavailable, RefundExceedsCaptured
 from clinic.payments.domain.rules import RefundQuote, needs_approval, refund_quote, rules_of
 from clinic.payments.domain.state_machine import payment_status_after_refunds
 from clinic.payments.infra.models import Payment, PaymentEvent, PaymentGatewayAccount, PaymentIntent, Refund
@@ -320,6 +320,8 @@ class Refunds:
             )
         except GatewayCallFailed as error:
             failed = error.rejected
+        except PaymentUnavailable:
+            failed = False  # the breaker is open: no call was made; the poller sends it again
         async with UnitOfWork(self._router, ctx) as uow:
             refund = await uow.session.scalar(select(Refund).where(Refund.id == refund_id).with_for_update())
             if refund is None or not _dispatchable(refund):
@@ -370,7 +372,7 @@ class Refunds:
                     "fetch_refund",
                     partial(self._runner.gateway.fetch_refund, call, refund.provider_refund_id),
                 )
-            except GatewayCallFailed:
+            except GatewayCallFailed, PaymentUnavailable:
                 continue
             if found.state != "pending":
                 await settle_refund(
