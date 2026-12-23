@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any, Final, cast
 
 import structlog
@@ -32,6 +33,7 @@ from pydantic import ValidationError
 from clinic.agent.grounding import is_grounded
 from clinic.agent.pending import PendingAction, PendingKind
 from clinic.agent.tools import AgentServices, ToolContext, ToolRegistry
+from clinic.assistant.app.locale import script_checked
 from clinic.assistant.contracts import (
     AiGate,
     ModelGateway,
@@ -61,6 +63,7 @@ PATIENT_TOOLS: Final = frozenset(
     {"book_appointment", "list_my_appointments", "reschedule_appointment", "cancel_appointment"}
 )
 
+_NONE: Final[Mapping[str, str]] = MappingProxyType({})
 CONFIRM, CHANGE, HANDOFF, PICK = "v1:confirm:", "v1:change:", "v1:handoff:staff", "v1:pick:"
 
 TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
@@ -81,6 +84,7 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "confirm": "Confirm",
         "edit": "Change",
         "staff": "Talk to staff",
+        "languages_offered": "I can chat with you in: {languages}.",
     },
     "hi": {
         "fallback": "क्षमा करें, हमारी ओर से कुछ गड़बड़ हुई। हमारे कर्मचारी जल्द ही यहाँ जवाब देंगे।",
@@ -97,17 +101,33 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "confirm": "पुष्टि करें",
         "edit": "बदलें",
         "staff": "कर्मचारी से बात करें",
+        "languages_offered": "मैं इन भाषाओं में आपसे बात कर सकता हूँ: {languages}।",
     },
 }
 
 
-def text_for(key: str, language: str) -> str:
-    """An approved fixed text in the conversation's language, English where none is approved (E10-S05)."""
-    return TEXTS.get(language, TEXTS["en"]).get(key) or TEXTS["en"][key]
+def text_for(key: str, language: str, hospital: Mapping[str, str] = _NONE) -> str:
+    """An approved fixed text in the conversation's language (E10-S05-AC2): the hospital's own approved
+    wording (`platform.app.texts.served_texts`), else the product's, else the product's English."""
+    return hospital.get(key) or TEXTS.get(language, TEXTS["en"]).get(key) or TEXTS["en"][key]
 
 
-def staff_button(language: str) -> list[list[dict[str, str]]]:
-    return [[{"label": text_for("staff", language), "payload": HANDOFF}]]
+OFFER_KEY: Final = "languages_offered"
+# Each language by its own name, as a patient looks for it.
+NATIVE_NAMES: Final = {
+    "en": "English", "hi": "हिन्दी", "mr": "मराठी", "ta": "தமிழ்", "te": "తెలుగు", "bn": "বাংলা",
+    "kn": "ಕನ್ನಡ", "gu": "ગુજરાતી",
+}  # fmt: skip
+
+
+def languages_offer(enabled: Sequence[str], language: str, hospital: Mapping[str, str] = _NONE) -> str:
+    """The line telling a patient which languages the hospital offers (E10-S06-AC4)."""
+    names = ", ".join(NATIVE_NAMES.get(code, code) for code in enabled)
+    return text_for(OFFER_KEY, language, hospital).replace("{languages}", names)
+
+
+def staff_button(language: str, hospital: Mapping[str, str] = _NONE) -> list[list[dict[str, str]]]:
+    return [[{"label": text_for("staff", language, hospital), "payload": HANDOFF}]]
 
 
 @dataclass
@@ -150,6 +170,16 @@ class TurnContext:
     messages: list[UserMessage | ModelMessage | ToolResponses] = field(default_factory=list)
     requested: tuple[ToolCall, ...] = ()
     calls: int = 0
+    # The hospital's approved fixed texts in the turn's language (`platform.app.texts.served_texts`)
+    texts: Mapping[str, str] = field(default_factory=dict)
+    # The conversation's locale with its script, such as hi-Latn (`assistant.app.locale`); "" means
+    # `language`. Output guard step 5 checks the reply against it, after one stricter try (E10-S05-AC1).
+    locale: str = ""
+    language_retry: bool = False
+
+    @property
+    def reply_locale(self) -> str:
+        return self.locale or self.language
 
 
 def turn_of(config: RunnableConfig) -> TurnContext:
@@ -171,10 +201,14 @@ async def input_guard(state: AssistantState, config: RunnableConfig) -> dict[str
         return _fixed("too_long", turn, guard="too_long")
     if (code := screen(text)) is not None:
         log.warning("injection_screened", rule=code)
-        return _fixed("blocked", turn, guard=f"injection.{code}", buttons=staff_button(turn.language))
+        return _fixed(
+            "blocked", turn, guard=f"injection.{code}", buttons=staff_button(turn.language, turn.texts)
+        )
     admission = await turn.gate.admit()
     if admission.refusal is not None:
-        return _fixed("menu", turn, guard=f"gate.{admission.refusal}", buttons=staff_button(turn.language))
+        return _fixed(
+            "menu", turn, guard=f"gate.{admission.refusal}", buttons=staff_button(turn.language, turn.texts)
+        )
     return {"outcome": "router", "guard": None}
 
 
@@ -190,7 +224,7 @@ def _fixed(
     guard: str | None = None,
     buttons: list[list[dict[str, str]]] | None = None,
 ) -> dict[str, Any]:
-    turn.reply = text_for(key, turn.language)
+    turn.reply = text_for(key, turn.language, turn.texts)
     return {"outcome": "fixed", "guard": guard, "buttons": buttons or []}
 
 
@@ -250,7 +284,7 @@ async def _pick(offer: Offer | None, value: str, turn: TurnContext) -> dict[str,
         return {**_fixed("fallback", turn), "offer": None}
     if turn.staged is None:
         # The slot went or a booking limit applies; the tool's own wording says which.
-        turn.reply = str(result.data.get("problem") or text_for("taken", turn.language))
+        turn.reply = str(result.data.get("problem") or text_for("taken", turn.language, turn.texts))
         return {"outcome": "fixed", "guard": None, "buttons": [], "offer": None}
     return {**_confirmation(turn, turn.staged, f"[tapped {option.get('slot_start', '')}]"), "offer": None}
 
@@ -259,7 +293,7 @@ async def _carry_out(pending: Pending, turn: TurnContext) -> str:
     """The staged change, as the patient confirmed it; the booking service checks the slot again."""
     if turn.patient_id is None:
         turn.handoff_reason = "registration_conflict"
-        return text_for("handoff", turn.language)
+        return text_for("handoff", turn.language, turn.texts)
     params, booking = pending["params"], turn.services.booking
     if pending["kind"] == "book":
         booked = await booking.book(
@@ -350,9 +384,14 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
         log.warning("grounding_failed")
         turn.handoff_reason = "agent_failed"
         return _fixed("fallback", turn, guard="ungrounded")
+    if not script_checked(turn.reply_locale, restored):
+        log.warning("reply_language_mismatch", locale=turn.reply_locale)
+        return _fixed("fallback", turn, guard="language")
     turn.reply = restored
     if turn.citations:  # the source is rendered by code, never left to the model (E10-S04-AC1)
-        turn.reply += "\n\n" + text_for("source", turn.language) + ", ".join(dict.fromkeys(turn.citations))
+        turn.reply += (
+            "\n\n" + text_for("source", turn.language, turn.texts) + ", ".join(dict.fromkeys(turn.citations))
+        )
     update: dict[str, Any] = {
         "outcome": "answer",
         "guard": None,

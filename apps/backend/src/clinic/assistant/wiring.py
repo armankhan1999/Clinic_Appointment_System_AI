@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.agent.tools import AgentServices, ToolRegistry, build_registry
@@ -24,10 +25,14 @@ from clinic.assistant.app.drafts import ReplyDrafts
 from clinic.assistant.app.gate import TenantAiGate
 from clinic.assistant.app.metering import AiUsageMeter
 from clinic.assistant.app.tasks import GuardedAiTasks
+from clinic.assistant.app.translation import draft_translation
 from clinic.assistant.app.turns import TurnRunner
-from clinic.assistant.contracts import AiGate, Embedder, ModelGateway
+from clinic.assistant.contracts import AiGate, AiTasks, Embedder, ModelGateway
+from clinic.assistant.domain.settings import section_of
+from clinic.assistant.graph.nodes import TEXTS
 from clinic.assistant.graph.subgraphs import SUBGRAPHS, Route, entitled_routes
 from clinic.assistant.graph.supervisor import build_graph
+from clinic.assistant.guards.emergency import EMERGENCY_KEY, emergency_texts
 from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
 from clinic.assistant.infra.checkpointer import build_checkpointer
@@ -40,10 +45,12 @@ from clinic.assistant.tools.org import GET_FEE, VisitFees
 from clinic.channels.app.outbound import Outbound
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import AppRoleSettings
+from clinic.db.models import ClinicSettings
 from clinic.knowledge.app.answers import AnswerApprovals
 from clinic.knowledge.app.retrieval import KnowledgeSearch
 from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.app.texts import Catalogue, Drafter, FixedTexts
 from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.alerts import AlertService
@@ -54,6 +61,7 @@ from clinic.services.doctors import DoctorService
 from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
 from clinic.shared.crypto import Crypto
+from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.ports import AuditEntry, AuditWriter
 
 type Closer = Callable[[], Coroutine[Any, Any, None]]
@@ -104,6 +112,7 @@ class StaffAssistant:
     admin: AssistantAdmin
     drafts: ReplyDrafts
     answers: AnswerApprovals
+    texts: FixedTexts
     closers: tuple[Closer, ...]
 
 
@@ -131,7 +140,29 @@ def staff_assistant(
     )
     drafts = ReplyDrafts(sessions, crypto, audit, models.tasks, ClinicSettingsService(sessions), clock=clock)
     answers = AnswerApprovals(sessions, audit, clock=clock)
-    return StaffAssistant(admin, drafts, answers, models.closers)
+    texts = FixedTexts(
+        sessions, audit, fixed_text_catalogue(), _drafter(models.tasks), assistant_languages, clock=clock
+    )
+    return StaffAssistant(admin, drafts, answers, texts, models.closers)
+
+
+def fixed_text_catalogue() -> Catalogue:
+    """The product's approved fixed texts that a hospital may word its own way (E10-S05-T02)."""
+    emergency = emergency_texts()
+    return Catalogue({locale: {**texts, EMERGENCY_KEY: emergency[locale]} for locale, texts in TEXTS.items()})
+
+
+def _drafter(tasks: AiTasks) -> Drafter:
+    async def draft(english: str, locale: str) -> str | None:
+        return await draft_translation(tasks, english, locale)
+
+    return draft
+
+
+async def assistant_languages(uow: UnitOfWork) -> tuple[str, ...]:
+    """The languages the hospital's assistant replies in (E10-S12 settings)."""
+    row = await uow.session.scalar(select(ClinicSettings))
+    return tuple(section_of(row.settings_doc if row else {}).languages)
 
 
 def plan_routes(entitlements: Entitlements) -> Callable[[], Coroutine[Any, Any, frozenset[Route]]]:

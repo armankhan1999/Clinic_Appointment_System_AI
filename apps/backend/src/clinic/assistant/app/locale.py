@@ -416,6 +416,35 @@ def reply_language(current: str | None, text: str, *, enabled: Sequence[str], de
     return LanguageChoice(chosen, chosen != (current or default), ())
 
 
+_NAMES: Final = {
+    "en": "English",
+    "hi": "Hindi in Devanagari script",
+    "hi-Latn": "Hindi written in Latin letters, as the patient writes it",
+    "mr": "Marathi in Devanagari script",
+    "bn": "Bengali in Bengali script",
+    "gu": "Gujarati in Gujarati script",
+    "kn": "Kannada in Kannada script",
+    "ta": "Tamil in Tamil script",
+    "te": "Telugu in Telugu script",
+}
+
+
+def reply_instruction(locale: str, *, strict: bool = False) -> str:
+    """The language line of the system prompt; `strict` for output guard step 5's one second try."""
+    name = _NAMES.get(locale, "English")
+    if strict:
+        return (
+            f"Your previous reply was not in the patient's language. Write the whole reply in {name} only. "
+            "Keep names of people and places, times, dates and numbers exactly as they are."
+        )
+    return f"Reply in {name}."
+
+
+def script_checked(locale: str, reply: str) -> bool:
+    """`reply_matches` for a conversation locale this module knows; any other passes unchecked."""
+    return locale not in LOCALE_SCRIPTS or reply_matches(locale, reply)
+
+
 def reply_matches(locale: str, reply: str) -> bool:
     """Output guard step 5: the reply is written in the conversation's script, and where two languages share
     it, its function words are not decisively the other one's. Names, times and numbers may stay as they

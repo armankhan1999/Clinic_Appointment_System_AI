@@ -32,6 +32,7 @@ from pydantic import ValidationError
 
 from clinic.agent.grounding import UNTRUSTED_RESULTS
 from clinic.agent.tools import ToolResult, tool_json_schema
+from clinic.assistant.app.locale import reply_instruction, script_checked
 from clinic.assistant.contracts import (
     ModelCallFailedError,
     ModelMessage,
@@ -154,11 +155,14 @@ async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> 
         turn.messages.append(UserMessage(turn.redacted.text))
     route = turn.routing.route("patient_turn", "default")
     turn.model = route.model
+    system = turn.systems.get(name, turn.system)
+    if turn.language_retry:
+        system += "\n\n" + reply_instruction(turn.reply_locale, strict=True)
     try:
         reply = await turn.gateway.generate(
             ModelRequest(
                 route,
-                turn.systems.get(name, turn.system),
+                system,
                 tuple(turn.messages),
                 tools=_declarations(name, turn),
                 temperature=turn.temperature,
@@ -174,7 +178,13 @@ async def _call_model(name: Route, state: AssistantState, turn: TurnContext) -> 
         turn.usage.append(record)
     message = reply.message
     if not message.tool_calls:
-        turn.answer = (message.text or "").strip()
+        answer = (message.text or "").strip()
+        wrong = answer and not script_checked(turn.reply_locale, turn.redacted.restore(answer))
+        if wrong and not turn.language_retry:  # output guard step 5: one stricter try (E10-S05-AC1)
+            turn.language_retry = True
+            log.info("reply_language_retry", subgraph=name, locale=turn.reply_locale)
+            return await _call_model(name, state, turn)
+        turn.answer = answer
         return {"outcome": "answer", "guard": None}
     turn.messages.append(message)
     turn.requested = message.tool_calls
@@ -209,7 +219,7 @@ async def _run_tools(name: Route, turn: TurnContext) -> dict[str, Any]:
         _limit_hits.add(1, {"subgraph": name})
         log.warning("agent_tool_limit", limit=MAX_TOOL_CALLS, subgraph=name)
         turn.reply = list_text("limit", turn.language)
-        return {"outcome": "fixed", "guard": "tool_limit", "buttons": staff_button(turn.language)}
+        return {"outcome": "fixed", "guard": "tool_limit", "buttons": staff_button(turn.language, turn.texts)}
     return {"outcome": "tools", "guard": None}
 
 
@@ -228,8 +238,14 @@ async def _test_booking(turn: TurnContext) -> dict[str, Any] | None:
         return None
     passages = await knowledge.search(turn.redacted.text, locale=turn.language)
     turn.handoff_reason = "patient_requested"
-    lines = [passages[0].text, "", text_for("source", turn.language) + passages[0].title] if passages else []
-    turn.reply = "\n".join([*lines, *([""] if lines else []), text_for("test_handoff", turn.language)])
+    lines = (
+        [passages[0].text, "", text_for("source", turn.language, turn.texts) + passages[0].title]
+        if passages
+        else []
+    )
+    turn.reply = "\n".join(
+        [*lines, *([""] if lines else []), text_for("test_handoff", turn.language, turn.texts)]
+    )
     memo = (
         f"Test booking handed to staff; preparation quoted from {passages[0].title}."
         if passages

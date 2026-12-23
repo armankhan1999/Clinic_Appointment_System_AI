@@ -7,7 +7,7 @@ the chat or the sender is rate limited, and a hit never reaches a model.
 
 import hashlib
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Final
 
 _APOSTROPHES = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
@@ -18,6 +18,8 @@ _SEPARATOR_CATEGORIES = ("P", "S", "Z", "C")
 # The national emergency numbers every reply names besides the hospital's casualty desk (E10-S02-AC1).
 NATIONAL_NUMBERS: Final = ("108", "112")
 
+# The key of the emergency reply among the fixed texts a hospital may word its own way (E10-S05-T02).
+EMERGENCY_KEY: Final = "emergency"
 _REPLIES: Final = {
     "en": (
         "This sounds like an emergency. Please call {number} now, or call 108 or 112, or go to the nearest "
@@ -62,7 +64,14 @@ def phrase_code(phrase: str) -> str:
     return "phrase." + hashlib.sha256(normalise(phrase).encode()).hexdigest()[:16]
 
 
-def emergency_reply(casualty_number: str, language: str) -> str:
+def emergency_reply(casualty_number: str, language: str, hospital: Mapping[str, str] | None = None) -> str:
     """The approved emergency text with the branch's casualty number, in the conversation's language when
-    an approved text exists in it, else in English."""
-    return _REPLIES.get(language, _REPLIES["en"]).format(number=casualty_number)
+    an approved text exists in it, else in English. `hospital` holds the hospital's approved wordings, each
+    with the `{number}` placeholder (platform.app.texts checks it)."""
+    template = (hospital or {}).get(EMERGENCY_KEY) or _REPLIES.get(language, _REPLIES["en"])
+    return template.replace("{number}", casualty_number)
+
+
+def emergency_texts() -> dict[str, str]:
+    """The product's approved emergency reply per language, for the fixed text catalogue."""
+    return dict(_REPLIES)

@@ -29,9 +29,16 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from clinic.agent.tools import AgentServices, ToolRegistry
-from clinic.assistant.app.locale import reply_language
+from clinic.assistant.app.locale import reply_instruction, reply_language
 from clinic.assistant.domain.settings import section_of
-from clinic.assistant.graph.nodes import ROUTE_NAMES, TurnContext, staff_button, text_for
+from clinic.assistant.graph.nodes import (
+    OFFER_KEY,
+    ROUTE_NAMES,
+    TurnContext,
+    languages_offer,
+    staff_button,
+    text_for,
+)
 from clinic.assistant.graph.subgraphs import Route
 from clinic.assistant.guards.emergency import emergency_reply, matched_phrase, phrase_code
 from clinic.assistant.infra.checkpointer import thread_id
@@ -43,6 +50,7 @@ from clinic.channels.app.inbox import open_handoff
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.infra.models import Conversation, Message
 from clinic.db.models import ClinicSettings
+from clinic.platform.app.texts import served_texts
 from clinic.services.availability import utc_now
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.crypto import Crypto
@@ -126,7 +134,8 @@ class TurnRunner:
             if text and (phrase := matched_phrase(text, view.emergency_phrases)) is not None:
                 await raise_emergency(uow, self._audit, conversation, phrase_code(phrase), now=now)
                 language = (conversation.locale or view.default_language).split("-")[0]
-                await self._reply(uow, conversation, emergency_reply(view.emergency_number, language))
+                texts = await served_texts(session, language)
+                await self._reply(uow, conversation, emergency_reply(view.emergency_number, language, texts))
                 await self._finish(uow, run_id, conversation.id, "guard_blocked", "emergency", started=now)
                 return
             settings_row = await session.scalar(select(ClinicSettings))
@@ -141,7 +150,10 @@ class TurnRunner:
             if conversation.locale != choice.locale:
                 conversation.locale = choice.locale
             language = choice.locale.split("-")[0]
-            await self._turn(uow, run_id, conversation, thread, text, action, language, view, now)
+            texts = await served_texts(session, language)
+            if choice.offer:  # written in a language the hospital does not offer (E10-S06-AC4)
+                texts = {**texts, OFFER_KEY: languages_offer(choice.offer, language, texts)}
+            await self._turn(uow, run_id, conversation, thread, text, action, choice.locale, texts, view, now)
 
     async def _turn(
         self,
@@ -151,13 +163,16 @@ class TurnRunner:
         thread: str,
         text: str,
         action: object,
-        language: str,
+        locale: str,
+        texts: Mapping[str, str],
         view: Any,
         now: datetime,
     ) -> None:
+        language = locale.split("-")[0]
         models = self._models
         if models.gateway is None:
-            await self._reply(uow, conversation, text_for("menu", language), staff_button(language))
+            menu = text_for("menu", language, texts)
+            await self._reply(uow, conversation, menu, staff_button(language, texts))
             await self._finish(uow, run_id, conversation.id, "completed", "not_configured", started=now)
             return
         patterns = await models.patterns.active(uow)
@@ -166,9 +181,10 @@ class TurnRunner:
             patient_id=conversation.patient_id,
             request_id=str(run_id),
             language=language,
-            system=self._system(self._prompt, view, language, now),
+            locale=locale,
+            system=self._system(self._prompt, view, locale, now),
             systems={
-                route: self._system(prompt, view, language, now)
+                route: self._system(prompt, view, locale, now)
                 for route, prompt in self._route_prompts.items()
             },
             gateway=models.gateway,
@@ -183,6 +199,7 @@ class TurnRunner:
             now=now,
             text=text,
             routes=routes,
+            texts=texts,
         )
         config = {"configurable": {"thread_id": thread, "turn": turn}}
         state_in = {"action": action if isinstance(action, str) else None, "language": language}
@@ -193,11 +210,13 @@ class TurnRunner:
         except Exception as exc:  # the patient gets the fallback and a person; the error is logged
             log.error("agent_turn_failed", **safe_exception_fields(exc))
             turn.handoff_reason = "agent_failed"
-            turn.reply = text_for("fallback", language)
+            turn.reply = text_for("fallback", language, texts)
             state = {"buttons": [], "outcome": "failed", "guard": None}
         for record in turn.usage:
             models.meter.record(uow, record)
-        reply = turn.reply or text_for("fallback", language)
+        reply = turn.reply or text_for("fallback", language, texts)
+        if OFFER_KEY in texts:
+            reply = f"{texts[OFFER_KEY]}\n\n{reply}"
         await self._reply(uow, conversation, reply, state.get("buttons") or [])
         if turn.handoff_reason is not None:
             await open_handoff(
@@ -227,7 +246,7 @@ class TurnRunner:
             tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
         )
 
-    def _system(self, prompt: Prompt, view: Any, language: str, now: datetime) -> str:
+    def _system(self, prompt: Prompt, view: Any, locale: str, now: datetime) -> str:
         local = now.astimezone(view.tz)
         base = prompt.render(
             clinic_name=view.clinic_name,
@@ -235,8 +254,7 @@ class TurnRunner:
             time_zone=str(view.tz),
             phone=view.phone,
         )
-        names = {"en": "English", "hi": "Hindi"}
-        return f"{base}\n\nReply in {names.get(language, 'English')}, in the script the patient used."
+        return f"{base}\n\n{reply_instruction(locale)}"
 
     async def _claim_run(
         self, uow: UnitOfWork, message_id: uuid.UUID, conversation_id: uuid.UUID, thread: str

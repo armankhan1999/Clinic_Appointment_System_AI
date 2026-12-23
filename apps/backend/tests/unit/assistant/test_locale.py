@@ -1,9 +1,17 @@
 """E10-S05-AC1: the reply is in the patient's language and script, kept for the conversation unless the
 patient switches; output guard step 5 checks a reply against it (backend LLD 9.7)."""
 
+import uuid
+
 import pytest
+from langgraph.checkpoint.memory import InMemorySaver
 
 from clinic.assistant.app.locale import detect, reply_language, reply_matches
+from clinic.assistant.contracts import ModelMessage
+from clinic.assistant.graph.nodes import text_for
+from clinic.assistant.graph.supervisor import build_graph
+
+from .test_chat_graph import TENANT_A, Gate, Script, run, turn
 
 EN_HI = ("en", "hi")
 
@@ -98,3 +106,31 @@ def test_output_guard_step_5_checks_the_replys_script_and_language(
 def test_an_unknown_conversation_locale_is_a_bug_not_a_guess() -> None:
     with pytest.raises(ValueError, match="locale"):
         reply_matches("fr", "Bonjour")
+
+
+# --- output guard step 5 in the chat graph: one stricter try, then the fixed fallback ---
+
+HINDI_REPLY = "हमारा अस्पताल सुबह से शाम तक खुला है और आप यहाँ अपॉइंटमेंट बुक कर सकते हैं।"
+ENGLISH_REPLY = "Our hospital is open from morning to evening and you can book an appointment here."
+
+
+@pytest.mark.parametrize(
+    ("replies", "sent", "guard"),
+    [
+        ((ENGLISH_REPLY, HINDI_REPLY), HINDI_REPLY, None),
+        ((ENGLISH_REPLY, ENGLISH_REPLY), text_for("fallback", "hi"), "language"),
+    ],
+)
+async def test_a_reply_in_another_language_is_asked_for_once_more_then_replaced(
+    replies: tuple[str, str], sent: str, guard: str | None
+) -> None:
+    gateway = Script(*(ModelMessage(reply) for reply in replies))
+    ctx = turn(gateway, Gate(), TENANT_A, uuid.uuid7())
+    ctx.language, ctx.locale = "hi", "hi"
+
+    state = await run(build_graph(InMemorySaver()), ctx, text="क्या अस्पताल खुला है?")
+
+    assert (state["reply"], state["guard"]) == (sent, guard)
+    assert len(gateway.requests) == 2
+    assert "Hindi in Devanagari script only" in gateway.requests[1].system
+    assert "only" not in gateway.requests[0].system

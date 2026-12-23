@@ -40,3 +40,13 @@ author = "Claude"
 date = 2026-12-23
 eval_run = "pending"
 summary = "Knowledge subgraph: approved answers first, then search_knowledge passages with code-rendered sources; fees only from get_fee, never from passages"
+
+[[change]]
+key = "translation_draft"
+version = 1
+file_sha256 = "d5ca6d7b95db170d5479ead91021ee23e1dfa4404aa60c17861c828e850153b9"
+content_sha256 = "513ea708e98714d81afab8e8b64f8e00c2f85c56259d7e68ded34c8a8f82fbd1"
+author = "Claude"
+date = 2026-12-23
+eval_run = "pending"
+summary = "First translation draft prompt: fixed texts into an enabled language, placeholders and numbers kept"
