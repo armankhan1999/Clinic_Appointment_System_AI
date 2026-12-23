@@ -295,7 +295,7 @@ function Approval({ profile, etag, publisher }: { profile: DoctorProfile; etag: 
           ) : null}
           {hasNumber && !profile.registration_checked && profile.registration_entered_by_you ? (
             <p className="text-body-sm text-muted-foreground" role="note">
-              You entered part of this registration or made the last change, so someone else with publishing rights must check it on
+              You entered the name or part of this registration, or made the last change, so someone else with publishing rights must check it on
               the public register.
             </p>
           ) : hasNumber && !profile.registration_checked ? (

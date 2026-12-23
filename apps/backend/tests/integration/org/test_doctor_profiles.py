@@ -30,6 +30,14 @@ COMPLETE = {
 }
 
 
+async def name_entered(session_factory: Factory, doctor_id: uuid.UUID, username: str) -> None:
+    """The chain inserts its doctors directly, so nobody is recorded as having entered their names."""
+    async with session_factory() as session:
+        user = await session.scalar(select(StaffUser.id).where(StaffUser.username == username))
+        await session.execute(update(Doctor).where(Doctor.id == doctor_id).values(name_entered_by=user))
+        await session.commit()
+
+
 async def test_publish_needs_a_second_person_and_the_badge_a_recorded_check(
     settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
 ) -> None:
@@ -37,6 +45,7 @@ async def test_publish_needs_a_second_person_and_the_badge_a_recorded_check(
     await add_staff(session_factory, "boss", "admin")
     await add_staff(session_factory, "second", "admin")
     await add_staff(session_factory, "desk", "receptionist")
+    await name_entered(session_factory, chain.rao, "boss")
     await add_tenant_b(migrator_engine, settings.db_test_schema)
     theirs = uuid.uuid7()
     async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_B_ID) as conn:
@@ -219,6 +228,7 @@ async def test_nobody_checks_a_registration_value_they_entered(
     chain = await build_chain(session_factory, patients=0)
     for name in ("xavier", "yamini", "zubin"):
         await add_staff(session_factory, name, "admin")
+    await name_entered(session_factory, chain.rao, "xavier")
     async with session_factory() as session:
         await session.execute(
             update(Doctor)
@@ -323,6 +333,7 @@ async def test_publish_needs_someone_who_did_not_edit_since_the_last_publish(
     chain = await build_chain(session_factory, patients=0)
     for name in ("anita", "bharat", "chitra"):
         await add_staff(session_factory, name, "admin")
+    await name_entered(session_factory, chain.rao, "anita")
     url = f"/api/v1/doctors/{chain.rao}"
     register = {"public_register": "NMC Indian Medical Register"}
 
@@ -432,4 +443,104 @@ async def test_publish_needs_someone_who_did_not_edit_since_the_last_publish(
         with pytest.raises(IntegrityError, match="ck_doctors_publisher_not_editor"):
             await session.execute(
                 update(Doctor).where(Doctor.id == chain.rao).values(profile_editors=[users["chitra"]])
+            )
+
+
+async def test_whoever_entered_the_name_does_not_check_the_registration(
+    settings: Settings, session_factory: Factory
+) -> None:
+    """Security review: the check vouches for the name together with the number, so whoever last entered the
+    name (creating the doctor or renaming it in the doctor's details) may not check it. A doctor from before
+    0036 has no recorded name enterer and cannot be checked until someone saves the name."""
+    chain = await build_chain(session_factory, patients=0)
+    for name in ("wendy", "victor", "uma", "tara"):
+        await add_staff(session_factory, name, "admin")
+    register = {"public_register": "NMC Indian Medical Register"}
+
+    async with api_client(settings, session_factory, clock=lambda: NOW) as w:
+        w_csrf = await login(w, "wendy")
+        created = await w.post(
+            "/api/v1/doctors",
+            json={"name": "Dr. Meera Nair", "specialty": "Dermatology"},
+            headers={**w_csrf, "Idempotency-Key": str(uuid.uuid4())},
+        )
+    url = f"/api/v1/doctors/{created.json()['id']}"
+    async with api_client(settings, session_factory, clock=lambda: NOW) as v:
+        v_csrf = await login(v, "victor")
+        start = await v.get(f"{url}/profile")
+        entered = await v.patch(
+            f"{url}/profile", json=COMPLETE, headers={**v_csrf, "If-Match": start.headers["ETag"]}
+        )
+        legacy_start = await v.get(f"/api/v1/doctors/{chain.rao}/profile")
+        legacy = await v.patch(
+            f"/api/v1/doctors/{chain.rao}/profile",
+            json={**COMPLETE, "registration_number": "KMC-777777", "hpr_id": "71-7777-7777-7777"},
+            headers={**v_csrf, "If-Match": legacy_start.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as w:
+        w_csrf = await login(w, "wendy")
+        seen_by_w = await w.get(f"{url}/profile")
+        by_w = await w.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**w_csrf, "If-Match": entered.headers["ETag"]},
+        )
+        legacy_by_w = await w.post(
+            f"/api/v1/doctors/{chain.rao}/registration-check",
+            json=register,
+            headers={**w_csrf, "If-Match": legacy.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as t:
+        resaved = await t.patch(
+            f"/api/v1/doctors/{chain.rao}", json={"name": "Dr. Kavya Rao"}, headers=await login(t, "tara")
+        )
+        after_resave = await t.get(f"/api/v1/doctors/{chain.rao}/profile")
+    async with api_client(settings, session_factory, clock=lambda: NOW) as w:
+        legacy_again = await w.post(
+            f"/api/v1/doctors/{chain.rao}/registration-check",
+            json=register,
+            headers={**await login(w, "wendy"), "If-Match": after_resave.headers["ETag"]},
+        )
+    async with api_client(settings, session_factory, clock=lambda: NOW) as u:
+        u_csrf = await login(u, "uma")
+        by_u = await u.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**u_csrf, "If-Match": entered.headers["ETag"]},
+        )
+        renamed = await u.patch(url, json={"name": "Dr. Meera Nair Menon"}, headers=u_csrf)
+        after_rename = await u.get(f"{url}/profile")
+        own_rename = await u.post(
+            f"{url}/registration-check",
+            json=register,
+            headers={**u_csrf, "If-Match": after_rename.headers["ETag"]},
+        )
+
+    assert created.status_code == 201, created.text
+    assert entered.status_code == legacy.status_code == 200, (entered.text, legacy.text)
+    assert seen_by_w.json()["registration_entered_by_you"] is True, "W typed the name"
+    assert (by_w.status_code, by_w.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
+    assert (legacy_by_w.status_code, legacy_by_w.json()["reason"]) == (409, "registration_not_entered")
+    assert resaved.status_code == 200, resaved.text
+    assert after_resave.headers["ETag"] == legacy.headers["ETag"], "an unchanged name changes no profile"
+    assert legacy_again.status_code == 200, legacy_again.text
+    assert by_u.status_code == 200, by_u.text
+    assert renamed.status_code == 200, renamed.text
+    assert after_rename.json()["registration_checked"] is False, "a new name needs a new check"
+    assert (own_rename.status_code, own_rename.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
+
+    async with session_factory() as session:
+        users = {user.username: user.id for user in await session.scalars(select(StaffUser))}
+        renamed_doctor = await session.get(Doctor, uuid.UUID(created.json()["id"]))
+        legacy_doctor = await session.get(Doctor, chain.rao)
+        assert renamed_doctor is not None
+        assert legacy_doctor is not None
+        assert renamed_doctor.name_entered_by == users["uma"]
+        assert (legacy_doctor.name_entered_by, legacy_doctor.registration_checked_by) == (
+            users["tara"],
+            users["wendy"],
+        )
+        with pytest.raises(IntegrityError, match="ck_doctors_registration_checker"):
+            await session.execute(
+                update(Doctor).where(Doctor.id == chain.rao).values(name_entered_by=users["wendy"])
             )

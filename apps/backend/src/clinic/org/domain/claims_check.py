@@ -2,8 +2,10 @@
 
 Every free-text field is matched on whole phrases in English, Devanagari Hindi and romanised Hindi. Text and
 phrases are folded the same way first (security review): NFKC, so compatibility forms such as full-width
-letters match their plain ones; invisible format characters (Unicode category Cf: zero-width joiner and
-non-joiner, soft hyphen) removed, never turned into spaces, so they cannot split a word; case folded;
+letters match their plain ones; invisible characters removed before and after NFKC, never turned into spaces,
+so they cannot split a word (every format character, Unicode category Cf, such as the zero-width joiner and
+non-joiner and the soft hyphen, and every other Default_Ignorable_Code_Point, such as the combining grapheme
+joiner, variation selectors and Hangul fillers, which NFKC can produce from another filler); case folded;
 apostrophes dropped; other punctuation, symbols and spacing one space. ZWJ and ZWNJ only shape how Hindi is
 drawn, so a phrase written with or without them is the same phrase. A hit names the field, the phrase as
 written in the field (its span), the rule key the editor explains, and the list version.
@@ -24,6 +26,19 @@ RULE_TEXT = {
 }
 _APOSTROPHES: Final = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
 _SEPARATORS: Final = ("P", "S", "Z", "C")  # punctuation, symbols, separators, controls; Cf is removed first
+# Default_Ignorable_Code_Point (Unicode 16.0 DerivedCoreProperties) outside category Cf, removed whole.
+_IGNORABLE: Final = (
+    (0x034F, 0x034F),  # combining grapheme joiner
+    (0x115F, 0x1160),  # Hangul choseong and jungseong fillers
+    (0x17B4, 0x17B5),  # Khmer inherent vowels
+    (0x180B, 0x180F),  # Mongolian free variation selectors and vowel separator
+    (0x2065, 0x2065),
+    (0x3164, 0x3164),  # Hangul filler
+    (0xFE00, 0xFE0F),  # variation selectors
+    (0xFFA0, 0xFFA0),  # half-width Hangul filler
+    (0xFFF0, 0xFFF8),
+    (0xE0000, 0xE0FFF),  # tags and variation selectors supplement, with their unassigned neighbours
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,11 +63,11 @@ def fold(text: str) -> tuple[str, list[tuple[int, int]]]:
         end = index + 1
         while end < len(text) and _joins(text[end]):
             end += 1
-        group = "".join(c for c in text[index:end] if unicodedata.category(c) != "Cf")
+        group = "".join(c for c in text[index:end] if not ignorable(c))
         for character in unicodedata.normalize("NFKC", group).casefold():
-            category = unicodedata.category(character)
-            if category == "Cf" or character in _APOSTROPHES:
+            if ignorable(character) or character in _APOSTROPHES:
                 continue
+            category = unicodedata.category(character)
             if category.startswith(_SEPARATORS):
                 if not folded or folded[-1] == " ":
                     continue
@@ -66,10 +81,17 @@ def fold(text: str) -> tuple[str, list[tuple[int, int]]]:
     return "".join(folded), spans
 
 
+def ignorable(character: str) -> bool:
+    """Drawn as nothing: a format character or another Default_Ignorable_Code_Point."""
+    if unicodedata.category(character) == "Cf":
+        return True
+    point = ord(character)
+    return any(low <= point <= high for low, high in _IGNORABLE)
+
+
 def _joins(character: str) -> bool:
-    """A combining mark or a format character belongs to the character before it."""
-    category = unicodedata.category(character)
-    return category[0] == "M" or category == "Cf"
+    """A combining mark or an ignorable character belongs to the character before it."""
+    return unicodedata.category(character)[0] == "M" or ignorable(character)
 
 
 def find_claims(fields: Mapping[str, str | None]) -> list[BannedClaim]:

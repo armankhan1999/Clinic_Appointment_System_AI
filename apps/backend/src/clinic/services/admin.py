@@ -146,7 +146,7 @@ class AdminService:
             branches = await branches_within(session, reach)
             if len(branches) != 1 and not reach.everywhere:
                 raise OperationRefusedError("CONFLICT", "Choose the branch this doctor works at first.")
-            doctor = Doctor(name=name.strip(), specialty=specialty.strip())
+            doctor = Doctor(name=name.strip(), specialty=specialty.strip(), name_entered_by=principal.user_id)
             session.add(doctor)
             await session.flush()
             if len(branches) == 1:
@@ -165,6 +165,12 @@ class AdminService:
                     setattr(
                         doctor, key, changes[key].strip() if isinstance(changes[key], str) else changes[key]
                     )
+            if doctor.name != before[0] or (
+                changes.get("name") is not None and doctor.name_entered_by is None
+            ):
+                # The registration check vouches for the name: whoever enters it may not check it. Saving an
+                # unchanged name records the saver only where nobody is recorded (doctors from before 0036).
+                doctor.name_entered_by = principal.user_id
             if (doctor.name, doctor.specialty) != before:
                 # The name and specialty are profile content: this edit takes the profile's own path back to
                 # draft, so it cannot change a published profile without review (security review, E09-S01).

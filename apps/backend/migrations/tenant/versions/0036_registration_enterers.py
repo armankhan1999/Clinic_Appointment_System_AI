@@ -1,19 +1,21 @@
-"""Who entered a doctor's registration values, and who edited the profile (E09-S01-AC1, AC3; data LLD 3.4).
+"""Who entered a doctor's name and registration, and who edited the profile (E09-S01-AC1, AC3; data LLD 3.4).
 
 Expand revision, run as clinic_migrator with search_path set to the tenant schema (env.py). Changed in place
 before any database had it (dev at 0006), after the security review.
 
 Nobody may approve what they entered or edited:
 
-1. registration_council_entered_by, registration_number_entered_by, hpr_id_entered_by: who last entered each
-   registration value. Each is replaced only when its own value changes and is never cleared by a check, so
-   X who typed the number cannot check it after Y checked it once and Z later changed only the council.
-   Nullable, with keys to staff_users added NOT VALID and then validated (rule M-5). A stored value with no
-   enterer (rows from before this revision) cannot be checked until someone enters it again.
+1. name_entered_by, registration_council_entered_by, registration_number_entered_by, hpr_id_entered_by: who
+   last entered the name (the check vouches for it together with the number) and each registration value.
+   Each is replaced only when its own value changes and is never cleared by a check, so X who typed the
+   number cannot check it after Y checked it once and Z later changed only the council. Nullable, with keys
+   to staff_users added NOT VALID and then validated (rule M-5). No backfill: a stored value with no enterer
+   (rows from before this revision) cannot be checked until someone enters it again; for the name, saving
+   it in the doctor's details records whoever saved it.
 2. profile_editors uuid[] NOT NULL DEFAULT '{}': everyone who edited the profile since it was last published.
    None of them may publish; a publish empties it, since it approves the whole current profile. A constant
    default, so adding it rewrites nothing.
-3. ck_doctors_registration_checker: the checker is none of the three enterers, also for a write that does
+3. ck_doctors_registration_checker: the checker is none of the four enterers, also for a write that does
    not go through the service (0011's ck_doctors_registration_check already keeps the last editor out).
    ck_doctors_publisher_not_editor: a published profile's publisher is not in profile_editors. Every
    existing row passes: the new columns are NULL or empty.
@@ -40,7 +42,12 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
-ENTERERS = ("registration_council_entered_by", "registration_number_entered_by", "hpr_id_entered_by")
+ENTERERS = (
+    "name_entered_by",
+    "registration_council_entered_by",
+    "registration_number_entered_by",
+    "hpr_id_entered_by",
+)
 CHECKS = {
     "ck_doctors_registration_checker": (
         "doctors",

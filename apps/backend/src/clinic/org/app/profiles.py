@@ -76,8 +76,11 @@ def return_to_draft(doctor: Doctor, editor: UUID, now: datetime, *, clear_check:
 
 
 def _enterers(doctor: Doctor) -> list[UUID | None]:
-    """The enterer of each stored registration value; None marks a value nobody is known to have entered."""
-    return [getattr(doctor, ENTERED_BY[name]) for name in REGISTRATION_FIELDS if getattr(doctor, name)]
+    """The enterer of the name, which the check vouches for together with the number, and of each stored
+    registration value; None marks a value nobody is known to have entered. Not profile_editors: a publish
+    empties it, and an entered value stays someone's entry."""
+    stored = [getattr(doctor, ENTERED_BY[name]) for name in REGISTRATION_FIELDS if getattr(doctor, name)]
+    return [doctor.name_entered_by, *stored]
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +108,7 @@ class ProfileView:
     slug: str | None
     edited_by_you: bool  # edited since the last publish, so may not publish (SEGREGATION_OF_DUTIES)
     registration_entered_by_you: (
-        bool  # entered a stored registration value or made the last edit: may not check
+        bool  # entered the name or a stored registration value, or made the last edit: may not check
     )
     published_at: datetime | None
     registration_checked: bool  # only then the badge 'Registration checked by the hospital' (AC3)
@@ -246,8 +249,8 @@ class DoctorProfiles:
             enterers = _enterers(doctor)
             if None in enterers:
                 raise Conflict(
-                    "Nobody is recorded as having entered part of this registration. Enter it again, then "
-                    "ask someone else to check it.",
+                    "Nobody is recorded as having entered the doctor's name or part of this registration. "
+                    "Save it again, then ask someone else to check it.",
                     reason="registration_not_entered",
                 )
             if principal.user_id in (*enterers, doctor.profile_submitted_by):

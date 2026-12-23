@@ -49,6 +49,8 @@ def test_the_refusal_is_a_validation_error_naming_every_field() -> None:
 
 ZWJ, ZWNJ, SOFT_HYPHEN = "\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH NON-JOINER}", "\N{SOFT HYPHEN}"
 VIRAMA = "\N{DEVANAGARI SIGN VIRAMA}"
+CGJ, VS16 = "\N{COMBINING GRAPHEME JOINER}", "\N{VARIATION SELECTOR-16}"
+HANGUL_FILLER = "\N{HALFWIDTH HANGUL FILLER}"  # NFKC turns it into U+1160, another filler
 
 
 def full_width(text: str) -> str:
@@ -70,6 +72,23 @@ def test_invisible_format_characters_and_compatibility_forms_do_not_hide_a_claim
 ) -> None:
     """Security review: a zero-width joiner, a soft hyphen or full-width letters inside a phrase still match,
     and the span covers the phrase as the editor wrote it."""
+    [claim] = find_claims({"bio": text})
+    assert claim.phrase == phrase
+    assert text[claim.start : claim.end] == phrase
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase"),
+    [
+        (f"the be{CGJ}st cardiologist in Pune", f"be{CGJ}st cardiologist"),
+        (f"a guaran{VS16}teed cure", f"guaran{VS16}teed cure"),
+        (f"the bes{HANGUL_FILLER}t cardiologist", f"bes{HANGUL_FILLER}t cardiologist"),
+        (f"शहर के सर्व{CGJ}श्रेष्ठ डॉक्टर", f"सर्व{CGJ}श्रेष्ठ"),
+    ],
+)
+def test_other_default_ignorable_characters_do_not_hide_a_claim(text: str, phrase: str) -> None:
+    """Security review: the combining grapheme joiner (U+034F), a variation selector (U+FE0F) and a Hangul
+    filler draw nothing and are not category Cf, so they are removed by the Default_Ignorable list."""
     [claim] = find_claims({"bio": text})
     assert claim.phrase == phrase
     assert text[claim.start : claim.end] == phrase
