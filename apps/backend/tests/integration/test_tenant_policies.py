@@ -597,7 +597,6 @@ async def test_neither_0009_nor_0008_is_undone_while_a_second_tenant_exists(
         assert "Sunrise" not in caught.value.stderr + caught.value.stdout
         return str(caught.value.stderr)
 
-    at_head = await policies(migrator_engine, schema)
     await add_root_rows(migrator_engine, schema, TENANT_B_ID)
     try:
         assert "0009 downgrade refused: the cluster holds 1 tenant(s)" in await refused("0008")
@@ -606,11 +605,13 @@ async def test_neither_0009_nor_0008_is_undone_while_a_second_tenant_exists(
             await run_each(conn, deleting(ROOT_TABLES))
         run_alembic(settings, "downgrade", "0008")
         await reset_engines(migrator_engine, test_engine)
+        # Measured at 0008 itself: later revisions add policies to these tables (0029's inbox lookup, say), so
+        # the policies at head are not the ones a refused downgrade of 0008 must leave.
+        at_0008 = await policies(migrator_engine, schema)
         await add_root_rows(migrator_engine, schema, TENANT_B_ID)
         assert "0008 downgrade refused: the cluster holds 1 tenant(s)" in await refused("0007")
         assert await version(migrator_engine, schema) == "0008"
-        kept = {key: policy for key, policy in at_head.items() if key[0] in TENANT_TABLES}
-        assert await policies(migrator_engine, schema) == kept
+        assert await policies(migrator_engine, schema) == at_0008
     finally:
         run_alembic(settings, "upgrade", "head")
         await reset_engines(migrator_engine, test_engine)

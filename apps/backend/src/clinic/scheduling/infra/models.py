@@ -57,6 +57,14 @@ class SlotHold(MutableRow, Base):
         ),
         Index("ux_slot_holds_idempotency", "tenant_id", "idempotency_key", unique=True),
         Index("ix_slot_holds_expiry", "expires_at", postgresql_where=text("status = 'active'")),
+        # Revision 0040: one active booking hold per holder, so one holder cannot block a calendar.
+        Index(
+            "ux_slot_holds_booking_holder",
+            "tenant_id",
+            "created_by",
+            unique=True,
+            postgresql_where=text("status = 'active' AND kind = 'booking'"),
+        ),
     )
 
     branch_id: Mapped[uuid.UUID]

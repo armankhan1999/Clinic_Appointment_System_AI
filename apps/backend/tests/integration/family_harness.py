@@ -76,15 +76,23 @@ class Clinic:
         async with schema_tx(self.tenants, self.settings.db_test_schema, TENANT_1_ID) as conn:
             return list((await conn.execute(text(sql), params)).all())
 
-    async def sign_in(self, number: str) -> dict[str, str]:
-        """The caregiver's phone signs in; answers the headers a write needs."""
-        sent = await outside(self.phone.post("/api/patient/v1/otp/challenges", json={"phone": number}))
+    async def sign_in(self, number: str, phone: httpx.AsyncClient | None = None) -> dict[str, str]:
+        """The caregiver's phone (`phone`, else the clinic's) signs in; answers the headers a write needs."""
+        phone = phone or self.phone
+        sent = await outside(phone.post("/api/patient/v1/otp/challenges", json={"phone": number}))
         verify = f"/api/patient/v1/otp/challenges/{sent.json()['challenge_id']}/verify"
-        answer = await outside(
-            self.phone.post(verify, json={"phone": number, "code": self.sender.last_code()})
-        )
+        answer = await outside(phone.post(verify, json={"phone": number, "code": self.sender.last_code()}))
         assert answer.status_code == 200, answer.text
         return {"X-CSRF-Token": answer.json()["csrf_token"]}
+
+    @asynccontextmanager
+    async def another_phone(self) -> AsyncIterator[httpx.AsyncClient]:
+        """A second phone with its own cookies, so two holders can be signed in at once."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url=f"https://{HOST}"
+        ) as phone:
+            phone.headers["User-Agent"] = "pytest-phone-2"
+            yield phone
 
     async def add(self, headers: dict[str, str], **member: str) -> httpx.Response:
         return await outside(self.phone.post(FAMILY, json=member, headers={**headers, **self.key()}))

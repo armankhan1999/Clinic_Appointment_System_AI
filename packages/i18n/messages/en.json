@@ -173,7 +173,10 @@
       "reference": "Booking number",
       "otherTime": "Choose another time",
       "limit": "This person already has the most bookings allowed, or a booking with this doctor that day. Cancel one, or call the front desk.",
-      "notListed": "That time is no longer free. Choose another time."
+      "notListed": "That time is no longer free. Choose another time.",
+      "keeping": "Keeping this time for you",
+      "timeLeft": "Time left to confirm",
+      "keepAgain": "Keep this time again"
     },
     "doctors": {
       "title": "Find a doctor",

@@ -325,6 +325,8 @@ PATIENT_PATHS = {
     "/doctors",
     "/doctors/{slug}",
     "/availability",
+    "/slot-holds",
+    "/slot-holds/{hold_id}",
     "/appointments",
 }
 

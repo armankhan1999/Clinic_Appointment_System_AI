@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from clinic.org.contracts import Fees
 from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.app.booking import Booking
+from clinic.scheduling.app.holds import SlotHolds
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.db.unit_of_work import SessionSource
 from clinic.shared.ports import AuditWriter
@@ -19,6 +20,7 @@ from clinic.shared.ports import AuditWriter
 class SchedulingServices:
     availability: Availability
     booking: Booking
+    holds: SlotHolds
 
 
 def build_scheduling(
@@ -30,7 +32,9 @@ def build_scheduling(
     clock: Callable[[], datetime],
 ) -> SchedulingServices:
     availability = Availability(router, settings, clock=clock)
-    return SchedulingServices(availability, Booking(router, settings, availability, fees, audit))
+    holds = SlotHolds(router, settings, availability, audit)
+    booking = Booking(router, settings, availability, fees, audit, holds=holds)
+    return SchedulingServices(availability, booking, holds)
 
 
 def scheduling_services(request: Request) -> SchedulingServices:

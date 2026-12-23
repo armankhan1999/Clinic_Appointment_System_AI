@@ -38,6 +38,7 @@ from clinic.scheduling.app.availability import (
     offer,
     offer_key,
 )
+from clinic.scheduling.app.holds import HoldClaim, SlotHolds
 from clinic.scheduling.domain.calendar import Window, free_slots
 from clinic.scheduling.domain.errors import (
     HisUnavailableError,
@@ -88,6 +89,7 @@ class BookingRequest:
     staff_user_id: UUID | None = None
     branch_ids: frozenset[UUID] | None = None
     search: EarliestQuery | None = None
+    hold: HoldClaim | None = None  # the booking hold this booking converts (POST /slot-holds)
     ip: str | None = None
     user_agent: str | None = None
 
@@ -131,6 +133,8 @@ class Booking:
         fees: Fees,
         audit: AuditWriter,
         payments: PaymentHolds | None = None,
+        *,
+        holds: SlotHolds | None = None,
     ) -> None:
         self._router = router
         self._settings = settings
@@ -138,6 +142,7 @@ class Booking:
         self._fees = fees
         self._audit = audit
         self._payments = payments
+        self._holds = holds
 
     async def book(self, request: BookingRequest, once: OnceOnly | None = None) -> Booked:
         if request.branch_ids is not None and request.branch_id not in request.branch_ids:
@@ -186,6 +191,19 @@ class Booking:
         )
         if patient is None or doctor is None:
             raise NotFound()
+        held = None
+        if request.hold is not None:
+            if self._holds is None:
+                raise RuntimeError("this app books without slot holds")
+            # Converted first, so the holder's own hold does not take the slot from this booking.
+            held = await self._holds.convert(
+                uow,
+                request.hold.hold_id,
+                request.hold.holder,
+                doctor_id=request.doctor_id,
+                branch_id=request.branch_id,
+                start=request.start,
+            )
         scope = Scope(
             doctor_ids=(request.doctor_id,), branch_ids=(request.branch_id,), audience=request.audience
         )
@@ -249,6 +267,8 @@ class Booking:
         )
         session.add(appointment)
         await session.flush()  # the slot guard fires here
+        if held is not None:
+            held.appointment_id = appointment.id
         payment = None
         if self._payments is not None and decision is not None:
             payment = await self._payments.hold(uow, appointment, decision)

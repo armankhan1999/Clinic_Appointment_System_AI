@@ -416,7 +416,7 @@ c branch_id | uuid | N | |
 c doctor_id | uuid | N | |
 c start_time | timestamptz | N | |
 c end_time | timestamptz | N | |
-c kind | text | N | | {{payment}}, {{his}}, {{waitlist}}, {{overbook}}
+c kind | text | N | | {{payment}}, {{his}}, {{waitlist}}, {{overbook}}, {{booking}} (revision 0040: the 5 minutes between choosing a time and Confirm, POST /slot-holds; {{created_by}} is the holder, a staff user or a patient account holder)
 c status | text | N | 'active' | {{active}}, {{converted}}, {{released}}, {{expired}}
 c appointment_id | uuid | Y | | required for {{payment}} and {{his}}; set on a {{waitlist}} hold when the accepting patient confirms, and on an {{overbook}} hold when a booking fills it
 c expires_at | timestamptz | N | | payment window (15 minutes by default, E19-S02-AC1), HIS hold (5 minutes, Proposed), waitlist: the offer expiry while offers are out (15 minutes by default, E14-S04-AC1), then the confirm window after an Accept ({{waitlist.confirm_hold_minutes}}, Proposed 10 minutes, a tenant setting), overbook: the slot's start. Settled rule: Accept does not book. The accepting transaction keeps this hold {{active}}, sets {{expires_at = now() + confirm window}}, marks the offer {{accepted}} and the batch's other offers {{taken}}; the chat then shows the two-identifier Confirm (full name and date of birth, which the offer template never carries). Confirm converts the hold and books in one transaction; in a pay-to-confirm department it books {{pending_payment}} under a new {{payment}} hold for the payment window (E14-S04-AC4). A lapsed confirm window expires the hold with {{release_reason = 'confirm_lapsed'}} and the slot returns to the waitlist flow (next batch, or nothing inside the cut-off)
@@ -426,18 +426,19 @@ c idempotency_key | text | N | | our key for the HIS hold and confirm calls (E04
 c release_reason | text | Y | | {{expired}}, {{confirm_lapsed}}, {{patient_declined}}, {{staff_withdrew}}, {{his_rejected}}, {{payment_failed}}, {{converted}}
 c released_by | uuid | Y | | staff user who withdrew a waitlist hold for a walk-in
 ck ck_slot_holds_times CHECK (end_time > start_time)
-ck ck_slot_holds_bound CHECK (kind IN ('waitlist', 'overbook') OR appointment_id IS NOT NULL)
-ck ck_slot_holds_kind CHECK (kind IN ('payment', 'his', 'waitlist', 'overbook'))
+ck ck_slot_holds_bound CHECK (kind IN ('waitlist', 'overbook', 'booking') OR appointment_id IS NOT NULL)
+ck ck_slot_holds_kind CHECK (kind IN ('payment', 'his', 'waitlist', 'overbook', 'booking'))
 ck ck_slot_holds_staff_release CHECK (release_reason IS DISTINCT FROM 'staff_withdrew' OR released_by IS NOT NULL)
-ex ex_slot_holds_no_overlap EXCLUDE USING gist (tenant_id WITH =, doctor_id WITH =, tstzrange(start_time, end_time) WITH &&) WHERE (status = 'active' AND kind = 'waitlist')
+ex ex_slot_holds_no_overlap EXCLUDE USING gist (tenant_id WITH =, doctor_id WITH =, tstzrange(start_time, end_time) WITH &&) WHERE (status = 'active' AND kind IN ('waitlist', 'booking'))
 uq ux_slot_holds_appointment (tenant_id, appointment_id) WHERE status = 'active' AND appointment_id IS NOT NULL
 uq ux_slot_holds_idempotency (tenant_id, idempotency_key)
+uq ux_slot_holds_booking_holder (tenant_id, created_by) WHERE status = 'active' AND kind = 'booking' -- one active booking hold per holder, so concurrent requests of one holder cannot keep several slots and block a doctor's calendar (revision 0040); the later request is 409 {{CONFLICT}} with reason {{hold_exists}}
 ix ix_slot_holds_expiry (expires_at) WHERE status = 'active'
 fk tenant_id, appointment_id -> appointments(tenant_id, id) restrict
 fk tenant_id, doctor_id -> doctors(tenant_id, id) restrict
 fk tenant_id, branch_id -> branches(tenant_id, id) restrict
 fk tenant_id, released_by -> staff_users(tenant_id, id) restrict
-tr slot_holds_guard -- BEFORE INSERT OR UPDATE OF status, start_time, end_time; for an active {{waitlist}} hold, takes the doctor's slot lock and rejects an overlapping appointment in a slot-occupying status
+tr slot_holds_guard -- BEFORE INSERT OR UPDATE OF status, start_time, end_time; for an active {{waitlist}} hold, or an active {{booking}} hold before its {{expires_at}} (revision 0040), takes the doctor's slot lock and rejects an overlapping appointment in a slot-occupying status
 n <b>Why the trigger pair is race-free.</b> Both triggers first call {{pg_advisory_xact_lock(hashtextextended(tenant_id::text || ':' || doctor_id::text, 0))}}, then look for a conflicting row in the other table, and raise SQLSTATE {{23P01}} (the exclusion-violation code the booking service already maps to "slot taken") if one exists. The lock is held until commit, and a {{VOLATILE}} PL/pgSQL function takes a fresh snapshot for each query it runs (PostgreSQL 17 docs, "Function Volatility Categories"), so the check after the lock sees the other transaction's committed row. That holds in {{READ COMMITTED}}, the default; the trigger raises if {{transaction_isolation}} is anything else, so a change of isolation level fails loudly instead of letting a double booking through. Transaction-scoped advisory locks work through transaction-mode poolers (section <a href="#s2-6">2.6</a>). {{hashtextextended}}, {{tsrange}} and {{date + time}} were checked as available on the dev project; the trigger code itself is <span class="pill unverified">Not verified</span> until the concurrency test (two sessions booking and offering the same slot) passes.
 n Confirming an accepted offer runs in one transaction: lock, check the hold is still {{active}} and its {{expires_at}} has not passed, mark the hold {{converted}}, insert the appointment, set {{slot_holds.appointment_id}} and the offer {{confirmed}}. The service also counts active {{overbook}} holds plus approved overbookings per roster session against [[doctor_schedules]] {{overbook_limit}} under the same per-doctor lock (E14-S07). Re-taking the same advisory lock inside one transaction is allowed, so the appointment trigger does not block its own transaction.
 

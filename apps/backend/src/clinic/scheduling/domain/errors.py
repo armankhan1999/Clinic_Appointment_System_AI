@@ -11,6 +11,13 @@ class SlotTaken(Conflict):
     title = "Slot taken"
 
 
+class HoldExpired(Conflict):  # name fixed by backend LLD 11.1 err-hold_expired
+    """The booking hold ran out (or was let go) before Confirm."""
+
+    code = "HOLD_EXPIRED"
+    title = "Hold expired"
+
+
 class SlotUnavailableError(Conflict):
     """Outside working hours, on leave, on a holiday, in the past or outside the booking window."""
 

@@ -14,10 +14,13 @@ booking converts it, like a waitlist hold, so it carries the slot guard itself:
    until it expires: an appointment cannot be inserted over an unexpired active booking hold, and a booking
    hold cannot be placed over an appointment. A hold past its expiry no longer blocks a booking before the
    sweep marks it expired; the hold service expires the doctor's lapsed holds before placing a new one.
+4. ux_slot_holds_booking_holder, built CONCURRENTLY: one active booking hold per holder (created_by), so
+   concurrent requests of one holder cannot keep several slots and block a doctor's calendar (security
+   review). No row matches it yet.
 
 Downgrade refuses, with counts only, while a booking hold exists (overridden with -x allow_data_loss=0040,
 which deletes them: they are minutes-long holds, and a converted one's appointment stays), then restores
-0017's functions, the waitlist-only exclusion and the four kinds.
+0017's functions, the waitlist-only exclusion and the four kinds, and drops the index.
 
 Revision ID: 0040
 Revises: 0039
@@ -40,6 +43,8 @@ depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
 BOOKING_HOLDS = {"slot_holds": "kind = 'booking'"}
+ONE_PER_HOLDER = "ux_slot_holds_booking_holder"
+ONE_PER_HOLDER_KEY = "(tenant_id, created_by) WHERE status = 'active' AND kind = 'booking'"
 NEW_CHECKS = {
     "ck_slot_holds_kind": (
         "slot_holds",
@@ -152,6 +157,7 @@ def upgrade() -> None:
             "slot guards know booking holds",
             *_guards(where.schema, NEW_GUARD),
         )
+        steps.build_index(ONE_PER_HOLDER, "slot_holds", ONE_PER_HOLDER_KEY, unique=True)
     steps.report()
 
 
@@ -165,6 +171,7 @@ def downgrade() -> None:
                 bind.execute(text("DELETE FROM slot_holds WHERE kind = 'booking'"))
     with step_by_step(op.get_context(), where.schema, "downgrade", revision, "0039"):
         steps = Steps(revision, "downgrade", where)
+        steps.drop_index(ONE_PER_HOLDER)
         steps.run(
             "slot guards for waitlist holds only",
             *_guards(where.schema, OLD_GUARD),

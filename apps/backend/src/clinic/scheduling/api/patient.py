@@ -1,5 +1,6 @@
-"""Booking in the patient app (E06-S03-T04; backend LLD 7.4): a published doctor's free times without sign-in,
-and the booking itself for a person of the signed-in holder's family. Rate class P."""
+"""Booking in the patient app (E06-S03-T04, E03-S07-T01; backend LLD 7.4): a published doctor's free times
+without sign-in, a hold on the chosen time while the person confirms, and the booking itself from that hold
+for a person of the signed-in holder's family. Rate class P."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -42,11 +43,27 @@ class TimesOut:
     slots: list[TimeOut]
 
 
+class HoldBody(RequestBody):
+    doctor: str = SLUG
+    branch_id: Identifier
+    start: Instant
+
+
+@dataclass(frozen=True)
+class HoldOut:
+    hold_id: UUID
+    doctor_name: str
+    slot: TimeOut
+    expires_at: datetime
+    server_time: datetime  # the countdown is expires_at minus this, never the device's clock
+
+
 class BookingBody(RequestBody):
     person_id: Identifier  # the picker's choice; bound to the session's holder, never trusted alone
     doctor: str = SLUG
     branch_id: Identifier
     start: Instant
+    hold_id: Identifier  # the holder's hold on this slot (POST /slot-holds)
 
 
 @dataclass(frozen=True)
@@ -89,6 +106,44 @@ async def doctor_times(
     return TimesOut(doctor_name=times.doctor_name, slots=[_time(item) for item in times.slots])
 
 
+@router.post("/slot-holds", status_code=201, openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="key", rate_limit="P")
+async def hold_slot(
+    body: HoldBody,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    response: Response,
+    principal: PatientSession,
+    service: BookingDep,
+) -> HoldOut:
+    held = await service.hold(
+        holder_id=principal.account_holder_id,
+        slug=body.doctor,
+        branch_id=body.branch_id,
+        start=body.start,
+        client=client_of(request),
+        idempotency_key=key,
+    )
+    if held.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return HoldOut(
+        hold_id=held.hold_id,
+        doctor_name=held.slot.doctor_name,
+        slot=_time(held.slot),
+        expires_at=held.expires_at,
+        server_time=held.server_time,
+    )
+
+
+@router.delete("/slot-holds/{hold_id}", status_code=204, openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="natural", rate_limit="P")
+async def release_slot(
+    hold_id: UUID, request: Request, principal: PatientSession, service: BookingDep
+) -> Response:
+    await service.release(holder_id=principal.account_holder_id, hold_id=hold_id, client=client_of(request))
+    return Response(status_code=204)
+
+
 @router.post("/appointments", status_code=201, openapi_extra=rate_class("P"))
 @endpoint(auth="patient", entitlement=None, idempotency="key", rate_limit="P")
 async def book(
@@ -105,6 +160,7 @@ async def book(
         slug=body.doctor,
         branch_id=body.branch_id,
         start=body.start,
+        hold_id=body.hold_id,
         client=client_of(request),
         idempotency_key=key,
     )

@@ -13,6 +13,18 @@ export const timeSchema = z.object({
 /** GET /api/patient/v1/availability?doctor=<slug> */
 export const timesSchema = z.object({ doctor_name: z.string(), slots: z.array(timeSchema) });
 
+/** POST /api/patient/v1/slot-holds (`HoldOut`): the time kept for the holder until `expires_at`, in server time. */
+export const heldSchema = z.object({
+  hold_id: z.string(),
+  expires_at: z.iso.datetime({ offset: true }),
+  server_time: z.iso.datetime({ offset: true }),
+});
+
+/** Whole seconds a hold has left at `serverNow`, never below 0. */
+export function secondsLeft(expiresAt: number, serverNow: number): number {
+  return Math.max(0, Math.ceil((expiresAt - serverNow) / 1000));
+}
+
 /** POST /api/patient/v1/appointments (`BookedOut`). */
 export const bookedSchema = z.object({
   appointment_id: z.string(),

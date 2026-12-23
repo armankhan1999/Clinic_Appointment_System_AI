@@ -231,7 +231,12 @@ def create_app(
         patients=patients,
         directory=directory,
         booking=PatientBooking(
-            directory, scheduling.availability, scheduling.booking, patients.family, clinic_settings
+            directory,
+            scheduling.availability,
+            scheduling.booking,
+            patients.family,
+            clinic_settings,
+            scheduling.holds,
         ),
         development=development,
     )
