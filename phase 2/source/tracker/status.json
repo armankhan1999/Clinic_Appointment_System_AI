@@ -3027,8 +3027,8 @@
   "P6-S08-T03": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "a34b04a",
-   "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
+   "commit": "1baf733",
+   "note": "Chain-admin switch done (p010 definer checked: pg_catalog,pg_temp; app role only); operator endpoint and operator notice still open"
   },
   "E01-S06-T01": {
    "status": "done",
@@ -3162,17 +3162,35 @@
    "commit": "1db076e",
    "note": "Checkpoint holds redacted text only; raw message and sent reply stay on the turn context (test)"
   },
+  "E10-S09-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a7994d7",
+   "note": "Suggest reply in the inbox composer; draft_id sent with the reply; AI off notice (0044c01 + format fix a7994d7)"
+  },
+  "E10-S01-T08": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "99f355a",
+   "note": "Security review findings fixed: raw text off checkpoints, untrusted results never ground, confirmation rendered from staged params, one staged change per turn"
+  },
+  "E10-S09-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "34f37a0",
+   "note": "Playwright spec written, not run: dev DB not migrated to 0035/p010"
+  },
+  "P6-S08-T08": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "34f37a0",
+   "note": "Playwright spec written, not run: dev DB not migrated to 0035/p010"
+  },
   "E01-S06-T03": {
    "status": "done",
    "date": "23 Dec 2026",
    "commit": "3e7ab17",
    "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
-  },
-  "E01-S06-T04": {
-   "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "3e7ab17",
-   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
   },
   "E01-S06-T05": {
    "status": "done",
@@ -3186,17 +3204,23 @@
    "commit": "3e7ab17",
    "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
   },
-  "E01-S06-T07": {
-   "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "3e7ab17",
-   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
-  },
   "E01-S09-T03": {
    "status": "done",
    "date": "23 Dec 2026",
    "commit": "3e7ab17",
    "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
+  },
+  "E01-S06-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
+  },
+  "E01-S06-T07": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
   }
  },
  "log": [
@@ -5130,6 +5154,34 @@
   {
    "date": "23 Dec 2026",
    "tasks": [
+    "E10-S09-T03"
+   ],
+   "status": "done",
+   "commit": "a7994d7",
+   "note": "Suggest reply in the inbox composer; draft_id sent with the reply; AI off notice (0044c01 + format fix a7994d7)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T08"
+   ],
+   "status": "done",
+   "commit": "99f355a",
+   "note": "Security review findings fixed: raw text off checkpoints, untrusted results never ground, confirmation rendered from staged params, one staged change per turn"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S09-T05",
+    "P6-S08-T08"
+   ],
+   "status": "review",
+   "commit": "34f37a0",
+   "note": "Playwright spec written, not run: dev DB not migrated to 0035/p010"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
     "E01-S06-T01",
     "E01-S06-T03",
     "E01-S06-T05",
@@ -5158,6 +5210,15 @@
    "status": "review",
    "commit": "3e7ab17",
    "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T03"
+   ],
+   "status": "doing",
+   "commit": "1baf733",
+   "note": "Chain-admin switch done (p010 definer checked: pg_catalog,pg_temp; app role only); operator endpoint and operator notice still open"
   }
  ]
 }
