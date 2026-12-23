@@ -18,7 +18,7 @@ from clinic.channels.domain.errors import ConversationClaimed, ConversationNotCl
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.telegram import TelegramBotApi
 from clinic.compliance.infra.audit_log import SqlAuditWriter
-from clinic.db.models import StaffUser
+from clinic.db.models import AuditLog, StaffUser
 from clinic.identity.app.access import Access, RoleGrant, StaffPrincipal
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.errors import NotFound
@@ -134,6 +134,49 @@ async def test_first_claim_wins_and_only_the_claimer_replies(setup: tuple[World,
         await service.reply(second, conversation, "Hello", ORIGIN, idempotency_key="reply-key-0001")
     view = await service.conversation(first, conversation, ORIGIN)
     assert (view.ai_active, view.assigned_to_me) == (False, True)
+
+
+async def test_the_reply_goes_to_this_conversation_signed_with_a_first_name_and_both_steps_are_audited(
+    setup: tuple[World, uuid.UUID],
+) -> None:
+    """E10-S07-AC2, AC6 (CTL-37, CTL-57): the reply is queued on the claimed conversation only, to its own
+    contact, as staff with the sender's id and their first name only; a retry with the same key sends nothing
+    more; the claim and the reply are each one audit row."""
+    w, conversation = setup
+    service = inbox(w, [])
+    riya = staff(TENANT_1_MAIN_BRANCH_ID, user=await add_staff_user(w, "Riya Sen"))
+    await service.claim(riya, conversation, ORIGIN)
+    sent = await service.reply(
+        riya, conversation, "Your report is ready.", ORIGIN, idempotency_key="reply-0002"
+    )
+    again = await service.reply(
+        riya, conversation, "Your report is ready.", ORIGIN, idempotency_key="reply-0002"
+    )
+
+    assert again == sent
+    async with UnitOfWork(w.factory, current_tenant()) as uow:
+        rows = (
+            await uow.session.execute(
+                select(
+                    Message.id, Message.conversation_id, Message.sender_kind, Message.sender_staff_user_id
+                ).where(Message.direction == "outbound", Message.sender_kind == "staff")
+            )
+        ).all()
+        audit = (
+            await uow.session.execute(
+                select(AuditLog.action, AuditLog.args_json)
+                .where(AuditLog.entity_id == str(conversation))
+                .order_by(AuditLog.ts, AuditLog.id)
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [(sent, conversation, "staff", riya.user_id)]
+    view = await service.conversation(riya, conversation, ORIGIN)
+    assert [line.text for line in view.messages if line.sender_kind == "staff"] == [
+        "Riya: Your report is ready."
+    ]
+    assert [action for action, _ in audit] == ["handoff.claimed", "conversation.staff_replied"]
+    assert audit[1][1]["message_id"] == str(sent)
+    assert "Your report is ready." not in str(audit)  # the audit names the message; it never copies its text
 
 
 class NoRoutes:
