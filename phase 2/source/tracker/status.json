@@ -3367,16 +3367,16 @@
    "note": "indexer.py index_version/retract_document ready; approved answers searched in place; called by the E21 approval flow once built"
   },
   "E10-S01-T06": {
-   "status": "doing",
+   "status": "review",
    "date": "23 Dec 2026",
-   "commit": "7bc10f6",
-   "note": "Knowledge route has its own prompt v001 and parallel read tools run; other routes still use booking v001; tier routing unchanged"
+   "commit": "32ecc2c",
+   "note": "test_prompt_contents passes (tenant slots only, <PHONE_1> placeholder); booking and knowledge have prompts, the four small routes reuse booking v001 until evaluated"
   },
   "E10-S03-T01": {
-   "status": "doing",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "7bc10f6",
-   "note": "Knowledge route has its own prompt v001 and parallel read tools run; other routes still use booking v001; tier routing unchanged"
+   "commit": "e1cc084",
+   "note": "Hard tier after 2 failed tool calls, at most 3 hard turns per conversation, counts in the checkpoint; read tools run together with a timeout each; cache-config job waits for Vertex (P6-S01)"
   },
   "E10-S12-T04": {
    "status": "done",
@@ -6167,6 +6167,24 @@
    "status": "review",
    "commit": "6979aef",
    "note": "New phrases become approved emergency eval cases and the worker cache drops on tenant.settings_changed (test 1 passed); Phase 1 admin route still emits no event"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S03-T01"
+   ],
+   "status": "done",
+   "commit": "e1cc084",
+   "note": "Hard tier after 2 failed tool calls, at most 3 hard turns per conversation, counts in the checkpoint; read tools run together with a timeout each; cache-config job waits for Vertex (P6-S01)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T06"
+   ],
+   "status": "review",
+   "commit": "32ecc2c",
+   "note": "test_prompt_contents passes (tenant slots only, <PHONE_1> placeholder); booking and knowledge have prompts, the four small routes reuse booking v001 until evaluated"
   }
  ]
 }
