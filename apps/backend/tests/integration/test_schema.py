@@ -75,6 +75,8 @@ EXPECTED_TABLES = {
     "connectors", "connector_credentials", "connector_mappings", "sync_runs",
     "outbound_webhook_subscriptions", "outbound_webhook_deliveries", "kpi_targets", "branch_groups",
     "branch_group_members", "export_schedules", "export_recipients", "export_jobs",
+    # Revision 0046: profile claims waiting out their dispute window (E06-S06).
+    "profile_claims",
 }  # fmt: skip
 
 HOLDS_A_SLOT = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")

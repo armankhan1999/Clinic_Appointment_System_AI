@@ -426,6 +426,80 @@ class PatientChangeRequest(MutableRow, Base):
     reason: Mapped[str | None]
 
 
+class ProfileClaim(MutableRow, Base):
+    """An adult's claim of their own person, waiting out the dispute window (E06-S06, revision 0046). Its id
+    is the claim's OTP challenge id; a claim refused after three mismatches has no person and waits for the
+    front desk's review."""
+
+    __tablename__ = "profile_claims"
+    __table_args__ = (
+        *mutable_keys(),
+        CheckConstraint(
+            "status IN ('pending', 'disputed', 'completed', 'cancelled', 'rejected', 'refused')",
+            name="status",
+        ),
+        CheckConstraint(
+            "(status = 'refused') = (patient_id IS NULL) AND (patient_id IS NULL) = (completes_at IS NULL)",
+            name="subject",
+        ),
+        CheckConstraint(
+            "(disputed_by IS NULL) = (disputed_at IS NULL) AND (status <> 'disputed' OR disputed_at IS NOT "
+            "NULL)",
+            name="dispute",
+        ),
+        CheckConstraint(
+            "(reviewed_by IS NULL) = (reviewed_at IS NULL) AND (status <> 'rejected' OR (reviewed_by IS NOT "
+            "NULL AND reason IS NOT NULL))",
+            name="review",
+        ),
+        CheckConstraint(
+            "(status IN ('completed', 'cancelled', 'rejected')) = (closed_at IS NOT NULL)", name="closed"
+        ),
+        CheckConstraint("char_length(reason) BETWEEN 1 AND 300", name="text"),
+        tenant_fk("patient_id", "patients"),
+        tenant_fk("claimant_id", "account_holders"),
+        tenant_fk("disputed_by", "account_holders"),
+        tenant_fk("reviewed_by", "staff_users"),
+        Index(
+            "ux_profile_claims_open_person",
+            "tenant_id",
+            "patient_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'disputed')"),
+        ),
+        Index(
+            "ux_profile_claims_open_claimant",
+            "tenant_id",
+            "claimant_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'disputed')"),
+        ),
+        Index(
+            "ix_profile_claims_due", "tenant_id", "completes_at", postgresql_where=text("status = 'pending'")
+        ),
+        Index(
+            "ix_profile_claims_review",
+            "tenant_id",
+            "id",
+            postgresql_where=text("status = 'disputed' OR (status = 'refused' AND reviewed_at IS NULL)"),
+        ),
+    )
+
+    patient_id: Mapped[uuid.UUID | None]
+    claimant_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(server_default=text("'pending'"))
+    share_history: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    caregiver_reminders: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    notice_version_id: Mapped[uuid.UUID | None]
+    completes_at: Mapped[datetime | None]
+    disputed_by: Mapped[uuid.UUID | None]
+    disputed_at: Mapped[datetime | None]
+    reviewed_by: Mapped[uuid.UUID | None]
+    reviewed_at: Mapped[datetime | None]
+    reason: Mapped[str | None]
+    closed_at: Mapped[datetime | None]
+
+
 class AbdmCounter(MutableRow, Base):
     """A registration counter with its Scan & Share QR code (E08-S01). Printing the QR freezes the code."""
 
