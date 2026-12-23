@@ -2233,16 +2233,16 @@
    "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
   },
   "E10-S05-T01": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
   },
   "E10-S06-T02": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
   },
   "P2-S06-T02": {
    "status": "done",
@@ -3623,6 +3623,66 @@
    "date": "23 Dec 2026",
    "commit": "ff1c95f",
    "note": "Runbook section written; the alarm itself waits for E10-S03-T04 (cloud monitoring, deferred)"
+  },
+  "E10-S05-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
+  },
+  "E10-S05-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
+  },
+  "E10-S05-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
+  },
+  "E10-S06-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "403 FEATURE_NOT_IN_PLAN then 409 LANGUAGE_NOT_CERTIFIED at the service the API calls (test_language_enablement.py, 3 pass); no language certified yet; admin guide docs/product/tenant-settings/assistant-languages.md"
+  },
+  "E10-S06-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "403 FEATURE_NOT_IN_PLAN then 409 LANGUAGE_NOT_CERTIFIED at the service the API calls (test_language_enablement.py, 3 pass); no language certified yet; admin guide docs/product/tenant-settings/assistant-languages.md"
+  },
+  "E10-S06-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "fc7bf36",
+   "note": "403 FEATURE_NOT_IN_PLAN then 409 LANGUAGE_NOT_CERTIFIED at the service the API calls (test_language_enablement.py, 3 pass); no language certified yet; admin guide docs/product/tenant-settings/assistant-languages.md"
+  },
+  "E10-S05-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3ca2724",
+   "note": "lib/api/texts.ts and /settings/translations; texts-api.test.ts and fixed-texts.test.tsx (8) pass; staff UI text in English like the other settings screens"
+  },
+  "E10-S05-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3ca2724",
+   "note": "lib/api/texts.ts and /settings/translations; texts-api.test.ts and fixed-texts.test.tsx (8) pass; staff UI text in English like the other settings screens"
+  },
+  "E10-S05-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs 40+ scenarios per language run twice at production settings (160+ live model calls); over the live-call budget for this run. Certification stays closed (CERTIFIED_LANGUAGES empty) until then"
+  },
+  "E10-S06-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs 40+ scenarios per language run twice at production settings (160+ live model calls); over the live-call budget for this run. Certification stays closed (CERTIFIED_LANGUAGES empty) until then"
   }
  },
  "log": [
@@ -6036,6 +6096,50 @@
    "status": "done",
    "commit": "e5bc0d5",
    "note": "Banned claims folded with NFKC and every Default_Ignorable code point removed (second guard); hidden characters refused at input (422 hidden_characters) except ZWJ/ZWNJ between Devanagari."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S05-T01",
+    "E10-S05-T02",
+    "E10-S05-T03",
+    "E10-S05-T07",
+    "E10-S06-T02"
+   ],
+   "status": "done",
+   "commit": "fc7bf36",
+   "note": "78a7738 + fc7bf36: fixed texts with two-person approval, machine drafts bound to the approved English, output guard step 5 with handoff; tests/integration/platform/test_fixed_texts.py (4) and unit tests pass on set h"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S06-T01",
+    "E10-S06-T04",
+    "E10-S06-T05"
+   ],
+   "status": "done",
+   "commit": "fc7bf36",
+   "note": "403 FEATURE_NOT_IN_PLAN then 409 LANGUAGE_NOT_CERTIFIED at the service the API calls (test_language_enablement.py, 3 pass); no language certified yet; admin guide docs/product/tenant-settings/assistant-languages.md"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S05-T05",
+    "E10-S05-T06"
+   ],
+   "status": "done",
+   "commit": "3ca2724",
+   "note": "lib/api/texts.ts and /settings/translations; texts-api.test.ts and fixed-texts.test.tsx (8) pass; staff UI text in English like the other settings screens"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S05-T04",
+    "E10-S06-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs 40+ scenarios per language run twice at production settings (160+ live model calls); over the live-call budget for this run. Certification stays closed (CERTIFIED_LANGUAGES empty) until then"
   }
  ]
 }
