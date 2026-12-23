@@ -54,16 +54,38 @@ function useTokenIssued(branchId: string, doctorId: string) {
   };
 }
 
-function BookedRow({ visit, onIssued }: { visit: Appointment; onIssued: (token: QueueToken) => void }) {
-  const [open, setOpen] = useState(false);
+/**
+ * Mounted only while open, so its confirmation starts unticked every time the desk opens it and can never
+ * carry over to another visit.
+ */
+function ArrivePanel({ visit, onIssued, onClose }: { visit: Appointment; onIssued: (token: QueueToken) => void; onClose: () => void }) {
   const [confirmed, setConfirmed] = useState(false);
   const arrive = useMutation({
     mutationFn: () => arriveAppointment(visit.id, confirmed),
     onSuccess: (token) => {
-      setOpen(false);
+      onClose();
       onIssued(token);
     },
   });
+  return (
+    <div className="space-y-3">
+      <IdentifierChecks name={visit.patient.full_name} onChange={setConfirmed} />
+      {arrive.isError ? <InlineError error={arrive.error} title="Not checked in" /> : null}
+      <div className="flex gap-2">
+        <Button className="h-11" disabled={!confirmed || arrive.isPending} onClick={() => arrive.mutate()}>
+          {arrive.isPending ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : null}
+          Issue token
+        </Button>
+        <Button className="h-11" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function BookedRow({ visit, onIssued }: { visit: Appointment; onIssued: (token: QueueToken) => void }) {
+  const [open, setOpen] = useState(false);
   return (
     <li className="space-y-3 rounded-lg border p-3">
       <div className="flex items-center justify-between gap-3">
@@ -80,21 +102,7 @@ function BookedRow({ visit, onIssued }: { visit: Appointment; onIssued: (token: 
           </Button>
         )}
       </div>
-      {open ? (
-        <div className="space-y-3">
-          <IdentifierChecks name={visit.patient.full_name} onChange={setConfirmed} />
-          {arrive.isError ? <InlineError error={arrive.error} title="Not checked in" /> : null}
-          <div className="flex gap-2">
-            <Button className="h-11" disabled={!confirmed || arrive.isPending} onClick={() => arrive.mutate()}>
-              {arrive.isPending ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : null}
-              Issue token
-            </Button>
-            <Button className="h-11" variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      {open ? <ArrivePanel visit={visit} onIssued={onIssued} onClose={() => setOpen(false)} /> : null}
     </li>
   );
 }
@@ -115,15 +123,49 @@ function BookedToday({ doctorId, onIssued }: { doctorId: string; onIssued: (toke
   );
 }
 
+/**
+ * The confirmation of one chosen patient: keyed by the patient, so choosing another starts unticked and a
+ * confirmation never moves from one person to the next.
+ */
+function WalkInConfirm({
+  patient,
+  pending,
+  error,
+  onIssue,
+  onCancel,
+}: {
+  patient: PatientRef;
+  pending: boolean;
+  error: unknown;
+  onIssue: (confirmed: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <IdentifierChecks name={patient.full_name} onChange={setConfirmed} />
+      {error ? <InlineError error={error} title="No token issued" /> : null}
+      <div className="flex gap-2">
+        <Button className="h-11" disabled={!confirmed || pending} onClick={() => onIssue(confirmed)}>
+          {pending ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <Ticket aria-hidden className="size-4" />}
+          Issue walk-in token
+        </Button>
+        <Button className="h-11" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function WalkInForm({ branchId, doctorId, onIssued }: { branchId: string; doctorId: string; onIssued: (token: QueueToken) => void }) {
   const ids = useId();
   const [phone, setPhone] = useState("");
   const [patient, setPatient] = useState<PatientRef | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
   const attempt = useRef<string>(crypto.randomUUID());
   const lookup = useMutation({ mutationFn: (number: string) => findPatientsByPhone(number) });
   const issue = useMutation({
-    mutationFn: (chosen: PatientRef) =>
+    mutationFn: ({ chosen, confirmed }: { chosen: PatientRef; confirmed: boolean }) =>
       issueWalkInToken({ patient_id: chosen.id, doctor_id: doctorId, branch_id: branchId, identifiers_confirmed: confirmed }, attempt.current),
     onSuccess: (token) => {
       attempt.current = crypto.randomUUID();
@@ -136,6 +178,7 @@ function WalkInForm({ branchId, doctorId, onIssued }: { branchId: string; doctor
   const search = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPatient(null);
+    issue.reset();
     if (phone.trim()) lookup.mutate(phone.trim());
   };
   return (
@@ -166,19 +209,17 @@ function WalkInForm({ branchId, doctorId, onIssued }: { branchId: string; doctor
         </ul>
       ) : null}
       {patient ? (
-        <div className="space-y-3 rounded-lg border p-3">
-          <IdentifierChecks key={patient.id} name={patient.full_name} onChange={setConfirmed} />
-          {issue.isError ? <InlineError error={issue.error} title="No token issued" /> : null}
-          <div className="flex gap-2">
-            <Button className="h-11" disabled={!confirmed || issue.isPending} onClick={() => issue.mutate(patient)}>
-              {issue.isPending ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : <Ticket aria-hidden className="size-4" />}
-              Issue walk-in token
-            </Button>
-            <Button className="h-11" variant="ghost" onClick={() => setPatient(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        <WalkInConfirm
+          key={patient.id}
+          patient={patient}
+          pending={issue.isPending}
+          error={issue.isError ? issue.error : null}
+          onIssue={(confirmed) => issue.mutate({ chosen: patient, confirmed })}
+          onCancel={() => {
+            issue.reset();
+            setPatient(null);
+          }}
+        />
       ) : null}
     </div>
   );
