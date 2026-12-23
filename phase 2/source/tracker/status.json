@@ -3133,10 +3133,10 @@
    "note": "Graph, state and TenantCheckpointer built and unit-tested; Postgres saver check needs DB_AGENT_STATE_PASSWORD (in-memory saver outside production)"
   },
   "E10-S01-T03": {
-   "status": "doing",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "1db076e",
-   "note": "One agent node on the Phase 1 loop with the 5-call limit; the six subgraphs are not split yet"
+   "commit": "7bc10f6",
+   "note": "Router plus six subgraphs with plan gating, code-rendered lists and pick buttons, parallel reads, 5-call limit; unit tests test_subgraphs.py pass"
   },
   "E10-S02-T01": {
    "status": "done",
@@ -3335,6 +3335,78 @@
    "date": "23 Dec 2026",
    "commit": "04a52d8",
    "note": "Price list: follow-up 'free within N days' field and its display; HIS rows read-only and the overlap error existed (a0556bd). fee-master.spec.ts not written."
+  },
+  "E10-S04-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "get_fee from FeeMaster; passages never ground amounts or times; test booking quotes the preparation item with its source and hands off (unit tests test_price_sources.py, test_knowledge_answers.py)"
+  },
+  "E10-S04-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "get_fee from FeeMaster; passages never ground amounts or times; test booking quotes the preparation item with its source and hands off (unit tests test_price_sources.py, test_knowledge_answers.py)"
+  },
+  "E10-S04-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
+  },
+  "E10-S12-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
+  },
+  "E10-S04-T02": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "indexer.py index_version/retract_document ready; approved answers searched in place; called by the E21 approval flow once built"
+  },
+  "E10-S01-T06": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "Knowledge route has its own prompt v001 and parallel read tools run; other routes still use booking v001; tier routing unchanged"
+  },
+  "E10-S03-T01": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "7bc10f6",
+   "note": "Knowledge route has its own prompt v001 and parallel read tools run; other routes still use booking v001; tier routing unchanged"
+  },
+  "E10-S12-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "94281d3",
+   "note": "Staff API client and screens for assistant settings and approved answers; lint and tsc clean"
+  },
+  "E10-S12-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "94281d3",
+   "note": "Staff API client and screens for assistant settings and approved answers; lint and tsc clean"
+  },
+  "P6-S08-T05": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "94281d3",
+   "note": "AI switch and usage screen done; the 80% allowance notice waits for the E05 allowance (P6-S08-T02)"
+  },
+  "E10-S08-T01": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "edd7843",
+   "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
+  },
+  "E10-S08-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "edd7843",
+   "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
   }
  },
  "log": [
@@ -5488,6 +5560,83 @@
    "status": "review",
    "commit": "04a52d8",
    "note": "Price list: follow-up 'free within N days' field and its display; HIS rows read-only and the overlap error existed (a0556bd). fee-master.spec.ts not written."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T03"
+   ],
+   "status": "done",
+   "commit": "7bc10f6",
+   "note": "Router plus six subgraphs with plan gating, code-rendered lists and pick buttons, parallel reads, 5-call limit; unit tests test_subgraphs.py pass"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T04",
+    "E10-S04-T05"
+   ],
+   "status": "done",
+   "commit": "7bc10f6",
+   "note": "get_fee from FeeMaster; passages never ground amounts or times; test booking quotes the preparation item with its source and hands off (unit tests test_price_sources.py, test_knowledge_answers.py)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T03",
+    "E10-S12-T03"
+   ],
+   "status": "review",
+   "commit": "7bc10f6",
+   "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T02"
+   ],
+   "status": "review",
+   "commit": "7bc10f6",
+   "note": "indexer.py index_version/retract_document ready; approved answers searched in place; called by the E21 approval flow once built"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T06",
+    "E10-S03-T01"
+   ],
+   "status": "doing",
+   "commit": "7bc10f6",
+   "note": "Knowledge route has its own prompt v001 and parallel read tools run; other routes still use booking v001; tier routing unchanged"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T04",
+    "E10-S12-T05"
+   ],
+   "status": "done",
+   "commit": "94281d3",
+   "note": "Staff API client and screens for assistant settings and approved answers; lint and tsc clean"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S08-T05"
+   ],
+   "status": "doing",
+   "commit": "94281d3",
+   "note": "AI switch and usage screen done; the 80% allowance notice waits for the E05 allowance (P6-S08-T02)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S08-T01",
+    "E10-S08-T05"
+   ],
+   "status": "review",
+   "commit": "edd7843",
+   "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
   }
  ]
 }
