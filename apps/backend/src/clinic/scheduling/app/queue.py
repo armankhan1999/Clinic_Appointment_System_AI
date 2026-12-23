@@ -75,7 +75,7 @@ class QueueEntry:
     booked_at: datetime | None
 
 
-def _view(token: QueueToken) -> TokenView:
+def token_view(token: QueueToken) -> TokenView:
     return TokenView(
         token.id,
         token.token_label,
@@ -192,7 +192,7 @@ async def _check_in(
         now=now,
         branch=branch,
     )
-    return _view(token), new
+    return token_view(token), new
 
 
 class OpdQueue:
@@ -287,7 +287,7 @@ class OpdQueue:
                 now=self._clock(),
                 branch=branch,
             )
-            view = _view(token)
+            view = token_view(token)
             if new:
                 self._audit_check_in(session, view, client)
             return view, new
@@ -336,7 +336,7 @@ class OpdQueue:
         )
         return [
             QueueEntry(
-                i + 1, _view(by_id[item.token_id][0]), by_id[item.token_id][2], by_id[item.token_id][1]
+                i + 1, token_view(by_id[item.token_id][0]), by_id[item.token_id][2], by_id[item.token_id][1]
             )
             for i, item in enumerate(order)
         ]

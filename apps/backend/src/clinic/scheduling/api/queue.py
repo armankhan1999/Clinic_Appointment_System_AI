@@ -1,9 +1,10 @@
-"""The OPD queue for staff (E13-S01; backend LLD 7.3): check a booked patient in, issue a walk-in token, and
-read a doctor's waiting tokens in call order. Plan feature F13."""
+"""The OPD queue for staff (E13-S01, E13-S02; backend LLD 7.3): check a booked patient in, issue a walk-in
+token, read a doctor's waiting tokens in call order, and the doctor's Call next, Start and status taps. Plan
+feature F13."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
@@ -14,6 +15,7 @@ from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.scheduling.api.deps import Scheduling
 from clinic.scheduling.app.queue import QueueEntry, TokenView
+from clinic.scheduling.app.queue_desk import DeskAction
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
@@ -24,6 +26,7 @@ router = APIRouter(tags=["queue"], route_class=StrictRoute)
 
 Arriver = Annotated[StaffPrincipal, requires(Permission.APPOINTMENTS_ARRIVE)]
 Reader = Annotated[StaffPrincipal, requires(Permission.QUEUE_READ)]
+Operator = Annotated[StaffPrincipal, requires(Permission.QUEUE_OPERATE)]
 
 
 class ArriveIn(RequestBody):
@@ -36,6 +39,14 @@ class WalkInIn(RequestBody):
     doctor_id: Identifier
     branch_id: Identifier
     identifiers_confirmed: bool
+
+
+class CallNextIn(RequestBody):
+    branch_id: Identifier
+
+
+class StatusIn(RequestBody):
+    action: Literal["skip", "recall", "done", "left"]
 
 
 class QueueParams(QueryParams):
@@ -120,3 +131,28 @@ async def read_queue(
 ) -> QueueOut:
     entries = await scheduling.queue.waiting(principal, query.branch_id, query.doctor_id)
     return QueueOut([entry_out(entry) for entry in entries])
+
+
+@router.post("/queue/doctors/{doctor_id}/call-next")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="key", rate_limit="W")
+async def call_next(
+    doctor_id: UUID, body: CallNextIn, request: Request, principal: Operator, scheduling: Scheduling
+) -> TokenOut:
+    """The next token by the branch's call order, now Called; 409 QUEUE_PAUSED during a break."""
+    token = await scheduling.desk.call_next(principal, doctor_id, body.branch_id, client_of(request))
+    return token_out(token)
+
+
+@router.post("/queue/tokens/{token_id}/start")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="state", rate_limit="W")
+async def start(token_id: UUID, request: Request, principal: Operator, scheduling: Scheduling) -> TokenOut:
+    return token_out(await scheduling.desk.start(principal, token_id, client_of(request)))
+
+
+@router.post("/queue/tokens/{token_id}/status")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="state", rate_limit="W")
+async def set_status(
+    token_id: UUID, body: StatusIn, request: Request, principal: Operator, scheduling: Scheduling
+) -> TokenOut:
+    action: DeskAction = body.action
+    return token_out(await scheduling.desk.set_status(principal, token_id, action, client_of(request)))

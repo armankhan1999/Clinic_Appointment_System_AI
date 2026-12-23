@@ -179,7 +179,7 @@ The AI-assisted mark stays until the bio is cleared, so a bio written with AI he
 (`bio_ai_assisted` in `Profile`; patient pages show the label with an approved bio). Not yet: the Langfuse trace
 check of E09-S05-AC5.
 
-### OPD check-in (Phase 2, E13-S01; plan feature `F13`)
+### OPD queue (Phase 2, E13-S01, E13-S02; plan feature `F13`)
 
 | Route | Permission | Body | Answer | Criteria |
 |---|---|---|---|---|
@@ -187,13 +187,19 @@ check of E09-S05-AC5.
 | `POST /queue/tokens` | `appointments.arrive`; `Idempotency-Key` | `{ patient_id, doctor_id, branch_id, identifiers_confirmed }` | `201 Token` for a walk-in; `200` with the patient's open walk-in token for that doctor today; a doctor not active at the branch, or a patient outside the caller's record group → `404` | E13-S01-AC2 |
 | `GET /queue?branch_id=&doctor_id=` | `queue.read` | — | `{ items: [{ position, token, patient_name, booked_at }] }`: today's waiting tokens in call order | E13-S01-AC1, AC2 |
 
+| `POST /queue/doctors/{doctor_id}/call-next` | `queue.operate`; `Idempotency-Key` | `{ branch_id }` | `Token` now `called`: the first waiting token in call order; during a break → `409 QUEUE_PAUSED`; nobody waiting → `409 CONFLICT` (`reason` `queue_empty`); a doctor not active at the branch, or a branch outside the caller's roles → `404` | E13-S02-AC1, AC6 |
+| `POST /queue/tokens/{id}/start` | `queue.operate` | — | `Token` now `in_consultation`. The caller's doctor record decides: a consultant's first Start sets `consultant_started_at` (KPI 22 stop) with `started_by_role: consultant`; a resident's or junior doctor's sets `pre_assessment_at` only; a start from the HIS is kept. A token not called → `409 CONFLICT` (`not_called`); a caller with no doctor record → `403` | E13-S02-AC2, AC4 |
+| `POST /queue/tokens/{id}/status` | `queue.operate` | `{ action: skip \| recall \| done \| left }` | `Token`. The first skip puts a called token on the recall list (`skipped`); a second skip, or `left`, marks it `no_show` (left without being seen, a KPI 22 exclusion); `recall` calls a skipped token again; `done` completes a visit in consultation. Repeating an action changes nothing; any other change → `409 CONFLICT` | E13-S02-AC3 |
+
 `Token` is `{ token_id, label, kind, status, doctor_id, branch_id, appointment_id, service_date, arrived_opd_at,
 version }`. `label` is the branch's `queue.token_prefix` (default `OPD`), a hyphen and the branch's count for the
 day (`OPD-034`), unique per branch and day. `arrived_opd_at` is UTC and starts the KPI 22 clock. Call order:
 priority tokens first, then booked patients by booked time with a walk-in after every `queue.interleave_ratio`
 booked patients (branch setting, 1 to 5, default 2), counted across calls. Both settings are in
 `PATCH /tenant/settings` and `PATCH /branches/{id}/settings` as `{ queue: { token_prefix, interleave_ratio } }` and
-need `F13`. Each new token writes the `queue.check_in` audit row with ids only.
+need `F13`. Each new token writes the `queue.check_in` audit row, and the desk writes `queue.call_next`,
+`queue.start` and `queue.status`, all with ids only. The HIS consult-start event reaches the queue through
+`his_consult_started` on the scheduling contract.
 
 ### One patient record across a chain's branches (Phase 2, E01-S07)
 

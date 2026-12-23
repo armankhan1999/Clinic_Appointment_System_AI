@@ -12,6 +12,7 @@ from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.app.booking import Booking
 from clinic.scheduling.app.holds import SlotHolds
 from clinic.scheduling.app.queue import OpdQueue
+from clinic.scheduling.app.queue_desk import DoctorDesk
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.db.unit_of_work import SessionSource
 from clinic.shared.ports import AuditWriter
@@ -23,6 +24,7 @@ class SchedulingServices:
     booking: Booking
     holds: SlotHolds
     queue: OpdQueue
+    desk: DoctorDesk
 
 
 def build_scheduling(
@@ -36,7 +38,9 @@ def build_scheduling(
     availability = Availability(router, settings, clock=clock)
     holds = SlotHolds(router, settings, availability, audit)
     booking = Booking(router, settings, availability, fees, audit, holds=holds)
-    return SchedulingServices(availability, booking, holds, OpdQueue(router, settings, audit, clock=clock))
+    queue = OpdQueue(router, settings, audit, clock=clock)
+    desk = DoctorDesk(router, settings, audit, clock=clock)
+    return SchedulingServices(availability, booking, holds, queue, desk)
 
 
 def scheduling_services(request: Request) -> SchedulingServices:
