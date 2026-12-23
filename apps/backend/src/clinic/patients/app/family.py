@@ -15,7 +15,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import ClinicSettings, IdempotencyKey, Patient
@@ -40,7 +40,7 @@ from clinic.patients.domain.family import (
 )
 from clinic.patients.infra.models import AccountHolder, FamilyLink, PatientChangeRequest
 from clinic.shared.api.idempotency import claim, complete
-from clinic.shared.crypto import Crypto, Field
+from clinic.shared.crypto import Crypto, Field, TenantKeys
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import (
     Conflict,
@@ -71,6 +71,7 @@ type Source = Literal["patient_web", "desk"]
 
 DEFAULT_TIMEZONE: Final = "Asia/Kolkata"  # Phase 1's clinic_settings default
 HOLDER_PHONE: Final = Field("account_holders", "phone_ct")
+PERSON_PHONE: Final = Field("patients", "phone_ct")
 HOLDER_NOT_ACTIVE: Final = "This number cannot be used to add family members."
 CODE_FOR_ANOTHER_NUMBER: Final = "That code was not sent to this family's number. Send a new code."
 CONSENT_CHANGED: Final = "The consent text has changed. Please read it again and confirm."
@@ -572,6 +573,8 @@ class FamilyLinks:
             registered_via="staff" if desk else "web",
             created_by=staff_id,
         )
+        if new.relationship == "self":
+            await _mirror_holder_contacts(session, await self._crypto.keys(uow.context), holder_id, person)
         session.add(person)
         await session.flush()
         channel: ConsentChannel = "desk" if desk else "web"
@@ -641,6 +644,34 @@ class FamilyLinks:
         return Member(
             person.id, link.id, new.full_name, new.relationship, new.date_of_birth, new.sex, True, minor
         )
+
+
+async def _mirror_holder_contacts(
+    session: AsyncSession, keys: TenantKeys, holder_id: UUID, person: Patient
+) -> None:
+    """The holder's own person carries the holder's number, sealed with its blind index, and, until contract
+    0027, the Phase 1 plaintext columns too (data LLD 4.4 dual write), so a code rollback finds the person
+    where Phase 1 looks. A Phase 1 column already holding the value on another record is left empty: that
+    record is the desk's to bind (E06-S09)."""
+    holder = (
+        await session.execute(
+            select(AccountHolder.phone_ct, AccountHolder.telegram_user_id).where(
+                AccountHolder.id == holder_id
+            )
+        )
+    ).one()
+    if holder.phone_ct is not None:
+        e164 = keys.open_text(HOLDER_PHONE, holder_id, holder.phone_ct)
+        sealed, index = keys.seal(PERSON_PHONE, person.id, e164), keys.blind_index("phone", e164)
+        person.phone_ct, person.phone_bidx, person.phone_last4 = sealed.ciphertext, index.value, e164[-4:]
+        person.enc_key_version, person.bidx_key_version = sealed.key_version, index.key_version
+        if not await session.scalar(select(exists().where(Patient.phone == e164))):
+            person.phone = e164
+    telegram = holder.telegram_user_id
+    if telegram is not None and not await session.scalar(
+        select(exists().where(Patient.telegram_user_id == telegram))
+    ):
+        person.telegram_user_id = telegram
 
 
 def _consent_actor(

@@ -24,6 +24,7 @@ from alembic.script import ScriptDirectory
 from clinic.config import SchedulerSettings, WorkerSettings
 from clinic.entrypoints import api, gateway, lifecycle, migrate, scheduler, worker
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.patients.jobs import BackfillCounts
 from clinic.shared.db import POOLED_ROUTE, DbRouter, UnitOfWork
 from clinic.shared.events import EventSchema
 from clinic.shared.jobs import Every, Job
@@ -478,17 +479,39 @@ class UpgradeRecorder:
         if history == self.fail_on:
             raise RuntimeError("relation clinic.patients phone +12025550150")
 
+    def backfill(self, settings: object, schema_set: str) -> BackfillCounts:
+        self.calls.append(("backfill_account_holders", schema_set, "-"))
+        if self.fail_on == "backfill":
+            raise RuntimeError("patients phone +12025550150")
+        return BackfillCounts(tenants=1, failed_tenants=["t"] if self.fail_on == "tenant_of_backfill" else [])
 
-def test_migrate_upgrades_the_platform_history_then_the_tenant_history(
+
+def test_migrate_upgrades_the_platform_history_then_the_tenant_history_then_backfills(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(migrate, "get_settings", make_settings)
     recorder = UpgradeRecorder()
-    assert migrate.main(["--schema-set", "test"], upgrade=recorder) == 0
-    assert recorder.calls == [("platform", "test", "head"), ("tenant", "test", "head")]
+    assert migrate.main(["--schema-set", "test"], upgrade=recorder, backfill=recorder.backfill) == 0
+    assert recorder.calls == [
+        ("platform", "test", "head"),
+        ("tenant", "test", "head"),
+        ("backfill_account_holders", "test", "-"),
+    ]
     events = [e["event"] for e in log_events(capsys.readouterr().out)]
     assert events[0] == "process_started"
     assert events[-1] == "process_finished"
+
+
+@pytest.mark.parametrize("fail_on", ["backfill", "tenant_of_backfill"])
+def test_a_failed_backfill_fails_the_migration_job_without_the_error_text(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fail_on: str
+) -> None:
+    monkeypatch.setattr(migrate, "get_settings", make_settings)
+    recorder = UpgradeRecorder(fail_on=fail_on)
+    assert migrate.main([], upgrade=recorder, backfill=recorder.backfill) == 1
+    output = capsys.readouterr().out
+    assert "+12025550150" not in output
+    assert [e["event"] for e in log_events(output)][-1] == "backfill_failed"
 
 
 def test_a_failed_migration_exits_non_zero_without_the_error_text(

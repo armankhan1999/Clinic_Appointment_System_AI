@@ -28,7 +28,8 @@ async def clinic(
 async def test_a_caregiver_adds_family_members_with_consent_and_every_refusal_saves_nothing(
     clinic: Clinic,
 ) -> None:
-    csrf = await clinic.sign_in(fictional_phone())
+    number = fictional_phone()
+    csrf = await clinic.sign_in(number)
     family = await outside(clinic.phone.get(FAMILY))
     assert family.status_code == 200, family.text
     today = date.fromisoformat(family.json()["today"])
@@ -52,6 +53,14 @@ async def test_a_caregiver_adds_family_members_with_consent_and_every_refusal_sa
         notice_version_id=adult,
     )  # fmt: skip
     assert me.status_code == 201, me.text
+    # Until the contract revision, the holder's own person carries the number where Phase 1 reads it, and
+    # sealed with its blind index (data LLD 4.4 dual write; E06-S01-T03).
+    [mirrored] = await clinic.rows(
+        "SELECT phone, phone_last4, phone_ct IS NOT NULL, phone_bidx IS NOT NULL FROM patients "
+        "WHERE id = :id",
+        id=uuid.UUID(me.json()["person_id"]),
+    )
+    assert tuple(mirrored) == (number, number[-4:], True, True)
 
     # E06-S02-AC1: Kamla Devi, 12 Jan 1956, female, parent.
     key = clinic.key()

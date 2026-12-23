@@ -195,6 +195,22 @@ tenant schema for 30 days of handoff context (HLD RET-AI).
   `refused: the ... stopped part way`: [`runbooks/tenancy-migration.md`](runbooks/tenancy-migration.md).
 - After any migration: `uv run python scripts/lint_platform_schema.py --schema-set dev` (no patient data in
   the platform schema; P2-S01-AC5).
+- Account holders (revision 0013 and the job `backfill_account_holders`; E06-S01, data LLD 4.4). Order: the
+  migration job (`python -m clinic.entrypoints.migrate`) runs both histories to head, then the job, as the
+  runtime role under each tenant's context, in batches of 5,000 patients. A re-run does only what is left.
+  The job's `backfill_done` log line carries counts only: `patients_sealed`, `holders_completed`,
+  `holders_created`, `numbers_taken` (the number already has a holder from a web sign-in; the desk binds the
+  person) and `unreadable` (a Phase 1 value that is not E.164). A failed tenant exits 1; run the job again.
+  Checks after it (E06-S01-AC1): live patients with a number or a Telegram ID = holders with a `self` link plus
+  `numbers_taken`; no anonymised patient has a holder; the appointment fingerprint is unchanged
+  (`migrations/tenant/fingerprint.py`, as `scripts/rollback_proof.py` takes it). The staging rehearsal at 10 times tenant 1's rows (E06-S01-AC5: under 5 minutes,
+  no lock on `appointments` over 1 s) waits for the staging environment (E06-S01-T04).
+  Downgrade of 0013: allowed only while the new tables hold backfilled rows alone (every holder and link id is
+  a patient id, version 1); it stops with counts otherwise (rule M-12), and `-x allow_data_loss=0013` needs an
+  approved change record. Dual write: until the contract revision that drops `patients.phone` and
+  `patients.telegram_user_id`, adding a holder's own person also writes them to that person's row. The
+  contract runs at least 7 days after the release that reads only `account_holders`, after a dump of
+  `patients` to the backup bucket. The release checklist's Migrations gate covers it.
 - Role settings (`log_statement`, timeouts) apply to new connections only: after changing them, restart the
   API and the bot so pooled connections are replaced.
 - Demo data: `uv run python scripts/seed.py --target dev` (idempotent; refuses `ENV=production`).
