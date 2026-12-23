@@ -20,12 +20,17 @@ from clinic.shared.errors import Conflict, NotFound
 from clinic.shared.ports import AuditEntry
 from clinic.shared.tenancy import current_tenant
 
-from .chain import build_chain
+from .chain import build_chain, queue_plan
 
 Factory = async_sessionmaker[AsyncSession]
 pytestmark = pytest.mark.usefixtures("seeded_platform")
 NOW = datetime(2031, 3, 17, 4, 20, tzinfo=UTC)  # Monday 09:50 in Bengaluru
 CLIENT = Client(ip="203.0.113.5", user_agent="desk-test")
+
+
+def tap() -> str:
+    """A fresh Idempotency-Key, as the screen sends one per tap."""
+    return str(uuid.uuid7())
 
 
 class KeptAudit:
@@ -67,8 +72,8 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
         rao, mehta = staff(consultant.id), staff(resident.id)
     audit = KeptAudit()
     settings = ClinicSettingsService(session_factory)
-    queue = OpdQueue(session_factory, settings, audit, clock=lambda: NOW)
-    desk = DoctorDesk(session_factory, settings, audit, clock=lambda: NOW)
+    queue = OpdQueue(session_factory, settings, audit, entitlements=queue_plan(), clock=lambda: NOW)
+    desk = DoctorDesk(session_factory, settings, audit, entitlements=queue_plan(), clock=lambda: NOW)
     for visit in booked:
         await queue.arrive(rao, visit, identifiers_confirmed=True, client=CLIENT)
     await queue.walk_in(
@@ -77,9 +82,15 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
     )  # fmt: skip
 
     with pytest.raises(NotFound):
-        await desk.call_next(staff(consultant.id, chain.koramangala), chain.rao, chain.whitefield, CLIENT)
-    one = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT)
+        await desk.call_next(
+            staff(consultant.id, chain.koramangala), chain.rao, chain.whitefield, CLIENT, key=tap()
+        )
+    first_tap = tap()
+    one = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=first_tap)
     assert (one.label, one.status) == ("OPD-001", "called")
+    # Security review: a retried tap with the same key answers the same token and calls nobody else.
+    retried = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=first_tap)
+    assert (retried.token_id, retried.status) == (one.token_id, "called")
     with pytest.raises(NotFound):
         await desk.start(staff(consultant.id, chain.koramangala), one.token_id, CLIENT)
     await desk.start(mehta, one.token_id, CLIENT)
@@ -98,7 +109,7 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
         )
     await desk.set_status(rao, one.token_id, "done", CLIENT)
 
-    two = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT)
+    two = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=tap())
     his_at = NOW - timedelta(minutes=2)
     async with session_factory() as session:
         assert await his_consult_started(session, booked[1], his_at)
@@ -108,14 +119,14 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
         token = await session.get_one(QueueToken, two.token_id)
         assert (token.consultant_started_at, token.consultant_started_source) == (his_at, "his"), "AC4"
 
-    three = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT)
+    three = await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=tap())
     assert three.label == "OPD-003"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "skipped"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "skipped", "a repeat"
     assert (await desk.set_status(rao, three.token_id, "recall", CLIENT)).status == "called"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "no_show", "AC3: left"
     with pytest.raises(Conflict):
-        await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT)
+        await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=tap())
 
     async with session_factory() as session:
         session.add(
@@ -126,7 +137,7 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
         )  # fmt: skip
         await session.commit()
     with pytest.raises(QueuePaused):
-        await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT)
+        await desk.call_next(rao, chain.rao, chain.whitefield, CLIENT, key=tap())
     actions = [entry.action for entry in audit.entries]
     assert actions.count("queue.call_next") == 3
     assert actions.count("queue.start") == 3

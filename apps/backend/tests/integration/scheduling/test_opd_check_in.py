@@ -6,20 +6,22 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Appointment
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
+from clinic.org.infra.models import Branch
 from clinic.scheduling.app.queue import IdentifiersRequired, OpdQueue
+from clinic.scheduling.app.queue_desk import DoctorDesk
 from clinic.scheduling.infra.models import QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService
-from clinic.shared.errors import NotFound
+from clinic.shared.errors import FeatureNotInPlan, NotFound
 from clinic.shared.ports import AuditEntry
 from clinic.shared.tenancy import current_tenant
 
-from .chain import build_chain
+from .chain import build_chain, queue_plan
 
 Factory = async_sessionmaker[AsyncSession]
 pytestmark = pytest.mark.usefixtures("seeded_platform")
@@ -44,6 +46,15 @@ def desk(branch: uuid.UUID | None = None) -> StaffPrincipal:
     )  # fmt: skip
 
 
+def doctor_desk() -> StaffPrincipal:
+    now = datetime.now(UTC)
+    grant = RoleGrant("doctor", frozenset({"queue.operate", "queue.read"}), None)
+    return StaffPrincipal(
+        uuid.uuid7(), "doc", "Doc", "receptionist", uuid.uuid7(), current_tenant().tenant_id,
+        Access([grant]), SessionFacts("passkey", now + timedelta(hours=8), mfa_at=now),
+    )  # fmt: skip
+
+
 async def test_check_in_needs_two_identifiers_and_issues_one_token_per_visit_in_call_order(
     session_factory: Factory,
 ) -> None:
@@ -62,7 +73,10 @@ async def test_check_in_needs_two_identifiers_and_issues_one_token_per_visit_in_
         await session.commit()
         booked = [visit.id for visit in visits]
     audit = KeptAudit()
-    queue = OpdQueue(session_factory, ClinicSettingsService(session_factory), audit, clock=lambda: ARRIVED)
+    queue = OpdQueue(
+        session_factory, ClinicSettingsService(session_factory), audit, entitlements=queue_plan(),
+        clock=lambda: ARRIVED,
+    )  # fmt: skip
     staff = desk()
 
     with pytest.raises(IdentifiersRequired):
@@ -98,3 +112,60 @@ async def test_check_in_needs_two_identifiers_and_issues_one_token_per_visit_in_
 
     with pytest.raises(NotFound):
         await queue.arrive(desk(chain.koramangala), booked[1], identifiers_confirmed=True, client=CLIENT)
+
+
+async def test_without_the_opd_queue_in_the_plan_every_queue_route_is_refused(
+    session_factory: Factory,
+) -> None:
+    """Security review: F13 is checked in the service, after the permission and before any data is read."""
+    chain = await build_chain(session_factory, patients=1)
+    settings, audit, off = ClinicSettingsService(session_factory), KeptAudit(), queue_plan(on=False)
+    queue = OpdQueue(session_factory, settings, audit, entitlements=off, clock=lambda: ARRIVED)
+    desk_queue = DoctorDesk(session_factory, settings, audit, entitlements=off, clock=lambda: ARRIVED)
+    staff, operator = desk(), doctor_desk()
+    refused = [
+        queue.arrive(staff, uuid.uuid7(), identifiers_confirmed=True, client=CLIENT),
+        queue.walk_in(
+            staff, patient_id=chain.patients[0], doctor_id=chain.rao, branch_id=chain.whitefield,
+            identifiers_confirmed=True, client=CLIENT,
+        ),
+        queue.waiting(staff, chain.whitefield, chain.rao),
+        desk_queue.call_next(operator, chain.rao, chain.whitefield, CLIENT, key=str(uuid.uuid7())),
+        desk_queue.start(operator, uuid.uuid7(), CLIENT),
+        desk_queue.set_status(operator, uuid.uuid7(), "skip", CLIENT),
+    ]  # fmt: skip
+    for call in refused:
+        with pytest.raises(FeatureNotInPlan):
+            await call
+    assert audit.entries == []
+
+
+async def test_a_walk_in_stays_in_its_branch_and_its_record_group(session_factory: Factory) -> None:
+    """Security review: a walk-in token is reused only at its own branch, and a person of another record
+    group is the same 404 as an unknown one."""
+    chain = await build_chain(session_factory, patients=1)
+    [walker] = chain.patients
+    queue = OpdQueue(
+        session_factory, ClinicSettingsService(session_factory), KeptAudit(), entitlements=queue_plan(),
+        clock=lambda: ARRIVED,
+    )  # fmt: skip
+    staff = desk()
+
+    async def walk_in(branch: uuid.UUID) -> uuid.UUID:
+        token, _ = await queue.walk_in(
+            staff, patient_id=walker, doctor_id=chain.rao, branch_id=branch, identifiers_confirmed=True,
+            client=CLIENT,
+        )  # fmt: skip
+        return token.token_id
+
+    whitefield = await walk_in(chain.whitefield)
+    assert await walk_in(chain.whitefield) == whitefield
+    assert await walk_in(chain.koramangala) != whitefield, "another branch's open token is not reused"
+
+    async with session_factory() as session:
+        await session.execute(
+            update(Branch).where(Branch.id == chain.koramangala).values(legal_entity_code="kor_llp")
+        )
+        await session.commit()
+    with pytest.raises(NotFound):
+        await walk_in(chain.koramangala)

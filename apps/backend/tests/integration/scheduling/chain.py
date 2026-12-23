@@ -18,10 +18,15 @@ from clinic.db.models import Doctor, DoctorSchedule, Patient
 from clinic.integration.infra.models import Connector
 from clinic.org.app.fee_master import FeeMaster
 from clinic.org.infra.models import Branch, BranchDepartment, Department, DoctorBranch, DoctorDepartment
+from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.domain.entitlements import EntitlementSnapshot, Feature
+from clinic.platform.domain.settings import QUEUE
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.scheduling.infra.models import HisSlot
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.tenancy import TENANT_1_ID
+from tests.unit.test_entitlements import AS_OF, FakeStore, grant
 
 from ..factories import fictional_phone, make_clinic_settings
 
@@ -168,6 +173,13 @@ async def build_chain(
     )
 
 
+def queue_plan(*, on: bool = True) -> Entitlements:
+    """Tenant 1's plan with the OPD queue (F13) switched on or off."""
+    feature = Feature(name="OPD queue", kind="switch", in_every_plan=False, lowest_limit=0)
+    plan = EntitlementSnapshot(as_of=AS_OF, features={QUEUE: feature}, grants={QUEUE: (grant(enabled=on),)})
+    return Entitlements(FakeStore({TENANT_1_ID: plan}))
+
+
 def scheduling(session_factory: async_sessionmaker[AsyncSession]) -> SchedulingServices:
     """The services as the app builds them, on the fixed clock."""
     return build_scheduling(
@@ -175,5 +187,6 @@ def scheduling(session_factory: async_sessionmaker[AsyncSession]) -> SchedulingS
         ClinicSettingsService(session_factory),
         FeeMaster(last_visit=last_completed_visit),
         SqlAuditWriter(AUDIT_KEY),
+        entitlements=queue_plan(),
         clock=lambda: NOW,
     )

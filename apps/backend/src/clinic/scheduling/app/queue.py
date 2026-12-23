@@ -25,7 +25,9 @@ from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
 from clinic.org.infra.models import Branch, DoctorBranch, DoctorDepartment
-from clinic.patients.app.chain_record import reaches_group
+from clinic.patients.app.chain_record import reaches_group, record_group_for, records_shared
+from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.domain.settings import QUEUE
 from clinic.scheduling.domain.queue import TokenKind, Waiting, call_order
 from clinic.scheduling.infra.models import QueueEvent, QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -112,6 +114,7 @@ async def issue_token(
         same = (
             (QueueToken.patient_id == patient_id)
             & (QueueToken.doctor_id == doctor_id)
+            & (QueueToken.branch_id == branch_id)
             & (QueueToken.service_date == day)
             & (QueueToken.kind == "walk_in")
             & QueueToken.status.in_(OPEN)
@@ -154,13 +157,17 @@ async def check_in_booked(
     appointment_id: UUID,
     *,
     settings: ClinicSettingsService,
+    entitlements: Entitlements,
     now: datetime,
     actor: UUID | None = None,
 ) -> tuple[TokenView, bool]:
     """Check a booked visit in, in the caller's transaction (E13-S01-T04): the token, and whether it is new.
 
     For a context that has already proved who the person is, such as a Scan & Share arrival (E08). Checking
-    in a visit that has a token returns that token and writes nothing. The caller audits a new token."""
+    in a visit that has a token returns that token and writes nothing. The caller audits a new token. Only a
+    hospital whose plan has the OPD queue (F13) gets tokens; the check is from the entitlement cache, so it
+    rarely waits, but a caller that can should run `entitlements.require(QUEUE)` before its unit of work."""
+    await entitlements.require(QUEUE)
     appointment = await session.scalar(
         select(Appointment).where(Appointment.id == appointment_id).with_for_update()
     )
@@ -202,17 +209,20 @@ class OpdQueue:
         settings: ClinicSettingsService,
         audit: AuditWriter,
         *,
+        entitlements: Entitlements,
         clock: Callable[[], datetime],
     ) -> None:
         self._sessions = sessions
         self._settings = settings
         self._audit = audit
+        self._entitlements = entitlements
         self._clock = clock
 
     async def arrive(
         self, principal: StaffPrincipal, appointment_id: UUID, *, identifiers_confirmed: bool, client: Client
     ) -> tuple[TokenView, bool]:
         reach = principal.access.authorize(Permission.APPOINTMENTS_ARRIVE)
+        await self._entitlements.require(QUEUE)  # the plan's OPD queue (F13), before any data is read
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             appointment = await session.scalar(
@@ -244,7 +254,10 @@ class OpdQueue:
         identifiers_confirmed: bool,
         client: Client,
     ) -> tuple[TokenView, bool]:
-        """A walk-in joins the doctor's sequence for the day (AC2)."""
+        """A walk-in joins the doctor's sequence for the day (AC2). The person must belong to the branch's
+        record group unless the hospital keeps one record for all branches; else the same 404."""
+        principal.access.authorize(Permission.APPOINTMENTS_ARRIVE)  # the branch is checked below
+        await self._entitlements.require(QUEUE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             department_id = await session.scalar(
@@ -271,6 +284,10 @@ class OpdQueue:
                 or not await reaches_group(
                     session, reach, patient.record_group, Permission.APPOINTMENTS_ARRIVE
                 )
+                or (
+                    not await records_shared(session)
+                    and patient.record_group != await record_group_for(session, branch_id)
+                )
             ):
                 raise NotFound("Doctor or patient not found.")
             if not identifiers_confirmed:
@@ -295,6 +312,7 @@ class OpdQueue:
     async def waiting(self, principal: StaffPrincipal, branch_id: UUID, doctor_id: UUID) -> list[QueueEntry]:
         """Today's waiting tokens of one doctor at one branch, in call order."""
         reach = principal.access.authorize(Permission.QUEUE_READ)
+        await self._entitlements.require(QUEUE)
         branch = await self._settings.get(branch_id)
         day = self._clock().astimezone(branch.tz).date()
         async with UnitOfWork(self._sessions, current_tenant()) as uow:

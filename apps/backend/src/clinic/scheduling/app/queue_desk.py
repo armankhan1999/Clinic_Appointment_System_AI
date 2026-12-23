@@ -25,10 +25,13 @@ from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
 from clinic.org.infra.models import DoctorBranch, DoctorDepartment
+from clinic.platform.app.entitlements import Entitlements
+from clinic.platform.domain.settings import QUEUE
 from clinic.scheduling.app.queue import KINDS, TokenView, token_view
 from clinic.scheduling.domain.queue import Waiting, next_up
 from clinic.scheduling.infra.models import DoctorDelay, QueueEvent, QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import Conflict, Forbidden, NotFound, ProblemError
 from clinic.shared.ports import AuditEntry, AuditWriter
@@ -39,6 +42,7 @@ log = structlog.get_logger(__name__)
 type DeskAction = Literal["skip", "recall", "done", "left"]
 
 CALL_NEXT: Final = "queue.call_next"
+CALL_NEXT_SCOPE: Final = CALL_NEXT  # the Idempotency-Key scope of a call-next tap
 START: Final = "queue.start"
 STATUS: Final = "queue.status"
 LEFT: Final = "left_without_being_seen"
@@ -76,16 +80,21 @@ class DoctorDesk:
         settings: ClinicSettingsService,
         audit: AuditWriter,
         *,
+        entitlements: Entitlements,
         clock: Callable[[], datetime],
     ) -> None:
         self._sessions = sessions
         self._settings = settings
         self._audit = audit
+        self._entitlements = entitlements
         self._clock = clock
 
     async def call_next(
-        self, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID, client: Client
+        self, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID, client: Client, *, key: str
     ) -> TokenView:
+        """One call per Idempotency-Key: a retried tap answers the token the first one called."""
+        principal.access.authorize(Permission.QUEUE_OPERATE)  # the branch is checked below
+        await self._entitlements.require(QUEUE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             department_id = await session.scalar(
@@ -93,7 +102,7 @@ class DoctorDesk:
                     DoctorDepartment.doctor_id == doctor_id, DoctorDepartment.is_primary
                 )
             )
-            principal.access.authorize(Permission.QUEUE_OPERATE, Place(branch_id, department_id))
+            reach = principal.access.authorize(Permission.QUEUE_OPERATE, Place(branch_id, department_id))
             works_here = await session.scalar(
                 select(DoctorBranch.doctor_id).where(
                     DoctorBranch.doctor_id == doctor_id,
@@ -103,6 +112,11 @@ class DoctorDesk:
             )
             if works_here is None:
                 raise NotFound("Doctor not found.")
+            body = {"doctor_id": doctor_id, "branch_id": branch_id}
+            actor = str(principal.user_id)
+            replay = await claim(session, scope=CALL_NEXT_SCOPE, key=key, actor=actor, body=body)
+            if replay is not None and replay.resource_id is not None:
+                return token_view(await self._token(session, replay.resource_id, reach))
             branch = await self._settings.get(branch_id)
             now = self._clock()
             day = now.astimezone(branch.tz).date()
@@ -117,6 +131,7 @@ class DoctorDesk:
                         QueueToken.branch_id == branch_id,
                         QueueToken.service_date == day,
                         QueueToken.status == "waiting",
+                        within(reach, branch=QueueToken.branch_id, department=QueueToken.department_id),
                     )
                     .with_for_update(of=QueueToken)
                 )
@@ -150,12 +165,17 @@ class DoctorDesk:
             token.updated_by = principal.user_id
             session.add(QueueEvent(queue_token_id=token.id, event="called", actor=str(principal.user_id)))
             await session.flush()
+            await complete(
+                session, scope=CALL_NEXT_SCOPE, key=key, status=200, resource_type="queue_token",
+                resource_id=token.id,
+            )  # fmt: skip
             view = token_view(token)
             self._write(session, CALL_NEXT, view, client, {})
             return view
 
     async def start(self, principal: StaffPrincipal, token_id: UUID, client: Client) -> TokenView:
         reach = principal.access.authorize(Permission.QUEUE_OPERATE)
+        await self._entitlements.require(QUEUE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             token = await self._token(session, token_id, reach)
@@ -194,6 +214,7 @@ class DoctorDesk:
         self, principal: StaffPrincipal, token_id: UUID, action: DeskAction, client: Client
     ) -> TokenView:
         reach = principal.access.authorize(Permission.QUEUE_OPERATE)
+        await self._entitlements.require(QUEUE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             token = await self._token(session, token_id, reach)

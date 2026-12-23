@@ -19,7 +19,7 @@ from clinic.scheduling.contracts import last_completed_visit
 from clinic.scheduling.infra.models import SlotHold
 from clinic.services.clinic_settings import ClinicSettingsService
 
-from ..scheduling.chain import MONDAY, NOW, at
+from ..scheduling.chain import MONDAY, NOW, at, queue_plan
 from .test_payment_safety import AUDIT_KEY, FEE, Desk, Factory, open_desk
 
 
@@ -61,6 +61,7 @@ async def _pay_first(sessions: Factory) -> PayFirst:
         ClinicSettingsService(sessions),
         FeeMaster(last_visit=last_completed_visit),
         SqlAuditWriter(AUDIT_KEY),
+        entitlements=queue_plan(),
         clock=lambda: NOW,
         payments=PaymentHolds(desk.runner, SqlAuditWriter(AUDIT_KEY), desk.intents()),
     )

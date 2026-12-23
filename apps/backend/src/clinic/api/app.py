@@ -184,8 +184,15 @@ def _scheduling(
 ) -> SchedulingServices:
     audit = SqlAuditWriter(settings.auth_secret.get_secret_value().encode())
     fees = FeeMaster(last_visit=last_completed_visit)
+    entitlements = Entitlements(SqlEntitlementStore(session_factory, settings.db_platform_schema))
     return build_scheduling(
-        session_factory, ClinicSettingsService(session_factory), fees, audit, clock=clock, payments=payments
+        session_factory,
+        ClinicSettingsService(session_factory),
+        fees,
+        audit,
+        entitlements=entitlements,
+        clock=clock,
+        payments=payments,
     )
 
 

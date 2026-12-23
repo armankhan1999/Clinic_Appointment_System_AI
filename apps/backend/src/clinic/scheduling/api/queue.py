@@ -17,6 +17,7 @@ from clinic.scheduling.api.deps import Scheduling
 from clinic.scheduling.app.queue import QueueEntry, TokenView
 from clinic.scheduling.app.queue_desk import DeskAction
 from clinic.shared.api.endpoint import endpoint
+from clinic.shared.api.idempotency import IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
 
@@ -136,10 +137,16 @@ async def read_queue(
 @router.post("/queue/doctors/{doctor_id}/call-next")
 @endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="key", rate_limit="W")
 async def call_next(
-    doctor_id: UUID, body: CallNextIn, request: Request, principal: Operator, scheduling: Scheduling
+    doctor_id: UUID,
+    body: CallNextIn,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    principal: Operator,
+    scheduling: Scheduling,
 ) -> TokenOut:
-    """The next token by the branch's call order, now Called; 409 QUEUE_PAUSED during a break."""
-    token = await scheduling.desk.call_next(principal, doctor_id, body.branch_id, client_of(request))
+    """The next token by the branch's call order, now Called; 409 QUEUE_PAUSED during a break. A retry with
+    the same Idempotency-Key answers the token the first request called."""
+    token = await scheduling.desk.call_next(principal, doctor_id, body.branch_id, client_of(request), key=key)
     return token_out(token)
 
 
