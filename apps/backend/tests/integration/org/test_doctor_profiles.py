@@ -450,8 +450,9 @@ async def test_whoever_entered_the_name_does_not_check_the_registration(
     settings: Settings, session_factory: Factory
 ) -> None:
     """Security review: the check vouches for the name together with the number, so whoever last entered the
-    name (creating the doctor or renaming it in the doctor's details) may not check it. A doctor from before
-    0036 has no recorded name enterer and cannot be checked until someone saves the name."""
+    name (creating the doctor or renaming it in the doctor's details) may not check it. Saving an unchanged
+    name records nobody, but where no enterer is known (the chain's doctors have no audit rows, like doctors
+    that 0036 could not backfill) everyone in the doctor's create and update audit rows is kept out."""
     chain = await build_chain(session_factory, patients=0)
     for name in ("wendy", "victor", "uma", "tara"):
         await add_staff(session_factory, name, "admin")
@@ -485,18 +486,19 @@ async def test_whoever_entered_the_name_does_not_check_the_registration(
             json=register,
             headers={**w_csrf, "If-Match": entered.headers["ETag"]},
         )
-        legacy_by_w = await w.post(
-            f"/api/v1/doctors/{chain.rao}/registration-check",
-            json=register,
-            headers={**w_csrf, "If-Match": legacy.headers["ETag"]},
-        )
     async with api_client(settings, session_factory, clock=lambda: NOW) as t:
+        t_csrf = await login(t, "tara")
         resaved = await t.patch(
-            f"/api/v1/doctors/{chain.rao}", json={"name": "Dr. Kavya Rao"}, headers=await login(t, "tara")
+            f"/api/v1/doctors/{chain.rao}", json={"name": "Dr. Kavya Rao"}, headers=t_csrf
         )
         after_resave = await t.get(f"/api/v1/doctors/{chain.rao}/profile")
+        by_t = await t.post(
+            f"/api/v1/doctors/{chain.rao}/registration-check",
+            json=register,
+            headers={**t_csrf, "If-Match": after_resave.headers["ETag"]},
+        )
     async with api_client(settings, session_factory, clock=lambda: NOW) as w:
-        legacy_again = await w.post(
+        legacy_by_w = await w.post(
             f"/api/v1/doctors/{chain.rao}/registration-check",
             json=register,
             headers={**await login(w, "wendy"), "If-Match": after_resave.headers["ETag"]},
@@ -520,10 +522,13 @@ async def test_whoever_entered_the_name_does_not_check_the_registration(
     assert entered.status_code == legacy.status_code == 200, (entered.text, legacy.text)
     assert seen_by_w.json()["registration_entered_by_you"] is True, "W typed the name"
     assert (by_w.status_code, by_w.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
-    assert (legacy_by_w.status_code, legacy_by_w.json()["reason"]) == (409, "registration_not_entered")
     assert resaved.status_code == 200, resaved.text
     assert after_resave.headers["ETag"] == legacy.headers["ETag"], "an unchanged name changes no profile"
-    assert legacy_again.status_code == 200, legacy_again.text
+    assert after_resave.json()["registration_entered_by_you"] is True, (
+        "T sent the name in the doctor's details"
+    )
+    assert (by_t.status_code, by_t.json()["code"]) == (403, "SEGREGATION_OF_DUTIES")
+    assert legacy_by_w.status_code == 200, legacy_by_w.text
     assert by_u.status_code == 200, by_u.text
     assert renamed.status_code == 200, renamed.text
     assert after_rename.json()["registration_checked"] is False, "a new name needs a new check"
@@ -537,10 +542,44 @@ async def test_whoever_entered_the_name_does_not_check_the_registration(
         assert legacy_doctor is not None
         assert renamed_doctor.name_entered_by == users["uma"]
         assert (legacy_doctor.name_entered_by, legacy_doctor.registration_checked_by) == (
-            users["tara"],
+            None,
             users["wendy"],
-        )
+        ), "a save of the unchanged name makes nobody its enterer"
         with pytest.raises(IntegrityError, match="ck_doctors_registration_checker"):
             await session.execute(
                 update(Doctor).where(Doctor.id == chain.rao).values(name_entered_by=users["wendy"])
             )
+
+
+async def test_hidden_characters_are_refused_in_profile_text(
+    settings: Settings, session_factory: Factory
+) -> None:
+    """Security review: a blank Hangul filler looks like a space but folds to none, so the claims check would
+    miss "best cardiologist"; profile and doctor text with hidden characters is refused at input. Hindi keeps
+    ZWJ and ZWNJ between Devanagari characters."""
+    chain = await build_chain(session_factory, patients=0)
+    await add_staff(session_factory, "boss", "admin")
+    url = f"/api/v1/doctors/{chain.rao}"
+    hindi = "हड्\N{ZERO WIDTH JOINER}डी रोग विशेषज्ञ"
+    async with api_client(settings, session_factory, clock=lambda: NOW) as boss:
+        csrf = await login(boss, "boss")
+        start = await boss.get(f"{url}/profile")
+        filler = await boss.patch(
+            f"{url}/profile",
+            json={"qualifications": "best\N{HANGUL FILLER}cardiologist"},
+            headers={**csrf, "If-Match": start.headers["ETag"]},
+        )
+        renamed = await boss.patch(url, json={"name": "Dr.\N{ZERO WIDTH SPACE} Kavya Rao"}, headers=csrf)
+        saved = await boss.patch(
+            f"{url}/profile",
+            json={"qualifications": hindi},
+            headers={**csrf, "If-Match": start.headers["ETag"]},
+        )
+
+    assert filler.status_code == renamed.status_code == 422, (filler.text, renamed.text)
+    assert [(e["pointer"], e["code"], e["message"]) for e in filler.json()["errors"]] == [
+        ("/qualifications", "hidden_characters", "Remove the hidden characters from this text.")
+    ]
+    assert [(e["pointer"], e["code"]) for e in renamed.json()["errors"]] == [("/name", "hidden_characters")]
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["qualifications"] == hindi

@@ -165,11 +165,8 @@ class AdminService:
                     setattr(
                         doctor, key, changes[key].strip() if isinstance(changes[key], str) else changes[key]
                     )
-            if doctor.name != before[0] or (
-                changes.get("name") is not None and doctor.name_entered_by is None
-            ):
-                # The registration check vouches for the name: whoever enters it may not check it. Saving an
-                # unchanged name records the saver only where nobody is recorded (doctors from before 0036).
+            if doctor.name != before[0]:
+                # The registration check vouches for the name: whoever enters it may not check it.
                 doctor.name_entered_by = principal.user_id
             if (doctor.name, doctor.specialty) != before:
                 # The name and specialty are profile content: this edit takes the profile's own path back to

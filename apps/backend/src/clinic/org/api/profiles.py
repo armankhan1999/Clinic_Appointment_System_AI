@@ -7,13 +7,15 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from pydantic import Field
+from pydantic import AfterValidator, Field
+from pydantic_core import PydanticCustomError
 
 from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.org.api.deps import Doctors
 from clinic.org.app.profiles import ProfileView
+from clinic.org.domain.claims_check import hidden_characters
 from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
@@ -28,14 +30,24 @@ Publisher = Annotated[StaffPrincipal, requires(Permission.PROFILE_PUBLISH)]
 LanguageTag = Annotated[str, Field(min_length=2, max_length=35)]
 
 
+def _visible(value: str) -> str:
+    if hidden_characters(value):
+        raise PydanticCustomError("hidden_characters", "Remove the hidden characters from this text.")
+    return value
+
+
+# Doctor profile text, which patients read and the banned-claims check folds (security review, E09-S06).
+ProfileText = Annotated[PlainText, AfterValidator(_visible)]
+
+
 class ProfilePatch(PatchBody):
     """An empty text clears the field; the specialty cannot be cleared."""
 
-    specialty: PlainText | None = Field(default=None, max_length=120)
-    qualifications: PlainText | None = Field(default=None, max_length=300)
-    registration_council: PlainText | None = Field(default=None, max_length=120)
-    registration_number: PlainText | None = Field(default=None, max_length=60)
-    hpr_id: PlainText | None = Field(default=None, max_length=64)
+    specialty: ProfileText | None = Field(default=None, max_length=120)
+    qualifications: ProfileText | None = Field(default=None, max_length=300)
+    registration_council: ProfileText | None = Field(default=None, max_length=120)
+    registration_number: ProfileText | None = Field(default=None, max_length=60)
+    hpr_id: ProfileText | None = Field(default=None, max_length=64)
     languages: list[LanguageTag] | None = Field(default=None, max_length=20)
     branch_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=50)
 

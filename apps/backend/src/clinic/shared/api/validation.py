@@ -27,6 +27,7 @@ _FIXED: Final[Mapping[str, tuple[str, str]]] = {
     "missing": ("required", "This field is required."),
     "extra_forbidden": ("unknown_field", "Unknown field."),
     "null_not_allowed": ("null_not_allowed", "Leave the field out to keep its value."),
+    "hidden_characters": ("hidden_characters", "Remove the hidden characters from this text."),
     "json_invalid": ("invalid_json", "The request body is not valid JSON."),
     "string_type": ("wrong_type", "Must be text."),
     "uuid_type": ("wrong_type", "Must be text."),

@@ -4,7 +4,7 @@ with the field, the phrase as written, the rule and the list version."""
 import pytest
 
 from clinic.org.domain.banned_phrases import VERSION
-from clinic.org.domain.claims_check import BannedClaimsError, find_claims
+from clinic.org.domain.claims_check import BannedClaimsError, find_claims, hidden_characters
 
 
 @pytest.mark.parametrize(
@@ -101,3 +101,23 @@ def test_hindi_written_with_an_explicit_half_form_still_matches() -> None:
     [claim] = find_claims({"bio": text})
     assert claim.rule == "guarantee"
     assert text[claim.start : claim.end] == written
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        ("best\N{HANGUL FILLER}cardiologist", True),
+        ("best\N{HALFWIDTH HANGUL FILLER}cardiologist", True),
+        ("be\N{COMBINING GRAPHEME JOINER}st", True),
+        ("guaran\N{VARIATION SELECTOR-16}teed", True),
+        ("\N{ZERO WIDTH NO-BREAK SPACE}Dr. Rao", True),
+        ("be\N{ZERO WIDTH JOINER}st", True),
+        ("पक्\N{ZERO WIDTH JOINER}", True),
+        ("पक्\N{ZERO WIDTH JOINER}का इलाज", False),
+        ("सर्व\N{ZERO WIDTH NON-JOINER}श्रेष्ठ", False),
+        ("MBBS, MS (Orthopaedics)", False),
+    ],
+)
+def test_hidden_characters_are_found_except_hindi_joiners(text: str, hidden: bool) -> None:
+    """Security review: refused at input; ZWJ and ZWNJ are kept only between two Devanagari characters."""
+    assert hidden_characters(text) is hidden

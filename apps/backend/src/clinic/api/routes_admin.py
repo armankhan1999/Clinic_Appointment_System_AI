@@ -15,6 +15,7 @@ from clinic.db.models import ClinicInfo
 from clinic.domain.messages import MAX_MESSAGE_CHARS
 from clinic.identity.api.deps import requires
 from clinic.identity.contracts import Permission, StaffPrincipal
+from clinic.org.api.profiles import ProfileText
 from clinic.services.admin import DoctorOut, StaffUserOut
 from clinic.services.staff_ops import AppointmentOut
 from clinic.shared.api.endpoint import endpoint
@@ -49,13 +50,13 @@ Phrase = Annotated[PlainText, Field(max_length=MAX_MESSAGE_CHARS)]
 
 
 class DoctorIn(RequestBody):
-    name: PlainText = Field(min_length=2, max_length=80)
-    specialty: PlainText = Field(min_length=2, max_length=80)
+    name: ProfileText = Field(min_length=2, max_length=80)
+    specialty: ProfileText = Field(min_length=2, max_length=80)
 
 
 class DoctorPatch(PatchBody):
-    name: PlainText | None = Field(default=None, min_length=2, max_length=80)
-    specialty: PlainText | None = Field(default=None, min_length=2, max_length=80)
+    name: ProfileText | None = Field(default=None, min_length=2, max_length=80)
+    specialty: ProfileText | None = Field(default=None, min_length=2, max_length=80)
     active: bool | None = None
 
 

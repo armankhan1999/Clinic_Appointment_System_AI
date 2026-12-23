@@ -19,7 +19,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from clinic.db.models import Doctor, DoctorSchedule
+from clinic.db.models import AuditLog, Doctor, DoctorSchedule
 from clinic.identity.app.access import Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.org.domain.claims_check import BannedClaimsError, find_claims
@@ -76,11 +76,26 @@ def return_to_draft(doctor: Doctor, editor: UUID, now: datetime, *, clear_check:
 
 
 def _enterers(doctor: Doctor) -> list[UUID | None]:
-    """The enterer of the name, which the check vouches for together with the number, and of each stored
-    registration value; None marks a value nobody is known to have entered. Not profile_editors: a publish
-    empties it, and an entered value stays someone's entry."""
-    stored = [getattr(doctor, ENTERED_BY[name]) for name in REGISTRATION_FIELDS if getattr(doctor, name)]
-    return [doctor.name_entered_by, *stored]
+    """The enterer of each stored registration value; None marks a value nobody is known to have entered. Not
+    profile_editors: a publish empties it, and an entered value stays someone's entry."""
+    return [getattr(doctor, ENTERED_BY[name]) for name in REGISTRATION_FIELDS if getattr(doctor, name)]
+
+
+async def _name_enterers(session: AsyncSession, doctor: Doctor) -> list[UUID]:
+    """Who may have typed the name, which the check vouches for together with the number. When 0036 found no
+    enterer, everyone who created the doctor or sent its name or specialty in the doctor's details."""
+    if doctor.name_entered_by is not None:
+        return [doctor.name_entered_by]
+    actors = await session.scalars(
+        select(AuditLog.actor_id)
+        .where(
+            AuditLog.actor_type == "staff",
+            AuditLog.action.in_(("doctor.create", "doctor.update")),
+            AuditLog.args_json["doctor_id"].astext == str(doctor.id),
+        )
+        .distinct()
+    )
+    return [UUID(actor) for actor in actors if actor]
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,11 +264,12 @@ class DoctorProfiles:
             enterers = _enterers(doctor)
             if None in enterers:
                 raise Conflict(
-                    "Nobody is recorded as having entered the doctor's name or part of this registration. "
-                    "Save it again, then ask someone else to check it.",
+                    "Nobody is recorded as having entered part of this registration. Enter it again, then "
+                    "ask someone else to check it.",
                     reason="registration_not_entered",
                 )
-            if principal.user_id in (*enterers, doctor.profile_submitted_by):
+            names = await _name_enterers(session, doctor)
+            if principal.user_id in (*enterers, *names, doctor.profile_submitted_by):
                 raise SegregationOfDutiesError(
                     "Someone other than the person who entered the number or last edited the profile must "
                     "check it."
@@ -470,7 +486,8 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         status=doctor.profile_status,
         slug=doctor.slug,
         edited_by_you=principal.user_id in (*doctor.profile_editors, doctor.profile_submitted_by),
-        registration_entered_by_you=principal.user_id in (*_enterers(doctor), doctor.profile_submitted_by),
+        registration_entered_by_you=principal.user_id
+        in (*_enterers(doctor), *await _name_enterers(session, doctor), doctor.profile_submitted_by),
         published_at=doctor.profile_published_at,
         registration_checked=doctor.registration_checked_by is not None,
         registration_checked_at=doctor.registration_checked_at,

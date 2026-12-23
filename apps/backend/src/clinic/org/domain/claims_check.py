@@ -9,6 +9,10 @@ joiner, variation selectors and Hangul fillers, which NFKC can produce from anot
 apostrophes dropped; other punctuation, symbols and spacing one space. ZWJ and ZWNJ only shape how Hindi is
 drawn, so a phrase written with or without them is the same phrase. A hit names the field, the phrase as
 written in the field (its span), the rule key the editor explains, and the list version.
+
+The folding is the second guard. The first is at input (`hidden_characters`): profile text holding a character
+that draws as nothing or as a blank that is not a space is refused, since a Hangul filler between two words
+looks like a space but folds to none ("best" + U+3164 + "cardiologist").
 """
 
 import unicodedata
@@ -25,6 +29,8 @@ RULE_TEXT = {
     "testimonial": "A profile may not quote patients' praise.",
 }
 _APOSTROPHES: Final = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
+_JOINERS: Final = frozenset("\N{ZERO WIDTH JOINER}\N{ZERO WIDTH NON-JOINER}")
+_DEVANAGARI: Final = range(0x0900, 0x0980)
 _SEPARATORS: Final = ("P", "S", "Z", "C")  # punctuation, symbols, separators, controls; Cf is removed first
 # Default_Ignorable_Code_Point (Unicode 16.0 DerivedCoreProperties) outside category Cf, removed whole.
 _IGNORABLE: Final = (
@@ -87,6 +93,21 @@ def ignorable(character: str) -> bool:
         return True
     point = ord(character)
     return any(low <= point <= high for low, high in _IGNORABLE)
+
+
+def hidden_characters(text: str) -> bool:
+    """Whether the text holds an ignorable character (every Default_Ignorable_Code_Point, the Hangul fillers
+    among them, and every format character), other than ZWJ or ZWNJ between two Devanagari characters, where
+    Hindi uses them to choose how a conjunct is drawn."""
+    for index, character in enumerate(text):
+        if not ignorable(character):
+            continue
+        between = 0 < index < len(text) - 1 and all(
+            ord(text[side]) in _DEVANAGARI for side in (index - 1, index + 1)
+        )
+        if not (character in _JOINERS and between):
+            return True
+    return False
 
 
 def _joins(character: str) -> bool:
