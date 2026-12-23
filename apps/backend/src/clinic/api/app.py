@@ -31,6 +31,7 @@ from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.assistant.api import staff as assistant_staff
 from clinic.assistant.wiring import staff_assistant
 from clinic.channels.api import staff as channels_staff
+from clinic.channels.app.outbound import Outbound
 from clinic.channels.wiring import staff_channels
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.compliance.infra.consents import SqlConsents
@@ -222,7 +223,11 @@ def create_app(
         family=FamilyLinks(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
         edits=FamilyEdits(session_factory, audit, codes=patient_sessions, crypto=crypto),
         change_requests=ChangeRequests(
-            session_factory, audit, crypto, Cursors(secret, "patient-change-requests")
+            session_factory,
+            audit,
+            crypto,
+            Cursors(secret, "patient-change-requests"),
+            outbound=Outbound(crypto, SqlConsents(), ClinicSettingsService(session_factory), clock=clock),
         ),
         family_settings=FamilySettings(session_factory, audit),
         directory=PersonDirectory(session_factory, crypto, audit),

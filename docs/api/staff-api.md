@@ -206,7 +206,9 @@ outside it):
 | `POST /patient-change-requests/{id}/approve` | `patients.identity.decide` | `If-Match`: `etags[id]` | the request (`approved`) with a new `ETag`; the stored date changes now and `person.updated` is emitted. `412` stale; `409` `already_decided`, `link_ended` (the requester was unlinked) or `record_changed` (`current_value` is no longer `old_value`: reject it) |
 | `POST /patient-change-requests/{id}/reject` | `patients.identity.decide` | `If-Match`; `{ reason }` (1 to 300) | the request (`rejected`); nothing changes on the person |
 
-Not yet: telling the account holder about a decision; it needs a channels message purpose.
+The account holder who asked is told the decision as a `family_update` notice (template variables `person_name`,
+`decision`: `approved` or `rejected`), queued in the decision's transaction, once per request. A hospital without an
+approved template for it still decides; the notice is recorded as skipped.
 
 Record groups: one phone number is one record within a tenant and a record group
 (`ux_account_holders_tenant_phone`). The hospital setting `share_patient_record_across_branches` (default `false`)

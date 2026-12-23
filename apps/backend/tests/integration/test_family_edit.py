@@ -226,6 +226,12 @@ async def test_a_new_date_of_birth_needs_the_holders_code_and_the_front_desks_ap
         ("patient", True),
     ]
     assert '"decision": "approved"' in audit[1].args
+    told = await clinic.rows(
+        "select kind, patient_id::text as person from notifications where kind = 'family_update'"
+    )
+    assert [(r.kind, r.person) for r in told] == [("family_update", kamla["person_id"])], (
+        "AC3: the holder is told the decision once, a repeated approve tells nobody"
+    )
     for row in audit:
         assert number[1:] not in row.args
         assert code not in row.args

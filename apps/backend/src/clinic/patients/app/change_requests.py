@@ -11,6 +11,10 @@ only persons in the reviewer's reach whose requester is still linked to them.
 Approval re-checks under the row locks (security review): the requester's family link must still be active,
 and the stored date must still be the one the caregiver asked against, else 409. Locks are taken in the order
 family link, person, request, the same as a caregiver's edit, so the two cannot deadlock.
+
+The account holder who asked is told the decision (purpose `family_update`) in the same transaction, so a
+rolled-back decision sends nothing. A hospital with no approved template for it still decides: the skip is
+logged and the family page shows the outcome.
 """
 
 from dataclasses import dataclass
@@ -21,6 +25,8 @@ from uuid import UUID
 import structlog
 from sqlalchemy import exists, func, select, update
 
+from clinic.channels.app.outbound import Notice, Outbound
+from clinic.channels.domain.errors import TemplateRenderFailed
 from clinic.db.models import Patient
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.app.staff_auth import Client
@@ -65,11 +71,20 @@ class ChangeItem:
 
 
 class ChangeRequests:
-    def __init__(self, sessions: SessionSource, audit: AuditWriter, crypto: Crypto, cursors: Cursors) -> None:
+    def __init__(
+        self,
+        sessions: SessionSource,
+        audit: AuditWriter,
+        crypto: Crypto,
+        cursors: Cursors,
+        *,
+        outbound: Outbound | None = None,
+    ) -> None:
         self._sessions = sessions
         self._audit = audit
         self._crypto = crypto
         self._cursors = cursors
+        self._outbound = outbound
 
     async def pending(
         self, principal: StaffPrincipal, *, limit: int, cursor: str | None
@@ -210,11 +225,34 @@ class ChangeRequests:
                     )
                 )
             log.info(UPDATED, source="change_request", decision=decision)
+            await self._tell_holder(uow, request, person, decision)
             holder_last4 = await session.scalar(
                 select(AccountHolder.phone_last4).where(AccountHolder.id == request.requested_by)
             )
             now = requested if decision == "approved" else person.date_of_birth
             return _item(keys, request, person.full_name, now, holder_last4)
+
+    async def _tell_holder(
+        self, uow: UnitOfWork, request: PatientChangeRequest, person: Patient, decision: Decision
+    ) -> None:
+        if self._outbound is None or person.full_name is None:
+            return
+        try:
+            async with uow.session.begin_nested():
+                sent = await self._outbound.notify(
+                    uow,
+                    Notice(
+                        purpose="family_update",
+                        account_holder_id=request.requested_by,
+                        values={"person_name": person.full_name, "decision": decision},
+                        patient_id=person.id,
+                        idempotency_key=f"family_update:{request.id}",
+                    ),
+                )
+        except TemplateRenderFailed:
+            log.warning("family_update_not_rendered", change_request_id=str(request.id))
+            return
+        log.info("family_update_notice", outcome=sent.outcome, skip_reason=sent.skip_reason)
 
 
 def _old_value(keys: TenantKeys, request: PatientChangeRequest) -> date | None:
