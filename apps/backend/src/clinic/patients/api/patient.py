@@ -1,13 +1,31 @@
-"""The family of the signed-in account holder in the patient app (E06-S02; backend LLD 7.4). Rate class P."""
+"""The family of the signed-in account holder in the patient app (E06-S02, E06-S08; backend LLD 7.4). Rate
+class P."""
+
+from typing import Self
 
 from fastapi import APIRouter, Request, Response
+from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
 
-from clinic.identity.api.patient import PatientSession, client_of, rate_class
+from clinic.identity.api.patient import PatientSession, challenge_out, client_of, rate_class
+from clinic.identity.domain.patient_otp import CODE_DIGITS
 from clinic.patients.api.deps import Patients
-from clinic.patients.api.schemas import FamilyOut, Locale, MemberBody, MemberOut, family_out, member_out
+from clinic.patients.api.schemas import (
+    EditedOut,
+    FamilyOut,
+    Locale,
+    MemberBody,
+    MemberOut,
+    PersonPatch,
+    ReviewOut,
+    family_out,
+    member_out,
+)
+from clinic.patients.app.family_edits import MemberEdit
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier
 from clinic.shared.tenancy import current_tenant
 
 router = APIRouter(route_class=StrictRoute, tags=["family"])
@@ -38,3 +56,44 @@ async def add_member(
     if added.replayed:
         response.headers[REPLAYED_HEADER] = "true"
     return member_out(added.member)
+
+
+class MemberPatch(PersonPatch):
+    """A new date of birth is saved twice: first without a code, which sends one to the holder's number, then
+    with it (E06-S08-AC3)."""
+
+    challenge_id: Identifier | None = None
+    code: str | None = Field(default=None, max_length=CODE_DIGITS, pattern=rf"^[0-9]{{{CODE_DIGITS}}}$")
+
+    @model_validator(mode="after")
+    def _code_with_its_challenge(self) -> Self:
+        if (self.challenge_id is None) != (self.code is None):
+            raise PydanticCustomError("code_required", "Send the code together with its challenge.")
+        return self
+
+
+@router.patch("/family/{person_id}", openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="natural", rate_limit="P")
+async def edit_member(
+    person_id: Identifier, body: MemberPatch, request: Request, principal: PatientSession, patients: Patients
+) -> EditedOut:
+    edited = await patients.edits.edit_for_patient(
+        principal.account_holder_id,
+        person_id,
+        MemberEdit(body.full_name, body.sex, body.date_of_birth, body.challenge_id, body.code),
+        client_of(request),
+    )
+    return EditedOut(
+        member_out(edited.member, waiting=edited.waiting),
+        None if edited.code_sent is None else challenge_out(edited.code_sent),
+        None if edited.review is None else ReviewOut(edited.review.request_id, edited.review.date_of_birth),
+    )
+
+
+@router.delete("/family/{link_id}", status_code=204, openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="natural", rate_limit="P")
+async def remove_member(
+    link_id: Identifier, request: Request, principal: PatientSession, patients: Patients
+) -> Response:
+    await patients.edits.remove_for_patient(principal.account_holder_id, link_id, client_of(request))
+    return Response(status_code=204)

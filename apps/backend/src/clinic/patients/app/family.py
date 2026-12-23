@@ -38,7 +38,7 @@ from clinic.patients.domain.family import (
     picker_language,
     relationship_label,
 )
-from clinic.patients.infra.models import AccountHolder, FamilyLink
+from clinic.patients.infra.models import AccountHolder, FamilyLink, PatientChangeRequest
 from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.crypto import Crypto, Field
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -100,6 +100,7 @@ class Family:
     policy: FamilyPolicy
     consent_texts: tuple[Notice, ...]
     today: date
+    birth_dates_waiting: frozenset[UUID] = frozenset()  # persons whose new date of birth awaits the desk
 
     @property
     def room_left(self) -> int:
@@ -219,11 +220,19 @@ class FamilyLinks:
             await self._consents.published_notice(session, kind, locale)
             for kind in ("consent_text", "guardian_consent")
         ]
+        members = await members_of(session, holder_id)
+        waiting = await session.scalars(
+            select(PatientChangeRequest.patient_id).where(
+                PatientChangeRequest.patient_id.in_([m.person_id for m in members]),
+                PatientChangeRequest.status == "pending",
+            )
+        )
         return Family(
-            await members_of(session, holder_id),
+            members,
             await family_policy(session),
             tuple(text for text in texts if text is not None),
             await hospital_today(session),
+            frozenset(waiting),
         )
 
     async def add_for_patient(
@@ -278,12 +287,14 @@ class FamilyLinks:
         refused booking's rollback keeps it.
         """
         found = await session.scalar(
-            select(FamilyLink.id).where(
+            select(FamilyLink.id)
+            .where(
                 FamilyLink.account_holder_id == holder_id,
                 FamilyLink.patient_id == person_id,
                 FamilyLink.status == "active",
                 FamilyLink.can_book,
             )
+            .with_for_update(read=True)  # a removal of the member waits for this booking (E06-S08-AC2)
         )
         member = next((m for m in await members_of(session, holder_id) if m.link_id == found), None)
         if member is None:

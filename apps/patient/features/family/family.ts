@@ -5,11 +5,15 @@ import { z } from "zod";
 /** GET /api/patient/v1/family (`FamilyOut` in clinic/patients/api/schemas.py). */
 const memberSchema = z.object({
   person_id: z.string(),
+  link_id: z.string(),
   full_name: z.string(),
   relationship: z.string(),
   date_of_birth: z.iso.date().nullable(),
+  sex: z.string().nullable(),
   can_book: z.boolean(),
   is_guardian: z.boolean(),
+  /** A new date of birth waits for the hospital to check it (E06-S08-AC3). */
+  date_of_birth_waiting: z.boolean(),
 });
 
 const relationshipSchema = z.object({
@@ -33,6 +37,13 @@ export const familySchema = z.object({
   consent_texts: z.array(consentTextSchema),
   /** The hospital's date: ages count from it, not from the phone's clock. */
   today: z.iso.date(),
+});
+
+/** PATCH /api/patient/v1/family/{person_id} (`EditedOut`): `code_sent` means nothing was saved yet. */
+export const editedSchema = z.object({
+  member: memberSchema,
+  code_sent: z.object({ challenge_id: z.string(), destination_last4: z.string() }).nullable(),
+  review: z.object({ change_request_id: z.string(), date_of_birth: z.iso.date() }).nullable(),
 });
 
 export type Family = z.infer<typeof familySchema>;

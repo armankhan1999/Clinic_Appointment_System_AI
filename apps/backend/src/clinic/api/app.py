@@ -57,7 +57,9 @@ from clinic.org.app.fee_master import FeeMaster
 from clinic.patients.api import staff as patients_staff
 from clinic.patients.api.deps import PatientsServices
 from clinic.patients.app.chain_record import PersonRecord
+from clinic.patients.app.change_requests import ChangeRequests
 from clinic.patients.app.family import FamilyLinks
+from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.platform.api import settings as settings_api
@@ -212,6 +214,10 @@ def create_app(
     )
     patients = PatientsServices(
         family=FamilyLinks(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
+        edits=FamilyEdits(session_factory, audit, codes=patient_sessions, crypto=crypto),
+        change_requests=ChangeRequests(
+            session_factory, audit, crypto, Cursors(secret, "patient-change-requests")
+        ),
         family_settings=FamilySettings(session_factory, audit),
         directory=PersonDirectory(session_factory, crypto, audit),
         record=PersonRecord(session_factory, audit),

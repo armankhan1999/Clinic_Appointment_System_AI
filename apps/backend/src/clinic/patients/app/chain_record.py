@@ -22,7 +22,7 @@ from sqlalchemy import ColumnElement, Text, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Appointment, ClinicSettings, Doctor, DoctorSchedule, Patient
-from clinic.identity.app.access import Place, StaffPrincipal
+from clinic.identity.app.access import Place, Reach, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.org.infra.models import Branch, Department
@@ -98,6 +98,29 @@ async def branch_groups(session: AsyncSession) -> dict[UUID, str]:
     return {row.id: row.group for row in await session.execute(select(Branch.id, group.label("group")))}
 
 
+async def reached_groups(session: AsyncSession, reach: Reach) -> set[str] | None:
+    """The record groups `reach` covers a branch of; None when it covers every record, as when the hospital
+    keeps one record for all its branches."""
+    if await records_shared(session):
+        return None
+    groups = await branch_groups(session)
+    if reach.everywhere:
+        return set(groups.values())
+    return {groups[g.branch_id] for g in reach.grants if g.branch_id is not None and g.branch_id in groups}
+
+
+async def reaches_group(
+    session: AsyncSession, reach: Reach, record_group: str, permission: Permission
+) -> bool:
+    """Whether `reach` covers the person's record group. Another legal entity's record must answer like an
+    unknown id (E01-S07-AC5, CTL-15)."""
+    reached = await reached_groups(session, reach)
+    if reached is None or record_group in reached:
+        return True
+    log.warning("access_denied", permission=str(permission), outside_scope=True)
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class PersonAppointment:
     """`full` is False for a branch the viewer does not reach: only branch, date and department are set."""
@@ -125,6 +148,7 @@ class PersonView:
     preferred_locale: str | None
     appointments: tuple[PersonAppointment, ...]
     next_before: date | None  # a hospital day: pass as `before` for the older page; None on the last page
+    version: int  # the ETag a correction sends back as If-Match (PATCH /persons/{person_id})
 
 
 class PersonRecord:
@@ -146,18 +170,11 @@ class PersonRecord:
             )
             if person is None:
                 raise NotFound()
+            if not await reaches_group(session, patients, person.record_group, Permission.PATIENTS_READ):
+                raise NotFound()
             same_group: list[UUID] | None = None  # None: every branch, as when records are shared
             if not await records_shared(session):
                 groups = await branch_groups(session)
-                reached = (
-                    groups.keys()
-                    if patients.everywhere
-                    else {grant.branch_id for grant in patients.grants if grant.branch_id is not None}
-                )
-                if person.record_group not in {groups[branch] for branch in reached if branch in groups}:
-                    # Another legal entity's record: the same answer as an unknown id (E01-S07-AC5, CTL-15).
-                    log.warning("access_denied", permission=str(Permission.PATIENTS_READ), outside_scope=True)
-                    raise NotFound()
                 same_group = [branch for branch, group in groups.items() if group == person.record_group]
             zone = ZoneInfo(await session.scalar(select(ClinicSettings.timezone)) or DEFAULT_TIMEZONE)
             query = (
@@ -233,6 +250,7 @@ class PersonRecord:
             person.preferred_locale,
             tuple(shown),
             last_day,
+            person.version,
         )
 
 

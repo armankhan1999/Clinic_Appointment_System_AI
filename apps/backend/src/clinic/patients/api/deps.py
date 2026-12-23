@@ -6,7 +6,9 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from clinic.patients.app.chain_record import PersonRecord
+from clinic.patients.app.change_requests import ChangeRequests
 from clinic.patients.app.family import FamilyLinks
+from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
 from clinic.patients.app.registry import PersonDirectory
 
@@ -14,6 +16,8 @@ from clinic.patients.app.registry import PersonDirectory
 @dataclass(frozen=True)
 class PatientsServices:
     family: FamilyLinks
+    edits: FamilyEdits
+    change_requests: ChangeRequests
     family_settings: FamilySettings
     directory: PersonDirectory
     record: PersonRecord

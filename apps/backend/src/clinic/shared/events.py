@@ -294,6 +294,17 @@ PERSON_REGISTERED: Final = EventSchema(
     queues=("events",),
 )
 
+# Backend LLD 8.2 evt-person_updated: a person's name, sex or date of birth changed, by a desk correction
+# (`desk`), a caregiver's correction (`patient_web`) or an approved change request (`change_request`)
+# (E06-S08-AC3). Duplicate matching scores the person again (E07-S05).
+PERSON_UPDATED: Final = EventSchema(
+    type="person.updated",
+    version=1,
+    aggregate_type="person",
+    fields={"person_id": "id", "source": "code"},
+    queues=("events",),
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -314,6 +325,7 @@ EVENTS: Final = registry(
     LEAVE_ADDED,
     AI_USAGE_RECORDED,
     PERSON_REGISTERED,
+    PERSON_UPDATED,
     EMERGENCY_DETECTED,
     AGENT_TURN_COMPLETED,
 )

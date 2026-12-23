@@ -21,16 +21,20 @@ from clinic.patients.api.schemas import (
     Locale,
     MemberBody,
     MemberOut,
+    PersonPatch,
     RelationshipBody,
     family_out,
     member_out,
 )
+from clinic.patients.app.change_requests import ChangeItem
 from clinic.patients.app.family import DeskConsent
+from clinic.patients.app.family_edits import MemberEdit
 from clinic.patients.app.family_settings import FamilySettingsView
 from clinic.patients.domain.family import RelationshipChange
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
+from clinic.shared.api.pagination import CursorQuery
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, IsoDate, PatchBody, PlainText, QueryParams, RequestBody
 from clinic.shared.tenancy import current_tenant
@@ -185,11 +189,13 @@ class PersonQuery(QueryParams):
 async def get_person(
     person_id: UUID,
     request: Request,
+    response: Response,
     principal: Staff,
     patients: Patients,
     query: Annotated[PersonQuery, Query()],
 ) -> PersonOut:
     view = await patients.record.view(principal, person_id, client_of(request), before=query.before)
+    response.headers["ETag"] = etag(view.version)
     return PersonOut(
         view.person_id,
         view.full_name,
@@ -215,6 +221,138 @@ async def get_person(
         ],
         view.next_before,
     )
+
+
+@dataclass(frozen=True)
+class PersonDetailsOut:
+    person_id: UUID
+    full_name: str | None
+    date_of_birth: date | None
+    sex: str | None
+
+
+@router.patch("/persons/{person_id}", openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
+async def correct_person(
+    person_id: Identifier,
+    body: PersonPatch,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> PersonDetailsOut:
+    """A demographic correction at the desk (E06-S08); the audit row keeps hashes of before and after."""
+    details = await patients.edits.correct_person(
+        principal,
+        person_id,
+        MemberEdit(body.full_name, body.sex, body.date_of_birth),
+        version,
+        client_of(request),
+    )
+    response.headers["ETag"] = etag(details.version)
+    return PersonDetailsOut(details.person_id, details.full_name, details.date_of_birth, details.sex)
+
+
+@router.delete("/family-links/{link_id}", status_code=204, openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
+async def unlink_person(
+    link_id: Identifier, request: Request, principal: Staff, patients: Patients
+) -> Response:
+    """Ends a link; the person record stays (E06-S08-AC1), and a visit still ahead refuses it (AC2)."""
+    await patients.edits.unlink(principal, link_id, client_of(request))
+    return Response(status_code=204)
+
+
+class ChangeRequestQuery(CursorQuery):
+    status: Literal["pending"] = "pending"  # the desk's queue; decided requests stay in the audit log
+
+
+@dataclass(frozen=True)
+class ChangeRequestOut:
+    change_request_id: UUID
+    person_id: UUID
+    person_name: str
+    field: str
+    old_value: date | None
+    requested_value: date
+    holder_phone_last4: str | None
+    requested_at: datetime
+    status: str
+
+
+def _change_out(item: ChangeItem) -> ChangeRequestOut:
+    return ChangeRequestOut(
+        item.request_id,
+        item.person_id,
+        item.person_name,
+        item.field,
+        item.old_value,
+        item.requested_value,
+        item.holder_last4,
+        item.requested_at,
+        item.status,
+    )
+
+
+@dataclass(frozen=True)
+class ChangeRequestPage:
+    items: list[ChangeRequestOut]
+    next_cursor: str | None
+    etags: dict[str, str]  # per request id: the If-Match of its approve or reject
+
+
+@router.get("/patient-change-requests", openapi_extra=rate_class("R"))
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_change_requests(
+    query: Annotated[ChangeRequestQuery, Query()], principal: Staff, patients: Patients
+) -> ChangeRequestPage:
+    page = await patients.change_requests.pending(principal, limit=query.limit, cursor=query.cursor)
+    return ChangeRequestPage(
+        [_change_out(item) for item in page.items],
+        page.next_cursor,
+        {str(item.request_id): etag(item.version) for item in page.items},
+    )
+
+
+class RejectBody(RequestBody):
+    reason: PlainText = Field(min_length=1, max_length=300)
+
+
+@router.post("/patient-change-requests/{request_id}/approve", openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
+async def approve_change(
+    request_id: Identifier,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> ChangeRequestOut:
+    """The stored date of birth changes only now (E06-S08-AC3)."""
+    item = await patients.change_requests.decide(
+        principal, request_id, "approved", version, client_of(request)
+    )
+    response.headers["ETag"] = etag(item.version)
+    return _change_out(item)
+
+
+@router.post("/patient-change-requests/{request_id}/reject", openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
+async def reject_change(
+    request_id: Identifier,
+    body: RejectBody,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> ChangeRequestOut:
+    item = await patients.change_requests.decide(
+        principal, request_id, "rejected", version, client_of(request), reason=body.reason
+    )
+    response.headers["ETag"] = etag(item.version)
+    return _change_out(item)
 
 
 class FamilySettingsPatch(PatchBody):

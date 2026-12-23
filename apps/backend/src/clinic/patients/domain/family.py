@@ -185,23 +185,11 @@ def member_problems(
     try:
         name = normalise_name(full_name, max_length=NAME_MAX)
     except InvalidNameError:
-        problems.append(
-            FieldProblem("/full_name", "invalid_name", f"Enter the full name, 2 to {NAME_MAX} letters.")
-        )
-    if date_of_birth > today:
-        problems.append(
-            FieldProblem("/date_of_birth", "in_future", "The date of birth cannot be in the future.")
-        )
-    elif date_of_birth < _years_before(today, OLDEST_YEARS):
-        problems.append(
-            FieldProblem(
-                "/date_of_birth",
-                "too_old",
-                f"The date of birth cannot be more than {OLDEST_YEARS} years ago.",
-            )
-        )
+        problems.append(_NAME_PROBLEM)
+    if (late := _birth_problem(date_of_birth, today)) is not None:
+        problems.append(late)
     if not is_sex(sex):
-        problems.append(FieldProblem("/sex", "invalid_choice", "Choose one of the options."))
+        problems.append(_SEX_PROBLEM)
     # "self" once per number is the service's check: it needs the members already linked.
     offered = is_relationship(relationship) and policy.offers(relationship)
     if not offered:
@@ -211,6 +199,55 @@ def member_problems(
     if problems or not is_sex(sex) or not is_relationship(relationship):
         return problems
     return NewMember(name, date_of_birth, sex, relationship)
+
+
+@dataclass(frozen=True, slots=True)
+class MemberChange:
+    """The fields a correction sets (E06-S08); None leaves a field as it is."""
+
+    full_name: str | None
+    date_of_birth: date | None
+    sex: Sex | None
+
+
+def change_problems(
+    full_name: str | None, date_of_birth: date | None, sex: str | None, *, today: date
+) -> MemberChange | list[FieldProblem]:
+    """A correction of a member, checked by the rules of an add for the fields it sets."""
+    problems: list[FieldProblem] = []
+    name: str | None = None
+    if full_name is not None:
+        try:
+            name = normalise_name(full_name, max_length=NAME_MAX)
+        except InvalidNameError:
+            problems.append(_NAME_PROBLEM)
+    if date_of_birth is not None and (late := _birth_problem(date_of_birth, today)) is not None:
+        problems.append(late)
+    checked_sex: Sex | None = None
+    if sex is not None:
+        if is_sex(sex):
+            checked_sex = sex
+        else:
+            problems.append(_SEX_PROBLEM)
+    if problems:
+        return problems
+    return MemberChange(name, date_of_birth, checked_sex)
+
+
+_NAME_PROBLEM: Final = FieldProblem(
+    "/full_name", "invalid_name", f"Enter the full name, 2 to {NAME_MAX} letters."
+)
+_SEX_PROBLEM: Final = FieldProblem("/sex", "invalid_choice", "Choose one of the options.")
+
+
+def _birth_problem(date_of_birth: date, today: date) -> FieldProblem | None:
+    if date_of_birth > today:
+        return FieldProblem("/date_of_birth", "in_future", "The date of birth cannot be in the future.")
+    if date_of_birth < _years_before(today, OLDEST_YEARS):
+        return FieldProblem(
+            "/date_of_birth", "too_old", f"The date of birth cannot be more than {OLDEST_YEARS} years ago."
+        )
+    return None
 
 
 def _years_before(day: date, years: int) -> date:

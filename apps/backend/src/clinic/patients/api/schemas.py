@@ -8,9 +8,10 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import Field
 
+from clinic.identity.api.patient import ChallengeOut
 from clinic.patients.app.family import Family, Member, MemberIn
 from clinic.patients.domain.family import LABEL_MAX, NAME_MAX
-from clinic.shared.api.schemas import Identifier, IsoDate, PlainText, QueryParams, RequestBody
+from clinic.shared.api.schemas import Identifier, IsoDate, PatchBody, PlainText, QueryParams, RequestBody
 
 
 class MemberBody(RequestBody):
@@ -26,6 +27,14 @@ class MemberBody(RequestBody):
         return MemberIn(
             self.full_name, self.date_of_birth, self.sex, self.relationship, self.notice_version_id
         )
+
+
+class PersonPatch(PatchBody):
+    """A correction of a person (E06-S08): a field left out keeps its value; the rules check each one."""
+
+    full_name: PlainText | None = Field(default=None, max_length=NAME_MAX * 2)
+    date_of_birth: IsoDate | None = None
+    sex: PlainText | None = Field(default=None, max_length=20)
 
 
 class LocaleQuery(QueryParams):
@@ -47,6 +56,7 @@ class MemberOut:
     sex: str | None
     can_book: bool
     is_guardian: bool
+    date_of_birth_waiting: bool  # a new date of birth awaits the front desk (E06-S08-AC3)
 
 
 @dataclass(frozen=True)
@@ -77,7 +87,24 @@ class FamilyOut:
     today: date
 
 
-def member_out(member: Member) -> MemberOut:
+@dataclass(frozen=True)
+class ReviewOut:
+    """The date of birth waiting for the front desk; the member keeps the stored one until it is approved."""
+
+    change_request_id: UUID
+    date_of_birth: date
+
+
+@dataclass(frozen=True)
+class EditedOut:
+    """`code_sent` when the save waits for the code sent to the holder's number: nothing changed yet."""
+
+    member: MemberOut
+    code_sent: ChallengeOut | None
+    review: ReviewOut | None
+
+
+def member_out(member: Member, *, waiting: bool = False) -> MemberOut:
     return MemberOut(
         member.person_id,
         member.link_id,
@@ -87,12 +114,13 @@ def member_out(member: Member) -> MemberOut:
         member.sex,
         member.can_book,
         member.is_guardian,
+        waiting,
     )
 
 
 def family_out(family: Family) -> FamilyOut:
     return FamilyOut(
-        members=[member_out(m) for m in family.members],
+        members=[member_out(m, waiting=m.person_id in family.birth_dates_waiting) for m in family.members],
         max_members=family.policy.max_members,
         room_left=family.room_left,
         relationships=[

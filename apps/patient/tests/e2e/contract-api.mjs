@@ -42,8 +42,10 @@ const PAGE = 20;
 const SESSION_COOKIE = "__Host-ss_pt=";
 const FAMILY = {
   members: [
-    { person_id: "0190a000-0000-7000-8000-000000000001", full_name: "Asha Verma", relationship: "self", date_of_birth: "1985-02-14", can_book: true, is_guardian: false },
-    { person_id: "0190a000-0000-7000-8000-000000000002", full_name: "Rohan Verma", relationship: "child", date_of_birth: "2015-07-03", can_book: true, is_guardian: true },
+    { person_id: "0190a000-0000-7000-8000-000000000001", link_id: "0190a000-0000-7000-8000-0000000000f1", full_name: "Asha Verma", relationship: "self",
+      date_of_birth: "1985-02-14", sex: "female", can_book: true, is_guardian: false, date_of_birth_waiting: false },
+    { person_id: "0190a000-0000-7000-8000-000000000002", link_id: "0190a000-0000-7000-8000-0000000000f2", full_name: "Rohan Verma", relationship: "child",
+      date_of_birth: "2015-07-03", sex: "male", can_book: true, is_guardian: true, date_of_birth_waiting: false },
   ],
   max_members: 6,
   room_left: 4,

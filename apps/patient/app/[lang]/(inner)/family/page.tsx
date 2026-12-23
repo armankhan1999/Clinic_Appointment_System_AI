@@ -8,17 +8,20 @@ import { NOTICE_FRAME } from "@/components/notice";
 import { ReadFailed } from "@/components/read-failed";
 import { AddMemberForm } from "@/features/family/add-member-form";
 import { birthDate, familySchema, relationshipLabel } from "@/features/family/family";
+import { FamilyList } from "@/features/family/family-list";
 import { SignOutButton } from "@/features/sign-in/sign-out-button";
 import { hospitalContext } from "@/lib/page-context";
 import { readSignedIn } from "@/lib/signed-in";
-import { languageOf } from "@/lib/text";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { messages } = await hospitalContext();
   return { title: messages.patient.family.title, robots: { index: false } };
 }
 
-/** The persons of the signed-in number and adding one with consent (E06-S02; frontend LLD 12.3 /family). */
+/**
+ * The persons of the signed-in number, correcting or removing one, and adding one with consent (E06-S02, E06-S08;
+ * frontend LLD 12.3 /family).
+ */
 export default async function FamilyPage() {
   const { locale, messages } = await hospitalContext();
   const texts = messages.patient.family;
@@ -40,29 +43,22 @@ export default async function FamilyPage() {
         <SignOutButton locale={locale} label={texts.signOut} failed={messages.problems.UNKNOWN} />
       </div>
 
-      {family.members.length === 0 ? (
-        <p className="rounded-lg border bg-card p-4">{texts.empty}</p>
-      ) : (
-        <ul className="divide-y rounded-lg border bg-card">
-          {family.members.map((member) => (
-            <li key={member.person_id} className="space-y-1 px-4 py-3">
-              <p className="font-medium" lang={languageOf(member.full_name)}>
-                {member.full_name}
-              </p>
-              <p className="text-body-sm text-muted-foreground">
-                {relationshipLabel(member.relationship, family.relationships, locale, messages)}
-                {member.date_of_birth && (
-                  <>
-                    {" · "}
-                    {texts.born} <span className="tabular">{birthDate(member.date_of_birth, messages)}</span>
-                  </>
-                )}
-              </p>
-              {member.is_guardian && <p className="text-body-sm">{texts.guardian}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
+      <FamilyList
+        locale={locale}
+        texts={texts}
+        problems={messages.problems}
+        members={family.members}
+        labels={Object.fromEntries(
+          family.members.map((member) => [
+            member.person_id,
+            {
+              relationship: relationshipLabel(member.relationship, family.relationships, locale, messages),
+              born: member.date_of_birth && birthDate(member.date_of_birth, messages),
+            },
+          ]),
+        )}
+        today={family.today}
+      />
 
       {family.members.some((member) => member.can_book) && (
         <a href={localePath(locale, "/book")} className={cn(buttonVariants({ size: "lg" }), "h-auto min-h-12 whitespace-normal")}>
