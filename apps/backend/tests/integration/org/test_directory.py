@@ -2,6 +2,7 @@
 distance to the branch, then language (AC1), with the fields each card needs, cursor pages (AC4), and no other
 doctor reachable by slug."""
 
+import base64
 from datetime import timedelta
 
 import pytest
@@ -112,6 +113,9 @@ async def test_published_doctors_in_the_neutral_order_with_card_fields_and_curso
     monkeypatch.setattr(directory_module, "PAGE_SIZE", 1)
     first = await service.search(DirectoryQuery(text="ortho", near=WHITEFIELD))
     assert first.next_cursor is not None
+    assert chain.rao.bytes not in base64.urlsafe_b64decode(first.next_cursor + "=="), (
+        "security review: a public cursor holds no doctor id"
+    )
     second = await service.search(DirectoryQuery(text="ortho", near=WHITEFIELD, cursor=first.next_cursor))
     assert [d.slug for d in (*first.items, *second.items)] == ["dr-kavya-rao", "dr-arjun-mehta"]
     assert second.next_cursor is None

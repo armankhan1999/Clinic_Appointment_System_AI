@@ -11,7 +11,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Protocol
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -194,7 +194,7 @@ class Directory:
         page = ranked[start : start + PAGE_SIZE]
         more = start + PAGE_SIZE < len(ranked)
         items = await self._entries(page, slots, query)
-        cursor = self._cursors.encode(page[-1].doctor.id) if more and page else None
+        cursor = self._cursors.encode(_page_key(page[-1])) if more and page else None
         return DirectoryPage(items, cursor, ORDER_RULE)
 
     async def profile(self, slug: str) -> DirectoryDoctor:
@@ -263,7 +263,7 @@ class Directory:
         if cursor is None:
             return 0
         last = self._cursors.decode(cursor)
-        index = next((i for i, item in enumerate(ranked) if item.doctor.id == last), None)
+        index = next((i for i, item in enumerate(ranked) if _page_key(item) == last), None)
         if index is None:
             raise InvalidCursor("The list has changed. Please start it again.")
         return index + 1
@@ -379,6 +379,12 @@ def _distance(item: _Found, query: DirectoryQuery) -> float | None:
         wanted = query.city.strip().casefold()
         return 0.0 if any((branch.city or "").casefold() == wanted for branch in item.branches) else None
     return None
+
+
+def _page_key(item: _Found) -> UUID:
+    """What a public cursor names: a hash of the doctor's public page, never the doctor's own id, which is a
+    UUIDv7 and so tells when the record was made (security review, E09-S03-T05)."""
+    return uuid5(NAMESPACE_URL, f"doctor-directory:{item.doctor.slug or item.doctor.id}")
 
 
 def _facts(item: _Found, slot: FreeSlot | None, query: DirectoryQuery) -> RankFacts:
