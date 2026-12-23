@@ -154,10 +154,21 @@ class FaqOut:
     aliases: list[str]
     answer: str
     updated_at: dt.datetime
+    # Revision 0038: approved (served) or pending (new, not served); a change waiting for a second person.
+    status: str = "approved"
+    pending_change: dict[str, Any] | None = None
 
 
 def _faq(entry: ClinicInfo) -> FaqOut:
-    return FaqOut(entry.id, entry.topic, list(entry.aliases), entry.answer, entry.updated_at)
+    return FaqOut(
+        entry.id,
+        entry.topic,
+        list(entry.aliases),
+        entry.answer,
+        entry.updated_at,
+        entry.status,
+        entry.pending_change,
+    )
 
 
 @router.post("/doctors", status_code=201)

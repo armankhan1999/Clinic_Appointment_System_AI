@@ -9,6 +9,8 @@ import { EmptyState, ErrorState, InlineError, LoadingState, RefetchNotice } from
 import { useToast } from "@/components/toaster";
 import {
   approveAnswer,
+  approveAnswerChange,
+  discardAnswerChange,
   discardAnswerDraft,
   getAnswerVersions,
   getApprovedAnswers,
@@ -98,6 +100,21 @@ function AnswerCard({ answer }: { answer: ApprovedAnswer }) {
     onSuccess: () => refresh(),
   });
   const ownDraft = isApiError(approve.error) && approve.error.code === "SEGREGATION_OF_DUTIES";
+  const approveChange = useMutation({
+    mutationFn: () => approveAnswerChange(answer),
+    onSuccess: () => {
+      notify({ tone: "success", title: "Change approved", description: "The assistant uses it from the next message." });
+      return refresh();
+    },
+    onError: reloadOnConflict,
+  });
+  const discardChange = useMutation({
+    mutationFn: () => discardAnswerChange(answer),
+    onSuccess: () => refresh(),
+  });
+  const ownChange = isApiError(approveChange.error) && approveChange.error.code === "SEGREGATION_OF_DUTIES";
+  const isNew = answer.status === "pending";
+  const change = answer.pending_change;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -117,7 +134,7 @@ function AnswerCard({ answer }: { answer: ApprovedAnswer }) {
           </p>
         </div>
         <div className="flex gap-2">
-          {!editing ? (
+          {!editing && !isNew ? (
             <Button variant="outline" size="sm" onClick={() => (setText(answer.draft?.text ?? answer.text), setEditing(true))}>
               <PencilLine aria-hidden /> Change text
             </Button>
@@ -135,11 +152,47 @@ function AnswerCard({ answer }: { answer: ApprovedAnswer }) {
       </div>
 
       <div>
-        <p className="flex items-center gap-1.5 text-sm font-medium text-status-completed">
-          <CircleCheck aria-hidden className="size-4" /> In use
-        </p>
+        {isNew ? (
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <Clock3 aria-hidden className="size-4" /> New answer, not used until someone else approves it
+          </p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-sm font-medium text-status-completed">
+            <CircleCheck aria-hidden className="size-4" /> In use
+          </p>
+        )}
         <p className="whitespace-pre-wrap">{answer.text}</p>
       </div>
+
+      {isNew || change ? (
+        <div className="space-y-2 rounded-lg border border-l-4 border-l-status-attention-edge bg-status-attention-bg p-3">
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <Clock3 aria-hidden className="size-4" />
+            {isNew ? "New answer waiting for approval" : "Change waiting for approval"}
+            {answer.proposed_by_you ? " (proposed by you: someone else approves it)" : ""}
+          </p>
+          {change?.delete ? <p>Delete this answer.</p> : null}
+          {change?.topic ? <p>New topic: {change.topic}</p> : null}
+          {change?.aliases ? <p>Other names: {change.aliases.join(", ") || "none"}</p> : null}
+          {ownChange ? (
+            <p role="alert" className="text-sm text-destructive">
+              You proposed this, so another staff member must approve it.
+            </p>
+          ) : (
+            <InlineError title="The change was not approved" error={approveChange.error} />
+          )}
+          <InlineError title="The change was not removed" error={discardChange.error} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={answer.proposed_by_you || approveChange.isPending} onClick={() => approveChange.mutate()}>
+              {approveChange.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <CircleCheck aria-hidden />}
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" disabled={discardChange.isPending} onClick={() => discardChange.mutate()}>
+              <Trash2 aria-hidden /> {isNew ? "Remove answer" : "Remove change"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {answer.draft ? (
         <div className="space-y-2 rounded-lg border border-l-4 border-l-status-attention-edge bg-status-attention-bg p-3">

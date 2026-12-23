@@ -25,7 +25,9 @@ class FaqService:
 
     async def _entries(self) -> list[ClinicInfo]:
         async with tenant_session(self._session_factory) as session:
-            return list((await session.scalars(select(ClinicInfo).order_by(ClinicInfo.topic))).all())
+            # Only approved answers are served; a new or changed one waits for a second person (E10-S12-AC4).
+            approved = select(ClinicInfo).where(ClinicInfo.status == "approved").order_by(ClinicInfo.topic)
+            return list((await session.scalars(approved)).all())
 
     async def find(self, topic: str) -> FaqEntry | None:
         """Exact topic or alias match only (E5-S1-AC1); no fuzzy guessing (E5-S1-AC2)."""

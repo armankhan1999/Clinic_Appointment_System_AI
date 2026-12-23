@@ -1,12 +1,12 @@
 """Approved answers in the staff API (E10-S12-T03; backend LLD 7.3): draft, second-person approval, history.
 
-Every route needs `answers.manage`; the service also refuses an approval by the draft's author with 403
-SEGREGATION_OF_DUTIES. Writes carry `If-Match` with the answer's version, so an approval never lands on a
-text the approver did not see.
+Every route needs `answers.manage`; the service also refuses an approval by the draft's author, or by the
+proposer of a new answer or a pending change, with 403 SEGREGATION_OF_DUTIES. Writes carry `If-Match`
+with the answer's version, so an approval never lands on a text the approver did not see.
 """
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -51,6 +51,9 @@ class AnswerOut(RequestBody):
     version: int
     updated_at: datetime
     draft: DraftOut | None
+    status: str
+    pending_change: dict[str, Any] | None
+    proposed_by_you: bool
 
 
 class AnswersOut(RequestBody):
@@ -92,6 +95,9 @@ def answer_out(view: AnswerView) -> AnswerOut:
         draft=DraftOut(id=draft.id, text=draft.text, by_you=draft.by_you, created_at=draft.created_at)
         if draft is not None
         else None,
+        status=view.status,
+        pending_change=view.pending_change,
+        proposed_by_you=view.proposed_by_you,
     )
 
 
@@ -152,6 +158,25 @@ async def approve_answer(
     view = await answers.approve(principal, answer_id, body.draft_id, origin_of(request), version)
     response.headers["ETag"] = etag(view.version)
     return answer_out(view)
+
+
+@router.post("/answers/{answer_id}/approve-change", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def approve_answer_change(
+    answer_id: UUID, version: ExpectedVersion, request: Request, principal: AnswerManager, answers: Answers
+) -> Response:
+    """A new answer, or a change to an approved one's topic, aliases or existence (revision 0038)."""
+    await answers.approve_change(principal, answer_id, origin_of(request), version)
+    return Response(status_code=204)
+
+
+@router.delete("/answers/{answer_id}/change", status_code=204)
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
+async def discard_answer_change(
+    answer_id: UUID, request: Request, principal: AnswerManager, answers: Answers
+) -> Response:
+    await answers.discard_change(principal, answer_id, origin_of(request))
+    return Response(status_code=204)
 
 
 @router.get("/answers/{answer_id}/versions")

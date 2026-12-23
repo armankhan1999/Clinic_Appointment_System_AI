@@ -98,7 +98,7 @@ SELECT a.id, a.topic, a.answer,
        ts_rank_cd(to_tsvector('simple', replace(a.topic, '_', ' ') || ' ' || array_to_string(a.aliases, ' ')
                   || ' ' || a.answer), q.query, 32) AS rank
 FROM clinic_info a CROSS JOIN q
-WHERE CAST(:terms AS text) <> '' AND a.tenant_id = :tenant AND a.locale = :locale
+WHERE CAST(:terms AS text) <> '' AND a.tenant_id = :tenant AND a.locale = :locale AND a.status = 'approved'
   AND to_tsvector('simple', replace(a.topic, '_', ' ') || ' ' || array_to_string(a.aliases, ' ') || ' '
       || a.answer) @@ q.query
 ORDER BY rank DESC

@@ -305,6 +305,8 @@ PHASE2_ENDPOINTS = {
     "DELETE /api/v1/answers/{answer_id}/draft",
     "POST /api/v1/answers/{answer_id}/approve",
     "GET /api/v1/answers/{answer_id}/versions",
+    "POST /api/v1/answers/{answer_id}/approve-change",
+    "DELETE /api/v1/answers/{answer_id}/change",
 }
 
 

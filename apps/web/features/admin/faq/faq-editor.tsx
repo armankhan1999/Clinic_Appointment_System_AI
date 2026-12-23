@@ -43,7 +43,11 @@ function FaqDialog({ open, onOpenChange, entry }: { open: boolean; onOpenChange:
       return entry ? updateFaqEntry(entry.id, { topic: input.topic, aliases: input.aliases }) : createFaqEntry(input);
     },
     onSuccess: async (saved) => {
-      notify({ tone: "success", title: entry ? "Answer updated" : "Answer added", description: saved.topic });
+      notify({
+        tone: "success",
+        title: entry ? "Change saved for approval" : "Answer saved for approval",
+        description: `${saved.topic}: patients see it once another staff member approves it in Approved answers.`,
+      });
       await queryClient.invalidateQueries({ queryKey: queryKeys.faq });
       onOpenChange(false);
     },
@@ -144,7 +148,7 @@ export function FaqEditor() {
   const remove = useMutation({
     mutationFn: (entry: FaqEntry) => deleteFaqEntry(entry.id),
     onSuccess: async () => {
-      notify({ tone: "success", title: "Answer deleted" });
+      notify({ tone: "success", title: "Deletion saved for approval", description: "Another staff member approves it in Approved answers." });
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: queryKeys.faq });
     },
@@ -203,6 +207,14 @@ export function FaqEditor() {
                   </Button>
                 </div>
               </div>
+              {entry.status === "pending" || entry.pending_change ? (
+                <p className="mt-2 text-sm font-medium">
+                  {entry.status === "pending" ? "New: not used until approved" : "A change is waiting for approval"} in{" "}
+                  <Link href="/settings/answers" className="underline underline-offset-2">
+                    Approved answers
+                  </Link>
+                </p>
+              ) : null}
               <p className="mt-3 line-clamp-4 max-w-prose whitespace-pre-line">{entry.answer}</p>
               <p className="mt-2 text-caption text-muted-foreground">
                 <time dateTime={entry.updated_at} title={formatUtcTimestamp(entry.updated_at)}>

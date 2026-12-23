@@ -8,7 +8,13 @@ The assistant quotes `clinic_info.answer` verbatim. Changing that text is two st
    status `retired`, so the history shows every text patients were given. Revision 0027's check refuses an
    approved answer whose approver is its author, so the rule holds even outside this service.
 
-Every step is audited as `settings.assistant.updated` with hashes of the texts only, never the text itself.
+A new answer, and a change to an approved answer's topic or aliases or its deletion, waits the same way
+(revision 0038): `clinic_info.status` is 'pending' until someone other than its proposer approves it, and
+`pending_change` holds the change while the approved values are served. Only approved answers are served
+(services/faq.py, knowledge/app/retrieval.py). The Phase 1 FAQ admin (services/admin.py) proposes through
+these same steps, so there is no path around the second person.
+
+Every step is audited as `settings.assistant.updated` with hashes of the values only, never the values.
 """
 
 from __future__ import annotations
@@ -17,19 +23,22 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 import structlog
-from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import ClinicInfo
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
-from clinic.knowledge.domain.errors import SegregationOfDuties
+from clinic.knowledge.domain.errors import AnswerApprovalRequired, SegregationOfDuties
 from clinic.platform.infra.models import TranslationString
 from clinic.services.availability import utc_now
+from clinic.services.booking import constraint_name
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import NotFound, PreconditionFailed
+from clinic.shared.errors import Conflict, NotFound, PreconditionFailed
 from clinic.shared.origin import Origin
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.tenancy import current_tenant
@@ -40,6 +49,8 @@ KIND: Final = "answer"
 AUDIT_ACTION: Final = "settings.assistant.updated"
 MAX_ANSWERS: Final = 500  # one hospital's answers: Phase 1 hospitals have a few dozen
 MAX_VERSIONS: Final = 50
+# Revision 0021's key and its temporary name while 0021 runs (rule M-10), as services/admin.py maps them.
+TOPIC_TAKEN: Final = frozenset({"uq_clinic_info_topic", "uq_clinic_info_topic_t"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +71,9 @@ class AnswerView:
     version: int
     updated_at: datetime
     draft: DraftView | None
+    status: str  # approved (served) or pending (new, not served yet)
+    pending_change: dict[str, Any] | None  # topic, aliases or delete, waiting for a second person
+    proposed_by_you: bool  # the proposer of the new entry or the change cannot approve it
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,21 +124,11 @@ class AnswerApprovals:
         principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             answer = await _answer(uow, answer_id, expected_version)
-            key = str(answer.id)
-            await uow.session.execute(
-                delete(TranslationString).where(*_of(key, answer.locale), TranslationString.status == "draft")
-            )
-            draft = TranslationString(
-                kind=KIND,
-                message_key=key,
-                locale=answer.locale,
-                text_value=text,
-                status="draft",
-                created_by=principal.user_id,
-                updated_by=principal.user_id,
-            )
-            uow.session.add(draft)
-            await uow.session.flush()
+            if answer.status != "approved":
+                raise AnswerApprovalRequired(
+                    "This answer is new: approve or remove it before changing its text."
+                )
+            draft = await stage_text_draft(uow.session, answer, text, principal.user_id)
             self._write_audit(uow, answer, origin, step="draft", before=answer.answer, after=text)
             view = _view(answer, draft, principal)
         log.info("answer_draft_saved", answer_id=str(answer_id))
@@ -203,6 +207,84 @@ class AnswerApprovals:
         log.info("answer_approved", answer_id=str(answer_id), version=view.version)
         return view
 
+    async def approve_change(
+        self, principal: StaffPrincipal, answer_id: uuid.UUID, origin: Origin, expected_version: int
+    ) -> None:
+        """Approve a new answer, or the pending change to an approved one, as someone not its proposer."""
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, expected_version)
+            change = answer.pending_change
+            if answer.status == "approved" and change is None:
+                raise NotFound()
+            if answer.proposed_by == principal.user_id:
+                raise SegregationOfDuties("Someone other than the person who proposed this must approve it.")
+            now = await uow.session.scalar(select(func.now())) or self._clock()
+            before, step = _structure(answer), "approve_change"
+            if answer.status == "pending":
+                step = "approve_new"
+                uow.session.add(
+                    TranslationString(
+                        kind=KIND,
+                        message_key=str(answer.id),
+                        locale=answer.locale,
+                        text_value=answer.answer,
+                        status="approved",
+                        created_by=answer.proposed_by,
+                        updated_by=principal.user_id,
+                        approved_by=principal.user_id,
+                        approved_at=now,
+                    )
+                )
+                answer.status = "approved"
+            elif change is not None and change.get("delete"):
+                await uow.session.execute(
+                    update(TranslationString)
+                    .where(*_of(str(answer.id), answer.locale), TranslationString.status != "retired")
+                    .values(status="retired", updated_by=principal.user_id)
+                )
+                await uow.session.execute(
+                    delete(TranslationString).where(
+                        *_of(str(answer.id), answer.locale), TranslationString.status == "draft"
+                    )
+                )
+                self._write_change_audit(uow, answer, origin, "approve_delete", before, {})
+                await uow.session.delete(answer)
+                return
+            elif change is not None:
+                if "topic" in change:
+                    answer.topic = change["topic"]
+                if "aliases" in change:
+                    answer.aliases = list(change["aliases"])
+            answer.pending_change, answer.proposed_by = None, None
+            answer.updated_by = principal.user_id
+            answer.version += 1
+            try:
+                await uow.session.flush()
+            except IntegrityError as exc:
+                if constraint_name(exc) not in TOPIC_TAKEN:
+                    raise
+                raise Conflict("Another answer already uses that topic.") from exc
+            self._write_change_audit(uow, answer, origin, step, before, _structure(answer))
+        log.info("answer_change_approved", answer_id=str(answer_id), step=step)
+
+    async def discard_change(self, principal: StaffPrincipal, answer_id: uuid.UUID, origin: Origin) -> None:
+        """Drop a new answer that was never approved, or the pending change to an approved one."""
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            answer = await _answer(uow, answer_id, None)
+            before = _structure(answer)
+            if answer.status == "pending":
+                self._write_change_audit(uow, answer, origin, "discard_new", before, {})
+                await uow.session.delete(answer)
+                return
+            if answer.pending_change is None:
+                raise NotFound()
+            answer.pending_change, answer.proposed_by = None, None
+            answer.version += 1
+            await uow.session.flush()
+            self._write_change_audit(uow, answer, origin, "discard_change", before, _structure(answer))
+
     async def versions(self, principal: StaffPrincipal, answer_id: uuid.UUID) -> tuple[VersionView, ...]:
         principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
@@ -228,6 +310,30 @@ class AnswerApprovals:
             for row in rows
         )
 
+    def _write_change_audit(
+        self,
+        uow: UnitOfWork,
+        answer: ClinicInfo,
+        origin: Origin,
+        step: str,
+        before: dict[str, Any],
+        after: dict[str, Any],
+    ) -> None:
+        self._audit.write(
+            uow.session,
+            AuditEntry(
+                action=AUDIT_ACTION,
+                entity_type="clinic_info",
+                entity_id=str(answer.id),
+                branch_id=answer.branch_id,
+                before=before,
+                after=after,
+                args={"step": step, "locale": answer.locale},
+                ip=origin.ip,
+                user_agent=origin.user_agent,
+            ),
+        )
+
     def _write_audit(
         self, uow: UnitOfWork, answer: ClinicInfo, origin: Origin, *, step: str, before: str, after: str
     ) -> None:
@@ -246,6 +352,38 @@ class AnswerApprovals:
                 user_agent=origin.user_agent,
             ),
         )
+
+
+def _structure(answer: ClinicInfo) -> dict[str, Any]:
+    return {
+        "topic": answer.topic,
+        "aliases": list(answer.aliases),
+        "answer": answer.answer,
+        "status": answer.status,
+        "pending_change": answer.pending_change,
+    }
+
+
+async def stage_text_draft(
+    session: AsyncSession, answer: ClinicInfo, text: str, author: uuid.UUID
+) -> TranslationString:
+    """New text for an approved answer, kept as its one open draft until someone else approves it."""
+    key = str(answer.id)
+    await session.execute(
+        delete(TranslationString).where(*_of(key, answer.locale), TranslationString.status == "draft")
+    )
+    draft = TranslationString(
+        kind=KIND,
+        message_key=key,
+        locale=answer.locale,
+        text_value=text,
+        status="draft",
+        created_by=author,
+        updated_by=author,
+    )
+    session.add(draft)
+    await session.flush()
+    return draft
 
 
 def _of(key: str, locale: str) -> tuple[ColumnElement[bool], ...]:
@@ -280,4 +418,7 @@ def _view(answer: ClinicInfo, draft: TranslationString | None, principal: StaffP
         draft=DraftView(draft.id, draft.text_value, draft.created_by == principal.user_id, draft.created_at)
         if draft is not None
         else None,
+        status=answer.status,
+        pending_change=answer.pending_change,
+        proposed_by_you=answer.proposed_by == principal.user_id,
     )

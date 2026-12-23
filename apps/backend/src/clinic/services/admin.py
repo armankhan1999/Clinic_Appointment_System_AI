@@ -26,7 +26,7 @@ from clinic.db.models import (
 from clinic.domain.results import ResultCode
 from clinic.identity.contracts import HOSPITAL, Permission, Place, StaffPrincipal, manages
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
-from clinic.knowledge.domain.errors import AnswerApprovalRequired
+from clinic.knowledge.app.answers import TOPIC_TAKEN, stage_text_draft
 from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
 from clinic.services.audit import AuditService
@@ -71,7 +71,7 @@ _APPOINTMENTS = TypeAdapter(list[AppointmentOut])  # 409 details carry the same 
 # user-name key with ux_staff_users_tenant_username and keeps uq_clinic_info_topic's name for its
 # (tenant_id, topic) key; while 0021 swaps that for one per branch and language, the new key is called _t.
 USERNAME_TAKEN_CONSTRAINTS = frozenset({"ux_staff_users_username_lower", "ux_staff_users_tenant_username"})
-TOPIC_TAKEN_CONSTRAINTS = frozenset({"uq_clinic_info_topic", "uq_clinic_info_topic_t"})
+TOPIC_TAKEN_CONSTRAINTS = TOPIC_TAKEN
 
 
 async def _page[M](
@@ -385,6 +385,9 @@ class AdminService:
     ) -> ClinicInfo:
         principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         topic_taken = OperationRefusedError("CONFLICT", "Another entry already uses that topic.")
+        """A new entry, or a change to an approved one, waits for someone other than its proposer before the
+        assistant serves it (E10-S12-AC4): approved values stay served meanwhile. An entry never approved is
+        not served, so its proposer edits it in place."""
         async with tenant_session(self._session_factory) as session:
             if changes.get("topic") is not None:
                 clash = select(ClinicInfo.id).where(ClinicInfo.topic == changes["topic"])
@@ -393,20 +396,21 @@ class AdminService:
                 if await session.scalar(clash) is not None:
                     raise topic_taken
             if entry_id is None:
-                entry = ClinicInfo(updated_by=principal.user_id, **changes)
+                entry = ClinicInfo(
+                    updated_by=principal.user_id, status="pending", proposed_by=principal.user_id, **changes
+                )
                 session.add(entry)
             else:
                 found = await session.get(ClinicInfo, entry_id, with_for_update=True)
                 if found is None:
                     raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
                 entry = found
-                if changes.get("answer") is not None and changes["answer"] != entry.answer:
-                    # The assistant quotes this text: a change waits for a second person (E10-S12-AC4).
-                    raise AnswerApprovalRequired(
-                        "Save the new text as a draft in Approved answers; another staff member approves it."
-                    )
-                for key, value in changes.items():
-                    setattr(entry, key, value)
+                if entry.status == "pending":
+                    for key, value in changes.items():
+                        setattr(entry, key, value)
+                    entry.proposed_by = principal.user_id
+                else:
+                    await _propose_change(session, entry, changes, principal.user_id)
                 entry.updated_by = principal.user_id
             try:
                 await session.flush()
@@ -415,17 +419,23 @@ class AdminService:
                     raise
                 raise topic_taken from exc
             await session.refresh(entry)
-            self._audit(session, principal, "faq.save", {"topic": entry.topic})
+            self._audit(session, principal, "faq.save", {"topic": entry.topic, "status": entry.status})
             return entry
 
     async def delete_faq(self, principal: StaffPrincipal, entry_id: UUID) -> None:
         principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
-            entry = await session.get(ClinicInfo, entry_id)
+        """An entry never approved goes at once; deleting an approved one waits for a second person."""
+            entry = await session.get(ClinicInfo, entry_id, with_for_update=True)
             if entry is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
-            await session.delete(entry)
-            self._audit(session, principal, "faq.delete", {"topic": entry.topic})
+            if entry.status == "pending":
+                await session.delete(entry)
+                self._audit(session, principal, "faq.delete", {"topic": entry.topic})
+                return
+            entry.pending_change, entry.proposed_by = {"delete": True}, principal.user_id
+            entry.version += 1
+            self._audit(session, principal, "faq.delete_proposed", {"topic": entry.topic})
 
     # ---- settings (IMP-05) ---------------------------------------------------------------------------
 
@@ -665,3 +675,20 @@ class AdminService:
             patient_id=None,
             latency_ms=None,
         )
+
+
+async def _propose_change(
+    session: AsyncSession, entry: ClinicInfo, changes: dict[str, Any], author: UUID
+) -> None:
+    """Changes to an approved answer wait: text as a draft version, topic and aliases in pending_change."""
+    if changes.get("answer") is not None and changes["answer"] != entry.answer:
+        await stage_text_draft(session, entry, changes["answer"], author)
+    structural = {
+        key: list(value) if key == "aliases" else value
+        for key, value in changes.items()
+        if key in ("topic", "aliases") and value is not None and value != getattr(entry, key)
+    }
+    if structural:
+        entry.pending_change = {**structural}
+        entry.proposed_by = author
+        entry.version += 1

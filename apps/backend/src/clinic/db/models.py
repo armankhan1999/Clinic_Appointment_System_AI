@@ -779,6 +779,7 @@ class ClinicInfo(Base):
     topic: Mapped[str]
     aliases: Mapped[list[str]] = mapped_column(server_default=text("'{}'::text[]"))
     answer: Mapped[str]
+        _tenant_fk("clinic_info", "proposed_by", "staff_users"),
     branch_id: Mapped[uuid.UUID | None]
     locale: Mapped[str] = mapped_column(server_default=text("'en'"))
     updated_by: Mapped[uuid.UUID | None]
@@ -789,6 +790,11 @@ class ClinicInfo(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    # Revision 0038: served only when approved; a new entry, or a change to an approved one's topic, aliases
+    # or existence, waits for someone other than its proposer (E10-S12-AC4).
+    status: Mapped[str] = mapped_column(server_default=text("'approved'"))
+    pending_change: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    proposed_by: Mapped[uuid.UUID | None]
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         Index("ix_audit_log_tenant_ts", "tenant_id", text("ts DESC")),

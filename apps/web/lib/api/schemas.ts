@@ -219,6 +219,9 @@ export const faqEntrySchema = z.object({
   aliases: z.array(z.string()),
   answer: z.string(),
   updated_at: z.string(),
+  // Revision 0038: a new entry is not served until someone else approves it; a change waits the same way.
+  status: z.enum(["approved", "pending"]).default("approved"),
+  pending_change: z.record(z.string(), z.unknown()).nullable().default(null),
 });
 export type FaqEntry = z.infer<typeof faqEntrySchema>;
 

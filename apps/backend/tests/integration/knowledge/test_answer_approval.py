@@ -1,4 +1,5 @@
-"""An approved answer changes only after a second staff member approves it (E10-S12-AC4, AC5; E10-S12-T03).
+"""An answer is served, and changes, only after a second staff member approves it (E10-S12-AC4, AC5;
+E10-S12-T03; revision 0038).
 
 Runs the service against the test schema, so revision 0027's check (an approved answer is approved by
 someone other than its author) and the one-approved-version index are exercised as production uses them.
@@ -11,14 +12,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.db.models import ClinicInfo
+from clinic.db.models import ClinicInfo, StaffUser
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.knowledge.app.answers import AnswerApprovals
-from clinic.knowledge.domain.errors import AnswerApprovalRequired, SegregationOfDuties
+from clinic.knowledge.domain.errors import SegregationOfDuties
 from clinic.platform.infra.models import TranslationString
 from clinic.services.admin import AdminService
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.faq import FaqEntry, FaqService
 from clinic.services.staff_auth import StaffAuthService
 from clinic.shared.db import tenant_session
 from clinic.shared.errors import PreconditionFailed
@@ -39,11 +41,22 @@ class KeptAudit:
         self.entries.append(entry)
 
 
-def staff(name: str) -> StaffPrincipal:
-    now = datetime.now(UTC)
+async def staff(sessions: async_sessionmaker[AsyncSession], name: str) -> StaffPrincipal:
+    """A real staff user, as answers name their proposer and editor by key."""
+    now, user = datetime.now(UTC), uuid.uuid7()
+    async with tenant_session(sessions) as session:
+        session.add(
+            StaffUser(
+                id=user,
+                username=f"{name}-{user.hex[-8:]}",
+                display_name=name,
+                password_hash="x",
+                role="admin",
+            )
+        )
     grant = RoleGrant("chain_admin", frozenset({"answers.manage"}), None)
     return StaffPrincipal(
-        uuid.uuid7(), name, name.title(), "admin", uuid.uuid7(), current_tenant().tenant_id, Access([grant]),
+        user, name, name.title(), "admin", uuid.uuid7(), current_tenant().tenant_id, Access([grant]),
         SessionFacts("passkey", now + timedelta(hours=8), mfa_at=now),
     )  # fmt: skip
 
@@ -62,7 +75,7 @@ async def test_an_edit_is_used_only_after_someone_else_approves_it_and_the_old_t
 ) -> None:
     audit = KeptAudit()
     answers = AnswerApprovals(session_factory, audit)
-    author, approver = staff("asha"), staff("ravi")
+    author, approver = await staff(session_factory, "asha"), await staff(session_factory, "ravi")
     entry = await an_answer(session_factory)
 
     drafted = await answers.propose(author, entry.id, NEW, ORIGIN, entry.version)
@@ -93,17 +106,32 @@ async def test_an_edit_is_used_only_after_someone_else_approves_it_and_the_old_t
     assert sorted(rows) == ["approved", "retired", "retired"]
 
 
-async def test_the_faq_editor_cannot_change_an_approved_text_directly(
+async def test_an_faq_entry_saved_through_the_phase_1_path_is_served_only_after_someone_else_approves_it(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    entry = await an_answer(session_factory)
     auth = StaffAuthService(session_factory, secret=bytes(32))
     staff_sessions = SqlStaffSessions(session_factory, "platform")  # a FAQ save ends no session
     admin = AdminService(session_factory, ClinicSettingsService(session_factory), auth, staff_sessions)
-    principal = staff("asha")
+    answers, faq = AnswerApprovals(session_factory, KeptAudit()), FaqService(session_factory)
+    asha, ravi = await staff(session_factory, "asha"), await staff(session_factory, "ravi")
 
-    with pytest.raises(AnswerApprovalRequired):
-        await admin.save_faq(principal, entry.id, {"answer": NEW})
+    saved = await admin.save_faq(asha, None, {"topic": "parking", "aliases": ["car park"], "answer": OLD})
 
-    async with tenant_session(session_factory) as session:
-        assert await session.scalar(select(ClinicInfo.answer).where(ClinicInfo.id == entry.id)) == OLD
+    assert saved.status == "pending"
+    assert await faq.find("parking") is None
+    with pytest.raises(SegregationOfDuties):
+        await answers.approve_change(asha, saved.id, ORIGIN, saved.version)
+    await answers.approve_change(ravi, saved.id, ORIGIN, saved.version)
+    assert await faq.find("car park") == FaqEntry("parking", OLD)
+
+    # Changing or deleting the approved entry through the same path waits too; patients keep the old answer.
+    changed = await admin.save_faq(asha, saved.id, {"answer": NEW, "aliases": ["car park", "parking lot"]})
+    await admin.delete_faq(asha, saved.id)
+    assert changed.status == "approved"
+    assert await faq.find("parking lot") is None
+    assert await faq.find("parking") == FaqEntry("parking", OLD)
+    [view] = await answers.list(ravi)
+    assert view.draft is not None
+    assert view.draft.text == NEW
+    assert view.pending_change == {"delete": True}
+    assert not view.proposed_by_you

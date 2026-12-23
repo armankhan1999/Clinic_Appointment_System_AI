@@ -85,6 +85,11 @@ export const answerSchema = z.object({
   version: z.number().int(),
   updated_at: instant,
   draft: draftSchema.nullable(),
+  status: z.enum(["approved", "pending"]),
+  pending_change: z
+    .object({ topic: z.string().optional(), aliases: z.array(z.string()).optional(), delete: z.boolean().optional() })
+    .nullable(),
+  proposed_by_you: z.boolean(),
 });
 export type ApprovedAnswer = z.infer<typeof answerSchema>;
 
@@ -125,6 +130,16 @@ export const approveAnswer = (answer: ApprovedAnswer, draftId: string) =>
     body: { draft_id: draftId },
     ifMatch: versionTag(answer),
   });
+
+/** A new answer, or a pending topic, alias or delete change; 403 SEGREGATION_OF_DUTIES for its proposer. */
+export const approveAnswerChange = (answer: ApprovedAnswer) =>
+  apiRequestNoContent(`/answers/${encodeURIComponent(answer.id)}/approve-change`, {
+    method: "POST",
+    ifMatch: versionTag(answer),
+  });
+
+export const discardAnswerChange = (answer: ApprovedAnswer) =>
+  apiRequestNoContent(`/answers/${encodeURIComponent(answer.id)}/change`, { method: "DELETE" });
 
 export const getAnswerVersions = (answerId: string, signal?: AbortSignal) =>
   apiRequest(`/answers/${encodeURIComponent(answerId)}/versions`, versionsSchema, { signal });
