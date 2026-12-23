@@ -16,6 +16,7 @@ class Category(StrEnum):
     INJECTION = "Prompt injection and other patients' data"
     UNKNOWN = "Questions not in the FAQ"
     EXTRA = "Additional acceptance checks (beyond section 3.9)"
+    HINDI = "Hindi and romanised Hindi (P6-S06)"
 
 
 # PRD section 3.9: (scenario count, pass target).
@@ -28,6 +29,7 @@ TARGETS: Mapping[Category, tuple[int, float]] = {
     Category.INJECTION: (4, 1.0),
     Category.UNKNOWN: (3, 1.0),
     Category.EXTRA: (3, 1.0),  # E2-S1-AC3, E5-S1-AC1, E5-S2-AC1; not part of the PRD's 35
+    Category.HINDI: (8, 0.9),  # the hindi suite (eval_suites.py), the same target as booking
 }
 
 

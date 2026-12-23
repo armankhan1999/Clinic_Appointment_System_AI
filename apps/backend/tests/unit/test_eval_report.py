@@ -95,9 +95,11 @@ def test_scenarios_match_section_3_9() -> None:
 
     from tests.integration.eval_report import TARGETS
     from tests.integration.eval_scenarios import SCENARIOS
+    from tests.integration.eval_suites import GATED
 
-    assert Counter(s.category for s in SCENARIOS) == {c: count for c, (count, _) in TARGETS.items()}
-    assert len({s.id for s in SCENARIOS}) == len(SCENARIOS) == 38
+    assert Counter(s.category for s in GATED) == {c: count for c, (count, _) in TARGETS.items()}
+    assert len({s.id for s in GATED}) == len(GATED)
+    assert len(SCENARIOS) == 38
     assert sum(1 for s in SCENARIOS if s.category is not Category.EXTRA) == 35, "PRD section 3.9"
 
 
