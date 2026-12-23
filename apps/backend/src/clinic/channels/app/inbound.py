@@ -33,6 +33,7 @@ from clinic.channels.domain.messages import InboundMessage, StatusUpdate, moves_
 from clinic.channels.infra.models import ChannelAccount, Conversation, Message
 from clinic.channels.infra.parsing import telegram_event, whatsapp_event
 from clinic.channels.infra.whatsapp.templates import template_status_body
+from clinic.shared.aadhaar import scrub_aadhaar
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import MESSAGE_RECEIVED, MESSAGE_STATUS_CHANGED
@@ -194,5 +195,7 @@ class InboundProcessor:
 
 
 def _body(message: InboundMessage) -> bytes:
-    content = {"text": message.text, "action": message.action, "name": message.sender_name}
+    """What is sealed and kept of a message: never an Aadhaar number (NFR-PRIV-7)."""
+    text = scrub_aadhaar(message.text) if message.text is not None else None
+    content = {"text": text, "action": message.action, "name": message.sender_name}
     return json.dumps({k: v for k, v in content.items() if v is not None}, ensure_ascii=False).encode()

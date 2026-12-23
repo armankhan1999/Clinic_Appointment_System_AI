@@ -37,6 +37,7 @@ from clinic.services.clinic_settings import ClinicSettingsService, ClinicSetting
 from clinic.services.notifications import REBOOK
 from clinic.services.patients import PatientService, PatientView, PhoneCheck, RegistrationOutcome
 from clinic.services.reminders import REMINDER_CANCEL, REMINDER_CONFIRM, REMINDER_RESCHEDULE
+from clinic.shared.aadhaar import scrub_aadhaar
 from clinic.shared.tenancy import Actor, tenant_one_scope
 
 log = structlog.get_logger(__name__)
@@ -127,7 +128,7 @@ class ConversationService:
 
     async def _text(self, user: IncomingUser, text: str) -> list[Reply]:
         view = await self._view()
-        stripped = text.strip()
+        stripped = scrub_aadhaar(text.strip())  # before anything keeps, logs or sends it (NFR-PRIV-7)
         verdict = self._limiter.check(user.telegram_user_id)
         # E5-S3: first check on every message, registered or not, mid-flow included; no LLM call.
         if is_emergency(stripped, view.emergency_phrases):

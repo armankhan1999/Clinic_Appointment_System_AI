@@ -29,11 +29,12 @@ from typing import Final, Literal, Protocol
 import structlog
 from opentelemetry import metrics
 
+from clinic.shared.aadhaar import MARK
 from clinic.shared.observability import safe_exception_fields
 
 log = structlog.get_logger(__name__)
 
-AADHAAR_MARK: Final = "[AADHAAR]"
+AADHAAR_MARK: Final = MARK
 AADHAAR: Final = "IN_AADHAAR"
 PERSON: Final = "PERSON"
 # Short labels where Presidio's entity name is long; the others keep their name (<IN_PAN_1>, <ABHA_NUMBER_1>).
