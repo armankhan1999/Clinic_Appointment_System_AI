@@ -344,8 +344,8 @@ def expected_grants(roles: SchemaSet) -> Grants:
         ("function", "inbox_purge_tenants", app): ("EXECUTE",),
         ("function", "delete_checkpoint_thread", maintenance): ("EXECUTE",),
         ("function", "prune_checkpoints", maintenance): ("EXECUTE",),
-        # The record group of a branch, for the writers of patient rows (revision 0034).
-        **{("function", "record_group_for", role): ("EXECUTE",) for role in (app, maintenance)},
+        # The record group of a branch: only the app role reads it (revision 0034, narrowed by 0039).
+        ("function", "record_group_for", app): ("EXECUTE",),
         # Phase 1's two functions keep Postgres's default: they read no table.
         ("function", "format_appointment_ref", "PUBLIC"): ("EXECUTE",),
         ("function", "reject_audit_change", "PUBLIC"): ("EXECUTE",),

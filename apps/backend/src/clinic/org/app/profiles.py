@@ -83,7 +83,8 @@ def _enterers(doctor: Doctor) -> list[UUID | None]:
 
 async def _name_enterers(session: AsyncSession, doctor: Doctor) -> list[UUID]:
     """Who may have typed the name, which the check vouches for together with the number. When 0036 found no
-    enterer, everyone who created the doctor or sent its name or specialty in the doctor's details."""
+    single enterer, everyone who created the doctor (its create audit rows and created_by) or sent anything
+    in the doctor's details."""
     if doctor.name_entered_by is not None:
         return [doctor.name_entered_by]
     actors = await session.scalars(
@@ -95,7 +96,8 @@ async def _name_enterers(session: AsyncSession, doctor: Doctor) -> list[UUID]:
         )
         .distinct()
     )
-    return [UUID(actor) for actor in actors if actor]
+    found = [UUID(actor) for actor in actors if actor]
+    return [*found, doctor.created_by] if doctor.created_by is not None else found
 
 
 @dataclass(frozen=True, slots=True)

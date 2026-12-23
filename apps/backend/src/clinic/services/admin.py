@@ -121,6 +121,9 @@ def _own_settings() -> Select[ClinicSettings]:
     return select(ClinicSettings).where(ClinicSettings.tenant_id == current_tenant().tenant_id)
 
 
+_DOCTOR_FIELDS = ("name", "specialty", "active")
+
+
 class AdminService:
     def __init__(
         self,
@@ -160,7 +163,8 @@ class AdminService:
         async with tenant_session(self._session_factory) as session:
             doctor = await self._whole_doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id)
             before = (doctor.name, doctor.specialty)
-            for key in ("name", "specialty", "active"):
+            was = {key: getattr(doctor, key) for key in _DOCTOR_FIELDS}
+            for key in _DOCTOR_FIELDS:
                 if key in changes and changes[key] is not None:
                     setattr(
                         doctor, key, changes[key].strip() if isinstance(changes[key], str) else changes[key]
@@ -176,8 +180,13 @@ class AdminService:
                 OutboxWriter(session, current_tenant()).add(
                     DomainEvent.of(DOCTOR_CHANGED, doctor.id, {"doctor_id": doctor.id, "changed_at": now})
                 )
+            # The fields sent and, separately, those changed: saving an unchanged value enters nothing.
+            changed = sorted(key for key in _DOCTOR_FIELDS if getattr(doctor, key) != was[key])
             self._audit(
-                session, principal, "doctor.update", {"doctor_id": str(doctor.id), "fields": sorted(changes)}
+                session,
+                principal,
+                "doctor.update",
+                {"doctor_id": str(doctor.id), "fields": sorted(changes), "changed": changed},
             )
             return DoctorOut(doctor.id, doctor.name, doctor.specialty, doctor.active)
 

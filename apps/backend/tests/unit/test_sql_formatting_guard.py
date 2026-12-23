@@ -432,6 +432,14 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "LOCK_TIMEOUT": Checked(1, "constant of newtables: '3s'"),
         "{4}": Checked(1, "not a field: the digit count in the regex of ck_otp_challenges_destination_last4"),
     },
+    "migrations/tenant/versions/0036_registration_enterers.py": {
+        "column": Checked(2, "loops over the module constant ENTERERS (and the literal profile_editors)"),
+    },
+    "migrations/tenant/versions/0039_record_group_for_app_only.py": {
+        "s": Checked(2, _CHECKED_NEWTABLES + "; s is where.schema"),
+        "SIGNATURE": Checked(2, "module constant: the signature of record_group_for"),
+        "where.roles.maintenance_role": Checked(2, _CHECKED_NEWTABLES),
+    },
     "migrations/tenant/versions/0034_record_group_for.py": {
         "{s}": Checked(1, _CHECKED_NEWTABLES + "; the schema, formatted into the constant FUNCTION"),
         "s": Checked(2, _CHECKED_NEWTABLES + "; s is where.schema"),

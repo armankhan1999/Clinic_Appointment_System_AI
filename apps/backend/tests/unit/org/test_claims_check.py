@@ -116,8 +116,43 @@ def test_hindi_written_with_an_explicit_half_form_still_matches() -> None:
         ("पक्\N{ZERO WIDTH JOINER}का इलाज", False),
         ("सर्व\N{ZERO WIDTH NON-JOINER}श्रेष्ठ", False),
         ("MBBS, MS (Orthopaedics)", False),
+        ("best\x01cardiologist", True),
+        ("be\x7fst cardiologist", True),
+        ("best\x85cardiologist", True),
+        ("best\tcardiologist", True),
+        ("Dr. Rao\U000f0000", True),
     ],
 )
 def test_hidden_characters_are_found_except_hindi_joiners(text: str, hidden: bool) -> None:
-    """Security review: refused at input; ZWJ and ZWNJ are kept only between two Devanagari characters."""
+    """Security review: refused at input; ZWJ and ZWNJ are kept only between two Devanagari characters, and
+    every control (U+0001, U+007F, U+0085, a tab), surrogate, private-use or unassigned code point too."""
     assert hidden_characters(text) is hidden
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        ("Consultant surgeon.\n\tSees adults.", False),
+        ("Consultant surgeon.\r\nSees adults.", True),
+        ("Consultant\x01 surgeon.\nSees adults.", True),
+        ("Consultant\x85surgeon.", True),
+    ],
+)
+def test_a_text_over_several_lines_keeps_only_its_tabs_and_newlines(text: str, hidden: bool) -> None:
+    assert hidden_characters(text, multiline=True) is hidden
+
+
+@pytest.mark.parametrize(
+    ("text", "phrase"),
+    [
+        ("the be\x01st cardiologist", "be\x01st cardiologist"),
+        ("the best cardio\x7flogist", "best cardio\x7flogist"),
+        ("the best\x85cardiologist", "best\x85cardiologist"),
+    ],
+)
+def test_a_control_character_neither_hides_a_claim_nor_splits_a_word(text: str, phrase: str) -> None:
+    """Security review: U+0001 and U+007F are removed, never turned into a space that would split "best" or
+    "cardiologist"; U+0085 (next line) is whitespace, so it separates two words like a space."""
+    [claim] = find_claims({"bio": text})
+    assert claim.phrase == phrase
+    assert text[claim.start : claim.end] == phrase
