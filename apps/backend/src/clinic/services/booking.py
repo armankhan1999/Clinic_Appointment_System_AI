@@ -34,7 +34,7 @@ from clinic.domain.results import ResultCode
 from clinic.domain.slots import DateWindow, Slot, booking_window
 from clinic.org.infra.models import Branch
 from clinic.services.audit import ActorType, AuditService
-from clinic.services.availability import DoctorCalendar, load_calendar, utc_now
+from clinic.services.availability import DoctorCalendar, Listing, load_calendar, utc_now
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.shared.db import UnitOfWork, tenant_session
 from clinic.shared.db.counters import allocate_appointment_ref
@@ -215,10 +215,14 @@ class BookingService:
         settings: ClinicSettingsService,
         *,
         clock: Callable[[], datetime] = utc_now,
+        listing: Listing | None = None,
     ) -> None:
+        """`listing` limits every check, the one in a booking's own transaction too, to what a patient
+        channel may book (the assistant's)."""
         self._session_factory = session_factory
         self._settings = settings
         self._clock = clock
+        self._listing = listing
 
     def _now(self) -> datetime:
         return self._clock().astimezone(UTC)
@@ -251,7 +255,9 @@ class BookingService:
         rosters: ColumnElement[bool] | None = None,
     ) -> tuple[BookingCheck, DoctorCalendar | None]:
         window = booking_window(now, view.tz, view.booking_window_days)
-        calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
+        calendar = await load_calendar(
+            session, doctor_id, window, view.tz, rosters=rosters, listing=self._listing
+        )
         if calendar is None:
             return BookingCheck(ResultCode.NOT_FOUND), None
         day = slot_start.astimezone(view.tz).date()
@@ -439,7 +445,9 @@ class BookingService:
         window = booking_window(now, view.tz, view.booking_window_days)
         async with tenant_session(self._session_factory) as session:
             self._audit(session, actor_type, actor_id, audit_args, ResultCode.SLOT_TAKEN, patient_id)
-            calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
+            calendar = await load_calendar(
+                session, doctor_id, window, view.tz, rosters=rosters, listing=self._listing
+            )
         if calendar is None:
             return BookingOutcome(ResultCode.SLOT_TAKEN)
         alternatives = nearest_free_slots(calendar, slot_start, view.tz, now, window, ALTERNATIVES)

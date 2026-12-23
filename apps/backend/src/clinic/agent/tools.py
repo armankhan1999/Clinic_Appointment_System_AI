@@ -129,6 +129,19 @@ def tool_json_schema(model: type[BaseModel]) -> dict[str, Any]:
     return schema
 
 
+def not_listed() -> ToolResult:
+    return ToolResult(
+        ResultCode.NOT_FOUND, {"problem": "No doctor that patients can book has that doctor_id."}
+    )
+
+
+async def unlisted(ctx: ToolContext, doctor_id: UUID) -> bool:
+    """A doctor the assistant's directory does not list: not published, inactive or at no live branch. The
+    Phase 1 bot has no directory, so it keeps its rules."""
+    directory = ctx.require_services().directory
+    return directory is not None and not await directory.knows(doctor_id)
+
+
 class ListDoctorsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     specialty: str | None = Field(
@@ -222,6 +235,8 @@ MAX_SLOTS_SHOWN = 5  # E2-S2-AC1
 async def check_availability(ctx: ToolContext, args: CheckAvailabilityArgs) -> ToolResult:
     """TOOL-02 / E2-S2: the date phrase is resolved by code in the clinic time zone (GAP-36)."""
     availability = ctx.require_services().availability
+    if await unlisted(ctx, args.doctor_id):
+        return not_listed()
     view = await availability.settings()
     today = availability.now().astimezone(view.tz).date()
     resolution = resolve_date(args.date, today)
@@ -301,6 +316,8 @@ LIMIT_REASONS = {
 async def book_appointment(ctx: ToolContext, args: BookAppointmentArgs) -> ToolResult:
     """TOOL-03 / E2-S3-AC1: checks the slot and limits, writes nothing, stages a Confirm for the patient."""
     services = ctx.require_services()
+    if await unlisted(ctx, args.doctor_id):
+        return not_listed()
     view = await services.availability.settings()
     check = await services.booking.precheck(ctx.patient_id, args.doctor_id, args.slot_start)
     if check.code is ResultCode.NOT_FOUND:
@@ -455,9 +472,13 @@ async def reschedule_appointment(ctx: ToolContext, args: RescheduleAppointmentAr
     if check.code is not ResultCode.OK or check.appointment is None:
         return _refusal(check.code, view, args.appointment_ref.strip().upper())
     appointment = check.appointment
+    if await unlisted(ctx, appointment.doctor_id):
+        return not_listed()
     slot_check = await services.booking.precheck(
         ctx.patient_id, appointment.doctor_id, args.new_slot_start, exclude_appointment_id=appointment.id
     )
+    if slot_check.code is ResultCode.NOT_FOUND:
+        return not_listed()
     if slot_check.code is ResultCode.LIMIT_REACHED and slot_check.reason is not None:
         return ToolResult(ResultCode.LIMIT_REACHED, {"reason": LIMIT_REASONS[slot_check.reason]})
     if slot_check.code is not ResultCode.OK or slot_check.slot is None:

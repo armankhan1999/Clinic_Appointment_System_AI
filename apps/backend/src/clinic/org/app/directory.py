@@ -14,10 +14,10 @@ from typing import Final, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from clinic.db.models import Doctor
+from clinic.db.models import Doctor, DoctorSchedule
 from clinic.org.app.fee_master import FeeMaster
 from clinic.org.contracts import FeeQuery
 from clinic.org.domain.ranking import ORDER_RULE, RankFacts, directory_key
@@ -33,6 +33,45 @@ from clinic.shared.tenancy import current_tenant
 PAGE_SIZE: Final = 20
 SLOT_DAYS: Final = 14
 MAX_DOCTORS: Final = 500  # a hospital's published doctors; the order needs them all
+
+
+def live_branch() -> ColumnElement[bool]:
+    """A branch patients may book at: active, with its patient channels not paused (E01-S10)."""
+    return and_(Branch.status == "active", Branch.patient_channels_paused.is_(False))
+
+
+def listed_doctor() -> ColumnElement[bool]:
+    """On `doctors`: one the directory lists, so patient channels may name and book them: published, active
+    and assigned to at least one live branch (E09-S03)."""
+    at_live_branch = (
+        select(DoctorBranch.doctor_id)
+        .join(Branch, Branch.id == DoctorBranch.branch_id)
+        .where(DoctorBranch.doctor_id == Doctor.id, DoctorBranch.status == "active", live_branch())
+        .exists()
+    )
+    return and_(Doctor.profile_status == "published", Doctor.active, at_live_branch)
+
+
+def patient_roster() -> ColumnElement[bool]:
+    """On `doctor_schedules`: the roster rows patient channels may book, at a live branch the doctor is still
+    assigned to. A Phase 1 row without a branch belongs to the tenant's only branch (booking `_branch_of`),
+    so it counts only while no branch of the tenant is paused or inactive."""
+    assigned_live = (
+        select(DoctorBranch.branch_id)
+        .join(Branch, Branch.id == DoctorBranch.branch_id)
+        .where(
+            DoctorBranch.doctor_id == DoctorSchedule.doctor_id,
+            DoctorBranch.branch_id == DoctorSchedule.branch_id,
+            DoctorBranch.status == "active",
+            live_branch(),
+        )
+        .exists()
+    )
+    none_closed = ~select(Branch.id).where(~live_branch()).exists()
+    return or_(
+        and_(DoctorSchedule.branch_id.is_not(None), assigned_live),
+        and_(DoctorSchedule.branch_id.is_(None), none_closed),
+    )
 
 
 class FreeSlot(Protocol):
@@ -179,6 +218,13 @@ class Directory:
                 )
             )
             return {slug: doctor_id for slug, doctor_id in rows if slug}
+
+    async def listed_doctor(self, doctor_id: UUID) -> bool:
+        """Whether patient channels may name and book this doctor (`listed_doctor`); a doctor_id from a
+        model or a patient is checked here before any slot, fee or booking is looked up."""
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            found = await uow.session.scalar(select(Doctor.id).where(Doctor.id == doctor_id, listed_doctor()))
+            return found is not None
 
     def _start(self, ranked: list[_Found], cursor: str | None) -> int:
         """After the doctor the cursor names; INVALID_CURSOR when that doctor left the list meanwhile."""

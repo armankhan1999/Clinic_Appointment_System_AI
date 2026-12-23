@@ -86,6 +86,16 @@ class DoctorCalendar:
         return tuple(found)
 
 
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """What a channel may offer and book, as conditions: `doctors` on `doctors`, `rosters` on
+    `doctor_schedules`. The patient assistant passes the directory's rules (org `listed_doctor`,
+    `patient_roster`); staff and the Phase 1 bot pass none."""
+
+    doctors: ColumnElement[bool]
+    rosters: ColumnElement[bool]
+
+
 async def load_calendar(
     session: AsyncSession,
     doctor_id: UUID,
@@ -93,18 +103,25 @@ async def load_calendar(
     tz: ZoneInfo,
     *,
     rosters: ColumnElement[bool] | None = None,
+    listing: Listing | None = None,
 ) -> DoctorCalendar | None:
     """None when the doctor does not exist or is inactive (E2-S1-AC2).
 
     `rosters` limits the roster to what a staff member may book (P3-S05-AC2). Bookings always count in full: a
     doctor is not free because another branch has them. Leave counts where it is: at every branch when it
-    names none, otherwise only at its branch (E01-S04-AC3).
+    names none, otherwise only at its branch (E01-S04-AC3). `listing` is read in the caller's transaction,
+    so a booking re-checks it as it commits.
     """
-    doctor = await session.get(Doctor, doctor_id)
+    if listing is None:
+        doctor = await session.get(Doctor, doctor_id)
+    else:
+        doctor = await session.scalar(select(Doctor).where(Doctor.id == doctor_id, listing.doctors))
     if doctor is None or not doctor.active:
         return None
     schedule_query = select(DoctorSchedule).where(
-        DoctorSchedule.doctor_id == doctor_id, true() if rosters is None else rosters
+        DoctorSchedule.doctor_id == doctor_id,
+        true() if rosters is None else rosters,
+        true() if listing is None else listing.rosters,
     )
     schedules = (await session.scalars(schedule_query)).all()
     leaves = (
@@ -157,10 +174,12 @@ class AvailabilityService:
         settings: ClinicSettingsService,
         *,
         clock: Callable[[], datetime] = utc_now,
+        listing: Listing | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
         self._clock = clock
+        self._listing = listing
 
     def now(self) -> datetime:
         return self._clock().astimezone(UTC)
@@ -184,7 +203,9 @@ class AvailabilityService:
         now = self.now()
         window = booking_window(now, view.tz, view.booking_window_days)
         async with tenant_session(self._session_factory) as session:
-            calendar = await load_calendar(session, doctor_id, window, view.tz, rosters=rosters)
+            calendar = await load_calendar(
+                session, doctor_id, window, view.tz, rosters=rosters, listing=self._listing
+            )
         if calendar is None:
             return DayAvailability(ResultCode.NOT_FOUND, day)
         if not window.contains(day):

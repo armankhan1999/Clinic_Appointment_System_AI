@@ -17,10 +17,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolResult, ToolSpec
+from clinic.agent.tools import ListDoctorsArgs, ToolContext, ToolResult, ToolSpec, not_listed, unlisted
 from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_date_long, format_time_12h
-from clinic.org.app.directory import Directory, DirectoryDoctor, DirectoryQuery
+from clinic.org.app.directory import Directory, DirectoryDoctor, DirectoryQuery, live_branch
 from clinic.org.contracts import FeeQuery, FeeQuote, Fees
 from clinic.org.infra.models import Branch, DoctorBranch, DoctorDepartment
 from clinic.services.clinic_settings import ClinicSettingsService
@@ -54,7 +54,9 @@ class VisitFees:
                 await session.execute(
                     select(Branch.id, Branch.timezone)
                     .join(DoctorBranch, DoctorBranch.branch_id == Branch.id)
-                    .where(DoctorBranch.doctor_id == doctor_id, DoctorBranch.status == "active")
+                    .where(
+                        DoctorBranch.doctor_id == doctor_id, DoctorBranch.status == "active", live_branch()
+                    )
                     .order_by(DoctorBranch.created_at)
                     .limit(1)
                 )
@@ -85,6 +87,8 @@ class GetFeeArgs(BaseModel):
 
 
 async def get_fee(ctx: ToolContext, args: GetFeeArgs) -> ToolResult:
+    if await unlisted(ctx, args.doctor_id):
+        return not_listed()
     fees = ctx.require_services().fees
     quote = (
         None
@@ -130,6 +134,9 @@ class ListedDoctors:
         ids = await self._directory.published_ids([doctor.slug for doctor in page.items])
         # A doctor unpublished between the two reads is left out, never named.
         return [(ids[doctor.slug], doctor) for doctor in page.items if doctor.slug in ids]
+
+    async def knows(self, doctor_id: uuid.UUID) -> bool:
+        return await self._directory.listed_doctor(doctor_id)
 
 
 def _next_free(doctor: DirectoryDoctor) -> dict[str, str] | None:

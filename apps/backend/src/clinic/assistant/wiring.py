@@ -48,7 +48,7 @@ from clinic.config import AppRoleSettings
 from clinic.db.models import ClinicSettings
 from clinic.knowledge.app.answers import AnswerApprovals
 from clinic.knowledge.app.retrieval import KnowledgeSearch
-from clinic.org.app.directory import Directory
+from clinic.org.app.directory import Directory, listed_doctor, patient_roster
 from clinic.org.app.fee_master import FeeMaster
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.texts import Catalogue, Drafter, FixedTexts
@@ -56,7 +56,7 @@ from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.alerts import AlertService
-from clinic.services.availability import AvailabilityService, utc_now
+from clinic.services.availability import AvailabilityService, Listing, utc_now
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.doctors import DoctorService
@@ -231,10 +231,13 @@ def chat_assistant(
         # The tool reads the first page only, so no cursor leaves this process.
         Cursors(secrets.token_bytes(32), "assistant-doctors"),
     )
+    # Patients book only listed doctors at live branches: every slot check, the one in the booking's
+    # transaction on Confirm too, applies the directory's rules.
+    listing = Listing(doctors=listed_doctor(), rosters=patient_roster())
     services = AgentServices(
         doctors=DoctorService(sessions),
-        availability=AvailabilityService(sessions, clinic_settings),
-        booking=BookingService(sessions, clinic_settings),
+        availability=AvailabilityService(sessions, clinic_settings, listing=listing),
+        booking=BookingService(sessions, clinic_settings, listing=listing),
         alerts=AlertService(sessions),
         faq=FaqService(sessions),
         handoff=HandoffService(sessions),
