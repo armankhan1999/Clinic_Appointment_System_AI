@@ -3789,14 +3789,14 @@
   "E19-S03-T01": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "e271ea2",
-   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+   "commit": "133941d",
+   "note": "Webhook bound to the routed account's secret and merchant id; processor guards (code in 133941d, message in 0813c9b)"
   },
   "E19-S03-T02": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "e271ea2",
-   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+   "commit": "133941d",
+   "note": "Webhook bound to the routed account's secret and merchant id; processor guards (code in 133941d, message in 0813c9b)"
   },
   "E19-S03-T06": {
    "status": "done",
@@ -3825,14 +3825,14 @@
   "E19-S02-T04": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "133941d",
+   "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
   },
   "E19-S07-T01": {
    "status": "doing",
    "date": "23 Dec 2026",
-   "commit": "9b28ce8",
-   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+   "commit": "133941d",
+   "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
   },
   "E19-S09-T02": {
    "status": "doing",
@@ -3899,6 +3899,12 @@
    "date": "23 Dec 2026",
    "commit": "0e7e793",
    "note": "Staff /patients/change-requests with If-Match decisions; tsc, lint and build clean. Vitest skipped per user 21 Dec 2026. Live browser check waits for the dev DB to reach Phase 2 revisions (at 0006)."
+  },
+  "E19-S03-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "133941d",
+   "note": "Review findings fixed: per-account signature, account binding, body-hash replay, scoped and stale revocation, refund matching"
   }
  },
  "log": [
@@ -6633,6 +6639,35 @@
    "status": "done",
    "commit": "0e7e793",
    "note": "Staff /patients/change-requests with If-Match decisions; tsc, lint and build clean. Vitest skipped per user 21 Dec 2026. Live browser check waits for the dev DB to reach Phase 2 revisions (at 0006)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S03-T04"
+   ],
+   "status": "done",
+   "commit": "133941d",
+   "note": "Review findings fixed: per-account signature, account binding, body-hash replay, scoped and stale revocation, refund matching"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S03-T01",
+    "E19-S03-T02"
+   ],
+   "status": "done",
+   "commit": "133941d",
+   "note": "Webhook bound to the routed account's secret and merchant id; processor guards (code in 133941d, message in 0813c9b)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S02-T04",
+    "E19-S07-T01"
+   ],
+   "status": "doing",
+   "commit": "133941d",
+   "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
   }
  ]
 }
