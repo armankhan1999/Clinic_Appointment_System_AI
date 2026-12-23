@@ -27,7 +27,7 @@ import structlog
 from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
 
-from clinic.agent.grounding import is_grounded
+from clinic.agent.grounding import UNTRUSTED_RESULTS, is_grounded
 from clinic.agent.pending import PendingAction, PendingKind
 from clinic.agent.tools import AgentServices, ToolContext, ToolRegistry, ToolResult, tool_json_schema
 from clinic.assistant.contracts import (
@@ -295,7 +295,8 @@ async def agent(state: AssistantState, config: RunnableConfig) -> dict[str, Any]
             calls += 1
             result = await _execute(turn, call)
             payload = result.payload()
-            turn.evidence.append(json.dumps(payload, ensure_ascii=False, default=str))
+            if result.code not in UNTRUSTED_RESULTS:  # an error echoing the model's own words grounds nothing
+                turn.evidence.append(json.dumps(payload, ensure_ascii=False, default=str))
             responses.append(ToolResponse(call, payload))
         messages.append(ToolResponses(tuple(responses)))
 
@@ -327,6 +328,8 @@ async def _execute(turn: TurnContext, call: ToolCall) -> ToolResult:
         return ToolResult(ResultCode.INVALID_ARGS, {"problem": "The arguments were not valid."})
 
     def stage(kind: PendingKind, params: Mapping[str, Any]) -> PendingAction:
+        if turn.staged is not None:
+            raise SecondChangeError
         action = PendingAction(secrets.token_urlsafe(9), kind, dict(params), turn.now + PENDING_TTL)
         turn.staged = action
         return action
@@ -340,6 +343,11 @@ async def _execute(turn: TurnContext, call: ToolCall) -> ToolResult:
     )
     try:
         return await asyncio.wait_for(spec.executor(context, args), timeout=TOOL_TIMEOUT_S)
+    except SecondChangeError:
+        return ToolResult(
+            ResultCode.INVALID_ARGS,
+            {"problem": "One change already waits for the patient's confirmation. Ask about that one first."},
+        )
     except TimeoutError:
         return ToolResult(ResultCode.ERROR, {"problem": "The system did not answer in time."})
 
@@ -350,6 +358,8 @@ async def _execute(turn: TurnContext, call: ToolCall) -> ToolResult:
 async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[str, Any]:
     turn = turn_of(config)
     answer, redacted = turn.answer or "", turn.redacted
+    if turn.staged is not None and redacted is not None:
+        return _confirmation(turn, turn.staged, redacted)
     if not answer or redacted is None or len(answer) > MAX_REPLY_CHARS:
         turn.handoff_reason = "agent_failed"
         return _fixed("fallback", turn, guard="empty_or_long")
@@ -365,18 +375,81 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
         "buttons": [],
         "exchanges": [Exchange(user=redacted.text, reply=answer)],
     }
-    if turn.staged is not None:
-        token = turn.staged.token
-        update["pending"] = Pending(
-            token=token,
-            kind=turn.staged.kind,
-            params={key: str(value) for key, value in turn.staged.params.items()},
-            expires_at=cast(datetime, turn.staged.expires_at).astimezone(UTC).isoformat(),
-        )
-        update["buttons"] = [
-            [
-                {"label": text_for("confirm", turn.language), "payload": CONFIRM + token},
-                {"label": text_for("edit", turn.language), "payload": CHANGE + token},
-            ]
-        ]
     return update
+
+
+def _confirmation(turn: TurnContext, staged: PendingAction, redacted: Redacted) -> dict[str, Any]:
+    """The summary beside Confirm is rendered here from the staged change itself, never taken from the
+    model's words, so the patient confirms exactly what the button carries out (Phase 1 summary())."""
+    texts = CONFIRMATIONS.get(turn.language, CONFIRMATIONS["en"])
+    body, confirm_label, keep_label = texts[staged.kind]
+    params = _Blank({key: str(value) for key, value in staged.params.items()})
+    turn.reply = body.format_map(params)
+    return {
+        "outcome": "answer",
+        "guard": "confirmation",
+        "exchanges": [Exchange(user=redacted.text, reply=turn.reply)],
+        "pending": Pending(
+            token=staged.token,
+            kind=staged.kind,
+            params=dict(params),
+            expires_at=cast(datetime, staged.expires_at).astimezone(UTC).isoformat(),
+        ),
+        "buttons": [
+            [
+                {"label": confirm_label, "payload": CONFIRM + staged.token},
+                {"label": keep_label, "payload": CHANGE + staged.token},
+            ]
+        ],
+    }
+
+
+class _Blank(dict[str, str]):
+    def __missing__(self, key: str) -> str:
+        return "-"
+
+
+class SecondChangeError(Exception):
+    """A tool tried to stage a second change in one turn; only one waits for a Confirm tap."""
+
+
+# (summary, confirm label, change label) per staged kind, from the staged parameters only.
+CONFIRMATIONS: Final[Mapping[str, Mapping[str, tuple[str, str, str]]]] = {
+    "en": {
+        "book": (
+            "Please confirm your appointment:\nDoctor: {doctor}\nDate: {date}\nTime: {time}",
+            "Confirm booking",
+            "Change",
+        ),
+        "reschedule": (
+            "Please confirm the change to {reference}:\nDoctor: {doctor}\n"
+            "From: {old_date} at {old_time}\nTo: {date} at {time}",
+            "Confirm change",
+            "Keep current time",
+        ),
+        "cancel": (
+            "Please confirm the cancellation:\nReference: {reference}\nDoctor: {doctor}\n"
+            "Date: {date}\nTime: {time}",
+            "Confirm cancellation",
+            "Keep it",
+        ),
+    },
+    "hi": {
+        "book": (
+            "कृपया अपनी अपॉइंटमेंट की पुष्टि करें:\nडॉक्टर: {doctor}\nतारीख: {date}\nसमय: {time}",
+            "बुकिंग की पुष्टि करें",
+            "बदलें",
+        ),
+        "reschedule": (
+            "कृपया {reference} में बदलाव की पुष्टि करें:\nडॉक्टर: {doctor}\n"
+            "पहले: {old_date}, {old_time}\nअब: {date}, {time}",
+            "बदलाव की पुष्टि करें",
+            "पहला समय रखें",
+        ),
+        "cancel": (
+            "कृपया रद्द करने की पुष्टि करें:\nसंदर्भ: {reference}\nडॉक्टर: {doctor}\nतारीख: {date}\nसमय: {time}",
+            "रद्द करने की पुष्टि करें",
+            "रहने दें",
+        ),
+    },
+}

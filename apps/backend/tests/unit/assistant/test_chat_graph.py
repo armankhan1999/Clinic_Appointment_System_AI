@@ -25,6 +25,7 @@ from clinic.assistant.contracts import (
     ModelRequest,
     TokenUsage,
     ToolCall,
+    ToolResponses,
     UserMessage,
 )
 from clinic.assistant.graph.nodes import CONFIRM, TurnContext, text_for
@@ -109,13 +110,31 @@ class SlotArgs(BaseModel):
 
 async def offer_slot(ctx: ToolContext, args: SlotArgs) -> ToolResult:
     assert ctx.stage is not None
-    ctx.stage("book", {"doctor_id": str(uuid.UUID(int=7)), "slot_start": SLOT})
+    ctx.stage(
+        "book",
+        {
+            "doctor_id": str(uuid.UUID(int=7)),
+            "slot_start": SLOT,
+            "doctor": "Dr. Rao",
+            "date": "12 Jan",
+            "time": "10:30 AM",
+        },
+    )
     return ToolResult(
         ResultCode.PENDING_CONFIRMATION, {"doctor": "Dr. Rao", "time": "10:30 AM", "date": "12 Jan"}
     )
 
 
-REGISTRY = ToolRegistry([ToolSpec("check_availability", "Free slots.", SlotArgs, offer_slot)])
+async def refuse(ctx: ToolContext, args: SlotArgs) -> ToolResult:
+    return ToolResult(ResultCode.INVALID_ARGS, {"problem": f"No slot at 10:30 AM for {args.doctor}"})
+
+
+REGISTRY = ToolRegistry(
+    [
+        ToolSpec("check_availability", "Free slots.", SlotArgs, offer_slot),
+        ToolSpec("list_doctors", "Doctors.", SlotArgs, refuse),
+    ]
+)
 
 
 def services() -> AgentServices:
@@ -272,3 +291,41 @@ async def test_no_checkpoint_holds_the_patients_words_or_the_reply_as_sent() -> 
     assert (
         "Please call me back on" in stored
     )  # the redacted words are kept, with a placeholder for the number
+
+
+async def test_an_invalid_args_result_never_grounds_a_time_in_the_reply() -> None:
+    """Security review: an error echoing what the model asked for is not evidence (UNTRUSTED_RESULTS)."""
+    gateway = Script(
+        ModelMessage(None, (ToolCall("c1", "list_doctors", {"doctor": "Rao"}),)),
+        ModelMessage("You are booked with Dr. Rao at 10:30 AM."),
+    )
+    ctx = turn(gateway, Gate(), TENANT_A, uuid.uuid7())
+    state = await run(build_graph(InMemorySaver()), ctx, text="Book Dr. Rao at 10:30")
+
+    assert ctx.evidence == []
+    assert state["reply"] == text_for("fallback", "en")
+    assert state["guard"] == "ungrounded"
+
+
+async def test_the_confirmation_shows_the_staged_change_whatever_the_model_wrote() -> None:
+    """Security review: the summary beside Confirm comes from the staged parameters, and a second staged
+    change in the same turn is refused."""
+    gateway = Script(
+        ModelMessage(
+            None,
+            (
+                ToolCall("c1", "check_availability", {"doctor": "Rao"}),
+                ToolCall("c2", "check_availability", {"doctor": "Mehta"}),
+            ),
+        ),
+        ModelMessage("Done! Dr. Mehta will see you at 4:00 PM, tap Confirm."),
+    )
+    ctx = turn(gateway, Gate(), TENANT_A, uuid.uuid7())
+    state = await run(build_graph(InMemorySaver()), ctx, text="Book Dr. Rao")
+
+    assert state["reply"] == "Please confirm your appointment:\nDoctor: Dr. Rao\nDate: 12 Jan\nTime: 10:30 AM"
+    assert [button["label"] for button in state["buttons"][0]] == ["Confirm booking", "Change"]
+    assert state["pending"]["params"]["doctor"] == "Dr. Rao"
+    second = gateway.requests[1].messages[-1]
+    assert isinstance(second, ToolResponses)
+    assert second.responses[1].payload["code"] == ResultCode.INVALID_ARGS.value
