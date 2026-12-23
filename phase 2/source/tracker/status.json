@@ -2209,16 +2209,16 @@
    "note": "Presidio redaction (recall >= 0.97 on 647 messages), tenant pattern safety, checkpoint tables 0028; merged to dev 21 Dec."
   },
   "P6-S07-T02": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "e7ff7d3",
+   "note": "Rows and events written per call in the caller's unit of work; copying to platform.usage_events with price waits for E05-S07-T02"
   },
   "E10-S11-T02": {
-   "status": "doing",
-   "date": "21 Dec 2026",
-   "commit": "fa07c01",
-   "note": "Contracts and parts written (Gemini gateway, usage meter, AI gate, settings rules, locale detection); wiring and stores to do."
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "e7ff7d3",
+   "note": "Every graph and AiTasks call writes one ai_usage row and ai.usage_recorded; one trace event per call matches its row (test_ai_usage 1 passed)"
   },
   "P6-S08-T01": {
    "status": "done",
@@ -2227,10 +2227,10 @@
    "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
   },
   "E10-S12-T02": {
-   "status": "doing",
+   "status": "review",
    "date": "23 Dec 2026",
-   "commit": "a34b04a",
-   "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
+   "commit": "6979aef",
+   "note": "New phrases become approved emergency eval cases and the worker cache drops on tenant.settings_changed (test 1 passed); Phase 1 admin route still emits no event"
   },
   "E10-S05-T01": {
    "status": "done",
@@ -6140,6 +6140,33 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs 40+ scenarios per language run twice at production settings (160+ live model calls); over the live-call budget for this run. Certification stays closed (CERTIFIED_LANGUAGES empty) until then"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S11-T02"
+   ],
+   "status": "done",
+   "commit": "e7ff7d3",
+   "note": "Every graph and AiTasks call writes one ai_usage row and ai.usage_recorded; one trace event per call matches its row (test_ai_usage 1 passed)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S07-T02"
+   ],
+   "status": "review",
+   "commit": "e7ff7d3",
+   "note": "Rows and events written per call in the caller's unit of work; copying to platform.usage_events with price waits for E05-S07-T02"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T02"
+   ],
+   "status": "review",
+   "commit": "6979aef",
+   "note": "New phrases become approved emergency eval cases and the worker cache drops on tenant.settings_changed (test 1 passed); Phase 1 admin route still emits no event"
   }
  ]
 }
