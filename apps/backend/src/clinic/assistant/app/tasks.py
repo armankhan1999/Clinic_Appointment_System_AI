@@ -29,6 +29,7 @@ from clinic.assistant.contracts import (
 from clinic.assistant.guards.emergency import matched_phrase
 from clinic.assistant.guards.redaction import RedactionFailedError, Redactor
 from clinic.assistant.infra.presidio import TenantPatterns
+from clinic.assistant.infra.routing_cohorts import RoutingCohorts
 from clinic.assistant.prompts.routing import RoutingTable
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.tenancy import current_tenant
@@ -46,6 +47,8 @@ class GuardedAiTasks:
         meter: UsageMeter,
         routing: RoutingTable,
         patterns: TenantPatterns | None = None,
+        *,
+        cohorts: RoutingCohorts | None = None,
     ) -> None:
         self._sessions = sessions
         self._gateway = gateway
@@ -53,6 +56,7 @@ class GuardedAiTasks:
         self._redactor = redactor
         self._meter = meter
         self._routing = routing
+        self._cohorts = cohorts  # the tenant's routing version (P6-S02-T03), like the chat's
         self._patterns = patterns or TenantPatterns()
 
     async def run(self, task: AiTask, inputs: AiTaskInput) -> AiTaskResult:
@@ -72,6 +76,7 @@ class GuardedAiTasks:
         ctx = current_tenant()
         async with UnitOfWork(self._sessions, ctx) as uow:
             patterns = await self._patterns.active(uow)
+            routing = self._routing if self._cohorts is None else await self._cohorts.table(uow)
         try:
             redacted = await self._redactor().redact(
                 inputs.text, tenant_id=ctx.tenant_id, allow_names=task.allow_names, patterns=patterns
@@ -80,7 +85,7 @@ class GuardedAiTasks:
             log.warning("ai_task_redaction_failed", reason=exc.reason)
             return AiTaskResult("redaction_failed")
         request = ModelRequest(
-            route=self._routing.route(task.route, "default"),
+            route=routing.route(task.route, "default"),
             system=task.system,
             messages=(UserMessage(redacted.text),),
         )

@@ -79,7 +79,7 @@ class AiUsageMeter:
                 "slotsense.ai.status": record.status,
                 "slotsense.ai.latency_ms": record.latency_ms,
                 "slotsense.ai_usage_id": str(usage_id),
-            }
+            },
         )
         log.info(
             "ai_usage_recorded",

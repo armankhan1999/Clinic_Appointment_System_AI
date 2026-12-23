@@ -27,7 +27,7 @@ from clinic.assistant.app.metering import AiUsageMeter
 from clinic.assistant.app.phrase_cases import SettingsChanged
 from clinic.assistant.app.tasks import GuardedAiTasks
 from clinic.assistant.app.translation import draft_translation
-from clinic.assistant.app.turns import TurnRunner
+from clinic.assistant.app.turns import TURN_BUDGET_S, TurnRunner
 from clinic.assistant.contracts import AiGate, AiTasks, Embedder, ModelGateway
 from clinic.assistant.domain.settings import section_of
 from clinic.assistant.graph.nodes import TEXTS
@@ -39,6 +39,7 @@ from clinic.assistant.infra.ai_state import SqlAiStateStore
 from clinic.assistant.infra.checkpointer import build_checkpointer
 from clinic.assistant.infra.presidio import TenantPatterns, build_redactor
 from clinic.assistant.infra.prompt_versions import PromptVersionIds
+from clinic.assistant.infra.routing_cohorts import RoutingCohorts
 from clinic.assistant.infra.vertex import build_model_gateway
 from clinic.assistant.prompts.registry import hashes, load_prompt
 from clinic.assistant.prompts.routing import RoutingTable, load_routing
@@ -91,6 +92,8 @@ class ModelServices:
     routing: RoutingTable
     patterns: TenantPatterns
     closers: tuple[Closer, ...]
+    # The routing version per tenant cohort (P6-S02-T03); without it every tenant uses `routing`.
+    cohorts: RoutingCohorts | None = None
 
 
 def model_services(
@@ -107,10 +110,11 @@ def model_services(
         lambda: build_redactor(settings.redaction_spacy_model, max_chars=settings.redaction_max_chars)
     )
     routing = load_routing(timeout_override=timeout_override)
+    cohorts = RoutingCohorts(settings.db_platform_schema, routing, turn_budget_s=TURN_BUDGET_S)
     patterns = TenantPatterns()
-    tasks = GuardedAiTasks(sessions, gateway, gate, redactor, meter, routing, patterns)
+    tasks = GuardedAiTasks(sessions, gateway, gate, redactor, meter, routing, patterns, cohorts=cohorts)
     closers: tuple[Closer, ...] = (gateway.aclose,) if gateway is not None else ()
-    return ModelServices(gateway, gateway, gate, meter, tasks, redactor, routing, patterns, closers)
+    return ModelServices(gateway, gateway, gate, meter, tasks, redactor, routing, patterns, closers, cohorts)
 
 
 @dataclass(frozen=True, slots=True)

@@ -201,7 +201,7 @@ class TurnRunner:
             gate=models.gate,
             redactor=models.redactor(),
             patterns=patterns,
-            routing=models.routing,
+            routing=models.routing if models.cohorts is None else await models.cohorts.table(uow),
             registry=self._registry,
             services=self._services,
             temperature=self._prompt.front.temperature,
