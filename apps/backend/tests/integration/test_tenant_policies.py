@@ -338,6 +338,14 @@ def expected_grants(roles: SchemaSet) -> Grants:
             for role in (app, gateway, maintenance, roles.agent_state_role, roles.analytics_ro_role)
         },
         ("function", "outbox_due_tenants", app): ("EXECUTE",),
+        # The inbox pump runs as the app role (revision 0029); the checkpoint prune and erasure run as the
+        # maintenance role (revision 0037).
+        ("function", "inbox_due_tenants", app): ("EXECUTE",),
+        ("function", "inbox_purge_tenants", app): ("EXECUTE",),
+        ("function", "delete_checkpoint_thread", maintenance): ("EXECUTE",),
+        ("function", "prune_checkpoints", maintenance): ("EXECUTE",),
+        # The record group of a branch, for the writers of patient rows (revision 0034).
+        **{("function", "record_group_for", role): ("EXECUTE",) for role in (app, maintenance)},
         # Phase 1's two functions keep Postgres's default: they read no table.
         ("function", "format_appointment_ref", "PUBLIC"): ("EXECUTE",),
         ("function", "reject_audit_change", "PUBLIC"): ("EXECUTE",),
