@@ -17,6 +17,8 @@ from clinic.assistant.app.retention import prune_checkpoints
 from clinic.channels.app.delivery import release_held
 from clinic.channels.app.escalation import EmergencyEscalation
 from clinic.channels.app.inbox import HandoffSla
+from clinic.compliance.app.audit_chain import JOB_NAME as AUDIT_CHAIN_JOB
+from clinic.compliance.app.audit_chain import seal as seal_audit_chain
 from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
 from clinic.org.app.claims_recheck import recheck_published
 from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
@@ -55,6 +57,8 @@ def release_jobs(timers: Timers, payments: PaymentJobs) -> tuple[Job, ...]:
         Job("job_runs.purge", Daily(time(2, 30)), "compliance", OnPlatform(purge_runs), role="maintenance"),
         # Assistant checkpoints older than 30 days (E10-S08-T05, HLD RET-AI).
         Job("checkpoints.prune", Daily(time(2, 40)), "compliance", prune_checkpoints, role="maintenance"),
+        # The tenant's audit rows into its hash chain, by one sealer at a time (E02-S09-AC1).
+        Job(AUDIT_CHAIN_JOB, Every(minutes=1), "compliance", seal_audit_chain, role="maintenance"),
         # Payment holds, link cancels, the status poll and gateway tokens (E19).
         *payments.jobs,
         timers.job,
