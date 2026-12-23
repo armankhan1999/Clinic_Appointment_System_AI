@@ -233,10 +233,11 @@ class GeminiGateway:
             task_type="RETRIEVAL_QUERY" if task == "query" else "RETRIEVAL_DOCUMENT",
             output_dimensionality=EMBEDDING_DIMENSIONS,
         )
+        contents: list[types.ContentUnion] = [*texts]
         try:
             async with asyncio.timeout(EMBED_TIMEOUT_S):
                 response = await self._client.aio.models.embed_content(
-                    model=EMBEDDING_MODEL, contents=list(texts), config=config
+                    model=EMBEDDING_MODEL, contents=contents, config=config
                 )
         except Exception as exc:  # the caller searches by text alone; cancellation still propagates
             failure = _failure(exc)

@@ -327,6 +327,14 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/tenant/texts",
     "POST /api/v1/tenant/texts",
     "POST /api/v1/tenant/texts/{text_id}/approve",
+    # E02-S01: privacy settings (notice wording, retention periods, privacy contacts)
+    "GET /api/v1/consent-notices",
+    "POST /api/v1/consent-notices",
+    "POST /api/v1/consent-notices/{notice_id}/publish",
+    "GET /api/v1/retention-policies",
+    "PUT /api/v1/retention-policies",
+    "GET /api/v1/privacy-contacts",
+    "PUT /api/v1/privacy-contacts",
 }
 
 

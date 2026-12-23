@@ -2,7 +2,7 @@
 
 Notice wording and retention belong to the DPO (`consent_notices.manage`, `retention.manage`), contacts to
 the DPO and the chain admin (`privacy_contacts.manage`); every staff member may read the contacts. Publishing
-wording and changing retention need a fresh sign-in.
+wording, changing retention and changing the contacts need a fresh sign-in.
 """
 
 from datetime import datetime
@@ -78,7 +78,7 @@ def notice_out(view: NoticeView) -> NoticeOut:
 
 
 class PolicyIn(RequestBody):
-    data_category: str = Field(pattern=r"^[a-z0-9_]{1,40}$")
+    data_category: str = Field(max_length=40, pattern=r"^[a-z0-9_]{1,40}$")
     period_days: int = Field(ge=1, le=36_500)
     action: RetentionAction = "delete"
 
@@ -121,7 +121,7 @@ def policies_out(view: PoliciesView) -> PoliciesOut:
 class ContactIn(RequestBody):
     name: PlainText = Field(min_length=1, max_length=120)
     email: PlainText = Field(min_length=3, max_length=MAX_EMAIL_LENGTH)
-    phone: str | None = Field(default=None, pattern=r"^\+[1-9][0-9]{6,14}$")
+    phone: str | None = Field(default=None, max_length=16, pattern=r"^\+[1-9][0-9]{6,14}$")
     is_public: bool = True
 
 
