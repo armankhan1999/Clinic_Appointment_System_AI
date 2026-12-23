@@ -8,20 +8,15 @@ English text, so a translation can never change a phone number or a time.
 
 from __future__ import annotations
 
-import re
-import unicodedata
-from collections import Counter
 from collections.abc import Sequence
 from typing import Final
 
 from clinic.assistant.contracts import AiTask, AiTaskInput, AiTasks
 from clinic.assistant.prompts.registry import load_prompt
-from clinic.platform.app.texts import placeholders
+from clinic.platform.domain.texts import numbers, placeholders
 
 PROMPT_KEY: Final = "translation_draft"
 PROMPT_VERSION: Final = 1
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")  # as platform.app.texts.placeholders reads them
-_NUMBER = re.compile(r"\d+(?:[:.]\d+)*")  # 108, 10:30 or 4.5; grouping commas are dropped first
 # The language and script each target is drafted in; only the hospital's enabled languages are asked for.
 TARGETS: Final = {
     "hi": "Hindi, in Devanagari script",
@@ -37,20 +32,12 @@ TARGETS: Final = {
 }
 
 
-def _numbers(text: str) -> Counter[str]:
-    """The numbers of a text in ASCII digits: a draft may write ४ for 4, never another number."""
-    plain = "".join(
-        str(unicodedata.digit(c)) if c.isdigit() else c for c in _PLACEHOLDER.sub(" ", text)
-    ).replace(",", "")
-    return Counter(_NUMBER.findall(plain))
-
-
 def same_facts(draft: str, evidence: Sequence[str]) -> bool:
     """Grounding for a translation: the draft keeps the English text's placeholders, numbers and times."""
     if len(evidence) != 1:
         return False
     [english] = evidence
-    return placeholders(draft) == placeholders(english) and _numbers(draft) == _numbers(english)
+    return placeholders(draft) == placeholders(english) and numbers(draft) == numbers(english)
 
 
 def translation_draft_task() -> AiTask:

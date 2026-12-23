@@ -21,6 +21,7 @@ import structlog
 from sqlalchemy import DateTime, func, literal, select
 
 from clinic.assistant.contracts import AiGate
+from clinic.assistant.domain.errors import LanguageNotCertified
 from clinic.assistant.domain.settings import (
     SECTION,
     AssistantSettings,
@@ -31,6 +32,7 @@ from clinic.assistant.domain.settings import (
     require_number_to_enable,
     section_doc,
     section_of,
+    uncertified,
 )
 from clinic.assistant.infra.ai_state import runtime_query, set_ai_enabled
 from clinic.assistant.infra.models import AgentRun, AiUsage
@@ -126,9 +128,14 @@ class AssistantAdmin:
             if row.version != expected_version:
                 raise PreconditionFailed()
             before = section_of(row.settings_doc)
-            if languages is not None and added_regional(before.languages, languages):
-                # Checked before any write; the answer may come from a second connection.
+            if languages is not None and (added := added_regional(before.languages, languages)):
+                # Checked before any write; the answer may come from a second connection. The plan first
+                # (403), then the language's evaluation (409, E10-S06-AC2, AC3).
                 await self._entitlements.require(REGIONAL_LANGUAGES)
+                if missing := uncertified(added):
+                    raise LanguageNotCertified(
+                        f"{', '.join(missing)} cannot be turned on until its evaluation has passed."
+                    )
             after = AssistantSettings(
                 enabled=before.enabled if patch.enabled is None else patch.enabled,
                 languages=before.languages if languages is None else languages,

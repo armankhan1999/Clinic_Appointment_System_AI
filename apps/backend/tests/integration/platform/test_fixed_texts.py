@@ -118,6 +118,13 @@ async def test_a_new_english_text_retires_the_approved_hindi_and_keeps_its_place
 
     with pytest.raises(ValidationProblem):
         await texts.propose(asha, "emergency", "en", "Please call the casualty desk now.", ORIGIN)
+    for dropped in ("Call {number} or 108 now.", "Call {number}, 1080 or 112 now."):  # 112, then 108
+        with pytest.raises(ValidationProblem) as refused:
+            await texts.propose(asha, "emergency", "en", dropped, ORIGIN)
+        assert refused.value.extensions["errors"][0]["code"] == "numbers"
+    kept = await texts.propose(asha, "emergency", "hi", "अभी {number}, १०८ या ११२ पर कॉल करें।", ORIGIN)
+    assert kept.translation is not None
+    assert kept.translation.draft is not None
     hindi = (await texts.propose(asha, "handoff", "hi", "धन्यवाद, हम जल्द जवाब देंगे।", ORIGIN)).translation
     assert hindi is not None
     assert hindi.draft is not None
@@ -145,3 +152,67 @@ class _Audit:
 
 def _catalogue() -> Catalogue:
     return fixed_text_catalogue()
+
+
+async def test_only_a_message_in_a_language_not_offered_gets_the_list_of_languages(
+    chat: tuple[World, uuid.UUID],
+) -> None:
+    w, conversation = chat
+    await enable_assistant(w)
+    texts = FixedTexts(w.factory, _Audit(), _catalogue(), None, enabled)
+    asha, ravi = staff("asha"), staff("ravi")
+    # A hospital's own wording of the offer line is a text like any other: it never triggers the offer.
+    worded = (await texts.propose(asha, "languages_offered", "en", "We speak: {languages}.", ORIGIN)).english
+    assert worded.draft is not None
+    await texts.approve(ravi, worded.draft.id, ORIGIN, worded.draft.version)
+    turns = runner(w, Script(), Gate("ai_off"))
+
+    await handle(w, turns, await inbound(w, conversation, "I need to see a doctor tomorrow"))
+    await handle(w, turns, await inbound(w, conversation, "நாளை மருத்துவரை பார்க்க வேண்டும்"))
+
+    menu = _catalogue().texts["en"]["menu"]
+    assert await replies(w, conversation) == [menu, f"We speak: English, हिन्दी.\n\n{menu}"]
+
+
+class _Recorded(_Audit):
+    def __init__(self) -> None:
+        self.steps: list[tuple[str, str]] = []
+
+    def write(self, session: AsyncSession, entry: AuditEntry) -> None:
+        self.steps.append((str(entry.args["step"]), str(entry.args["locale"])))
+
+
+async def test_a_machine_draft_never_replaces_a_draft_a_person_wrote_while_it_ran(
+    chat: tuple[World, uuid.UUID],
+) -> None:
+    w, _ = chat
+    asha, ravi = staff("asha"), staff("ravi")
+    audit = _Recorded()
+    texts: FixedTexts
+
+    async def slow_translator(english: str, locale: str) -> str | None:
+        await texts.propose(asha, "handoff", locale, "धन्यवाद, कर्मचारी जल्द जवाब देंगे।", ORIGIN)
+        return HINDI
+
+    texts = FixedTexts(w.factory, audit, _catalogue(), Translator(), enabled)
+    menu = (await texts.propose(asha, "menu", "en", ENGLISH, ORIGIN)).english.draft
+    assert menu is not None
+    assert (await texts.approve(ravi, menu.id, ORIGIN, menu.version)).translations == {"hi": "drafted"}
+    assert ("machine_draft", "hi") in audit.steps  # the stored draft is audited
+
+    texts = FixedTexts(w.factory, audit, _catalogue(), slow_translator, enabled)
+    proposed = await texts.propose(ravi, "handoff", "en", "Thank you, we will reply soon.", ORIGIN)
+    handoff = proposed.english.draft
+    assert handoff is not None
+    approved = await texts.approve(asha, handoff.id, ORIGIN, handoff.version)
+
+    assert approved.translations == {"hi": "skipped"}
+    async with UnitOfWork(w.factory, current_tenant()) as uow:
+        rows = (
+            await uow.session.execute(
+                select(TranslationString.locale, TranslationString.status).where(
+                    TranslationString.message_key == "handoff"
+                )
+            )
+        ).all()
+    assert sorted(rows) == [("en", "approved"), ("hi", "draft")]

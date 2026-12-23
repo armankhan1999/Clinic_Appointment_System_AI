@@ -403,6 +403,12 @@ class LanguageChoice:
     offer: tuple[str, ...]  # the enabled languages to offer: the patient wrote in one the hospital has not
 
 
+def chat_default(default: str, enabled: Sequence[str]) -> str:
+    """The hospital's default language for chat replies: only a language the assistant has turned on, so a
+    regional default set for the patient app never makes the model reply in an uncertified language."""
+    return default if default.split("-")[0] in enabled else "en"
+
+
 def reply_language(current: str | None, text: str, *, enabled: Sequence[str], default: str) -> LanguageChoice:
     """The language of the reply to `text`. `enabled` and `default` are the hospital's language codes (`hi`
     covers Hindi in either script)."""

@@ -29,10 +29,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from clinic.agent.tools import AgentServices, ToolRegistry
-from clinic.assistant.app.locale import reply_instruction, reply_language
+from clinic.assistant.app.locale import chat_default, reply_instruction, reply_language
 from clinic.assistant.domain.settings import section_of
 from clinic.assistant.graph.nodes import (
-    OFFER_KEY,
     ROUTE_NAMES,
     TurnContext,
     languages_offer,
@@ -144,16 +143,17 @@ class TurnRunner:
                 owner = "staff_owned" if not conversation.ai_active else "assistant_off"
                 await self._finish(uow, run_id, conversation.id, "completed", owner, started=now)
                 return
-            choice = reply_language(
-                conversation.locale, text, enabled=assistant.languages, default=view.default_language
-            )
+            default = chat_default(view.default_language, assistant.languages)
+            choice = reply_language(conversation.locale, text, enabled=assistant.languages, default=default)
             if conversation.locale != choice.locale:
                 conversation.locale = choice.locale
             language = choice.locale.split("-")[0]
             texts = await served_texts(session, language)
-            if choice.offer:  # written in a language the hospital does not offer (E10-S06-AC4)
-                texts = {**texts, OFFER_KEY: languages_offer(choice.offer, language, texts)}
-            await self._turn(uow, run_id, conversation, thread, text, action, choice.locale, texts, view, now)
+            # Written in a language the hospital does not offer: say which it does (E10-S06-AC4).
+            offer = languages_offer(choice.offer, language, texts) if choice.offer else None
+            await self._turn(
+                uow, run_id, conversation, thread, text, action, choice.locale, texts, offer, view, now
+            )
 
     async def _turn(
         self,
@@ -165,6 +165,7 @@ class TurnRunner:
         action: object,
         locale: str,
         texts: Mapping[str, str],
+        offer: str | None,
         view: Any,
         now: datetime,
     ) -> None:
@@ -172,6 +173,7 @@ class TurnRunner:
         models = self._models
         if models.gateway is None:
             menu = text_for("menu", language, texts)
+            menu = menu if offer is None else f"{offer}\n\n{menu}"
             await self._reply(uow, conversation, menu, staff_button(language, texts))
             await self._finish(uow, run_id, conversation.id, "completed", "not_configured", started=now)
             return
@@ -215,8 +217,8 @@ class TurnRunner:
         for record in turn.usage:
             models.meter.record(uow, record)
         reply = turn.reply or text_for("fallback", language, texts)
-        if OFFER_KEY in texts:
-            reply = f"{texts[OFFER_KEY]}\n\n{reply}"
+        if offer is not None:
+            reply = f"{offer}\n\n{reply}"
         await self._reply(uow, conversation, reply, state.get("buttons") or [])
         if turn.handoff_reason is not None:
             await open_handoff(

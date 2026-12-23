@@ -386,6 +386,7 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
         return _fixed("fallback", turn, guard="ungrounded")
     if not script_checked(turn.reply_locale, restored):
         log.warning("reply_language_mismatch", locale=turn.reply_locale)
+        turn.handoff_reason = "agent_failed"  # the fallback promises a person
         return _fixed("fallback", turn, guard="language")
     turn.reply = restored
     if turn.citations:  # the source is rendered by code, never left to the model (E10-S04-AC1)

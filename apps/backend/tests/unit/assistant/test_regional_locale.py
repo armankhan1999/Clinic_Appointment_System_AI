@@ -3,7 +3,7 @@ language the hospital has not enabled."""
 
 import pytest
 
-from clinic.assistant.app.locale import detect, reply_language, reply_matches
+from clinic.assistant.app.locale import chat_default, detect, reply_language, reply_matches
 
 WITH_MARATHI = ("en", "hi", "mr")
 
@@ -59,3 +59,17 @@ def test_a_marathi_reply_is_checked_against_hindi_in_the_same_script() -> None:
     assert not reply_matches("mr", "कल सुबह दस बजे डॉ. मेहता उपलब्ध हैं।")
     assert reply_matches("ta", "நாளை காலை மருத்துவர் இருக்கிறார்")
     assert not reply_matches("ta", "The doctor is available tomorrow")
+
+
+@pytest.mark.parametrize(
+    ("default", "enabled", "chat"),
+    [
+        ("hi", ("en", "hi"), "hi"),
+        ("mr", ("en", "hi"), "en"),  # a Marathi default for the patient app; chat has not turned Marathi on
+        ("mr", WITH_MARATHI, "mr"),
+    ],
+)
+def test_the_chat_default_is_one_of_the_assistants_languages(
+    default: str, enabled: tuple[str, ...], chat: str
+) -> None:
+    assert chat_default(default, enabled) == chat

@@ -307,6 +307,10 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/answers/{answer_id}/versions",
     "POST /api/v1/answers/{answer_id}/approve-change",
     "DELETE /api/v1/answers/{answer_id}/change",
+    # E10-S05-T02: a hospital's own wording of the fixed texts, per language, approved by a second person
+    "GET /api/v1/tenant/texts",
+    "POST /api/v1/tenant/texts",
+    "POST /api/v1/tenant/texts/{text_id}/approve",
 }
 
 

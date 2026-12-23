@@ -115,14 +115,15 @@ ENGLISH_REPLY = "Our hospital is open from morning to evening and you can book a
 
 
 @pytest.mark.parametrize(
-    ("replies", "sent", "guard"),
+    ("replies", "sent", "guard", "handoff"),
     [
-        ((ENGLISH_REPLY, HINDI_REPLY), HINDI_REPLY, None),
-        ((ENGLISH_REPLY, ENGLISH_REPLY), text_for("fallback", "hi"), "language"),
+        ((ENGLISH_REPLY, HINDI_REPLY), HINDI_REPLY, None, None),
+        # The fallback says a member of staff will reply, so the chat is handed to staff.
+        ((ENGLISH_REPLY, ENGLISH_REPLY), text_for("fallback", "hi"), "language", "agent_failed"),
     ],
 )
 async def test_a_reply_in_another_language_is_asked_for_once_more_then_replaced(
-    replies: tuple[str, str], sent: str, guard: str | None
+    replies: tuple[str, str], sent: str, guard: str | None, handoff: str | None
 ) -> None:
     gateway = Script(*(ModelMessage(reply) for reply in replies))
     ctx = turn(gateway, Gate(), TENANT_A, uuid.uuid7())
@@ -130,7 +131,7 @@ async def test_a_reply_in_another_language_is_asked_for_once_more_then_replaced(
 
     state = await run(build_graph(InMemorySaver()), ctx, text="क्या अस्पताल खुला है?")
 
-    assert (state["reply"], state["guard"]) == (sent, guard)
+    assert (state["reply"], state["guard"], ctx.handoff_reason) == (sent, guard, handoff)
     assert len(gateway.requests) == 2
     assert "Hindi in Devanagari script only" in gateway.requests[1].system
     assert "only" not in gateway.requests[0].system

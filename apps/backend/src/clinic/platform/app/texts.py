@@ -19,11 +19,9 @@ Nothing a model wrote is ever served: `served_texts` reads approved rows only.
 from __future__ import annotations
 
 import asyncio
-import re
 import uuid
-from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, Literal
 
@@ -34,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.knowledge.domain.errors import SegregationOfDuties
+from clinic.platform.domain.texts import has_hidden_characters, names_numbers, placeholders
 from clinic.platform.infra.models import TranslationString
 from clinic.services.availability import utc_now
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -49,9 +48,10 @@ ENGLISH: Final = "en"
 AUDIT_ACTION: Final = "settings.texts.updated"
 OPEN: Final = ("draft", "machine_draft")
 MAX_TEXT_CHARS: Final = 2000
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 
 type Source = Literal["product", "hospital", "english_stand_in"]
+# What became of the machine draft of one language after an English text was approved.
+type DraftOutcome = Literal["drafted", "unavailable", "skipped"]
 # A draft in `locale` of an approved English text, or None when the model gave none.
 type Drafter = Callable[[str, str], Awaitable[str | None]]
 
@@ -61,6 +61,8 @@ class Catalogue:
     """The product's approved fixed texts: locale -> key -> text. English holds every key."""
 
     texts: Mapping[str, Mapping[str, str]]
+    # Numbers a wording of the key must name, such as 108 and 112 in the emergency reply (safety-critical).
+    required_numbers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -68,6 +70,16 @@ class Catalogue:
 
     def default(self, key: str, locale: str) -> str | None:
         return self.texts.get(locale, {}).get(key)
+
+    def keeps_rules(self, key: str, wording: str) -> bool:
+        """The English default's placeholders once each, and every number the key must name."""
+        default = self.default(key, ENGLISH)
+        return (
+            default is not None
+            and not has_hidden_characters(wording)
+            and placeholders(wording) == placeholders(default)
+            and names_numbers(wording, self.required_numbers.get(key, ()))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +116,7 @@ class TextView:
 @dataclass(frozen=True, slots=True)
 class Approved:
     view: TextView
-    translations: Mapping[str, Literal["drafted", "unavailable"]]  # locale -> machine draft outcome
+    translations: Mapping[str, DraftOutcome]  # locale -> machine draft outcome
 
 
 async def served_texts(session: AsyncSession, locale: str) -> dict[str, str]:
@@ -125,11 +137,6 @@ async def served_texts(session: AsyncSession, locale: str) -> dict[str, str]:
     english = {key: text for key, found, text in rows if found == ENGLISH}
     own = {key: text for key, found, text in rows if found == locale}
     return {**english, **own}
-
-
-def placeholders(text: str) -> Counter[str]:
-    """`{number}`, `{doctor}`: filled in by code when the text is sent, so every wording keeps them."""
-    return Counter(_PLACEHOLDER.findall(text))
 
 
 def _placeholders(text: str) -> list[str]:
@@ -164,13 +171,8 @@ class FixedTexts:
         self, principal: StaffPrincipal, key: str, locale: str, text: str, origin: Origin
     ) -> TextView:
         principal.access.authorize(Permission.TENANT_TEXTS_WRITE, HOSPITAL)
-        default = self._catalogue.default(key, ENGLISH)
-        if default is None:
-            raise _invalid("/key", "unknown", "There is no fixed text with this key.")
         wording = text.strip()
-        if _placeholders(wording) != _placeholders(default):
-            names = ", ".join(_placeholders(default)) or "none"
-            raise _invalid("/text", "placeholders", f"Keep each placeholder once, as in English: {names}.")
+        self._check(key, wording)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             if locale not in {ENGLISH, *await self._languages(uow)}:
                 raise _invalid("/locale", "not_enabled", "Turn this language on for the assistant first.")
@@ -204,6 +206,7 @@ class FixedTexts:
                 raise Conflict("This text is not waiting for approval.")
             if draft.created_by == principal.user_id:
                 raise SegregationOfDuties("Someone other than its author must approve this text.")
+            self._check(draft.message_key, draft.text_value)  # rules may have tightened since the draft
             key, locale = draft.message_key, draft.locale
             # A new English text retires every translation and translation draft: they say the old English.
             await _retire(uow.session, key, None if locale == ENGLISH else [locale])
@@ -211,32 +214,71 @@ class FixedTexts:
             draft.status, draft.approved_by, draft.approved_at = "approved", principal.user_id, self._clock()
             draft.updated_by, draft.version = principal.user_id, draft.version + 1
             self._write_audit(uow, draft, origin, step="approve")
-            english, others = draft.text_value, [x for x in await self._languages(uow) if x != ENGLISH]
+            english = (draft.id, draft.version, draft.text_value)
+            others = [x for x in await self._languages(uow) if x != ENGLISH]
         drafted = others if locale == ENGLISH else []
-        results = await asyncio.gather(*(self._machine_draft(key, other, english) for other in drafted))
+        results = await asyncio.gather(
+            *(self._machine_draft(key, other, english, origin) for other in drafted)
+        )
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             rows = await _rows(uow.session, {ENGLISH, locale})
         log.info("fixed_text_approved", key=key, locale=locale, machine_drafts=len(drafted))
         return Approved(self._view(key, locale, rows, principal), dict(zip(drafted, results, strict=True)))
 
-    async def _machine_draft(self, key: str, locale: str, english: str) -> Literal["drafted", "unavailable"]:
-        """A model's draft, stored for a person to approve; it is never served before that (AC3)."""
+    async def _machine_draft(
+        self, key: str, locale: str, english: tuple[uuid.UUID, int, str], origin: Origin
+    ) -> DraftOutcome:
+        """A model's draft of the approved English text, stored for a person to approve; it is never served
+        before that (AC3). The model runs outside any transaction, so the draft is stored only if that
+        English text is still the approved one, and never over a draft a person wrote meanwhile."""
         if self._drafter is None:
             return "unavailable"
+        english_id, english_version, english_text = english
         try:
-            text = await self._drafter(english, locale)
+            text = await self._drafter(english_text, locale)
         except ValueError:  # a language the model does not draft
             return "unavailable"
-        if text is None or not 0 < len(text) <= MAX_TEXT_CHARS:
+        if text is None or not 0 < len(text) <= MAX_TEXT_CHARS or not self._catalogue.keeps_rules(key, text):
             return "unavailable"
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
-            await _drop_open(uow.session, key, locale)
-            uow.session.add(
-                TranslationString(
-                    kind=KIND, message_key=key, locale=locale, text_value=text, status="machine_draft"
+            source = await uow.session.scalar(
+                select(TranslationString).where(TranslationString.id == english_id).with_for_update()
+            )
+            if source is None or (source.status, source.version) != ("approved", english_version):
+                log.info("machine_draft_skipped", key=key, locale=locale, reason="english_changed")
+                return "skipped"
+            staff_draft = await uow.session.scalar(
+                select(TranslationString.id).where(
+                    TranslationString.kind == KIND,
+                    TranslationString.message_key == key,
+                    TranslationString.locale == locale,
+                    TranslationString.status == "draft",
                 )
             )
+            if staff_draft is not None:
+                log.info("machine_draft_skipped", key=key, locale=locale, reason="staff_draft_open")
+                return "skipped"
+            await _drop_open(uow.session, key, locale, statuses=("machine_draft",))
+            row = TranslationString(
+                kind=KIND, message_key=key, locale=locale, text_value=text, status="machine_draft"
+            )
+            uow.session.add(row)
+            await uow.session.flush()
+            self._write_audit(uow, row, origin, step="machine_draft")
         return "drafted"
+
+    def _check(self, key: str, wording: str) -> None:
+        default = self._catalogue.default(key, ENGLISH)
+        if default is None:
+            raise _invalid("/key", "unknown", "There is no fixed text with this key.")
+        if has_hidden_characters(wording):
+            raise _invalid("/text", "characters", "Remove the invisible or blank-looking characters.")
+        if _placeholders(wording) != _placeholders(default):
+            names = ", ".join(_placeholders(default)) or "none"
+            raise _invalid("/text", "placeholders", f"Keep each placeholder once, as in English: {names}.")
+        required = self._catalogue.required_numbers.get(key, ())
+        if required and not names_numbers(wording, required):
+            raise _invalid("/text", "numbers", f"This text must name {' and '.join(required)}.")
 
     def _view(
         self, key: str, locale: str, rows: Sequence[TranslationString], principal: StaffPrincipal
@@ -309,13 +351,18 @@ async def _rows(session: AsyncSession, locales: set[str]) -> Sequence[Translatio
 
 
 async def _drop_open(
-    session: AsyncSession, key: str, locale: str | None, *, keep: uuid.UUID | None = None
+    session: AsyncSession,
+    key: str,
+    locale: str | None,
+    *,
+    keep: uuid.UUID | None = None,
+    statuses: Sequence[str] = OPEN,
 ) -> None:
     """Retire the open drafts of `key` in `locale` (every locale when None): a newer text replaces them."""
     statement = update(TranslationString).where(
         TranslationString.kind == KIND,
         TranslationString.message_key == key,
-        TranslationString.status.in_(OPEN),
+        TranslationString.status.in_(statuses),
     )
     if locale is not None:
         statement = statement.where(TranslationString.locale == locale)

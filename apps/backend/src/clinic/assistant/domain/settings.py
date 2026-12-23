@@ -11,6 +11,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
+from types import MappingProxyType
 from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -31,6 +32,10 @@ ENGLISH: Final = "en"
 BASE_LANGUAGES: Final[tuple[Language, ...]] = ("en", "hi")
 REGIONAL_LANGUAGES: Final[tuple[Language, ...]] = ("mr", "ta", "te", "bn", "kn", "gu")
 LANGUAGES: Final[tuple[Language, ...]] = BASE_LANGUAGES + REGIONAL_LANGUAGES
+# The regional languages whose evaluation subset passed (E10-S06-AC2), each with the run that certified it.
+# The backend LLD's languages gate: at least 40 scenarios in the language, passing within 5 points of the
+# English subset. None has passed yet.
+CERTIFIED_LANGUAGES: Final[Mapping[Language, str]] = MappingProxyType({})
 
 MAX_PHRASES: Final = 100
 # What a person may type around the digits of a phone number; the stored number keeps the digits and a
@@ -203,6 +208,10 @@ def checked_languages(values: Sequence[str]) -> tuple[Language, ...]:
             "English must stay on.",
         )
     return tuple(language for language in LANGUAGES for value in values if value == language)
+
+
+def uncertified(languages: Iterable[Language]) -> tuple[Language, ...]:
+    return tuple(language for language in languages if language not in CERTIFIED_LANGUAGES)
 
 
 def added_regional(current: Iterable[str], new: Iterable[str]) -> tuple[Language, ...]:

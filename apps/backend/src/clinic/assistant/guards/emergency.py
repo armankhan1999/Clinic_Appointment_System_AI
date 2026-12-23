@@ -10,6 +10,8 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Final
 
+from clinic.platform.domain.texts import names_numbers
+
 _APOSTROPHES = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
 # Punctuation, symbols, separators and control characters split words. Letters and combining marks in
 # any script are kept, so phrases configured in Hindi or other languages still match.
@@ -68,7 +70,12 @@ def emergency_reply(casualty_number: str, language: str, hospital: Mapping[str, 
     """The approved emergency text with the branch's casualty number, in the conversation's language when
     an approved text exists in it, else in English. `hospital` holds the hospital's approved wordings, each
     with the `{number}` placeholder (platform.app.texts checks it)."""
-    template = (hospital or {}).get(EMERGENCY_KEY) or _REPLIES.get(language, _REPLIES["en"])
+    product = _REPLIES.get(language, _REPLIES["en"])
+    template = (hospital or {}).get(EMERGENCY_KEY) or product
+    # A second guard behind the approval checks: a wording without the casualty desk or a national number
+    # is never sent; the product's text is.
+    if "{number}" not in template or not names_numbers(template, NATIONAL_NUMBERS):
+        template = product
     return template.replace("{number}", casualty_number)
 
 

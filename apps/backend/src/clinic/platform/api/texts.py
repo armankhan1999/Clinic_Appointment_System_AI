@@ -29,7 +29,7 @@ router = APIRouter(tags=["texts"], route_class=StrictRoute)
 TextsReader = Annotated[StaffPrincipal, requires(Permission.TENANT_TEXTS_READ)]
 TextsWriter = Annotated[StaffPrincipal, requires(Permission.TENANT_TEXTS_WRITE)]
 TextsApprover = Annotated[StaffPrincipal, requires(Permission.TENANT_TEXTS_APPROVE)]
-MessageKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+MessageKey = Annotated[str, Field(max_length=64, pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 
 
 def text_services(request: Request) -> FixedTexts:
@@ -67,7 +67,7 @@ class TextsOut(RequestBody):
 
 class ApprovedOut(RequestBody):
     item: TextOut
-    machine_drafts: dict[str, Literal["drafted", "unavailable"]]
+    machine_drafts: dict[str, Literal["drafted", "unavailable", "skipped"]]
 
 
 class TextsParams(QueryParams):

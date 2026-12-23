@@ -32,7 +32,7 @@ from clinic.assistant.domain.settings import section_of
 from clinic.assistant.graph.nodes import TEXTS
 from clinic.assistant.graph.subgraphs import SUBGRAPHS, Route, entitled_routes
 from clinic.assistant.graph.supervisor import build_graph
-from clinic.assistant.guards.emergency import EMERGENCY_KEY, emergency_texts
+from clinic.assistant.guards.emergency import EMERGENCY_KEY, NATIONAL_NUMBERS, emergency_texts
 from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
 from clinic.assistant.infra.checkpointer import build_checkpointer
@@ -149,7 +149,10 @@ def staff_assistant(
 def fixed_text_catalogue() -> Catalogue:
     """The product's approved fixed texts that a hospital may word its own way (E10-S05-T02)."""
     emergency = emergency_texts()
-    return Catalogue({locale: {**texts, EMERGENCY_KEY: emergency[locale]} for locale, texts in TEXTS.items()})
+    return Catalogue(
+        {locale: {**texts, EMERGENCY_KEY: emergency[locale]} for locale, texts in TEXTS.items()},
+        required_numbers={EMERGENCY_KEY: NATIONAL_NUMBERS},
+    )
 
 
 def _drafter(tasks: AiTasks) -> Drafter:
