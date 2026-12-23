@@ -79,6 +79,7 @@ const draftSchema = z.object({ id: z.string(), text: z.string(), by_you: z.boole
 export const answerSchema = z.object({
   id: z.string(),
   topic: z.string(),
+  aliases: z.array(z.string()),
   locale: z.string(),
   branch_id: z.string().nullable(),
   text: z.string(),

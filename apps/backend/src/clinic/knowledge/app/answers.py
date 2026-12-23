@@ -20,7 +20,7 @@ Every step is audited as `settings.assistant.updated` with hashes of the values 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -37,6 +37,7 @@ from clinic.knowledge.domain.errors import AnswerApprovalRequired, SegregationOf
 from clinic.platform.infra.models import TranslationString
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
+from clinic.services.faq import normalise_name
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import Conflict, NotFound, PreconditionFailed
 from clinic.shared.origin import Origin
@@ -65,6 +66,7 @@ class DraftView:
 class AnswerView:
     id: uuid.UUID
     topic: str
+    aliases: tuple[str, ...]
     locale: str
     branch_id: uuid.UUID | None
     text: str
@@ -129,6 +131,9 @@ class AnswerApprovals:
                     "This answer is new: approve or remove it before changing its text."
                 )
             draft = await stage_text_draft(uow.session, answer, text, principal.user_id)
+            answer.version += 1  # an approval under the old If-Match is refused: it saw other text
+            await uow.session.flush()
+            await uow.session.refresh(answer)
             self._write_audit(uow, answer, origin, step="draft", before=answer.answer, after=text)
             view = _view(answer, draft, principal)
         log.info("answer_draft_saved", answer_id=str(answer_id))
@@ -192,6 +197,7 @@ class AnswerApprovals:
                         status="retired",
                         created_by=answer.updated_by,
                         updated_by=principal.user_id,
+                        created_at=answer.updated_at,  # when patients first got it, so history stays in order
                     )
                 )
             await uow.session.flush()  # the partial unique index allows one approved row per answer
@@ -223,6 +229,10 @@ class AnswerApprovals:
             before, step = _structure(answer), "approve_change"
             if answer.status == "pending":
                 step = "approve_new"
+                if taken := await names_taken(
+                    uow.session, (answer.topic, *answer.aliases), except_id=answer.id
+                ):
+                    raise Conflict(f"Another answer already uses {', '.join(sorted(taken))}.")
                 uow.session.add(
                     TranslationString(
                         kind=KIND,
@@ -252,6 +262,8 @@ class AnswerApprovals:
                 await uow.session.delete(answer)
                 return
             elif change is not None:
+                if taken := await names_taken(uow.session, _names(change), except_id=answer.id):
+                    raise Conflict(f"Another answer already uses {', '.join(sorted(taken))}.")
                 if "topic" in change:
                     answer.topic = change["topic"]
                 if "aliases" in change:
@@ -364,6 +376,28 @@ def _structure(answer: ClinicInfo) -> dict[str, Any]:
     }
 
 
+def _names(change: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(name for name in (change.get("topic"), *change.get("aliases", ())) if name)
+
+
+async def names_taken(
+    session: AsyncSession, names: Iterable[str], *, except_id: uuid.UUID | None
+) -> set[str]:
+    """The given topics and aliases that another answer already uses, as served or as proposed, compared as
+    a patient's word is matched (services/faq.py): an alias may not take over another answer's name."""
+    wanted = {normalise_name(name): name for name in names}
+    rows = await session.execute(
+        select(ClinicInfo.id, ClinicInfo.topic, ClinicInfo.aliases, ClinicInfo.pending_change)
+    )
+    taken: set[str] = set()
+    for row in rows:
+        if row.id == except_id:
+            continue
+        others = {row.topic, *row.aliases, *_names(row.pending_change or {})}
+        taken |= {normalise_name(other) for other in others}
+    return {wanted[key] for key in wanted.keys() & taken}
+
+
 async def stage_text_draft(
     session: AsyncSession, answer: ClinicInfo, text: str, author: uuid.UUID
 ) -> TranslationString:
@@ -410,6 +444,7 @@ def _view(answer: ClinicInfo, draft: TranslationString | None, principal: StaffP
     return AnswerView(
         id=answer.id,
         topic=answer.topic,
+        aliases=tuple(answer.aliases),
         locale=answer.locale,
         branch_id=answer.branch_id,
         text=answer.answer,

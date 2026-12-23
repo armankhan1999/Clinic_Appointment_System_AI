@@ -26,7 +26,8 @@ from clinic.db.models import (
 from clinic.domain.results import ResultCode
 from clinic.identity.contracts import HOSPITAL, Permission, Place, StaffPrincipal, manages
 from clinic.identity.infra.staff_sessions import SqlStaffSessions
-from clinic.knowledge.app.answers import TOPIC_TAKEN, stage_text_draft
+from clinic.knowledge.app.answers import TOPIC_TAKEN, names_taken, stage_text_draft
+from clinic.knowledge.domain.errors import SegregationOfDuties
 from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
 from clinic.services.audit import AuditService
@@ -383,11 +384,11 @@ class AdminService:
     async def save_faq(
         self, principal: StaffPrincipal, entry_id: UUID | None, changes: dict[str, Any]
     ) -> ClinicInfo:
-        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
-        topic_taken = OperationRefusedError("CONFLICT", "Another entry already uses that topic.")
         """A new entry, or a change to an approved one, waits for someone other than its proposer before the
         assistant serves it (E10-S12-AC4): approved values stay served meanwhile. An entry never approved is
         not served, so its proposer edits it in place."""
+        principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
+        topic_taken = OperationRefusedError("CONFLICT", "Another entry already uses that topic.")
         async with tenant_session(self._session_factory) as session:
             if changes.get("topic") is not None:
                 clash = select(ClinicInfo.id).where(ClinicInfo.topic == changes["topic"])
@@ -395,6 +396,11 @@ class AdminService:
                     clash = clash.where(ClinicInfo.id != entry_id)
                 if await session.scalar(clash) is not None:
                     raise topic_taken
+            names = [name for name in (changes.get("topic"), *(changes.get("aliases") or ())) if name]
+            if taken := await names_taken(session, names, except_id=entry_id):
+                raise OperationRefusedError(
+                    "CONFLICT", f"Another entry already uses {', '.join(sorted(taken))}."
+                )
             if entry_id is None:
                 entry = ClinicInfo(
                     updated_by=principal.user_id, status="pending", proposed_by=principal.user_id, **changes
@@ -406,9 +412,14 @@ class AdminService:
                     raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
                 entry = found
                 if entry.status == "pending":
+                    # Only its proposer edits a new answer, so the approver is never one of its authors.
+                    if entry.proposed_by != principal.user_id:
+                        raise SegregationOfDuties(
+                            "Someone else proposed this new answer: approve or remove it, then add your own."
+                        )
                     for key, value in changes.items():
                         setattr(entry, key, value)
-                    entry.proposed_by = principal.user_id
+                    entry.version += 1  # an approval under the old If-Match is refused: it saw other text
                 else:
                     await _propose_change(session, entry, changes, principal.user_id)
                 entry.updated_by = principal.user_id
@@ -423,9 +434,9 @@ class AdminService:
             return entry
 
     async def delete_faq(self, principal: StaffPrincipal, entry_id: UUID) -> None:
+        """An entry never approved goes at once; deleting an approved one waits for a second person."""
         principal.access.authorize(Permission.ANSWERS_MANAGE, HOSPITAL)
         async with tenant_session(self._session_factory) as session:
-        """An entry never approved goes at once; deleting an approved one waits for a second person."""
             entry = await session.get(ClinicInfo, entry_id, with_for_update=True)
             if entry is None:
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "FAQ entry not found.")
@@ -683,6 +694,7 @@ async def _propose_change(
     """Changes to an approved answer wait: text as a draft version, topic and aliases in pending_change."""
     if changes.get("answer") is not None and changes["answer"] != entry.answer:
         await stage_text_draft(session, entry, changes["answer"], author)
+        entry.version += 1
     structural = {
         key: list(value) if key == "aliases" else value
         for key, value in changes.items()

@@ -22,8 +22,9 @@ from clinic.services.admin import AdminService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.faq import FaqEntry, FaqService
 from clinic.services.staff_auth import StaffAuthService
+from clinic.services.staff_ops import OperationRefusedError
 from clinic.shared.db import tenant_session
-from clinic.shared.errors import PreconditionFailed
+from clinic.shared.errors import Conflict, PreconditionFailed
 from clinic.shared.origin import Origin
 from clinic.shared.ports import AuditEntry
 from clinic.shared.tenancy import current_tenant
@@ -90,7 +91,8 @@ async def test_an_edit_is_used_only_after_someone_else_approves_it_and_the_old_t
 
     approved = await answers.approve(approver, entry.id, drafted.draft.id, ORIGIN, drafted.version)
 
-    assert (approved.text, approved.version, approved.draft) == (NEW, entry.version + 1, None)
+    # Proposing and approving each bump the version, so an If-Match from before either is refused.
+    assert (approved.text, approved.version, approved.draft) == (NEW, entry.version + 2, None)
     history = await answers.versions(approver, entry.id)
     assert [(v.status, v.text) for v in history] == [("approved", NEW), ("retired", OLD)]
     assert (history[0].created_by, history[0].approved_by) == (author.user_id, approver.user_id)
@@ -135,3 +137,63 @@ async def test_an_faq_entry_saved_through_the_phase_1_path_is_served_only_after_
     assert view.draft.text == NEW
     assert view.pending_change == {"delete": True}
     assert not view.proposed_by_you
+
+
+def admin_service(sessions: async_sessionmaker[AsyncSession]) -> AdminService:
+    auth = StaffAuthService(sessions, secret=bytes(32))
+    return AdminService(
+        sessions, ClinicSettingsService(sessions), auth, SqlStaffSessions(sessions, "platform")
+    )
+
+
+async def test_an_approval_under_an_if_match_from_before_the_last_edit_is_refused(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    admin, answers = admin_service(session_factory), AnswerApprovals(session_factory, KeptAudit())
+    asha, ravi = await staff(session_factory, "asha"), await staff(session_factory, "ravi")
+    saved = await admin.save_faq(asha, None, {"topic": "parking", "aliases": [], "answer": OLD})
+    seen_by_ravi = saved.version
+
+    edited = await admin.save_faq(asha, saved.id, {"answer": NEW})
+
+    assert edited.version == seen_by_ravi + 1
+    with pytest.raises(PreconditionFailed):
+        await answers.approve_change(ravi, saved.id, ORIGIN, seen_by_ravi)
+
+
+async def test_only_the_proposer_edits_a_new_answer_so_no_author_approves_it(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    admin = admin_service(session_factory)
+    asha, ravi = await staff(session_factory, "asha"), await staff(session_factory, "ravi")
+    saved = await admin.save_faq(asha, None, {"topic": "parking", "aliases": [], "answer": OLD})
+
+    with pytest.raises(SegregationOfDuties):
+        await admin.save_faq(ravi, saved.id, {"answer": NEW})
+
+    async with tenant_session(session_factory) as session:
+        row = await session.get(ClinicInfo, saved.id)
+        assert row is not None
+        assert (row.answer, row.proposed_by) == (OLD, asha.user_id)
+
+
+async def test_the_approver_sees_aliases_and_none_may_take_another_answers_name(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    admin, answers = admin_service(session_factory), AnswerApprovals(session_factory, KeptAudit())
+    asha, ravi = await staff(session_factory, "asha"), await staff(session_factory, "ravi")
+    entry = await an_answer(session_factory)  # parking, also "car park", approved
+
+    with pytest.raises(OperationRefusedError) as refused:
+        await admin.save_faq(asha, None, {"topic": "timings", "aliases": ["Car-Park"], "answer": "9 to 5."})
+    assert refused.value.code == "CONFLICT"
+
+    # Proposed while free; by the time it is approved another answer took the name.
+    await admin.save_faq(asha, entry.id, {"aliases": ["car park", "fees"]})
+    [view] = [v for v in await answers.list(ravi) if v.id == entry.id]
+    assert view.aliases == ("car park",)
+    assert view.pending_change == {"aliases": ["car park", "fees"]}
+    async with tenant_session(session_factory) as session:
+        session.add(ClinicInfo(topic="fees", aliases=[], answer="Ask reception."))
+    with pytest.raises(Conflict):
+        await answers.approve_change(ravi, entry.id, ORIGIN, view.version)

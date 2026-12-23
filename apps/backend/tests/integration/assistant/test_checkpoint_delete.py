@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from clinic.assistant.app.retention import CHECKPOINTS_KEPT, prune_checkpoints
+from clinic.assistant.app.retention import CHECKPOINTS_KEPT, delete_checkpoint_thread, prune_checkpoints
 from clinic.config import DbTarget, Settings
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.tenancy import TENANT_1_ID
@@ -103,9 +103,9 @@ async def test_erasure_deletes_one_thread_with_its_pending_writes_and_only_for_i
         await add(conn, theirs, NOW)
 
     async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
-        await uow.session.execute(text("SELECT delete_checkpoint_thread(:t)"), {"t": mine})
+        await delete_checkpoint_thread(uow.session, mine)
         # Another tenant's thread id is not visible to this tenant's call: nothing is deleted.
-        await uow.session.execute(text("SELECT delete_checkpoint_thread(:t)"), {"t": theirs})
+        await delete_checkpoint_thread(uow.session, theirs)
 
     assert await rows(migrator_engine, settings, TENANT_1_ID, mine) == (0, 0, 0)
     assert await rows(migrator_engine, settings, TENANT_B, theirs) == (1, 1, 1)
@@ -116,7 +116,7 @@ async def test_only_the_maintenance_role_may_call_the_delete_functions(
 ) -> None:
     async with test_engine.connect() as conn:
         try:
-            await conn.execute(text("SELECT prune_checkpoints('2000-01-01', 10)"))
+            await conn.execute(text(f"SELECT {settings.db_test_schema}.prune_checkpoints('2000-01-01', 10)"))
         except DBAPIError as exc:
             refused = getattr(exc.orig, "sqlstate", None)
         else:

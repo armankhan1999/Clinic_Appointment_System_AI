@@ -15,7 +15,8 @@ class FaqEntry:
     answer: str
 
 
-def _normalise(text: str) -> str:
+def normalise_name(text: str) -> str:
+    """How a patient's word is matched to a topic or alias; two names equal here are the same name."""
     return " ".join(text.casefold().replace("_", " ").replace("-", " ").split())
 
 
@@ -31,9 +32,9 @@ class FaqService:
 
     async def find(self, topic: str) -> FaqEntry | None:
         """Exact topic or alias match only (E5-S1-AC1); no fuzzy guessing (E5-S1-AC2)."""
-        wanted = _normalise(topic)
+        wanted = normalise_name(topic)
         for entry in await self._entries():
-            names = {_normalise(entry.topic), *(_normalise(alias) for alias in entry.aliases)}
+            names = {normalise_name(entry.topic), *(normalise_name(alias) for alias in entry.aliases)}
             if wanted in names:
                 return FaqEntry(entry.topic, entry.answer)
         return None

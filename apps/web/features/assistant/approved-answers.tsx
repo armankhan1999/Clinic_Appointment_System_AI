@@ -162,6 +162,9 @@ function AnswerCard({ answer }: { answer: ApprovedAnswer }) {
           </p>
         )}
         <p className="whitespace-pre-wrap">{answer.text}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Other names patients use: {answer.aliases.length ? answer.aliases.join(", ") : "none"}
+        </p>
       </div>
 
       {isNew || change ? (
@@ -172,8 +175,22 @@ function AnswerCard({ answer }: { answer: ApprovedAnswer }) {
             {answer.proposed_by_you ? " (proposed by you: someone else approves it)" : ""}
           </p>
           {change?.delete ? <p>Delete this answer.</p> : null}
-          {change?.topic ? <p>New topic: {change.topic}</p> : null}
-          {change?.aliases ? <p>Other names: {change.aliases.join(", ") || "none"}</p> : null}
+          {change?.topic ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+              <dt className="text-muted-foreground">Topic now</dt>
+              <dd>{answer.topic}</dd>
+              <dt className="text-muted-foreground">Proposed</dt>
+              <dd className="font-medium">{change.topic}</dd>
+            </dl>
+          ) : null}
+          {change?.aliases ? (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+              <dt className="text-muted-foreground">Other names now</dt>
+              <dd>{answer.aliases.join(", ") || "none"}</dd>
+              <dt className="text-muted-foreground">Proposed</dt>
+              <dd className="font-medium">{change.aliases.join(", ") || "none"}</dd>
+            </dl>
+          ) : null}
           {ownChange ? (
             <p role="alert" className="text-sm text-destructive">
               You proposed this, so another staff member must approve it.

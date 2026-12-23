@@ -45,6 +45,7 @@ class DraftOut(RequestBody):
 class AnswerOut(RequestBody):
     id: UUID
     topic: str
+    aliases: list[str]
     locale: str
     branch_id: UUID | None
     text: str
@@ -87,6 +88,7 @@ def answer_out(view: AnswerView) -> AnswerOut:
     return AnswerOut(
         id=view.id,
         topic=view.topic,
+        aliases=list(view.aliases),
         locale=view.locale,
         branch_id=view.branch_id,
         text=view.text,
