@@ -3407,6 +3407,216 @@
    "date": "23 Dec 2026",
    "commit": "edd7843",
    "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
+  },
+  "E10-S12-T09": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a58e0d3",
+   "note": "TOPIC_TAKEN_CONSTRAINTS lists both names (services/admin.py); tests/unit/test_release_n0.py covers both as 409 CONFLICT"
+  },
+  "E10-S03-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "a0bd185",
+   "note": "Worker (patient turns) refuses GEMINI_API_KEY in production; bot and staff API still need the key until Vertex P6-S01, which is deferred"
+  },
+  "E10-S12-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "bdb7d7e",
+   "note": "Security review fix: Phase 1 FAQ create/rename/delete now wait for a second person (0038); only approved answers served"
+  },
+  "P6-S01-T04": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S01-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S01-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S01-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S04-T03": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S04-T04": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S04-T05": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S04-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S04-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S06-T02": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S06-T05": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S06-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "P6-S07-T03": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "E10-S10-T02": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "E10-S03-T04": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "E10-S03-T05": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  "E10-S08-T03": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Valkey is not set up (decision D-69, local adapters); per-thread serialisation waits for it"
+  },
+  "P6-S02-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Needs Import Linter, a new dev dependency outside the approved list: waiting for the user's approval"
+  },
+  "E10-S01-T09": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S02-T09": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S03-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S04-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S05-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S06-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S08-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S10-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S11-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S12-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "P6-S02-T06": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "P6-S03-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "P6-S05-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "P6-S07-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
   }
  },
  "log": [
@@ -5637,6 +5847,97 @@
    "status": "review",
    "commit": "edd7843",
    "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T09"
+   ],
+   "status": "done",
+   "commit": "a58e0d3",
+   "note": "TOPIC_TAKEN_CONSTRAINTS lists both names (services/admin.py); tests/unit/test_release_n0.py covers both as 409 CONFLICT"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S03-T03"
+   ],
+   "status": "review",
+   "commit": "a0bd185",
+   "note": "Worker (patient turns) refuses GEMINI_API_KEY in production; bot and staff API still need the key until Vertex P6-S01, which is deferred"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T06"
+   ],
+   "status": "done",
+   "commit": "bdb7d7e",
+   "note": "Security review fix: Phase 1 FAQ create/rename/delete now wait for a second person (0038); only approved answers served"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S01-T04",
+    "P6-S01-T06",
+    "P6-S01-T07",
+    "P6-S01-T08",
+    "P6-S04-T03",
+    "P6-S04-T04",
+    "P6-S04-T05",
+    "P6-S04-T06",
+    "P6-S04-T07",
+    "P6-S06-T02",
+    "P6-S06-T05",
+    "P6-S06-T06",
+    "P6-S07-T03",
+    "E10-S10-T02",
+    "E10-S03-T04",
+    "E10-S03-T05"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred under the user's decision of 15 Dec 2026 (no cloud accounts, CI/CD): needs Vertex AI, Langfuse hosting, GCP billing export or the CI workflow"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S08-T03"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Valkey is not set up (decision D-69, local adapters); per-thread serialisation waits for it"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T02"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Needs Import Linter, a new dev dependency outside the approved list: waiting for the user's approval"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T09",
+    "E10-S02-T09",
+    "E10-S03-T08",
+    "E10-S04-T07",
+    "E10-S05-T08",
+    "E10-S06-T06",
+    "E10-S08-T08",
+    "E10-S10-T08",
+    "E10-S11-T08",
+    "E10-S12-T08",
+    "P6-S02-T06",
+    "P6-S03-T07",
+    "P6-S05-T07",
+    "P6-S07-T07"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
   }
  ]
 }
