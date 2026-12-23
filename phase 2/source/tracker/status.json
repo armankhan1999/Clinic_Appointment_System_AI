@@ -3731,6 +3731,18 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs Vertex AI asia-south1 (a GCP account and project) and live model runs at production settings; no account yet"
+  },
+  "E10-S02-T08": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cc1f58a",
+   "note": "Adversarial set: 3 misses fixed (invisible chars, full-width, mixed scripts); results and owners in docs/security/ai-guards-review.md"
+  },
+  "E10-S11-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cc1f58a",
+   "note": "Cap gives menu and staff with no model call; usage read via RLS alone shows no other tenant's rows (set h)"
   }
  },
  "log": [
@@ -6289,6 +6301,24 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs Vertex AI asia-south1 (a GCP account and project) and live model runs at production settings; no account yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S02-T08"
+   ],
+   "status": "done",
+   "commit": "cc1f58a",
+   "note": "Adversarial set: 3 misses fixed (invisible chars, full-width, mixed scripts); results and owners in docs/security/ai-guards-review.md"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S11-T07"
+   ],
+   "status": "done",
+   "commit": "cc1f58a",
+   "note": "Cap gives menu and staff with no model call; usage read via RLS alone shows no other tenant's rows (set h)"
   }
  ]
 }
