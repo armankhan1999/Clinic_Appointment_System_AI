@@ -90,6 +90,16 @@ plugins = ["pydantic.mypy"]
 mypy_path = ["src", "scripts", "migrations/tenant"]
 files = ["src", "tests", "migrations", "scripts"]
 
+# qrcode 8.3.1 (D-89) ships no type marker: mypy reads its source, and only its one adapter may call its
+# unannotated methods.
+[[tool.mypy.overrides]]
+module = ["qrcode", "qrcode.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["clinic.payments.infra.qr"]
+disallow_untyped_calls = false
+
 # Module boundaries (backend LLD 6.2; `uv run lint-imports`). The Google SDK is imported only by the model
 # provider boundary (P6-S02-AC2); grimp sees google-genai and google-auth as the namespace package `google`.
 # Phase 1's bot keeps its own client until it moves onto the assistant (P6-S01); a stale entry fails the run.

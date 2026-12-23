@@ -12,6 +12,7 @@ payments settings page carrying the outcome (`connected`, `failed` or `try_again
 import unicodedata
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -22,12 +23,13 @@ from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.payments.app.gateway_accounts import GatewayAccountView
-from clinic.payments.app.intents import CounterQr, IntentDetail, IntentFilter, IntentView
+from clinic.payments.app.intents import IntentDetail, IntentFilter, IntentView
 from clinic.payments.app.reconciliation import ItemFilter, ItemView, RunView
 from clinic.payments.app.refunds import QuoteView, RefundFilter, RefundView
 from clinic.payments.app.rules import DepartmentChange, PaymentRulesView, RulesChange
 from clinic.payments.domain.reconciliation import Category
 from clinic.payments.domain.rules import FallbackMode, RefundTier
+from clinic.payments.infra.qr import qr_svg
 from clinic.payments.wiring import PaymentServices
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
@@ -249,17 +251,29 @@ class ExternalIn(RequestBody):
     his_receipt_ref: str = Field(max_length=100, pattern=HIS_RECEIPT)
 
 
+@dataclass(frozen=True)
+class CounterQrOut:
+    """`qr_svg`: the QR as an SVG document for an <img>, never the UPI string; None on a replay, whose QR was
+    already shown (the gateway makes each QR once)."""
+
+    intent: IntentView
+    qr_svg: str | None
+    closes_at: datetime
+    replayed: bool
+
+
 @router.post("/counter-qr", status_code=201)
 @endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
 async def show_counter_qr(
     body: CounterQrIn, key: IdempotencyKeyHeader, response: Response, principal: Cashier, payments: Payments
-) -> CounterQr:
+) -> CounterQrOut:
     shown = await payments.intents.show_qr(principal, body.appointment_id, key)
     response.headers["ETag"] = etag(shown.intent.version)
     response.headers["Cache-Control"] = "no-store"
     if shown.replayed:
         response.headers[REPLAYED_HEADER] = "true"
-    return shown
+    svg = None if shown.upi_payload is None else qr_svg(shown.upi_payload)
+    return CounterQrOut(shown.intent, svg, shown.closes_at, shown.replayed)
 
 
 @router.post("/payment-intents/{intent_id}/external")
