@@ -25,6 +25,7 @@ from clinic.shared.outbox import DomainEvent
 log = structlog.get_logger(__name__)
 
 UNPRICED: Final = "unpriced"
+USAGE_EVENT: Final = "slotsense.ai.usage_recorded"
 
 
 class AiUsageMeter:
@@ -65,15 +66,18 @@ class AiUsageMeter:
         )
         if self._gate is not None:
             self._gate.spent(uow.context.tenant_id, record.usage.total)
-        # The same numbers on the call's span, for the trace to match the ledger (E10-S11-AC2); OpenTelemetry
-        # GenAI attribute names. Without an SDK (P5-S01) the span records nothing.
-        trace.get_current_span().set_attributes(
+        # The same numbers in the trace, for it to match the ledger (E10-S11-AC2), with OpenTelemetry GenAI
+        # attribute names: one event per call, as a turn makes several calls on one span. Without an SDK
+        # (P5-S01) the span records nothing.
+        trace.get_current_span().add_event(
+            USAGE_EVENT,
             {
                 "gen_ai.request.model": record.model,
                 "gen_ai.usage.input_tokens": record.usage.tokens_in,
                 "gen_ai.usage.output_tokens": record.usage.tokens_out,
                 "slotsense.ai.purpose": record.purpose,
                 "slotsense.ai.status": record.status,
+                "slotsense.ai.latency_ms": record.latency_ms,
                 "slotsense.ai_usage_id": str(usage_id),
             }
         )
