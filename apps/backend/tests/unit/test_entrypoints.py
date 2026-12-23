@@ -397,6 +397,7 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
         "channels.inbox",
         "channels.deliver",
         "channels.track_status",
+        "assistant.turn",
         "channels.send_clinic_notice",
         "timers.run",
         "jobs.run",
@@ -551,6 +552,8 @@ def test_with_a_bot_token_the_worker_also_sends_clinic_notices(
     monkeypatch.delenv("WORKER_QUEUES", raising=False)
     monkeypatch.setenv("DB_MAINTENANCE_PASSWORD", "made-up-maintenance-password")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:made-up-token-for-tests")
+    monkeypatch.setenv("GEMINI_API_KEY", "")  # no model client: the chat assistant serves the menu
+    monkeypatch.setenv("DB_AGENT_STATE_PASSWORD", "")  # checkpoints in memory: no pool to close
     assert worker.main([]) == 0
     [(queues, names)] = relay_and_consume.started
     assert "notifications" in queues

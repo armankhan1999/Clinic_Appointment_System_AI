@@ -1,0 +1,293 @@
+"""One assistant turn per inbound message, from the agent-turns queue (E10-S01-T05; backend LLD 9.1, 9.4).
+
+In order, for `message.received` (FIFO per conversation, so turns of one chat never overlap):
+
+1. An `agent_runs` row keyed by the message id; a finished row means a redelivery, which is acknowledged.
+2. The emergency filter over the hospital's and the branch's phrases, before anything else and whatever the
+   state of the chat (staff own it, AI off): the approved emergency reply with the branch's casualty number
+   and a staff alert (E10-S02-AC1). No model call.
+3. Staff own the chat, or the assistant is off in the hospital's settings: nothing more; staff answer.
+4. The chat graph within 25 s (E10-S02-T07): guards, deterministic taps or the model with tools.
+5. The reply through the channel's reply path, model usage to the ledger, a staff ticket when the turn asks
+   for one, `agent.turn_completed`. Any failure gives Phase 1's fallback text and a ticket.
+
+The run holds the consumer's transaction open for the turn; model calls happen outside any row lock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Final
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from clinic.agent.tools import AgentServices, ToolRegistry
+from clinic.assistant.app.locale import reply_language
+from clinic.assistant.domain.settings import section_of
+from clinic.assistant.graph.nodes import TurnContext, staff_button, text_for
+from clinic.assistant.guards.emergency import emergency_reply, matched_phrase, phrase_code
+from clinic.assistant.infra.checkpointer import thread_id
+from clinic.assistant.infra.models import AgentRun
+from clinic.assistant.prompts.registry import Prompt
+from clinic.channels.app.alerts import raise_emergency
+from clinic.channels.app.conversations import BODY
+from clinic.channels.app.inbox import open_handoff
+from clinic.channels.app.outbound import Outbound
+from clinic.channels.infra.models import Conversation, Message
+from clinic.db.models import ClinicSettings
+from clinic.services.availability import utc_now
+from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.crypto import Crypto
+from clinic.shared.db.unit_of_work import UnitOfWork
+from clinic.shared.events import AGENT_TURN_COMPLETED, MESSAGE_RECEIVED
+from clinic.shared.messaging.envelope import Envelope
+from clinic.shared.messaging.subscriptions import Subscription
+from clinic.shared.observability import safe_exception_fields
+from clinic.shared.outbox import DomainEvent
+from clinic.shared.ports import AuditWriter
+
+if TYPE_CHECKING:
+    from clinic.assistant.wiring import ModelServices  # wiring builds the runner
+
+log = structlog.get_logger(__name__)
+
+TURN_BUDGET_S: Final = 25.0
+AGENT_TURNS: Final = "agent-turns"
+
+
+class TurnRunner:
+    def __init__(
+        self,
+        crypto: Crypto,
+        audit: AuditWriter,
+        outbound: Outbound,
+        settings: ClinicSettingsService,
+        models: ModelServices,
+        graph: Any,
+        services: AgentServices,
+        registry: ToolRegistry,
+        prompt: Prompt,
+        *,
+        clock: Callable[[], datetime] = utc_now,
+        budget_s: float = TURN_BUDGET_S,
+    ) -> None:
+        self._crypto = crypto
+        self._audit = audit
+        self._outbound = outbound
+        self._settings = settings
+        self._models = models
+        self._graph = graph
+        self._services = services
+        self._registry = registry
+        self._prompt = prompt
+        self._clock = clock
+        self._budget_s = budget_s
+
+    def subscription(self) -> Subscription:
+        return Subscription("assistant.turn", AGENT_TURNS, (MESSAGE_RECEIVED,), self.__call__)
+
+    async def __call__(self, envelope: Envelope, uow: UnitOfWork) -> None:
+        message_id = uuid.UUID(str(envelope.payload["message_id"]))
+        session = uow.session
+        message = await session.scalar(select(Message).where(Message.id == message_id))
+        if message is None or message.direction != "inbound" or message.body_ct is None:
+            return
+        conversation = await session.get(Conversation, message.conversation_id)
+        if conversation is None:
+            return
+        tenant_id = uow.context.tenant_id
+        thread = thread_id(tenant_id, conversation.id)
+        run_id = await self._claim_run(uow, message_id, conversation.id, thread)
+        if run_id is None:
+            log.info("agent_turn_duplicate", message_id=str(message_id))
+            return
+        keys = await self._crypto.keys(uow.context)
+        body: dict[str, Any] = json.loads(keys.open_text(BODY, message.id, message.body_ct))
+        text, action = str(body.get("text") or "").strip(), body.get("action")
+        view = await self._settings.get(conversation.branch_id)
+        now = self._clock()
+        with structlog.contextvars.bound_contextvars(
+            agent_run_id=str(run_id), conversation_id=str(conversation.id)
+        ):
+            if text and (phrase := matched_phrase(text, view.emergency_phrases)) is not None:
+                await raise_emergency(uow, self._audit, conversation, phrase_code(phrase), now=now)
+                language = (conversation.locale or view.default_language).split("-")[0]
+                await self._reply(uow, conversation, emergency_reply(view.emergency_number, language))
+                await self._finish(uow, run_id, conversation.id, "guard_blocked", "emergency", started=now)
+                return
+            settings_row = await session.scalar(select(ClinicSettings))
+            assistant = section_of(settings_row.settings_doc if settings_row else {})
+            if not conversation.ai_active or not assistant.enabled:
+                owner = "staff_owned" if not conversation.ai_active else "assistant_off"
+                await self._finish(uow, run_id, conversation.id, "completed", owner, started=now)
+                return
+            choice = reply_language(
+                conversation.locale, text, enabled=assistant.languages, default=view.default_language
+            )
+            if conversation.locale != choice.locale:
+                conversation.locale = choice.locale
+            language = choice.locale.split("-")[0]
+            await self._turn(uow, run_id, conversation, thread, text, action, language, view, now)
+
+    async def _turn(
+        self,
+        uow: UnitOfWork,
+        run_id: uuid.UUID,
+        conversation: Conversation,
+        thread: str,
+        text: str,
+        action: object,
+        language: str,
+        view: Any,
+        now: datetime,
+    ) -> None:
+        models = self._models
+        if models.gateway is None:
+            await self._reply(uow, conversation, text_for("menu", language), staff_button(language))
+            await self._finish(uow, run_id, conversation.id, "completed", "not_configured", started=now)
+            return
+        patterns = await models.patterns.active(uow)
+        turn = TurnContext(
+            patient_id=conversation.patient_id,
+            request_id=str(run_id),
+            language=language,
+            system=self._system(view, language, now),
+            gateway=models.gateway,
+            gate=models.gate,
+            redactor=models.redactor(),
+            patterns=patterns,
+            routing=models.routing,
+            registry=self._registry,
+            services=self._services,
+            temperature=self._prompt.front.temperature,
+            thread_id=thread,
+            now=now,
+            text=text,
+        )
+        config = {"configurable": {"thread_id": thread, "turn": turn}}
+        state_in = {"action": action if isinstance(action, str) else None, "language": language}
+        started = time.perf_counter()
+        try:
+            async with asyncio.timeout(self._budget_s):
+                state = await self._graph.ainvoke(state_in, config)
+        except Exception as exc:  # the patient gets the fallback and a person; the error is logged
+            log.error("agent_turn_failed", **safe_exception_fields(exc))
+            turn.handoff_reason = "agent_failed"
+            turn.reply = text_for("fallback", language)
+            state = {"buttons": [], "outcome": "failed", "guard": None}
+        for record in turn.usage:
+            models.meter.record(uow, record)
+        reply = turn.reply or text_for("fallback", language)
+        await self._reply(uow, conversation, reply, state.get("buttons") or [])
+        if turn.handoff_reason is not None:
+            await open_handoff(
+                uow,
+                self._audit,
+                conversation.id,
+                turn.handoff_reason,
+                now=self._clock(),
+                patient_id=conversation.patient_id,
+            )
+        guard = state.get("guard") or ""
+        if state.get("outcome") == "failed":
+            status = "failed"
+        elif guard.startswith(("injection", "gate", "too_long")):
+            status = "guard_blocked"
+        else:
+            status = "completed"
+        await self._finish(
+            uow,
+            run_id,
+            conversation.id,
+            status,
+            state.get("guard") or state.get("outcome") or "completed",
+            started=now,
+            model=turn.model,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
+        )
+
+    def _system(self, view: Any, language: str, now: datetime) -> str:
+        local = now.astimezone(view.tz)
+        base = self._prompt.render(
+            clinic_name=view.clinic_name,
+            today=f"{local:%A}, {local.date().isoformat()}",
+            time_zone=str(view.tz),
+            phone=view.phone,
+        )
+        names = {"en": "English", "hi": "Hindi"}
+        return f"{base}\n\nReply in {names.get(language, 'English')}, in the script the patient used."
+
+    async def _claim_run(
+        self, uow: UnitOfWork, message_id: uuid.UUID, conversation_id: uuid.UUID, thread: str
+    ) -> uuid.UUID | None:
+        run_id = uuid.uuid7()
+        claimed = await uow.session.scalar(
+            insert(AgentRun)
+            .values(
+                id=run_id,
+                conversation_id=conversation_id,
+                input_message_id=message_id,
+                thread_id=thread,
+                graph_name="supervisor",
+                model="none",
+            )
+            .on_conflict_do_nothing(
+                index_elements=["tenant_id", "input_message_id"],
+                index_where=AgentRun.input_message_id.is_not(None),
+            )
+            .returning(AgentRun.id)
+        )
+        return claimed
+
+    async def _reply(
+        self,
+        uow: UnitOfWork,
+        conversation: Conversation,
+        text: str,
+        buttons: list[list[dict[str, str]]] | None = None,
+    ) -> None:
+        await self._outbound.reply(uow, conversation.id, text, sender_kind="agent", actions=buttons or ())
+
+    async def _finish(
+        self,
+        uow: UnitOfWork,
+        run_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        status: str,
+        outcome: str,
+        *,
+        started: datetime,
+        model: str | None = None,
+        latency_ms: int | None = None,
+        tokens: tuple[int, int] = (0, 0),
+    ) -> None:
+        run = await uow.session.get(AgentRun, run_id)
+        if run is None:
+            return
+        run.status, run.guard_outcome = status, outcome[:100]
+        run.model = model or run.model
+        run.tokens_in, run.tokens_out = tokens
+        run.latency_ms = (
+            latency_ms if latency_ms is not None else int((self._clock() - started).total_seconds() * 1000)
+        )
+        run.finished_at = self._clock()
+        run.version += 1
+        code = outcome.split(".", 1)[0][:40]
+        uow.outbox.add(
+            DomainEvent.of(
+                AGENT_TURN_COMPLETED,
+                run_id,
+                {"agent_run_id": run_id, "conversation_id": conversation_id, "outcome": code},
+            )
+        )
+        log.info(
+            "agent_turn_completed", status=status, outcome=outcome, model=run.model, latency_ms=run.latency_ms
+        )

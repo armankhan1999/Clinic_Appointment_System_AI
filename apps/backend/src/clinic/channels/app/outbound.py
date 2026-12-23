@@ -299,6 +299,7 @@ class Outbound:
         *,
         sender_kind: Literal["agent", "staff", "system"],
         staff_user_id: uuid.UUID | None = None,
+        actions: Sequence[Sequence[Mapping[str, str]]] = (),
     ) -> uuid.UUID:
         """Queue `text` to the conversation's contact on its own channel. WhatsApp free text needs the window
         open (E03-S04-AC2): OUTSIDE_SERVICE_WINDOW otherwise, and nothing is written."""
@@ -315,7 +316,13 @@ class Outbound:
             )
         keys = await self._crypto.keys(uow.context)
         message_id = uuid.uuid7()
-        sealed = keys.seal(BODY, message_id, json.dumps({"text": text}, ensure_ascii=False))
+        content: dict[str, object] = {"text": text}
+        if actions:
+            # Buttons as delivery reads them: rows of {label, payload}, payloads ids only (backend LLD 10.1).
+            content["actions"] = [
+                [{"label": a["label"], "payload": a["payload"]} for a in row] for row in actions
+            ]
+        sealed = keys.seal(BODY, message_id, json.dumps(content, ensure_ascii=False))
         await session.execute(
             insert(Message).values(
                 id=message_id,

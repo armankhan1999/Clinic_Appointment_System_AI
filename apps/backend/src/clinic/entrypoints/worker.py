@@ -30,6 +30,8 @@ from typing import Any, Final
 
 import structlog
 
+from clinic.assistant.app.turns import AGENT_TURNS
+from clinic.assistant.wiring import chat_assistant
 from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
 from clinic.config import DbTarget, WorkerSettings
@@ -66,7 +68,7 @@ log = structlog.get_logger(__name__)
 
 INBOX_QUEUE: Final = "inbox-messaging"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications")
+RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications", AGENT_TURNS)
 
 
 def release_subscriptions(
@@ -78,14 +80,25 @@ def release_subscriptions(
     `closers`."""
     crypto = build_crypto(settings, router, settings.db_platform_schema)
     inbound = InboundProcessor(crypto)
-    channels = channel_services(settings, make_session_factory(router.engine_for(POOLED_ROUTE)), crypto)
+    sessions = make_session_factory(router.engine_for(POOLED_ROUTE))
+    channels = channel_services(settings, sessions, crypto)
+    assistant = chat_assistant(
+        settings,
+        sessions,
+        crypto,
+        channels.outbound,
+        settings.gemini_api_key,
+        settings.db_agent_state_password,
+    )
     if closers is not None:
         closers.extend(channels.closers)
+        closers.extend(assistant.closers)
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
         ),
         *channels.deliveries.subscriptions(),
+        assistant.turns.subscription(),
     )
 
 

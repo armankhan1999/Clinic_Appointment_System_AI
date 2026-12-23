@@ -8,44 +8,64 @@ loads its language model on first use, so a process that never calls a model nev
 from __future__ import annotations
 
 import functools
+import secrets
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from clinic.agent.tools import AgentServices, build_registry
 from clinic.assistant.app.admin import AssistantAdmin
 from clinic.assistant.app.drafts import ReplyDrafts
 from clinic.assistant.app.gate import TenantAiGate
 from clinic.assistant.app.metering import AiUsageMeter
 from clinic.assistant.app.tasks import GuardedAiTasks
+from clinic.assistant.app.turns import TurnRunner
+from clinic.assistant.contracts import AiGate, ModelGateway
+from clinic.assistant.graph.supervisor import build_graph
 from clinic.assistant.guards.redaction import Redactor
 from clinic.assistant.infra.ai_state import SqlAiStateStore
-from clinic.assistant.infra.presidio import build_redactor
-from clinic.assistant.infra.vertex import GeminiGateway, build_model_gateway
-from clinic.assistant.prompts.routing import load_routing
+from clinic.assistant.infra.checkpointer import build_checkpointer
+from clinic.assistant.infra.presidio import TenantPatterns, build_redactor
+from clinic.assistant.infra.vertex import build_model_gateway
+from clinic.assistant.prompts.registry import load_prompt
+from clinic.assistant.prompts.routing import RoutingTable, load_routing
+from clinic.channels.app.outbound import Outbound
+from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import AppRoleSettings
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.infra.entitlements import SqlEntitlementStore
-from clinic.services.availability import utc_now
+from clinic.services.alerts import AlertService
+from clinic.services.availability import AvailabilityService, utc_now
+from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.doctors import DoctorService
+from clinic.services.faq import FaqService
+from clinic.services.handoff import HandoffService
 from clinic.shared.crypto import Crypto
-from clinic.shared.ports import AuditWriter
+from clinic.shared.ports import AuditEntry, AuditWriter
 
 type Closer = Callable[[], Coroutine[Any, Any, None]]
+
+
+# The chat reuses the evaluated Phase 1 booking prompt and its eight tools until the Phase 2 routes ship.
+CHAT_PROMPT: Final = ("booking", 1)
 
 
 @dataclass(frozen=True, slots=True)
 class ModelServices:
     """What every model call of a process goes through."""
 
-    gateway: GeminiGateway | None
-    gate: TenantAiGate
+    gateway: ModelGateway | None
+    gate: AiGate
     meter: AiUsageMeter
     tasks: GuardedAiTasks
     redactor: Callable[[], Redactor]
+    routing: RoutingTable
+    patterns: TenantPatterns
     closers: tuple[Closer, ...]
 
 
@@ -63,9 +83,10 @@ def model_services(
         lambda: build_redactor(settings.redaction_spacy_model, max_chars=settings.redaction_max_chars)
     )
     routing = load_routing(timeout_override=timeout_override)
-    tasks = GuardedAiTasks(sessions, gateway, gate, redactor, meter, routing)
+    patterns = TenantPatterns()
+    tasks = GuardedAiTasks(sessions, gateway, gate, redactor, meter, routing, patterns)
     closers: tuple[Closer, ...] = (gateway.aclose,) if gateway is not None else ()
-    return ModelServices(gateway, gate, meter, tasks, redactor, closers)
+    return ModelServices(gateway, gate, meter, tasks, redactor, routing, patterns, closers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,3 +120,63 @@ def staff_assistant(
     )
     drafts = ReplyDrafts(sessions, crypto, audit, models.tasks, ClinicSettingsService(sessions), clock=clock)
     return StaffAssistant(admin, drafts, models.closers)
+
+
+class StatelessAuditWriter:
+    """The worker's audit rows: actions with arguments but no before or after state. State hashes are keyed
+    with the API's secret, which the worker does not hold, so a row with state is refused, not hashed."""
+
+    def __init__(self) -> None:
+        self._rows = SqlAuditWriter(secrets.token_bytes(32))  # never used: no state reaches it
+
+    def write(self, session: AsyncSession, entry: AuditEntry) -> None:
+        if entry.before is not None or entry.after is not None:
+            raise ValueError(f"{entry.action}: the worker audits actions without state")
+        self._rows.write(session, entry)
+
+
+@dataclass(frozen=True, slots=True)
+class ChatAssistant:
+    turns: TurnRunner
+    closers: tuple[Closer, ...]
+
+
+def chat_assistant(
+    settings: AppRoleSettings,
+    sessions: async_sessionmaker[AsyncSession],
+    crypto: Crypto,
+    outbound: Outbound,
+    api_key: SecretStr | None,
+    agent_state_password: SecretStr | None,
+    *,
+    timeout_override: float | None = None,
+    clock: Callable[[], datetime] = utc_now,
+) -> ChatAssistant:
+    """The patient chat assistant of the worker's agent-turns queue (E10-S01-T05)."""
+    models = model_services(settings, sessions, api_key, timeout_override=timeout_override)
+    checkpoints = build_checkpointer(settings, agent_state_password, schema=settings.db_agent_state_schema)
+    registry = build_registry()
+    prompt = load_prompt(CHAT_PROMPT[0], CHAT_PROMPT[1])
+    prompt.require_tools(registry.specs)
+    clinic_settings = ClinicSettingsService(sessions)
+    services = AgentServices(
+        doctors=DoctorService(sessions),
+        availability=AvailabilityService(sessions, clinic_settings),
+        booking=BookingService(sessions, clinic_settings),
+        alerts=AlertService(sessions),
+        faq=FaqService(sessions),
+        handoff=HandoffService(sessions),
+    )
+    turns = TurnRunner(
+        crypto,
+        StatelessAuditWriter(),
+        outbound,
+        clinic_settings,
+        models,
+        build_graph(checkpoints.saver),
+        services,
+        registry,
+        prompt,
+        clock=clock,
+    )
+    return ChatAssistant(turns, models.closers + checkpoints.closers)

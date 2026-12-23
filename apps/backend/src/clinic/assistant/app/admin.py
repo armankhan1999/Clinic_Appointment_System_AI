@@ -20,7 +20,7 @@ from typing import Final
 import structlog
 from sqlalchemy import DateTime, func, literal, select
 
-from clinic.assistant.app.gate import TenantAiGate
+from clinic.assistant.contracts import AiGate
 from clinic.assistant.domain.settings import (
     SECTION,
     AssistantSettings,
@@ -93,7 +93,7 @@ class AssistantAdmin:
         sessions: SessionSource,
         audit: AuditWriter,
         entitlements: Entitlements,
-        gate: TenantAiGate,
+        gate: AiGate,
         platform_schema: str,
         *,
         step_up_max_age: timedelta,
