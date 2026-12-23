@@ -296,6 +296,8 @@ class Doctor(Base):
     bio_approved_by: Mapped[uuid.UUID | None]
     bio_approved_at: Mapped[datetime | None]
     bio_ai_assisted: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Revision 0045: when an AI bio draft was last issued; the mark follows only a bio saved after it.
+    bio_draft_issued_at: Mapped[datetime | None]
     photo_object_key: Mapped[str | None]
     profile_status: Mapped[str] = mapped_column(server_default=text("'draft'"))
     profile_submitted_by: Mapped[uuid.UUID | None]
