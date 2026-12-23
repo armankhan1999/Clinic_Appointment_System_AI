@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from clinic.assistant.contracts import ModelMessage, UserMessage
 from clinic.assistant.graph.supervisor import build_graph
 from clinic.assistant.prompts.registry import SLOTS, load_prompt
-from clinic.assistant.wiring import CHAT_PROMPT, KNOWLEDGE_PROMPT
+from clinic.assistant.wiring import CHAT_PROMPT, KNOWLEDGE_PROMPT, chat_registry
 
 from .test_chat_graph import TENANT_A, Gate, PhoneFinder, Script, run, turn
 
@@ -40,3 +40,23 @@ async def test_ac5_a_patients_number_reaches_the_model_as_a_placeholder() -> Non
     sent = [request.system, *(m.text for m in request.messages if isinstance(m, UserMessage))]
     assert all(PHONE not in part for part in sent)
     assert any("<PHONE_1>" in part for part in sent)
+
+
+IDENTITIES = {
+    "patient_id",
+    "account_holder_id",
+    "tenant_id",
+    "branch_id",
+    "phone",
+    "conversation_id",
+    "staff_id",
+}
+
+
+def test_no_chat_tool_takes_a_patient_or_tenant_identity_from_the_model() -> None:
+    """E10-S02-AC4: tools run only with the session's ids; an injected id has no argument to land in."""
+    taken = {
+        spec.name: sorted(IDENTITIES & set(spec.args_model.model_fields)) for spec in chat_registry().specs
+    }
+    assert {name: fields for name, fields in taken.items() if fields} == {}
+    assert all(spec.args_model.model_config.get("extra") == "forbid" for spec in chat_registry().specs)

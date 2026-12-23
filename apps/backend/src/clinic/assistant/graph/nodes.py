@@ -172,6 +172,8 @@ class TurnContext:
     calls: int = 0
     failed_tool_calls: int = 0  # this turn's, counted by run_tools
     tier: ModelTier | None = None  # chosen at the turn's first model call
+    # Prompt version ids by route, "" for the default prompt: logged with a blocked reply (E10-S02-AC3)
+    prompt_versions: Mapping[str, str] = field(default_factory=dict)
     # The hospital's approved fixed texts in the turn's language (`platform.app.texts.served_texts`)
     texts: Mapping[str, str] = field(default_factory=dict)
     # The conversation's locale with its script, such as hi-Latn (`assistant.app.locale`); "" means
@@ -383,7 +385,12 @@ async def output_guard(state: AssistantState, config: RunnableConfig) -> dict[st
         return _fixed("fallback", turn, guard="empty_or_long")
     restored = redacted.restore(answer)
     if not is_grounded(restored, turn.evidence):
-        log.warning("grounding_failed")
+        versions = turn.prompt_versions
+        log.warning(
+            "grounding_failed",
+            route=turn.route,
+            prompt_version=versions.get(turn.route or "", versions.get("")),
+        )
         turn.handoff_reason = "agent_failed"
         return _fixed("fallback", turn, guard="ungrounded")
     if not script_checked(turn.reply_locale, restored):

@@ -8,24 +8,32 @@ call for call, and each row has its `ai.usage_recorded` event in the outbox.
 
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from opentelemetry import trace
 from opentelemetry.trace import INVALID_SPAN_CONTEXT, NonRecordingSpan
 from opentelemetry.util.types import Attributes
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.assistant.app.metering import USAGE_EVENT
 from clinic.assistant.contracts import ModelMessage, ToolCall
 from clinic.assistant.infra.models import AiUsage
+from clinic.config import Settings
 from clinic.db.models import OutboxEvent
+from clinic.identity.app.access import Access, RoleGrant, StaffPrincipal
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import AI_USAGE_RECORDED
-from clinic.shared.tenancy import current_tenant
+from clinic.shared.tenancy import TENANT_1_ID, TenantContext, current_tenant, tenant_scope
 from tests.unit.assistant.test_chat_graph import Gate, Script
 
+from ..conftest import TEST_ACTOR
+from ..test_ai_switch import services
 from ..test_assistant_turns import enable_assistant, handle, inbound, runner, setup
 from ..test_consent_at_send import World
+from ..test_identity_tables import add_tenant_b
+from ..test_tenant_foundation import TENANT_B_ID, schema_tx
 
 __all__ = ["setup"]
 
@@ -90,3 +98,32 @@ async def test_ac2_each_model_call_is_one_row_that_matches_its_trace_event(
         for row in rows
     ] == events
     assert await announced(w) == {str(row.id) for row in rows}
+
+
+async def test_ac5_usage_is_read_through_rls_alone_and_shows_no_other_tenants_rows(
+    settings: Settings, migrator_engine: AsyncEngine, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    """E10-S11-AC5 (CTL-19, CTL-15): `AssistantAdmin.usage` has no tenant filter of its own, so this is the
+    "service-layer filter removed" case: the tenant comes from the session and RLS returns only its rows."""
+    schema = settings.db_test_schema
+    await add_tenant_b(migrator_engine, schema)
+    for tenant, tokens in ((TENANT_1_ID, 7), (TENANT_B_ID, 900)):
+        async with schema_tx(migrator_engine, schema, tenant) as conn:
+            await conn.execute(
+                text(
+                    "insert into ai_usage (tenant_id, purpose, model, price_table_version, tokens_in) "
+                    "values (:t, 'chat', 'test-model', 'test', :n)"
+                ),
+                {"t": tenant, "n": tokens},
+            )
+    admin, _, _ = services(settings, session_factory)
+    today = datetime.now(UTC).date()
+    for tenant, tokens in ((TENANT_1_ID, 7), (TENANT_B_ID, 900)):
+        context = TenantContext(tenant_id=tenant, actor=TEST_ACTOR, source="staff", request_id="req-usage")
+        with tenant_scope(context):
+            reader = StaffPrincipal(
+                uuid.uuid7(), "fin", "Finance Manager", "admin", uuid.uuid7(), tenant,
+                Access([RoleGrant("finance_manager", frozenset({"assistant.usage.read"}), None)]),
+            )  # fmt: skip
+            rows = await admin.usage(reader, today - timedelta(days=1), today + timedelta(days=1))
+        assert [(row.calls, row.tokens_in) for row in rows] == [(1, tokens)], tenant

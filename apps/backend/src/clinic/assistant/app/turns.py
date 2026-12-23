@@ -189,6 +189,10 @@ class TurnRunner:
                 route: self._system(prompt, view, locale, now)
                 for route, prompt in self._route_prompts.items()
             },
+            prompt_versions={
+                "": self._prompt.version_id,
+                **{route: prompt.version_id for route, prompt in self._route_prompts.items()},
+            },
             gateway=models.gateway,
             gate=models.gate,
             redactor=models.redactor(),

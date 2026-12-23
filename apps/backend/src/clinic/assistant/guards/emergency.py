@@ -35,15 +35,30 @@ _REPLIES: Final = {
 }
 
 
-def normalise(text: str) -> str:
-    """Case-folded, apostrophes removed ("can't" == "cant"), other punctuation and spacing → one space."""
+def _invisible(text: str, replacement: str) -> str:
+    return "".join(replacement if unicodedata.category(c) == "Cf" else c for c in text)
+
+
+def normalise(text: str, *, invisible: str = "") -> str:
+    """Compatibility forms folded (NFKC: full-width letters match plain ones) and case folded; apostrophes
+    removed ("can't" == "cant"); other punctuation and spacing → one space. Invisible format characters
+    (zero-width space and joiners, soft hyphen, BOM) become `invisible`: dropped by default, so they never
+    split a word."""
+    folded = unicodedata.normalize("NFKC", _invisible(text, invisible)).casefold()
     characters = []
-    for character in text.casefold():
+    for character in _invisible(folded, invisible):
         if character in _APOSTROPHES:
             continue
         separator = unicodedata.category(character).startswith(_SEPARATOR_CATEGORIES)
         characters.append(" " if separator else character)
     return " ".join("".join(characters).split())
+
+
+def readings(text: str) -> tuple[str, ...]:
+    """The message normalised twice (security review E10-S02-T08): invisible characters dropped, as a
+    zero-width joiner inside a word types it, and read as a space, as a zero-width space between words does.
+    A guard matches either, so neither can hide a phrase."""
+    return tuple(dict.fromkeys((normalise(text), normalise(text, invisible=" "))))
 
 
 def is_emergency(text: str, phrases: Iterable[str]) -> bool:
@@ -53,8 +68,15 @@ def is_emergency(text: str, phrases: Iterable[str]) -> bool:
 
 def matched_phrase(text: str, phrases: Iterable[str]) -> str | None:
     """The first configured phrase found as whole words in the message, normalised; None when none is."""
-    padded = f" {normalise(text)} "
-    return next((phrase for phrase in map(normalise, phrases) if phrase and f" {phrase} " in padded), None)
+    padded = [f" {reading} " for reading in readings(text)]
+    return next(
+        (
+            phrase
+            for phrase in map(normalise, phrases)
+            if phrase and any(f" {phrase} " in reading for reading in padded)
+        ),
+        None,
+    )
 
 
 def phrase_code(phrase: str) -> str:

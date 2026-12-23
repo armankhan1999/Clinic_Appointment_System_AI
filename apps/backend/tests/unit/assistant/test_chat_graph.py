@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+import structlog.testing
 from langgraph.checkpoint.memory import InMemorySaver
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
@@ -353,3 +354,29 @@ async def test_after_two_failed_tool_calls_the_next_turn_uses_the_larger_model_o
     )
     assert rule.hard_after_failed_tool_calls == 2
     assert models == [default, default, default, hard, default]
+
+
+async def test_at_the_tenants_token_cap_the_patient_gets_the_menu_and_staff_with_no_model_call() -> None:
+    """E10-S11-AC4 (CTL-50): a reached cap is refused at the input guard like AI off; the emergency filter
+    runs before the graph (TurnRunner), so it is not affected."""
+    gateway = Script(ModelMessage("never sent"))
+    ctx = turn(gateway, Gate("token_budget"), TENANT_A, uuid.uuid7())
+    state = await run(build_graph(InMemorySaver()), ctx, text="Book Dr. Rao tomorrow")
+
+    assert gateway.requests == []
+    assert state["reply"] == text_for("menu", "en")
+    assert state["buttons"][0][0]["payload"] == "v1:handoff:staff"
+    assert state["guard"] == "gate.token_budget"
+
+
+async def test_a_blocked_reply_is_logged_with_the_prompt_version_that_wrote_it() -> None:
+    """E10-S02-AC3: the grounding event names the prompt version, so a regression is traced to its release."""
+    gateway = Script(ModelMessage("Your slot is at 10:45."))
+    ctx = turn(gateway, Gate(), TENANT_A, uuid.uuid7())
+    ctx.prompt_versions = {"": "booking.v001", "knowledge": "knowledge.v001"}
+    with structlog.testing.capture_logs() as logs:
+        state = await run(build_graph(InMemorySaver()), ctx, text="Book me")
+
+    assert state["guard"] == "ungrounded"
+    [event] = [entry for entry in logs if entry["event"] == "grounding_failed"]
+    assert event["prompt_version"] == "booking.v001"
