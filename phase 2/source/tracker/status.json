@@ -4715,6 +4715,12 @@
    "date": "24 Dec 2026",
    "commit": "d0c5021",
    "note": "Checked: account's own token under the tenant context, reconciliation.manage at route and service, branch reach on accounts, recon.resolve audit, CSV formula cells; upload part waits for T09"
+  },
+  "E19-S02-T07": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "5d093ee",
+   "note": "Patient and staff API docs; booking answer carries the payment due"
   }
  },
  "log": [
@@ -8598,6 +8604,15 @@
    "status": "review",
    "commit": "d0c5021",
    "note": "Checked: account's own token under the tenant context, reconciliation.manage at route and service, branch reach on accounts, recon.resolve audit, CSV formula cells; upload part waits for T09"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S02-T07"
+   ],
+   "status": "done",
+   "commit": "5d093ee",
+   "note": "Patient and staff API docs; booking answer carries the payment due"
   }
  ]
 }
