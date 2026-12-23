@@ -1,7 +1,8 @@
-"""What the payment webhook does before its signature verifies (security review of 23 Dec 2026): an unrouted
+"""What the payment webhook does before its signature verifies (security reviews of 23 Dec 2026): an unrouted
 account answers the same 401 as a bad signature, only a verified delivery is recorded as unrouted, the
-channels' route cache is never used, and one source address is limited. Routed deliveries, which need the
-database, are in tests/integration/payments/test_payment_webhook.py. Every id and secret here is made up."""
+channels' route cache is never used, an unsigned flood cannot crowd out a signed delivery, and one source (an
+IPv6 /64) is limited. Routed deliveries, which need the database, are in
+tests/integration/payments/test_payment_webhook.py. Every id and secret here is made up."""
 
 import hashlib
 import hmac
@@ -19,6 +20,7 @@ from starlette.requests import Request
 
 from clinic.channels.api.hooks import GatewayHooks
 from clinic.channels.app.routing import (
+    MAX_UNKNOWN_IDENTITIES,
     ChannelKind,
     ChannelRoute,
     ChannelRoutes,
@@ -26,8 +28,8 @@ from clinic.channels.app.routing import (
     UnroutedWebhooks,
 )
 from clinic.entrypoints.gateway import create_gateway_app
-from clinic.payments.api.webhooks import PaymentHooks
-from clinic.shared.webhooks.limits import SourceLimiter
+from clinic.payments.api.webhooks import MAX_MISSES_PER_SOURCE_PER_MINUTE, PaymentHooks
+from clinic.shared.webhooks.limits import SourceLimiter, source_of
 from clinic.shared.webhooks.verify import WebhookVerifier
 
 from ..test_crypto import FakeKeyStore, crypto
@@ -73,8 +75,7 @@ def clock() -> Clock:
     return Clock()
 
 
-@pytest.fixture
-def app(stores: tuple[Store, Store], clock: Clock) -> FastAPI:
+def gateway(stores: tuple[Store, Store], clock: Clock, *, per_minute: int) -> FastAPI:
     channels, payments = stores
     unrouted = UnroutedWebhooks(payments)
     hooks = GatewayHooks(
@@ -85,10 +86,16 @@ def app(stores: tuple[Store, Store], clock: Clock) -> FastAPI:
         meta_verify_tokens=(),
         telegram_keys=(),
     )
-    limiter = SourceLimiter(3, clock=clock)
+    limiter = SourceLimiter(per_minute, clock=clock)
+    routes, signed = ChannelRoutes(payments), ChannelRoutes(payments)
     return create_gateway_app(
-        readiness=_ready, payments=PaymentHooks(hooks, ChannelRoutes(payments), unrouted, limiter)
+        readiness=_ready, payments=PaymentHooks(hooks, routes, signed, unrouted, limiter)
     )
+
+
+@pytest.fixture
+def app(stores: tuple[Store, Store], clock: Clock) -> FastAPI:
+    return gateway(stores, clock, per_minute=3)
 
 
 def client(app: FastAPI, source: str = "203.0.113.7") -> httpx.AsyncClient:
@@ -121,8 +128,8 @@ async def test_an_unrouted_account_answers_401_and_only_a_verified_delivery_is_r
     signed = await call(path, **delivery("evt_2"))
     assert (signed.status_code, signed.content) == (401, b"")  # the same answer: no route is no oracle
     assert payments.unrouted == [("razorpay", str(ACCOUNT), "payment_link.paid")]
-    # Its own cache: random account ids never use the channels' budget for unknown identities.
-    assert payments.lookups == [("razorpay", str(ACCOUNT))]
+    # The route's own caches, one for unsigned and one for signed deliveries; never the channels' one.
+    assert payments.lookups == [("razorpay", str(ACCOUNT))] * 2
     assert channels.lookups == []
 
 
@@ -140,6 +147,39 @@ async def test_a_source_over_its_limit_is_refused_before_any_lookup(
 
         clock.now += 60
         assert (await one.post(paths[3], **delivery("evt_1"))).status_code == 401  # a new minute
+
+
+async def test_an_unsigned_flood_of_random_accounts_does_not_block_a_signed_delivery(
+    stores: tuple[Store, Store], clock: Clock
+) -> None:
+    _, payments = stores
+    app = gateway(stores, clock, per_minute=600)
+    flood = MAX_UNKNOWN_IDENTITIES + 50  # more than a route cache's budget for unknown identities
+    forged = delivery("evt_f", secret="made-up-wrong-secret-0123456789abcdef")
+
+    async with client(app) as attacker, client(app, "198.51.100.9") as razorpay:
+        answers = {(await attacker.post(f"/v1/payments/razorpay/{uuid.uuid7()}", **forged)).status_code}
+        for _ in range(flood - 1):
+            await attacker.post(f"/v1/payments/razorpay/{uuid.uuid7()}", **forged)
+        assert answers == {401}
+        assert len(payments.lookups) == MAX_MISSES_PER_SOURCE_PER_MINUTE  # the rest were refused unlooked
+
+        for source in (razorpay, attacker):  # signed: looked up, so never refused for the flood
+            account = uuid.uuid7()
+            answer = await source.post(f"/v1/payments/razorpay/{account}", **delivery("evt_s"))
+            assert answer.status_code == 401  # this store routes nothing
+            assert payments.lookups[-1] == ("razorpay", str(account))
+    assert len(payments.unrouted) == 2
+
+
+def test_an_ipv6_sender_is_one_source_per_64_and_a_mapped_ipv4_its_address() -> None:
+    def request(host: str) -> Request:
+        return Request({"type": "http", "client": (host, 40_000), "headers": []})
+
+    assert source_of(request("2001:db8:1:2::5")) == source_of(request("2001:db8:1:2:ffff::1"))
+    assert source_of(request("2001:db8:1:2::5")) == "2001:db8:1:2::/64"
+    assert source_of(request("2001:db8:1:3::5")) != source_of(request("2001:db8:1:2::5"))
+    assert source_of(request("::ffff:203.0.113.7")) == "203.0.113.7"
 
 
 def test_the_limiter_remembers_a_bounded_number_of_addresses() -> None:

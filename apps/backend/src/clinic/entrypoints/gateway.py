@@ -137,8 +137,8 @@ def main() -> None:
         meta_verify_tokens=settings.meta_webhook_verify_token,
         telegram_keys=settings.telegram_webhook_keys,
     )
-    # The payment route's own route cache, so unknown accounts never use the channels' budget.
-    payments = PaymentHooks(hooks, ChannelRoutes(store), unrouted)
+    # The payment route's own route caches, so unknown accounts never use the channels' budget.
+    payments = PaymentHooks(hooks, ChannelRoutes(store), ChannelRoutes(store), unrouted)
     serve_http(
         "gateway",
         create_gateway_app(

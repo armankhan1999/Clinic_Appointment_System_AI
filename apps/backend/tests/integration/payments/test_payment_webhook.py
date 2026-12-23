@@ -80,7 +80,9 @@ def gateway(settings: Settings, test_engine: AsyncEngine, clean_db: None, crypto
         meta_verify_tokens=(),
         telegram_keys=(),
     )
-    return create_gateway_app(readiness=ready, payments=PaymentHooks(hooks, ChannelRoutes(store), unrouted))
+    return create_gateway_app(
+        readiness=ready, payments=PaymentHooks(hooks, ChannelRoutes(store), ChannelRoutes(store), unrouted)
+    )
 
 
 def delivery(
