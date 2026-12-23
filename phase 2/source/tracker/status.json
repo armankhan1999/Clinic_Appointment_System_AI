@@ -3905,6 +3905,36 @@
    "date": "23 Dec 2026",
    "commit": "133941d",
    "note": "Review findings fixed: per-account signature, account binding, body-hash replay, scoped and stale revocation, refund matching"
+  },
+  "P6-S02-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "2e0757a",
+   "note": "Routing version per tenant cohort from platform.prompt_rollouts (tenant rollout, then a stable-hash percentage, then last completed), hash-checked, 30 s cache; AC3 tested on set h. GET /api/ops/v1/ai/prompts waits for the operator API (P3-S08-T03)."
+  },
+  "P6-S02-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "c9fbc1f",
+   "note": "Per-model breakers (shared/http.py semantics) in the Gemini gateway: flash open -> flash-lite; none left -> 'unavailable' text with the hospital phone and the staff button. Unit tests pass."
+  },
+  "P6-S03-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cbe1b14",
+   "note": "Gate already in place: tests/unit/test_presidio_recognisers.py with the generated 647-message labelled set (tests/unit/redaction_corpus.py, synthetic, en/hi/romanised) fails below recall 0.95 or precision 0.90 per entity; 10 passed 23 Dec. Path differs from tests/evals/redaction/dataset.jsonl."
+  },
+  "P6-S03-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cbe1b14",
+   "note": "TenantPatterns reads active tenant_identifier_patterns again after 60 s (test_redaction_patterns.py). The redaction.patterns_changed invalidation is added with its producer, the E02-S11 approve endpoint."
+  },
+  "P6-S03-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "cbe1b14",
+   "note": "Five redaction points reviewed; finding closed: the chat output guard had no leak check (AI tasks did); added, plus Aadhaar scrub of knowledge-gap questions. Unit tests pass."
   }
  },
  "log": [
@@ -6668,6 +6698,51 @@
    "status": "doing",
    "commit": "133941d",
    "note": "Cancel or reschedule ends open requests; refunds settle only on a matching event; staff routes, jobs and screens next"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T03"
+   ],
+   "status": "review",
+   "commit": "2e0757a",
+   "note": "Routing version per tenant cohort from platform.prompt_rollouts (tenant rollout, then a stable-hash percentage, then last completed), hash-checked, 30 s cache; AC3 tested on set h. GET /api/ops/v1/ai/prompts waits for the operator API (P3-S08-T03)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T04"
+   ],
+   "status": "done",
+   "commit": "c9fbc1f",
+   "note": "Per-model breakers (shared/http.py semantics) in the Gemini gateway: flash open -> flash-lite; none left -> 'unavailable' text with the hospital phone and the staff button. Unit tests pass."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S03-T03"
+   ],
+   "status": "done",
+   "commit": "cbe1b14",
+   "note": "Gate already in place: tests/unit/test_presidio_recognisers.py with the generated 647-message labelled set (tests/unit/redaction_corpus.py, synthetic, en/hi/romanised) fails below recall 0.95 or precision 0.90 per entity; 10 passed 23 Dec. Path differs from tests/evals/redaction/dataset.jsonl."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S03-T04"
+   ],
+   "status": "done",
+   "commit": "cbe1b14",
+   "note": "TenantPatterns reads active tenant_identifier_patterns again after 60 s (test_redaction_patterns.py). The redaction.patterns_changed invalidation is added with its producer, the E02-S11 approve endpoint."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S03-T06"
+   ],
+   "status": "done",
+   "commit": "cbe1b14",
+   "note": "Five redaction points reviewed; finding closed: the chat output guard had no leak check (AI tasks did); added, plus Aadhaar scrub of knowledge-gap questions. Unit tests pass."
   }
  ]
 }
