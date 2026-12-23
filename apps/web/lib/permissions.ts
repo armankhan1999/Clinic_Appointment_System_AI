@@ -42,6 +42,7 @@ export type PermissionCode =
   | "refunds.request"
   | "retention.manage"
   | "settings.read"
+  | "settings.write"
   | "staff.manage"
   | "staff.read"
   | "staff.roles.grant"

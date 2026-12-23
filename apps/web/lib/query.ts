@@ -41,6 +41,7 @@ export const queryKeys = {
   holidays: (year: string) => ["holidays", year] as const,
   holidaysAll: ["holidays"] as const,
   feeItems: ["fee-items"] as const,
+  tenantSettings: ["tenant-settings"] as const,
   channelAccounts: ["channel-accounts"] as const,
   gatewayAccounts: ["payment-gateways"] as const,
   paymentRules: ["payment-rules"] as const,
