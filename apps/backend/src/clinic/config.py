@@ -267,6 +267,23 @@ class AppRoleSettings(DatabaseSettings):
     # Longest text the redactor analyses; longer text makes no model call and goes to a person. Analysis
     # cannot be stopped once it starts, so the cap bounds how long one text holds an analyzer thread (P6-S03).
     redaction_max_chars: int = Field(default=2_000, ge=200, le=4_096)
+    # The hospital's own payment gateway (E19; backend LLD 10.9). The Razorpay partner adapter needs a
+    # Technology Partner account and its sandbox, so until it is built and certified a process either takes no
+    # payments (`not_connected`) or, in development and tests, uses the local gateway, which keeps nothing and
+    # charges nobody.
+    payments_gateway_adapter: Literal["local", "not_connected"] = "not_connected"
+    # Where the gateway sends the browser back after the hospital approves our app
+    # (RAZORPAY_OAUTH_REDIRECT_URI, LLD 11.2): the staff console's /api/v1/payment-gateways/razorpay/callback.
+    razorpay_oauth_redirect_uri: Annotated[str | None, BeforeValidator(_blank_is_unset)] = Field(
+        default=None, pattern=r"^https?://[A-Za-z0-9.:-]+/api/v1/payment-gateways/razorpay/callback$"
+    )
+
+    @field_validator("payments_gateway_adapter")
+    @classmethod
+    def _local_gateway_is_for_development(cls, value: str, info: ValidationInfo) -> str:
+        if value == "local" and info.data.get("env") == "production":
+            raise ValueError("the local payment gateway is refused when ENV=production: it charges nobody")
+        return value
 
 
 class GatewaySettings(DatabaseSettings):

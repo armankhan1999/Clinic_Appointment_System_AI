@@ -7,8 +7,13 @@ fee version that applies on the visit date, take the reference, insert, and let 
 audit row commit with the appointment or not at all. A lost race answers SLOT_TAKEN with the next free slots
 of the same search, read after the losing transaction rolled back.
 
-Not here yet: pay-to-confirm (E19-S02 books `pending_payment`) and the HIS hold-then-confirm flow (E04-S04
-books `pending_his`). Until a HIS connector exists a HIS-mastered branch cannot be booked instantly.
+Pay-to-confirm (E19-S02, E19-S10): when the app wires in `payments` and a patient books a department that
+takes payment first, the appointment is `pending_payment` with a payment hold and an intent, or
+`booked_pay_at_counter` when the gateway cannot take it now; `payments` decides, in this transaction. Staff at
+the desk or the contact centre book as before: the patient pays at the counter.
+
+Not here yet: the HIS hold-then-confirm flow (E04-S04 books `pending_his`). Until a HIS connector exists a
+HIS-mastered branch cannot be booked instantly.
 """
 
 from collections.abc import Sequence
@@ -25,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clinic.db.models import Appointment, Doctor, Patient
 from clinic.org.contracts import FeeQuery, FeeQuote, Fees, VisitType
 from clinic.org.infra.models import Branch, DoctorDepartment
+from clinic.payments.contracts import HeldPayment, PaymentHolds, held_payment
 from clinic.scheduling.app.availability import (
     Availability,
     EarliestQuery,
@@ -104,6 +110,7 @@ class Booked:
     fee_paise: int | None
     currency: str | None
     replayed: bool = False  # a retry with the same Idempotency-Key: the booking the first request made
+    payment: HeldPayment | None = None  # pay-to-confirm: the intent the patient pays before the hold ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,12 +130,14 @@ class Booking:
         availability: Availability,
         fees: Fees,
         audit: AuditWriter,
+        payments: PaymentHolds | None = None,
     ) -> None:
         self._router = router
         self._settings = settings
         self._availability = availability
         self._fees = fees
         self._audit = audit
+        self._payments = payments
 
     async def book(self, request: BookingRequest, once: OnceOnly | None = None) -> Booked:
         if request.branch_ids is not None and request.branch_id not in request.branch_ids:
@@ -208,6 +217,14 @@ class Booking:
                 person_id=request.patient_id,
             ),
         )
+        decision = None
+        if self._payments is not None and request.channel not in STAFF_CHANNELS:
+            decision = await self._payments.decide(
+                uow,
+                branch_id=slot.branch_id,
+                department_id=department_id,
+                fee_paise=fee.fee_paise if fee else None,
+            )
         appointment = Appointment(
             ref=await allocate_appointment_ref(session),
             patient_id=request.patient_id,
@@ -216,7 +233,12 @@ class Booking:
             department_id=department_id,
             start_time=slot.start.astimezone(UTC),
             end_time=slot.end.astimezone(UTC),
-            status="booked",
+            status=PaymentHolds.status_for(decision),
+            hold_expires_at=(
+                self._payments.hold_until(decision, self._availability.now())
+                if self._payments is not None and decision is not None
+                else None
+            ),
             source=SOURCE_OF[request.channel],
             booking_channel=request.channel,
             visit_type=request.visit_type,
@@ -227,6 +249,9 @@ class Booking:
         )
         session.add(appointment)
         await session.flush()  # the slot guard fires here
+        payment = None
+        if self._payments is not None and decision is not None:
+            payment = await self._payments.hold(uow, appointment, decision)
         uow.outbox.add(_booked_event(appointment))
         self._audit.write(session, _audit_entry(appointment, request, fee))
         shown = offer(slot, found.loaded.doctors[slot.doctor_id], branch)
@@ -238,6 +263,7 @@ class Booking:
             fee_schedule_id=appointment.fee_schedule_id,
             fee_paise=appointment.fee_paise,
             currency=fee.currency if fee else None,
+            payment=payment,
         )
 
     async def _check_limits(self, session: AsyncSession, request: BookingRequest, zone: ZoneInfo) -> None:
@@ -345,6 +371,7 @@ async def _replayed(session: AsyncSession, appointment_id: UUID, default_zone: s
         fee_paise=appointment.fee_paise,
         currency=None,
         replayed=True,
+        payment=await held_payment(session, appointment.id),
     )
 
 
