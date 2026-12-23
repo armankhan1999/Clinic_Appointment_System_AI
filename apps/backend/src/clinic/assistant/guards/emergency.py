@@ -1,17 +1,24 @@
 """The emergency filter: the first input-guard step on every message (E10-S02-T01; backend LLD 9.4 step 1).
 
-Phase 1's `normalise` and `is_emergency` (D-10, E5-S3), moved here unchanged; `clinic.agent.guardrails`
-re-exports them for the Phase 1 chat. It runs before any model call, even when AI is switched off, staff own
-the chat or the sender is rate limited, and a hit never reaches a model.
+Phase 1's `normalise` and `is_emergency` (D-10, E5-S3), moved here; `clinic.agent.guardrails` re-exports them
+for the Phase 1 chat. It runs before any model call, even when AI is switched off, staff own the chat or the
+sender is rate limited, and a hit never reaches a model. Matching reads through characters that draw as
+nothing, wherever they stand (security review E10-S02-T08): a missed emergency is far worse than a false
+alarm.
 """
 
 import hashlib
+import re
 import unicodedata
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from typing import Final
 
 from clinic.platform.domain.texts import names_numbers
+from clinic.shared.unicode_safety import ignorable
 
+# Stands for a character that draws as nothing in `matchable` text: private use, so no letter is it.
+HIDDEN: Final = "\ue000"
 _APOSTROPHES = frozenset("'`\N{RIGHT SINGLE QUOTATION MARK}\N{LEFT SINGLE QUOTATION MARK}")
 # Punctuation, symbols, separators and control characters split words. Letters and combining marks in
 # any script are kept, so phrases configured in Hindi or other languages still match.
@@ -35,18 +42,17 @@ _REPLIES: Final = {
 }
 
 
-def _invisible(text: str, replacement: str) -> str:
-    return "".join(replacement if unicodedata.category(c) == "Cf" else c for c in text)
+def _drop_ignorable(text: str) -> str:
+    return "".join(c for c in text if not ignorable(c))
 
 
-def normalise(text: str, *, invisible: str = "") -> str:
-    """Compatibility forms folded (NFKC: full-width letters match plain ones) and case folded; apostrophes
-    removed ("can't" == "cant"); other punctuation and spacing → one space. Invisible format characters
-    (zero-width space and joiners, soft hyphen, BOM) become `invisible`: dropped by default, so they never
-    split a word."""
-    folded = unicodedata.normalize("NFKC", _invisible(text, invisible)).casefold()
+def normalise(text: str) -> str:
+    """The key form of a phrase: compatibility forms folded (NFKC: full-width letters match plain ones) and
+    case folded; characters that draw as nothing dropped (`ignorable`); apostrophes removed ("can't" ==
+    "cant"); other punctuation and spacing → one space."""
+    folded = unicodedata.normalize("NFKC", _drop_ignorable(text)).casefold()
     characters = []
-    for character in _invisible(folded, invisible):
+    for character in _drop_ignorable(folded):
         if character in _APOSTROPHES:
             continue
         separator = unicodedata.category(character).startswith(_SEPARATOR_CATEGORIES)
@@ -54,11 +60,33 @@ def normalise(text: str, *, invisible: str = "") -> str:
     return " ".join("".join(characters).split())
 
 
-def readings(text: str) -> tuple[str, ...]:
-    """The message normalised twice (security review E10-S02-T08): invisible characters dropped, as a
-    zero-width joiner inside a word types it, and read as a space, as a zero-width space between words does.
-    A guard matches either, so neither can hide a phrase."""
-    return tuple(dict.fromkeys((normalise(text), normalise(text, invisible=" "))))
+def matchable(text: str) -> str:
+    """A message as the guards read it (security review E10-S02-T08). Case and compatibility forms folded and
+    decomposed (NFKD, so a nukta letter typed either way is one form); every character that draws as nothing,
+    and every apostrophe, is one `HIDDEN`; punctuation, symbols, spacing and other controls are a space each;
+    letters, marks and digits stay. A private-use `HIDDEN` typed by the sender becomes a space."""
+    out = []
+    for character in unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold()):
+        if ignorable(character) or character in _APOSTROPHES:
+            out.append(HIDDEN)
+        elif unicodedata.category(character).startswith(_SEPARATOR_CATEGORIES):
+            out.append(" ")
+        else:
+            out.append(character)
+    return "".join(out)
+
+
+@lru_cache(maxsize=4096)
+def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
+    """A phrase as a tolerant whole-word pattern over `matchable` text: any hidden characters between two
+    letters, any run of spaces and hidden characters between two words, so neither a hidden character inside
+    a word nor one standing in for a space, in any mix, can hide it."""
+    words = matchable(normalise(phrase)).split()
+    if not words:
+        return None
+    inside, between = f"{HIDDEN}*", f"[ {HIDDEN}]+"
+    body = between.join(inside.join(map(re.escape, word)) for word in words)
+    return re.compile(f"(?<![^ {HIDDEN}]){body}(?![^ {HIDDEN}])")
 
 
 def is_emergency(text: str, phrases: Iterable[str]) -> bool:
@@ -68,15 +96,12 @@ def is_emergency(text: str, phrases: Iterable[str]) -> bool:
 
 def matched_phrase(text: str, phrases: Iterable[str]) -> str | None:
     """The first configured phrase found as whole words in the message, normalised; None when none is."""
-    padded = [f" {reading} " for reading in readings(text)]
-    return next(
-        (
-            phrase
-            for phrase in map(normalise, phrases)
-            if phrase and any(f" {phrase} " in reading for reading in padded)
-        ),
-        None,
-    )
+    read = matchable(text)
+    for phrase in phrases:
+        pattern = _phrase_pattern(phrase)
+        if pattern is not None and pattern.search(read):
+            return normalise(phrase)
+    return None
 
 
 def phrase_code(phrase: str) -> str:

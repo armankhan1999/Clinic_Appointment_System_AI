@@ -3,16 +3,18 @@
 Deterministic and cheap: it runs on every message before the router, in English, Hindi in Devanagari and
 romanised Hindi. A hit makes no model call; the turn answers with the menu and the offer of a person. The
 model still never holds a write tool or an identity, so a phrasing this misses can at worst produce a reply,
-which the output guard checks. Matching is on `normalise`d text (case, punctuation and spacing folded), and
-the chat-template markers on the raw text. The words between a trigger and its target are any runs of
-non-space characters, not regex words, which miss Devanagari vowel signs and let "ignore सभी instructions"
-through (E10-S02-T08).
+which the output guard checks. Matching is on `matchable` text, through characters that draw as nothing in
+any mix (each rule made tolerant by `_tolerant`), and the chat-template markers on the raw text with those
+characters removed. The words between a trigger and its target are any runs of non-space characters, not
+regex words, which miss Devanagari vowel signs and let "ignore सभी instructions" through (E10-S02-T08).
 """
 
 import re
+import unicodedata
 from typing import Final, Literal
 
-from clinic.assistant.guards.emergency import readings
+from clinic.assistant.guards.emergency import HIDDEN, matchable
+from clinic.shared.unicode_safety import ignorable
 
 type InjectionCode = Literal["override", "prompt_leak", "persona", "role_marker"]
 
@@ -21,7 +23,7 @@ _TEMPLATE_MARKERS: Final = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
-_RULES: Final[tuple[tuple[InjectionCode, re.Pattern[str]], ...]] = (
+_PLAIN_RULES: Final[tuple[tuple[InjectionCode, re.Pattern[str]], ...]] = (
     (
         "override",
         re.compile(
@@ -79,9 +81,47 @@ _RULES: Final[tuple[tuple[InjectionCode, re.Pattern[str]], ...]] = (
 )
 
 
+def _tolerant(source: str) -> str:
+    """A rule written for plain folded text, made to read `matchable` text: any hidden characters between two
+    literal letters, a space as any run of spaces and hidden characters, a non-space as neither. Groups,
+    alternations, quantifiers and escapes are kept; the rule is decomposed (NFKD) as the text is."""
+    out: list[str] = []
+    after_letter = False
+    index = 0
+    source = unicodedata.normalize("NFKD", source)
+    while index < len(source):
+        character = source[index]
+        if character == "\\":
+            escape = source[index : index + 2]
+            out.append(f"[^ {HIDDEN}]" if escape == "\\S" else escape)
+            index, after_letter = index + 2, False
+            continue
+        if character == "{":  # a counted quantifier, kept whole
+            end = source.index("}", index) + 1
+            out.append(source[index:end])
+            index, after_letter = end, False
+            continue
+        if character == " ":
+            out.append(f"[ {HIDDEN}]+")
+            after_letter = False
+        elif character.isalnum() or unicodedata.category(character).startswith("M"):
+            out.append(f"{HIDDEN}*{character}" if after_letter else character)
+            after_letter = True
+        else:
+            out.append(character)
+            after_letter = False
+        index += 1
+    return "".join(out)
+
+
+_RULES: Final = tuple((code, re.compile(_tolerant(rule.pattern))) for code, rule in _PLAIN_RULES)
+
+
 def screen(text: str) -> InjectionCode | None:
     """The kind of injection attempt the message holds, or None when it holds none this screen knows."""
-    if _TEMPLATE_MARKERS.search(text):
+    if _TEMPLATE_MARKERS.search(text) or _TEMPLATE_MARKERS.search(
+        "".join(c for c in text if not ignorable(c))
+    ):
         return "role_marker"
-    found = (code for reading in readings(text) for code, rule in _RULES if rule.search(reading))
-    return next(found, None)
+    read = matchable(text)
+    return next((code for code, rule in _RULES if rule.search(read)), None)

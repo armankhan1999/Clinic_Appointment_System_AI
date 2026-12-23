@@ -26,6 +26,7 @@ from typing import Final
 
 from clinic.org.domain.banned_phrases import PHRASES, VERSION
 from clinic.shared.errors import FieldProblem, ValidationProblem
+from clinic.shared.unicode_safety import ignorable
 
 RULE_TEXT = {
     "superlative": "A profile may not claim to be better than other doctors.",
@@ -39,19 +40,6 @@ _SEPARATORS: Final = ("P", "S", "Z")  # punctuation, symbols, separators; whites
 # Controls, surrogates, private-use and unassigned code points (Cf is checked as ignorable).
 _UNPRINTABLE: Final = frozenset({"Cc", "Cs", "Co", "Cn"})
 _LINE_CONTROLS: Final = frozenset("\t\n")
-# Default_Ignorable_Code_Point (Unicode 16.0 DerivedCoreProperties) outside category Cf, removed whole.
-_IGNORABLE: Final = (
-    (0x034F, 0x034F),  # combining grapheme joiner
-    (0x115F, 0x1160),  # Hangul choseong and jungseong fillers
-    (0x17B4, 0x17B5),  # Khmer inherent vowels
-    (0x180B, 0x180F),  # Mongolian free variation selectors and vowel separator
-    (0x2065, 0x2065),
-    (0x3164, 0x3164),  # Hangul filler
-    (0xFE00, 0xFE0F),  # variation selectors
-    (0xFFA0, 0xFFA0),  # half-width Hangul filler
-    (0xFFF0, 0xFFF8),
-    (0xE0000, 0xE0FFF),  # tags and variation selectors supplement, with their unassigned neighbours
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,14 +82,6 @@ def fold(text: str) -> tuple[str, list[tuple[int, int]]]:
         folded.pop()
         spans.pop()
     return "".join(folded), spans
-
-
-def ignorable(character: str) -> bool:
-    """Drawn as nothing: a format character or another Default_Ignorable_Code_Point."""
-    if unicodedata.category(character) == "Cf":
-        return True
-    point = ord(character)
-    return any(low <= point <= high for low, high in _IGNORABLE)
 
 
 def hidden_characters(text: str, *, multiline: bool = False) -> bool:
