@@ -139,3 +139,49 @@ async def test_two_ungrounded_drafts_send_the_admin_to_write_it_and_failures_sav
         row = await session.get(Doctor, chain.rao)
     assert row is not None
     assert (row.bio, row.bio_ai_assisted) == (None, False), "no draft, no mark"
+
+
+async def test_a_draft_marks_only_a_bio_saved_after_it_and_removing_the_mark_is_an_edit(
+    session_factory: Factory,
+) -> None:
+    """Security review: a draft changes nothing patients see, not even on a live approved bio; the mark comes
+    with a changed bio saved after it, survives clearing, and only an explicit, audited edit removes it."""
+    chain = await build_chain(session_factory, patients=0)
+    editor = principal(await staff(session_factory, "boss"), {"doctors.read", "doctors.manage"})
+    approver = principal(await staff(session_factory, "second"), {"doctors.read", "profile.publish"})
+    audit = KeptAudit()
+    model = Model(*(AiTaskResult("ok", GOOD, model="flash-lite") for _ in range(2)))
+    profiles = DoctorProfiles(session_factory, audit, lambda: NOW, tasks=model)
+    written = "Dr. Kavya Rao treats bones and joints."
+
+    view = await profiles.read(editor, chain.rao, ORIGIN)
+    saved = await profiles.change(editor, chain.rao, view.version, {"bio": written}, ORIGIN)
+    live = await profiles.publish(approver, chain.rao, saved.version, ORIGIN)
+    assert (live.bio_status, live.bio_ai_assisted) == ("approved", False)
+
+    await profiles.draft_bio(editor, chain.rao, ORIGIN)
+    after_draft = await profiles.read(editor, chain.rao, ORIGIN)
+    assert (after_draft.version, after_draft.bio_status, after_draft.bio_ai_assisted) == (
+        live.version, "approved", False,
+    ), "the live bio and its label are untouched by a draft"  # fmt: skip
+
+    same = await profiles.change(editor, chain.rao, live.version, {"bio": f"  {written} "}, ORIGIN)
+    assert (same.version, same.bio_status, same.status) == (live.version, "approved", "published"), (
+        "the same text again is no edit"
+    )
+    changed = await profiles.change(editor, chain.rao, live.version, {"bio": json.loads(GOOD)["en"]}, ORIGIN)
+    assert (changed.bio_status, changed.bio_ai_assisted) == ("draft", True)
+    cleared = await profiles.change(editor, chain.rao, changed.version, {"bio": ""}, ORIGIN)
+    assert (cleared.bio, cleared.bio_ai_assisted) == (None, True), "clearing keeps the mark"
+
+    edits = len(audit.entries)
+    removed = await profiles.change(editor, chain.rao, cleared.version, {"bio_ai_assisted": False}, ORIGIN)
+    assert (removed.bio_ai_assisted, removed.version) == (False, cleared.version + 1)
+    assert [entry.action for entry in audit.entries[edits:]] == ["doctor.profile_published"]
+    rewritten = await profiles.change(editor, chain.rao, removed.version, {"bio": written}, ORIGIN)
+    assert rewritten.bio_ai_assisted is False, "drafts before the removal no longer bring the mark back"
+    await profiles.draft_bio(editor, chain.rao, ORIGIN)
+    again = await profiles.change(
+        editor, chain.rao, rewritten.version, {"bio": json.loads(GOOD)["en"]}, ORIGIN
+    )
+    assert again.bio_ai_assisted is True

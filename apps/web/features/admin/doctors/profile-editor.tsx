@@ -88,6 +88,7 @@ const BIO_MAX = 1500;
 /**
  * The bio (E09-S05): an AI draft from the profile's fields only fills the box for the admin to edit; it is
  * saved with the profile and shown to patients, labelled AI-assisted, only after someone else publishes it.
+ * Removing the label is its own choice, saved and published like any other change.
  */
 function BioField({ profile, editable, error }: { profile: DoctorProfile; editable: boolean; error?: string }) {
   const [bio, setBio] = useState(profile.bio ?? "");
@@ -142,8 +143,16 @@ function BioField({ profile, editable, error }: { profile: DoctorProfile; editab
           </div>
         </div>
       ) : null}
-      {profile.bio_ai_assisted && profile.bio ? (
-        <p className="text-body-sm text-muted-foreground">Patients see this bio labelled AI-assisted.</p>
+      {profile.bio_ai_assisted ? (
+        <div className="space-y-1">
+          {profile.bio ? <p className="text-body-sm text-muted-foreground">Patients see this bio labelled AI-assisted.</p> : null}
+          {editable ? (
+            <label className="flex items-center gap-2 text-body-sm">
+              <input type="checkbox" name="remove_ai_label" value="yes" className="size-4 accent-primary" />
+              Remove the AI-assisted label: a person wrote this bio
+            </label>
+          ) : null}
+        </div>
       ) : null}
       <InlineError error={ask.error} title="Draft not available" />
     </Field>
@@ -181,6 +190,7 @@ function ProfileForm({ profile, etag, editable }: { profile: DoctorProfile; etag
     if (branchIds.join(",") !== [...profile.branch_ids].sort().join(",")) change.branch_ids = branchIds;
     const bio = String(data.get("bio") ?? "").trim();
     if (bio !== (profile.bio ?? "")) change.bio = bio;
+    if (data.get("remove_ai_label") === "yes") change.bio_ai_assisted = false;
     if (Object.keys(change).length > 0) save.mutate(change);
   };
   const branchName = (id: string) => branches.data?.items.find((branch) => branch.id === id)?.name ?? "A branch outside your list";

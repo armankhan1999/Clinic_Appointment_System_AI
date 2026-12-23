@@ -255,7 +255,7 @@ export type DoctorProfile = z.infer<typeof doctorProfileSchema>;
 /** Only what changed; an empty text clears a field (the specialty cannot be cleared). */
 export type DoctorProfileChange = Partial<
   Record<"specialty" | "qualifications" | "registration_council" | "registration_number" | "hpr_id" | "bio", string>
-> & { languages?: string[]; branch_ids?: string[] };
+> & { languages?: string[]; branch_ids?: string[]; bio_ai_assisted?: false };
 
 const profilePath = (doctorId: string) => `/doctors/${encodeURIComponent(doctorId)}`;
 
@@ -276,8 +276,8 @@ const bioDraftSchema = z.object({ en: z.string(), hi: z.string(), label: z.strin
 export type BioDraft = z.infer<typeof bioDraftSchema>;
 
 /**
- * An AI draft of the bio from the profile's fields (E09-S05): nothing is saved but the doctor's AI-assisted
- * mark. 409 CONFLICT `bio_draft_ungrounded` after two unusable drafts, 409 AI_DISABLED, 503 when the model fails.
+ * An AI draft of the bio from the profile's fields (E09-S05): nothing is saved but the time it was issued;
+ * a bio saved after it is marked AI-assisted. 409 CONFLICT `bio_draft_ungrounded` after two unusable drafts, 409 AI_DISABLED, 503 when the model fails.
  */
 export const draftDoctorBio = (doctorId: string, idempotencyKey: string) =>
   apiRequest(`${profilePath(doctorId)}/profile/bio-drafts`, bioDraftSchema, { method: "POST", idempotencyKey });

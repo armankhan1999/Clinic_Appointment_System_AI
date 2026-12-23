@@ -49,6 +49,21 @@ def test_hindi_claims_and_numbers_fail_too() -> None:
 
 
 @pytest.mark.parametrize(
+    "hindi",
+    [
+        "डॉ. कव्या राव एक अनुभवी अस्थि रोग डॉक्टर हैं।",  # experienced: its vowel signs are combining marks
+        "डॉ. कव्या राव एक प्रसिद्ध डॉक्टर हैं।",  # famous
+        "डॉ. कव्या राव सबसे बेहतरीन डॉक्टर हैं।",  # the very best
+    ],
+)
+def test_a_hindi_claim_with_no_number_fails(hindi: str) -> None:
+    """Security review: the words are read with their combining marks, as the banned-claims check reads."""
+    english = "Dr. Kavya Rao is an orthopaedics doctor."
+    assert bio_grounded(answer(english), RAO.evidence()), "the same draft without the claim is grounded"
+    assert not bio_grounded(answer(english, hindi), RAO.evidence())
+
+
+@pytest.mark.parametrize(
     "raw",
     [
         "Dr. Kavya Rao is an orthopaedics doctor.",

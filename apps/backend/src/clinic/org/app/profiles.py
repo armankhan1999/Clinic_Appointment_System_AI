@@ -8,9 +8,11 @@ publish, E09-S01-AC6) or `doctor.registration_checked`, with hashes of the value
 announced as `doctor.changed` in the same transaction.
 
 Bios (E09-S05): `draft_bio` asks the guarded AI task for a draft from the structured fields only and returns
-it labelled, saving nothing but the AI-assisted mark, which stays until the bio is cleared, so an AI-helped
-bio is never shown unlabelled. The admin edits the text into the profile like any other field, and the
-publish by a second person approves it (approver and time stored). Patient pages show only an approved bio.
+it labelled, recording only when it was issued (revision 0045): nothing a patient sees changes. The admin
+edits the text into the profile like any other field; a changed, non-empty bio saved after a draft was issued
+is marked AI-assisted in that edit, so the mark goes through the profile version and the second person's
+publish, who approves the bio (approver and time stored). Clearing the bio keeps the mark; only an explicit
+edit with `bio_ai_assisted` false removes it, audited like any edit. Patient pages show only an approved bio.
 """
 
 from collections.abc import Callable, Mapping
@@ -99,14 +101,23 @@ def return_to_draft(doctor: Doctor, editor: UUID, now: datetime, *, clear_check:
 
 
 def _set_bio(doctor: Doctor, value: object) -> None:
-    """A changed bio needs approval again; a cleared one drops the AI-assisted mark with it."""
-    text = value.strip() if isinstance(value, str) else ""
-    doctor.bio = text or None
+    """A changed bio needs approval again, and is AI-assisted when a draft was issued since the mark was last
+    removed. The same text saved again changes nothing, so it is no edit."""
+    text = (value.strip() if isinstance(value, str) else "") or None
+    if text == doctor.bio:
+        return
+    doctor.bio = text
     doctor.bio_status = "draft"
     doctor.bio_approved_by = None
     doctor.bio_approved_at = None
-    if doctor.bio is None:
-        doctor.bio_ai_assisted = False
+    if text is not None and doctor.bio_draft_issued_at is not None:
+        doctor.bio_ai_assisted = True
+
+
+def _unmark_bio(doctor: Doctor) -> None:
+    """The explicit removal of the AI-assisted mark: the drafts issued so far no longer bring it back."""
+    doctor.bio_ai_assisted = False
+    doctor.bio_draft_issued_at = None
 
 
 def _enterers(doctor: Doctor) -> list[UUID | None]:
@@ -224,6 +235,8 @@ class DoctorProfiles:
                         setattr(
                             doctor, name, value.strip() if isinstance(value, str) and value.strip() else None
                         )
+                if changes.get("bio_ai_assisted") is False:
+                    _unmark_bio(doctor)
                 if "bio" in changes:
                     _set_bio(doctor, changes["bio"])
                 if doctor.specialty is None:
@@ -302,7 +315,9 @@ class DoctorProfiles:
         if self._tasks is None:
             raise ProviderUnavailable(DRAFT_UNAVAILABLE)
         async with UnitOfWork(self._router, current_tenant()) as uow:
-            doctor = await self._doctor(uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin)
+            doctor = await self._whole_doctor(
+                uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin
+            )
             department = await uow.session.scalar(
                 select(Department.name)
                 .join(DoctorDepartment, DoctorDepartment.department_id == Department.id)
@@ -332,8 +347,11 @@ class DoctorProfiles:
             log.info("bio_draft_unavailable", outcome=result.outcome)
             raise ProviderUnavailable(DRAFT_UNAVAILABLE)
         async with UnitOfWork(self._router, current_tenant()) as uow:
-            doctor = await self._doctor(uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin)
-            doctor.bio_ai_assisted = True
+            doctor = await self._whole_doctor(
+                uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin
+            )
+            # Only the issue is recorded: the mark comes with the bio saved from it (_set_bio).
+            doctor.bio_draft_issued_at = self._clock()
             self._audit.write(
                 uow.session,
                 AuditEntry(
@@ -535,6 +553,9 @@ def _facts(doctor: Doctor) -> dict[str, object]:
         "status": doctor.profile_status,
         "registration_check_register": doctor.registration_check_register,
         "bio": doctor.bio,
+        "bio_status": doctor.bio_status,
+        "bio_ai_assisted": doctor.bio_ai_assisted,
+        "bio_draft_issued": doctor.bio_draft_issued_at is not None,  # so removing the mark is an edit
     }
 
 

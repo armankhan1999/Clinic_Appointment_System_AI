@@ -3,7 +3,7 @@ person, and record the registration check."""
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -52,6 +52,9 @@ class ProfilePatch(PatchBody):
     branch_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=50)
     # English or Hindi, at most 120 words as the directory shows it; checked for banned claims at publish.
     bio: ProfileText | None = Field(default=None, max_length=1500)
+    # Only false: removes the AI-assisted mark, an audited edit published by a second person. The mark is
+    # set by the service alone, when a bio is saved after an AI draft.
+    bio_ai_assisted: Literal[False] | None = None
 
 
 class RegistrationCheckIn(RequestBody):

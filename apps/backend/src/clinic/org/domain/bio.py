@@ -10,13 +10,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from clinic.org.domain.claims_check import find_claims
+from clinic.org.domain.claims_check import find_claims, fold
 
 MAX_WORDS: Final = 120
 DRAFT_LABEL: Final = "AI-generated draft"
 _NUMBER: Final = re.compile(r"\d+")
 _ABBREVIATION: Final = re.compile(r"\b(?:[A-Z][a-z]*){2,}\b|\b[A-Z]{2,}\b")
-_WORD: Final = re.compile(r"[^\W\d_]+", re.UNICODE)
 # Claims no structured field can back: experience, awards, fame, rank and superlatives, whatever noun follows
 # (English, Hindi and romanised Hindi).
 CLAIM_WORDS: Final = frozenset(
@@ -29,6 +28,9 @@ CLAIM_WORDS: Final = frozenset(
         "सर्वश्रेष्ठ", "बेहतरीन", "सबसे",
     }
 )  # fmt: skip
+# Words as the banned-claims check reads them: each letter with its combining marks (a Hindi vowel sign is
+# one), folded alike on both sides, split at spaces, punctuation and symbols.
+_FOLDED_CLAIM_WORDS: Final = frozenset(fold(word)[0] for word in CLAIM_WORDS)
 SYSTEM: Final = (
     "You write a short, factual profile of a doctor for a hospital's website. The input is a JSON object "
     "of the doctor's profile fields. Use only those facts. Do not add years of experience, numbers, awards, "
@@ -100,6 +102,6 @@ def bio_grounded(answer: str, evidence: Sequence[str]) -> bool:
     for text in (bio.en, bio.hi):
         if not set(_NUMBER.findall(text)) <= numbers or not set(_ABBREVIATION.findall(text)) <= abbreviations:
             return False
-        if any(word.casefold() in CLAIM_WORDS for word in _WORD.findall(text)):
+        if any(word in _FOLDED_CLAIM_WORDS for word in fold(text)[0].split()):
             return False
     return not find_claims({"en": bio.en, "hi": bio.hi})
