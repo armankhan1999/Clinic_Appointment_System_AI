@@ -265,6 +265,7 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/doctors/{doctor_id}/profile",
     "PATCH /api/v1/doctors/{doctor_id}/profile",
     "POST /api/v1/doctors/{doctor_id}/profile/publish",
+    "POST /api/v1/doctors/{doctor_id}/profile/bio-drafts",
     "POST /api/v1/doctors/{doctor_id}/registration-check",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",

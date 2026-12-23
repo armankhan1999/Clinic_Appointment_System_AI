@@ -126,6 +126,7 @@ class StaffAssistant:
     texts: FixedTexts
     documents: Documents
     closers: tuple[Closer, ...]
+    tasks: AiTasks  # the guarded chain for other contexts' staff drafts, such as doctor bios (E09-S05)
 
 
 def staff_assistant(
@@ -156,7 +157,7 @@ def staff_assistant(
         sessions, audit, fixed_text_catalogue(), _drafter(models.tasks), assistant_languages, clock=clock
     )
     documents = Documents(sessions, audit, clock=clock)
-    return StaffAssistant(admin, drafts, answers, texts, documents, models.closers)
+    return StaffAssistant(admin, drafts, answers, texts, documents, models.closers, models.tasks)
 
 
 def fixed_text_catalogue() -> Catalogue:

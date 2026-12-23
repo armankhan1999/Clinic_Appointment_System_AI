@@ -165,6 +165,20 @@ override it) is how long an unacknowledged alert waits before it is marked escal
 `emergency_alert.escalated`. Not connected yet: the SMS to a branch's escalation contacts, which needs a staff SMS
 sender and a registered DLT template.
 
+### Doctor profiles (Phase 2, E09-S01, E09-S05)
+
+| Route | Permission | Body | Answer | Criteria |
+|---|---|---|---|---|
+| `GET /doctors/{id}/profile` | `doctors.read` | — | `Profile` with `ETag`; another tenant's or branch's doctor → `404` | E09-S01 |
+| `PATCH /doctors/{id}/profile` | `doctors.manage`; `If-Match` | any of `specialty`, `qualifications`, `registration_council`, `registration_number`, `hpr_id`, `languages`, `branch_ids`, `bio` (at most 1500 characters; empty clears it) | `Profile`; saved as a draft: a published profile leaves the patient pages until a second person publishes it; a changed bio needs approval again (`bio_status: draft`) | E09-S01-AC1, E09-S05-AC3 |
+| `POST /doctors/{id}/profile/publish` | `profile.publish`; `If-Match` | — | `Profile`; someone who edited since the last publish → `403 SEGREGATION_OF_DUTIES`; a banned claim → `422 VALIDATION_ERROR` (code `banned_claim`). Publishing approves the bio: `bio_status: approved`, approver and time stored | E09-S01-AC1, E09-S05-AC3, E09-S06-AC1 |
+| `POST /doctors/{id}/registration-check` | `profile.publish`; `If-Match` | `{ public_register }` | `Profile` with `registration_checked: true` | E09-S01-AC3 |
+| `POST /doctors/{id}/profile/bio-drafts` | `doctors.manage`; `Idempotency-Key` | — | `{ en, hi, label: "AI-generated draft" }`: at most 120 words each, from the profile's fields only; nothing is saved but the doctor's AI-assisted mark. A second ungrounded draft → `409 CONFLICT` (reason `bio_draft_ungrounded`: write the bio yourself); AI off → `409 AI_DISABLED`; model failure or time-out → `503` "Draft not available, try again" | E09-S05-AC1, AC2, AC4 |
+
+The AI-assisted mark stays until the bio is cleared, so a bio written with AI help is never shown unlabelled
+(`bio_ai_assisted` in `Profile`; patient pages show the label with an approved bio). Not yet: the Langfuse trace
+check of E09-S05-AC5.
+
 ### One patient record across a chain's branches (Phase 2, E01-S07)
 
 | Method & path | Permission | Request | Response | Source |

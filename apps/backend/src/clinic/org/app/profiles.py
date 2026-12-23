@@ -6,6 +6,11 @@ is 404 and logged as `security.cross_tenant_denied`. A change is felt at every b
 it needs the permission at each of them. Every write is audited as `doctor.profile_published` (edit and
 publish, E09-S01-AC6) or `doctor.registration_checked`, with hashes of the values, never the values, and is
 announced as `doctor.changed` in the same transaction.
+
+Bios (E09-S05): `draft_bio` asks the guarded AI task for a draft from the structured fields only and returns
+it labelled, saving nothing but the AI-assisted mark, which stays until the bio is cleared, so an AI-helped
+bio is never shown unlabelled. The admin edits the text into the profile like any other field, and the
+publish by a second person approves it (approver and time stored). Patient pages show only an approved bio.
 """
 
 from collections.abc import Callable, Mapping
@@ -19,13 +24,17 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clinic.assistant.contracts import AiTask, AiTasks
+from clinic.assistant.contracts import AiTaskInput as AiInput
+from clinic.assistant.domain.errors import AiDisabled
 from clinic.db.models import AuditLog, Doctor, DoctorSchedule
 from clinic.identity.app.access import Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
+from clinic.org.domain.bio import DRAFT_LABEL, SYSTEM, BioFacts, bio_grounded, parse_bio
 from clinic.org.domain.claims_check import BannedClaimsError, find_claims
 from clinic.org.domain.errors import SegregationOfDutiesError
 from clinic.org.domain.profile import LANGUAGE_TAG, PUBLISHABLE, REGISTRATION_FIELDS, slug_for
-from clinic.org.infra.models import Branch, DoctorBranch, DoctorDepartment
+from clinic.org.infra.models import Branch, Department, DoctorBranch, DoctorDepartment
 from clinic.services.staff_places import doctors_within
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import (
@@ -34,6 +43,7 @@ from clinic.shared.errors import (
     Forbidden,
     NotFound,
     PreconditionFailed,
+    ProviderUnavailable,
     ValidationProblem,
 )
 from clinic.shared.events import DOCTOR_CHANGED
@@ -46,6 +56,19 @@ log = structlog.get_logger(__name__)
 
 TEXT_FIELDS: Final = ("qualifications", "registration_council", "registration_number", "hpr_id", "specialty")
 HPR_UNIQUE: Final = "ux_doctors_tenant_hpr"
+BIO_TASK: Final = AiTask(
+    name="bio_draft",
+    purpose="draft",
+    route="draft",
+    system=SYSTEM,
+    patient_text=False,
+    grounding=bio_grounded,
+)
+DRAFT_UNAVAILABLE: Final = "Draft not available, try again."
+LANGUAGE_NAMES: Final = {
+    "en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam",
+    "mr": "Marathi", "bn": "Bengali", "gu": "Gujarati", "pa": "Punjabi", "or": "Odia", "ur": "Urdu",
+}  # fmt: skip
 # Revision 0036: who last entered each registration value; a check never clears them.
 ENTERED_BY: Final = {
     "registration_council": "registration_council_entered_by",
@@ -75,6 +98,17 @@ def return_to_draft(doctor: Doctor, editor: UUID, now: datetime, *, clear_check:
     doctor.version += 1
 
 
+def _set_bio(doctor: Doctor, value: object) -> None:
+    """A changed bio needs approval again; a cleared one drops the AI-assisted mark with it."""
+    text = value.strip() if isinstance(value, str) else ""
+    doctor.bio = text or None
+    doctor.bio_status = "draft"
+    doctor.bio_approved_by = None
+    doctor.bio_approved_at = None
+    if doctor.bio is None:
+        doctor.bio_ai_assisted = False
+
+
 def _enterers(doctor: Doctor) -> list[UUID | None]:
     """The enterer of each stored registration value; None marks a value nobody is known to have entered. Not
     profile_editors: a publish empties it, and an entered value stays someone's entry."""
@@ -98,6 +132,13 @@ async def _name_enterers(session: AsyncSession, doctor: Doctor) -> list[UUID]:
     )
     found = [UUID(actor) for actor in actors if actor]
     return [*found, doctor.created_by] if doctor.created_by is not None else found
+
+
+@dataclass(frozen=True, slots=True)
+class BioDraft:
+    en: str
+    hi: str
+    label: str  # "AI-generated draft" until a person edits and publishes it (AC1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +172,9 @@ class ProfileView:
     registration_checked: bool  # only then the badge 'Registration checked by the hospital' (AC3)
     registration_checked_at: datetime | None
     registration_check_register: str | None
+    bio: str | None
+    bio_status: str
+    bio_ai_assisted: bool
     version: int
 
 
@@ -142,11 +186,13 @@ class DoctorProfiles:
         clock: Callable[[], datetime],
         *,
         security_log: Callable[..., Any] | None = None,
+        tasks: AiTasks | None = None,
     ) -> None:
         self._router = router
         self._audit = audit
         self._clock = clock
         self._security_log = security_log or log.warning
+        self._tasks = tasks
 
     async def read(self, principal: StaffPrincipal, doctor_id: UUID, origin: Origin) -> ProfileView:
         async with UnitOfWork(self._router, current_tenant()) as uow:
@@ -178,6 +224,8 @@ class DoctorProfiles:
                         setattr(
                             doctor, name, value.strip() if isinstance(value, str) and value.strip() else None
                         )
+                if "bio" in changes:
+                    _set_bio(doctor, changes["bio"])
                 if doctor.specialty is None:
                     raise ValidationProblem(
                         "The specialty is required.",
@@ -238,11 +286,70 @@ class DoctorProfiles:
             doctor.profile_published_by = principal.user_id
             doctor.profile_published_at = now
             doctor.profile_editors = []  # the publish approves the whole current profile
+            if doctor.bio is not None and doctor.bio_status != "approved":  # E09-S05-AC3
+                doctor.bio_status = "approved"
+                doctor.bio_approved_by = principal.user_id
+                doctor.bio_approved_at = now
             doctor.version += 1
             await session.flush()
             self._announce(uow, doctor, now)
             self._audit.write(session, _published(doctor, before, "published", [], origin))
             return await _view(session, doctor, principal)
+
+    async def draft_bio(self, principal: StaffPrincipal, doctor_id: UUID, origin: Origin) -> BioDraft:
+        """No transaction stays open across the model call: the fields are read in one, the mark set in
+        another. An ungrounded draft is asked for once more (AC2)."""
+        if self._tasks is None:
+            raise ProviderUnavailable(DRAFT_UNAVAILABLE)
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            doctor = await self._doctor(uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin)
+            department = await uow.session.scalar(
+                select(Department.name)
+                .join(DoctorDepartment, DoctorDepartment.department_id == Department.id)
+                .where(DoctorDepartment.doctor_id == doctor.id, DoctorDepartment.is_primary)
+            )
+            facts = BioFacts(
+                name=doctor.name,
+                specialty=doctor.specialty,
+                department=department,
+                qualifications=doctor.qualifications,
+                languages=tuple(LANGUAGE_NAMES.get(tag.split("-")[0], tag) for tag in doctor.languages or ()),
+                consult_modes=tuple(mode.replace("_", " ") for mode in doctor.consult_modes or ()),
+            )
+        inputs = AiInput(text=facts.prompt(), evidence=facts.evidence())
+        result = await self._tasks.run(BIO_TASK, inputs)
+        if result.outcome == "ungrounded":
+            result = await self._tasks.run(BIO_TASK, inputs)
+        if result.outcome == "ai_off":
+            raise AiDisabled()
+        if result.outcome == "ungrounded":
+            raise Conflict(
+                "The draft stated facts the profile does not hold. Please write the bio yourself.",
+                reason="bio_draft_ungrounded",
+            )
+        bio = parse_bio(result.text) if result.ok and result.text is not None else None
+        if bio is None:
+            log.info("bio_draft_unavailable", outcome=result.outcome)
+            raise ProviderUnavailable(DRAFT_UNAVAILABLE)
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            doctor = await self._doctor(uow.session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin)
+            doctor.bio_ai_assisted = True
+            self._audit.write(
+                uow.session,
+                AuditEntry(
+                    action="doctor.bio_drafted",
+                    entity_type="doctor",
+                    entity_id=str(doctor.id),
+                    args={
+                        "doctor_id": str(doctor.id),
+                        "model": result.model,
+                        "prompt_version": result.prompt_version or "code:bio_draft",
+                    },
+                    ip=origin.ip,
+                    user_agent=origin.user_agent,
+                ),
+            )
+        return BioDraft(bio.en, bio.hi, DRAFT_LABEL)
 
     async def check_registration(
         self,
@@ -427,6 +534,7 @@ def _facts(doctor: Doctor) -> dict[str, object]:
         "languages": list(doctor.languages or ()),
         "status": doctor.profile_status,
         "registration_check_register": doctor.registration_check_register,
+        "bio": doctor.bio,
     }
 
 
@@ -494,5 +602,8 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         registration_checked=doctor.registration_checked_by is not None,
         registration_checked_at=doctor.registration_checked_at,
         registration_check_register=doctor.registration_check_register,
+        bio=doctor.bio,
+        bio_status=doctor.bio_status,
+        bio_ai_assisted=doctor.bio_ai_assisted,
         version=doctor.version,
     )

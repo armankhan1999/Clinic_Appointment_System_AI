@@ -50,6 +50,8 @@ class ProfilePatch(PatchBody):
     hpr_id: ProfileText | None = Field(default=None, max_length=64)
     languages: list[LanguageTag] | None = Field(default=None, max_length=20)
     branch_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=50)
+    # English or Hindi, at most 120 words as the directory shows it; checked for banned claims at publish.
+    bio: ProfileText | None = Field(default=None, max_length=1500)
 
 
 class RegistrationCheckIn(RequestBody):
@@ -85,7 +87,17 @@ class ProfileOut:
     registration_checked: bool
     registration_checked_at: dt.datetime | None
     registration_check_register: str | None
+    bio: str | None
+    bio_status: str
+    bio_ai_assisted: bool
     version: int
+
+
+@dataclass(frozen=True)
+class BioDraftOut:
+    en: str
+    hi: str
+    label: str
 
 
 def profile_out(view: ProfileView, response: Response) -> ProfileOut:
@@ -131,6 +143,15 @@ async def publish_profile(
 ) -> ProfileOut:
     view = await doctors.profiles.publish(principal, doctor_id, version, origin_of(request))
     return profile_out(view, response)
+
+
+@router.post("/doctors/{doctor_id}/profile/bio-drafts")
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="AI")
+async def draft_bio(
+    doctor_id: UUID, request: Request, principal: DoctorManager, doctors: Doctors
+) -> BioDraftOut:
+    draft = await doctors.profiles.draft_bio(principal, doctor_id, origin_of(request))
+    return BioDraftOut(draft.en, draft.hi, draft.label)
 
 
 @router.post("/doctors/{doctor_id}/registration-check")

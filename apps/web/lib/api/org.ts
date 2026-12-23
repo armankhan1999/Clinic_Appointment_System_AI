@@ -245,13 +245,16 @@ export const doctorProfileSchema = z.object({
   registration_checked: z.boolean(),
   registration_checked_at: z.string().nullable(),
   registration_check_register: z.string().nullable(),
+  bio: z.string().nullable(),
+  bio_status: z.enum(["draft", "pending_approval", "approved"]),
+  bio_ai_assisted: z.boolean(),
   version: z.number().int(),
 });
 export type DoctorProfile = z.infer<typeof doctorProfileSchema>;
 
 /** Only what changed; an empty text clears a field (the specialty cannot be cleared). */
 export type DoctorProfileChange = Partial<
-  Record<"specialty" | "qualifications" | "registration_council" | "registration_number" | "hpr_id", string>
+  Record<"specialty" | "qualifications" | "registration_council" | "registration_number" | "hpr_id" | "bio", string>
 > & { languages?: string[]; branch_ids?: string[] };
 
 const profilePath = (doctorId: string) => `/doctors/${encodeURIComponent(doctorId)}`;
@@ -268,6 +271,16 @@ export const updateDoctorProfile = (doctorId: string, change: DoctorProfileChang
  */
 export const publishDoctorProfile = (doctorId: string, etag: string) =>
   apiRequestWithEtag(`${profilePath(doctorId)}/profile/publish`, doctorProfileSchema, { method: "POST", ifMatch: etag });
+
+const bioDraftSchema = z.object({ en: z.string(), hi: z.string(), label: z.string() });
+export type BioDraft = z.infer<typeof bioDraftSchema>;
+
+/**
+ * An AI draft of the bio from the profile's fields (E09-S05): nothing is saved but the doctor's AI-assisted
+ * mark. 409 CONFLICT `bio_draft_ungrounded` after two unusable drafts, 409 AI_DISABLED, 503 when the model fails.
+ */
+export const draftDoctorBio = (doctorId: string, idempotencyKey: string) =>
+  apiRequest(`${profilePath(doctorId)}/profile/bio-drafts`, bioDraftSchema, { method: "POST", idempotencyKey });
 
 /** As publishing; also 403 for anyone who entered a registration value since the last check. */
 export const checkDoctorRegistration = (doctorId: string, publicRegister: string, etag: string) =>

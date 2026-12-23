@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from clinic.assistant.contracts import AiTasks
 from clinic.org.app.fee_master import FeeItems
 from clinic.org.app.holidays import Holidays
 from clinic.org.app.profiles import DoctorProfiles
@@ -33,12 +34,13 @@ def build_doctor_services(
     cursor_secret: bytes,
     *,
     clock: Callable[[], datetime],
+    tasks: AiTasks | None = None,
 ) -> DoctorServices:
     return DoctorServices(
         fees=FeeItems(router, audit, Cursors(cursor_secret, "fee-items")),
         rosters=Rosters(router, settings, audit, clock),
         holidays=Holidays(router, audit),
-        profiles=DoctorProfiles(router, audit, clock),
+        profiles=DoctorProfiles(router, audit, clock, tasks=tasks),
     )
 
 

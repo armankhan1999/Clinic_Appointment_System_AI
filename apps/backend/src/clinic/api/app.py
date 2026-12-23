@@ -29,6 +29,7 @@ from clinic.api.errors import (
 )
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.assistant.api import staff as assistant_staff
+from clinic.assistant.contracts import AiTasks
 from clinic.assistant.wiring import staff_assistant
 from clinic.channels.api import staff as channels_staff
 from clinic.channels.app.outbound import Outbound
@@ -180,11 +181,19 @@ def _scheduling(
 
 
 def _doctor_services(
-    settings: Settings, session_factory: async_sessionmaker[AsyncSession], clock: Callable[[], datetime]
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    clock: Callable[[], datetime],
+    tasks: AiTasks,
 ) -> DoctorServices:
     secret = settings.auth_secret.get_secret_value().encode()
     return build_doctor_services(
-        session_factory, ClinicSettingsService(session_factory), SqlAuditWriter(secret), secret, clock=clock
+        session_factory,
+        ClinicSettingsService(session_factory),
+        SqlAuditWriter(secret),
+        secret,
+        clock=clock,
+        tasks=tasks,
     )
 
 
@@ -294,7 +303,7 @@ def create_app(
     sender = mail or mail_sender(settings)
     app.state.services = _services(settings, session_factory, clock, sender, PhoneIndex(crypto))
     app.state.scheduling = scheduling
-    app.state.doctor_services = _doctor_services(settings, session_factory, clock)
+    app.state.doctor_services = _doctor_services(settings, session_factory, clock, assistant.tasks)
     app.state.patients = patients
     app.state.channels = channels
     app.state.assistant = assistant

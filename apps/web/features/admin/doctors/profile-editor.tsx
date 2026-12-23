@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, LoaderCircle, Save, Send, ShieldCheck } from "lucide-react";
+import { BadgeCheck, LoaderCircle, Save, Send, ShieldCheck, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -10,10 +10,12 @@ import { Pill } from "@/components/status";
 import { useToast } from "@/components/toaster";
 import {
   checkDoctorRegistration,
+  draftDoctorBio,
   getBranches,
   getDoctorProfile,
   publishDoctorProfile,
   updateDoctorProfile,
+  type BioDraft,
   type DoctorProfile,
   type DoctorProfileChange,
 } from "@/lib/api/org";
@@ -25,6 +27,7 @@ import { isApiError } from "@slotsense/api-client/errors";
 import { Button } from "@slotsense/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@slotsense/ui/field";
 import { Input } from "@slotsense/ui/input";
+import { Textarea } from "@slotsense/ui/textarea";
 
 type TextField = "specialty" | "qualifications" | "registration_council" | "registration_number" | "hpr_id";
 
@@ -80,6 +83,73 @@ function BannedClaims({ error }: { error: unknown }) {
   );
 }
 
+const BIO_MAX = 1500;
+
+/**
+ * The bio (E09-S05): an AI draft from the profile's fields only fills the box for the admin to edit; it is
+ * saved with the profile and shown to patients, labelled AI-assisted, only after someone else publishes it.
+ */
+function BioField({ profile, editable, error }: { profile: DoctorProfile; editable: boolean; error?: string }) {
+  const [bio, setBio] = useState(profile.bio ?? "");
+  const [draft, setDraft] = useState<BioDraft | null>(null);
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const ask = useMutation({
+    mutationFn: () => draftDoctorBio(profile.id, key),
+    onSuccess: (found) => {
+      setDraft(found);
+      setBio(found.en);
+      setKey(crypto.randomUUID());
+    },
+    onError: () => setKey(crypto.randomUUID()),
+  });
+  const note = error ?? "At most 120 words, facts only. Saving needs approval by someone else before patients see it.";
+  return (
+    <Field className="sm:col-span-2" data-invalid={error ? true : undefined}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FieldLabel htmlFor="profile-bio">
+          Bio <span className="text-muted-foreground">(optional)</span>
+        </FieldLabel>
+        {editable ? (
+          <Button type="button" variant="outline" size="sm" disabled={ask.isPending} onClick={() => ask.mutate()}>
+            {ask.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Sparkles aria-hidden />}
+            Draft bio
+          </Button>
+        ) : null}
+      </div>
+      <Textarea
+        id="profile-bio"
+        name="bio"
+        value={bio}
+        onChange={(event) => setBio(event.target.value)}
+        maxLength={BIO_MAX}
+        rows={5}
+        aria-invalid={error ? true : undefined}
+        aria-describedby="profile-bio-note"
+      />
+      <FieldDescription id="profile-bio-note" className={error ? "text-destructive" : undefined}>
+        {note}
+      </FieldDescription>
+      {draft ? (
+        <div className="rounded-xl border border-l-4 border-l-status-attention-edge bg-status-attention-bg p-3 text-sm" aria-live="polite">
+          <p className="font-semibold">{draft.label}: check every fact before you save</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setBio(draft.en)}>
+              Use the English draft
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setBio(draft.hi)}>
+              Use the Hindi draft
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {profile.bio_ai_assisted && profile.bio ? (
+        <p className="text-body-sm text-muted-foreground">Patients see this bio labelled AI-assisted.</p>
+      ) : null}
+      <InlineError error={ask.error} title="Draft not available" />
+    </Field>
+  );
+}
+
 function ProfileForm({ profile, etag, editable }: { profile: DoctorProfile; etag: string; editable: boolean }) {
   const queryClient = useQueryClient();
   const notify = useToast();
@@ -109,6 +179,8 @@ function ProfileForm({ profile, etag, editable }: { profile: DoctorProfile; etag
     if (languages.join(",") !== profile.languages.join(",")) change.languages = languages;
     const branchIds = data.getAll("branch_ids").map(String).sort();
     if (branchIds.join(",") !== [...profile.branch_ids].sort().join(",")) change.branch_ids = branchIds;
+    const bio = String(data.get("bio") ?? "").trim();
+    if (bio !== (profile.bio ?? "")) change.bio = bio;
     if (Object.keys(change).length > 0) save.mutate(change);
   };
   const branchName = (id: string) => branches.data?.items.find((branch) => branch.id === id)?.name ?? "A branch outside your list";
@@ -155,6 +227,7 @@ function ProfileForm({ profile, etag, editable }: { profile: DoctorProfile; etag
             {marked.languages ?? "Language tags separated by commas, for example: en, hi, kn"}
           </FieldDescription>
         </Field>
+        <BioField key={profile.version} profile={profile} editable={editable} error={marked.bio} />
         <fieldset className="sm:col-span-2" aria-describedby="profile-branches-note">
           <legend className="text-sm font-medium">Branches</legend>
           <p id="profile-branches-note" className="text-body-sm text-muted-foreground">
