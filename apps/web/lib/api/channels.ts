@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-import {
-  apiRequest,
-  apiRequestNoContent,
-  apiRequestWithEtag,
-} from "./staff-client";
+import { apiRequest, apiRequestNoContent, apiRequestWithEtag } from "./staff-client";
 
 /*
  * The hospital's channel accounts and the staff inbox (E03-S01, E03-S08, E03-S11, E10-S07; backend LLD 7.3).
@@ -86,13 +82,9 @@ export type Conversation = z.infer<typeof conversationSchema>;
 
 const queuedSchema = z.object({ message_id: z.string() });
 
-export type InboxFilter = {
-  status: "waiting" | "open" | "claimed";
-  mine: boolean;
-};
+export type InboxFilter = { status: "waiting" | "open" | "claimed"; mine: boolean };
 
-export const getChannelAccounts = (signal?: AbortSignal) =>
-  apiRequest("/channel-accounts", accountsSchema, { signal });
+export const getChannelAccounts = (signal?: AbortSignal) => apiRequest("/channel-accounts", accountsSchema, { signal });
 
 export const connectTelegram = (botToken: string, idempotencyKey: string) =>
   apiRequest("/channel-accounts/telegram", accountSchema, {
@@ -101,70 +93,37 @@ export const connectTelegram = (botToken: string, idempotencyKey: string) =>
     idempotencyKey,
   });
 
-export async function setAccountStatus(
-  account: ChannelAccount,
-  status: "active" | "disabled",
-) {
-  return apiRequestWithEtag(
-    `/channel-accounts/${encodeURIComponent(account.id)}`,
-    accountSchema,
-    {
-      method: "PATCH",
-      body: { status },
-      ifMatch: `"${account.version}"`,
-    },
-  );
+export async function setAccountStatus(account: ChannelAccount, status: "active" | "disabled") {
+  return apiRequestWithEtag(`/channel-accounts/${encodeURIComponent(account.id)}`, accountSchema, {
+    method: "PATCH",
+    body: { status },
+    ifMatch: `"${account.version}"`,
+  });
 }
 
 export const getInbox = (filter: InboxFilter, signal?: AbortSignal) =>
-  apiRequest("/inbox", inboxSchema, {
-    query: { status: filter.status, mine: filter.mine },
-    signal,
-  });
+  apiRequest("/inbox", inboxSchema, { query: { status: filter.status, mine: filter.mine }, signal });
 
 export const getConversation = (id: string, signal?: AbortSignal) =>
-  apiRequest(`/conversations/${encodeURIComponent(id)}`, conversationSchema, {
-    signal,
-  });
+  apiRequest(`/conversations/${encodeURIComponent(id)}`, conversationSchema, { signal });
 
 export const claimConversation = (id: string) =>
-  apiRequestNoContent(`/conversations/${encodeURIComponent(id)}/claim`, {
-    method: "POST",
-  });
+  apiRequestNoContent(`/conversations/${encodeURIComponent(id)}/claim`, { method: "POST" });
 
 export const releaseConversation = (id: string) =>
-  apiRequestNoContent(`/conversations/${encodeURIComponent(id)}/release`, {
-    method: "POST",
-  });
+  apiRequestNoContent(`/conversations/${encodeURIComponent(id)}/release`, { method: "POST" });
 
 /** `draftId` names the suggested reply the text came from, so the draft is recorded as sent or edited. */
-export const replyInConversation = (
-  id: string,
-  text: string,
-  idempotencyKey: string,
-  draftId?: string | null,
-) =>
-  apiRequest(
-    `/conversations/${encodeURIComponent(id)}/messages`,
-    queuedSchema,
-    {
-      method: "POST",
-      body: draftId ? { text, draft_id: draftId } : { text },
-      idempotencyKey,
-    },
-  );
+export const replyInConversation = (id: string, text: string, idempotencyKey: string, draftId?: string | null) =>
+  apiRequest(`/conversations/${encodeURIComponent(id)}/messages`, queuedSchema, {
+    method: "POST",
+    body: draftId ? { text, draft_id: draftId } : { text },
+    idempotencyKey,
+  });
 
-const replyDraftSchema = z.object({
-  id: z.string(),
-  text: z.string(),
-  status: z.string(),
-});
+const replyDraftSchema = z.object({ id: z.string(), text: z.string(), status: z.string() });
 export type ReplyDraft = z.infer<typeof replyDraftSchema>;
 
 /** E10-S09: the assistant drafts; a person reads, edits and sends it. Nothing is sent by this call. */
 export const suggestReply = (id: string) =>
-  apiRequest(
-    `/conversations/${encodeURIComponent(id)}/reply-drafts`,
-    replyDraftSchema,
-    { method: "POST" },
-  );
+  apiRequest(`/conversations/${encodeURIComponent(id)}/reply-drafts`, replyDraftSchema, { method: "POST" });
