@@ -3735,14 +3735,20 @@
   "E10-S02-T08": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "cc1f58a",
-   "note": "Adversarial set: 3 misses fixed (invisible chars, full-width, mixed scripts); results and owners in docs/security/ai-guards-review.md"
+   "commit": "a04b239",
+   "note": "After review: one Default_Ignorable list (shared/unicode_safety.py), tolerant whole-word matching for emergency phrases and injection rules; set h emergency tests 7 passed"
   },
   "E10-S11-T07": {
    "status": "done",
    "date": "23 Dec 2026",
    "commit": "cc1f58a",
    "note": "Cap gives menu and staff with no model call; usage read via RLS alone shows no other tenant's rows (set h)"
+  },
+  "P6-S03-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "0742f4b",
+   "note": "Aadhaar (Verhoeff) replaced in inbound bodies and the Phase 1 chat; open: raw webhook payloads keep it sealed up to 30 days (needs provider-aware scrub)"
   }
  },
  "log": [
@@ -6319,6 +6325,24 @@
    "status": "done",
    "commit": "cc1f58a",
    "note": "Cap gives menu and staff with no model call; usage read via RLS alone shows no other tenant's rows (set h)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S02-T08"
+   ],
+   "status": "done",
+   "commit": "a04b239",
+   "note": "After review: one Default_Ignorable list (shared/unicode_safety.py), tolerant whole-word matching for emergency phrases and injection rules; set h emergency tests 7 passed"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S03-T05"
+   ],
+   "status": "review",
+   "commit": "0742f4b",
+   "note": "Aadhaar (Verhoeff) replaced in inbound bodies and the Phase 1 chat; open: raw webhook payloads keep it sealed up to 30 days (needs provider-aware scrub)"
   }
  ]
 }
