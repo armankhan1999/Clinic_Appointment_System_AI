@@ -255,6 +255,8 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/persons/search",
     "GET /api/v1/persons/{person_id}",
     "POST /api/v1/tickets/{ticket_id}/move",
+    "GET /api/v1/attention/events",
+    "GET /api/v1/tickets/{ticket_id}/move-targets",
     "POST /api/v1/tickets/{ticket_id}/move",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",

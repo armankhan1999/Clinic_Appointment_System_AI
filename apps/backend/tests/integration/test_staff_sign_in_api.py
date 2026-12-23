@@ -111,7 +111,7 @@ class World:
         """What the person did as a member of this hospital, in order."""
         async with schema_tx(self.tenants, self.settings.db_test_schema, tenant) as conn:
             rows = await conn.execute(
-                text("select action from audit_log where actor_id = :actor order by ts"),
+                text("select action from audit_log where actor_id = :actor order by ts, id"),
                 {"actor": str(self.staff[tenant])},
             )
             return list(rows.scalars())

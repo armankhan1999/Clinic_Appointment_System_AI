@@ -131,6 +131,8 @@ class AppointmentActions:
             text = (
                 f"Booked! Your reference is {outcome.reference}: {p['doctor']} on {p['date']} at {p['time']}."
             )
+            if outcome.branch is not None:  # E01-S09-AC3: the branch name, address and map link
+                text = f"{text}\n{outcome.branch.text()}"
             self._note(user.telegram_user_id, "(The patient tapped Confirm.)", text)
             return Reply(text)
         if outcome.code is ResultCode.SLOT_TAKEN and outcome.alternatives:

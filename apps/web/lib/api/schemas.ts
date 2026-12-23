@@ -99,11 +99,14 @@ export const dayScheduleSchema = z.object({
 });
 export type DaySchedule = z.infer<typeof dayScheduleSchema>;
 
+/** `branch_id` null: the chat has not chosen a branch yet ("Branch not chosen", E01-S06-AC2). */
 export const ticketSchema = z.object({
   id: z.string(),
   reason: z.string(),
   created_at: z.string(),
-  patient: patientRefSchema,
+  patient: patientRefSchema.nullable(),
+  branch_id: z.string().nullable().default(null),
+  branch_name: z.string().nullable().default(null),
 });
 export type Ticket = z.infer<typeof ticketSchema>;
 
@@ -112,6 +115,10 @@ export const emergencyAlertSchema = z.object({
   created_at: z.string(),
   patient: patientRefSchema.nullable(),
   telegram_user_id: z.number().nullable(),
+  branch_id: z.string().nullable().default(null),
+  branch_name: z.string().nullable().default(null),
+  /** Nobody acknowledged it in time (E01-S06-AC3). */
+  escalated_at: z.string().nullable().default(null),
 });
 export type EmergencyAlert = z.infer<typeof emergencyAlertSchema>;
 
@@ -143,6 +150,11 @@ export const ticketResolvedSchema = z.object({
   resolved_by: z.string(),
   resolved_at: z.string(),
 });
+
+export const moveTargetsSchema = z.object({ items: z.array(z.object({ id: z.string(), name: z.string() })) });
+export type MoveTarget = z.infer<typeof moveTargetsSchema>["items"][number];
+
+export const ticketMovedSchema = z.object({ id: z.string(), status: z.string(), branch_id: z.string() });
 
 export const alertAcknowledgedSchema = z.object({
   id: z.string(),

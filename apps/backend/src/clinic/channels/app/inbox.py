@@ -34,6 +34,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from clinic.assistant.app.drafts import settle_draft
+from clinic.channels.app.branch_routing import central_queue_id
 from clinic.channels.app.conversations import BODY
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.domain.errors import ConversationClaimed, ConversationNotClaimed
@@ -513,6 +514,8 @@ async def open_handoff(
             patient_id=patient_id or conversation.patient_id,
             conversation_id=conversation_id,
             branch_id=conversation.branch_id,
+            # No branch chosen yet: the tenant's central queue (E01-S06-AC2).
+            work_queue_id=None if conversation.branch_id else await central_queue_id(session),
             reason=reason,
             sla_due_at=now + sla,
         )

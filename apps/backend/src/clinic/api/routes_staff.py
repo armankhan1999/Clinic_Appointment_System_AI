@@ -1,12 +1,17 @@
 """Receptionist endpoints (docs/api/staff-api.md: Daily work). Each route names the permission it needs; the
 service limits the rows to the branches that permission reaches (P3-S05-T04)."""
 
+import asyncio
 import datetime as dt
+import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+import structlog
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import Discriminator, Field, Tag
 from sqlalchemy import select
 
@@ -18,6 +23,7 @@ from clinic.identity.contracts import Permission, StaffPrincipal
 from clinic.services.staff_ops import (
     AppointmentOut,
     AttentionPanelOut,
+    BranchChoiceOut,
     DoctorDayOut,
     NewPatient,
     PatientRefOut,
@@ -28,8 +34,14 @@ from clinic.shared.api.routing import Phase1Route
 from clinic.shared.api.schemas import Identifier, Instant, IsoDate, PlainText, QueryParams, RequestBody
 from clinic.shared.api.validation import union_tag
 from clinic.shared.db import tenant_session
+from clinic.shared.observability import safe_exception_fields
+from clinic.shared.tenancy import current_tenant, tenant_scope
 
+log = structlog.get_logger(__name__)
 router = APIRouter(tags=["daily"], route_class=Phase1Route)
+EVENT_POLL_S: Final = 5.0
+EVENT_PING_S: Final = 15.0
+EVENT_STREAM_S: Final = 300.0
 
 AppointmentReader = Annotated[StaffPrincipal, requires(Permission.APPOINTMENTS_READ)]
 PanelReader = Annotated[
@@ -152,6 +164,43 @@ async def attention(principal: PanelReader, api: Api) -> AttentionPanelOut:
     return await api.ops.attention(principal)
 
 
+@router.get("/attention/events", response_class=StreamingResponse)
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def attention_events(request: Request, principal: PanelReader, api: Api) -> StreamingResponse:
+    """E01-S06-T03: `event: attention` whenever the tickets or alerts the caller may settle change. The scope
+    is the session's, never a branch the browser names, so no branch outside it can be asked for (CTL-15).
+    The stream ends after EVENT_STREAM_S and the browser reconnects with its cookie, so a lost permission
+    stops it within that time; the page keeps its 30 s refresh whenever the stream is down."""
+    ctx = current_tenant()
+
+    async def stream() -> AsyncIterator[str]:
+        yield "retry: 5000\n\n"
+        loop = asyncio.get_running_loop()
+        started = pinged = loop.time()
+        seen: str | None = None
+        while loop.time() - started < EVENT_STREAM_S and not await request.is_disconnected():
+            try:
+                with tenant_scope(ctx):
+                    current = await api.ops.attention_signature(principal)
+            except Exception as exc:  # the browser reconnects; the page polls meanwhile
+                log.warning("attention_stream_failed", **safe_exception_fields(exc))
+                return
+            if current != seen:
+                data = json.dumps({"server_time": dt.datetime.now(dt.UTC).isoformat()})
+                yield f"event: attention\ndata: {data}\n\n"
+                seen, pinged = current, loop.time()
+            elif loop.time() - pinged >= EVENT_PING_S:
+                yield ": ping\n\n"
+                pinged = loop.time()
+            await asyncio.sleep(EVENT_POLL_S)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.get("/doctors")
 @endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
 async def doctors(
@@ -232,6 +281,13 @@ async def resolve_ticket(ticket_id: UUID, principal: TicketResolver, api: Api) -
 class MoveTicketIn(RequestBody):
     branch_id: Identifier
     reason: PlainText = Field(min_length=3, max_length=500)
+
+
+@router.get("/tickets/{ticket_id}/move-targets")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def move_targets(ticket_id: UUID, principal: TicketResolver, api: Api) -> Items[BranchChoiceOut]:
+    """E01-S06-T04: where the move dialog may send this ticket."""
+    return Items(await api.ops.move_targets(principal, ticket_id))
 
 
 @router.post("/tickets/{ticket_id}/move")

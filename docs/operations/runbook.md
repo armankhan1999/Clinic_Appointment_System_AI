@@ -96,6 +96,8 @@ Invoke-RestMethod http://127.0.0.1:8010/readyz    # {"status":"ready"}: the data
 | `agent_budget_exhausted` | warning | A whole reply exceeded `AGENT_TURN_BUDGET_SECONDS` | As above, or database latency (R-LAT-01) |
 | `grounding_failed` | warning | The model named a time or fee no tool returned; the reply was replaced | Review the prompt version if frequent |
 | `emergency_redirected` | warning | An emergency phrase was answered with the emergency number (no model call) | Staff see the alert on the Today screen |
+| `emergency_alert_escalated` | warning | Nobody acknowledged an emergency alert within `emergency.escalation_minutes` (default 2); the console marks it "Escalated" and audit `emergency_alert.escalated` is written. The SMS to the branch's escalation contacts is not connected yet | Phone the branch at once; check that its desk is signed in and sees the Today screen |
+| `attention_stream_failed` | warning | The attention panel's live stream stopped on a database error; the page falls back to its 30 s refresh and the browser reconnects | None for occasional lines; frequent → database latency |
 | `reminder_delivery_failed`, `notification_retry` | warning | Telegram delivery failed; retried | After 3 attempts the appointment is flagged "Needs a call" |
 | `reminder_job_failed`, `outbox_job_failed` | error | One scheduler run failed; the next run continues | Read the error fields; check the database |
 | `conversation_failed`, `telegram_handler_error` | error | Unexpected error while handling a message; the patient got a short apology | Investigate with the `request_id` |

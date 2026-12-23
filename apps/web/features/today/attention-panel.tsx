@@ -1,8 +1,18 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, HeartPulse, MessageCircleQuestion, PhoneCall, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import {
+  ArrowRightLeft,
+  CircleCheck,
+  HeartPulse,
+  MapPin,
+  MapPinOff,
+  MessageCircleQuestion,
+  PhoneCall,
+  Siren,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ErrorState, RefetchNotice } from "@/components/states";
@@ -16,6 +26,8 @@ import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
 import { cn } from "@slotsense/ui/utils";
 
 import { PatientContact } from "./appointment-row";
+import { MoveTicketDialog } from "./move-ticket-dialog";
+import { useAttentionLive } from "./use-attention-live";
 import { useDayActions } from "./use-day-actions";
 
 type Pending =
@@ -29,6 +41,46 @@ function Received({ at, verb = "Received" }: { at: string; verb?: string }) {
     <time dateTime={at} title={formatUtcTimestamp(at)} className="text-caption text-muted-foreground">
       {verb} {formatRelative(at)}
     </time>
+  );
+}
+
+/** Where the item belongs; a chat that has not chosen a branch says so in words, not only by colour. */
+function BranchLabel({ name, chosen }: { name: string | null; chosen: boolean }) {
+  if (!chosen) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-status-attention-edge bg-card px-2 text-caption font-medium">
+        <MapPinOff aria-hidden className="size-3.5" />
+        Branch not chosen
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
+      <MapPin aria-hidden className="size-3.5" />
+      {name ?? "Another branch"}
+    </span>
+  );
+}
+
+/** Announces alerts that were not in the last list to screen readers (E01-S06-AC6). */
+function NewAlertAnnouncer({ alerts }: { alerts: EmergencyAlert[] }) {
+  const seen = useRef<Set<string> | null>(null);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    const fresh = seen.current === null ? alerts : alerts.filter((alert) => !seen.current?.has(alert.id));
+    seen.current = new Set(alerts.map((alert) => alert.id));
+    if (fresh.length === 0) return;
+    const where = fresh[0]?.branch_name;
+    setMessage(
+      fresh.length === 1
+        ? `New emergency alert${where ? ` at ${where}` : ""}. Contact the patient now.`
+        : `${fresh.length} new emergency alerts. Contact the patients now.`,
+    );
+  }, [alerts]);
+  return (
+    <div role="alert" className="sr-only">
+      {message}
+    </div>
   );
 }
 
@@ -75,7 +127,9 @@ export function AttentionPanel() {
     refetchInterval: LIVE_REFRESH_MS,
   });
   const actions = useDayActions();
+  const live = useAttentionLive();
   const [pending, setPending] = useState<Pending>(null);
+  const [moving, setMoving] = useState<Ticket | null>(null);
 
   const close = () => {
     setPending(null);
@@ -124,10 +178,14 @@ export function AttentionPanel() {
       className="space-y-3 rounded-xl border border-status-attention-edge/50 bg-status-attention-bg/60 p-4"
     >
       {refreshProblem}
+      <NewAlertAnnouncer alerts={alerts} />
       <h2 id="attention-heading" className="flex items-center gap-2 text-title font-medium">
         Needs attention
         <span className="rounded-full bg-card px-2 text-body-sm tabular">{total}</span>
       </h2>
+      {live === "fallback" ? (
+        <p className="text-caption text-muted-foreground">Live updates are paused. This list refreshes every 30 seconds.</p>
+      ) : null}
       <ul className="space-y-2">
         {alerts.map((alert) => (
           <Item
@@ -139,6 +197,15 @@ export function AttentionPanel() {
               <Button onClick={() => setPending({ kind: "alert", item: alert })}>Acknowledge</Button>
             }
           >
+            <div className="flex flex-wrap items-center gap-2">
+              <BranchLabel name={alert.branch_name} chosen={alert.branch_id !== null} />
+              {alert.escalated_at ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-status-emergency px-2 text-caption font-medium text-white">
+                  <Siren aria-hidden className="size-3.5" />
+                  Escalated: not acknowledged in time
+                </span>
+              ) : null}
+            </div>
             {alert.patient ? (
               <PatientContact patient={alert.patient} />
             ) : (
@@ -160,12 +227,23 @@ export function AttentionPanel() {
             tone="attention"
             title={ticketReasonText(ticket.reason)}
             action={
-              <Button variant="outline" onClick={() => setPending({ kind: "ticket", item: ticket })}>
-                Resolve
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={() => setMoving(ticket)}>
+                  <ArrowRightLeft aria-hidden />
+                  Move
+                </Button>
+                <Button variant="outline" onClick={() => setPending({ kind: "ticket", item: ticket })}>
+                  Resolve
+                </Button>
+              </div>
             }
           >
-            <PatientContact patient={ticket.patient} />
+            <BranchLabel name={ticket.branch_name} chosen={ticket.branch_id !== null} />
+            {ticket.patient ? (
+              <PatientContact patient={ticket.patient} />
+            ) : (
+              <p>Patient not identified yet. Open the chat in the inbox to see who it is.</p>
+            )}
             <Received at={ticket.created_at} verb="Asked" />
           </Item>
         ))}
@@ -188,6 +266,8 @@ export function AttentionPanel() {
           </Item>
         ))}
       </ul>
+
+      <MoveTicketDialog ticket={moving} onClose={() => setMoving(null)} />
 
       <ConfirmDialog
         open={pending !== null}

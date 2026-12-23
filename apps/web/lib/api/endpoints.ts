@@ -21,6 +21,8 @@ import {
   sessionSchema,
   staffUserSchema,
   ticketResolvedSchema,
+  moveTargetsSchema,
+  ticketMovedSchema,
   rosterPreviewSchema,
   rosterSavedSchema,
   rosterSchema,
@@ -90,6 +92,16 @@ export const clearAttention = (id: string) =>
 
 export const resolveTicket = (id: string) =>
   apiRequest(`/tickets/${encodeURIComponent(id)}/resolve`, ticketResolvedSchema, { method: "POST" });
+
+/** E01-S06-AC4: the branches this ticket may go to, then the move with its reason. */
+export const getMoveTargets = (id: string, signal?: AbortSignal) =>
+  apiRequest(`/tickets/${encodeURIComponent(id)}/move-targets`, moveTargetsSchema, { signal });
+
+export const moveTicket = (id: string, branchId: string, reason: string) =>
+  apiRequest(`/tickets/${encodeURIComponent(id)}/move`, ticketMovedSchema, {
+    method: "POST",
+    body: { branch_id: branchId, reason },
+  });
 
 export const acknowledgeAlert = (id: string) =>
   apiRequest(`/alerts/${encodeURIComponent(id)}/acknowledge`, alertAcknowledgedSchema, { method: "POST" });

@@ -14,6 +14,7 @@ from sqlalchemy import ColumnElement, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.channels.app.escalation import cancel_escalation
+from clinic.channels.infra.models import Conversation
 from clinic.db.models import (
     Appointment,
     Doctor,
@@ -28,7 +29,7 @@ from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_time_12h
 from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
 from clinic.org.infra.models import Branch
-from clinic.patients.app.chain_record import group_of_slot
+from clinic.patients.app.chain_record import branch_groups, group_of_slot, record_group_for, records_shared
 from clinic.services.audit import AuditService, fingerprint
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -104,10 +105,15 @@ class DoctorDayOut:
 
 @dataclass(frozen=True)
 class TicketOut:
+    """`branch_id` None is a chat whose branch is not chosen yet (E01-S06-AC2); `patient` None a chat whose
+    person is not known yet."""
+
     id: UUID
     reason: str
     created_at: datetime
-    patient: PatientRefOut
+    patient: PatientRefOut | None
+    branch_id: UUID | None
+    branch_name: str | None
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,15 @@ class AlertOut:
     created_at: datetime
     patient: PatientRefOut | None
     telegram_user_id: int | None
+    branch_id: UUID | None
+    branch_name: str | None
+    escalated_at: datetime | None  # E01-S06-AC3: nobody acknowledged it in time
+
+
+@dataclass(frozen=True)
+class BranchChoiceOut:
+    id: UUID
+    name: str
 
 
 @dataclass(frozen=True)
@@ -170,6 +185,42 @@ def _alerts_for(access: Access) -> ColumnElement[bool]:
     reach = access.reach(Permission.ALERTS_ACKNOWLEDGE)
     here = within(reach, branch=EmergencyAlert.branch_id, department=None)
     return or_(here, EmergencyAlert.branch_id.is_(None)) if reach.grants else here
+
+
+def _chat_reached(
+    principal: StaffPrincipal, ticket: HandoffTicket, conversation: Conversation | None
+) -> bool:
+    """A chat already at another branch than its ticket moves only for staff who may settle tickets there."""
+    if conversation is None or conversation.branch_id is None or conversation.branch_id == ticket.branch_id:
+        return True
+    return principal.access.reaches(Permission.TICKETS_RESOLVE, Place(conversation.branch_id))
+
+
+async def _ticket_group(
+    session: AsyncSession, ticket: HandoffTicket, conversation: Conversation | None
+) -> str | None:
+    """The record group a ticket must stay in (E01-S07-AC5), or None when it may go to any branch: the
+    hospital shares records, or neither the ticket nor its chat has a person or a branch yet (the central
+    queue's, E01-S06-AC2). With no person known, the group of the branch the ticket or its chat is at now.
+    A group that cannot be read is "", which no branch has."""
+    if await records_shared(session):
+        return None
+    person = ticket.patient_id or (conversation.patient_id if conversation is not None else None)
+    source = ticket.branch_id or (conversation.branch_id if conversation is not None else None)
+    if person is not None:
+        group = await session.scalar(select(Patient.record_group).where(Patient.id == person))
+    elif source is not None:
+        group = await record_group_for(session, source)
+    else:
+        return None
+    return group or ""
+
+
+async def _same_record_group(
+    session: AsyncSession, ticket: HandoffTicket, conversation: Conversation | None, branch_id: UUID
+) -> bool:
+    group = await _ticket_group(session, ticket, conversation)
+    return group is None or group == await record_group_for(session, branch_id)
 
 
 async def appointment_rows(
@@ -283,16 +334,18 @@ class StaffOpsService:
         async with tenant_session(self._session_factory) as session:
             tickets = (
                 await session.execute(
-                    select(HandoffTicket, Patient)
-                    .join(Patient, Patient.id == HandoffTicket.patient_id)
+                    select(HandoffTicket, Patient, Branch.name)
+                    .outerjoin(Patient, Patient.id == HandoffTicket.patient_id)
+                    .outerjoin(Branch, Branch.id == HandoffTicket.branch_id)
                     .where(HandoffTicket.status == "open", _tickets_for(access))
                     .order_by(HandoffTicket.created_at)
                 )
             ).all()
             alerts = (
                 await session.execute(
-                    select(EmergencyAlert, Patient)
+                    select(EmergencyAlert, Patient, Branch.name)
                     .outerjoin(Patient, Patient.id == EmergencyAlert.patient_id)
+                    .outerjoin(Branch, Branch.id == EmergencyAlert.branch_id)
                     .where(EmergencyAlert.acknowledged_at.is_(None), _alerts_for(access))
                     .order_by(EmergencyAlert.created_at)
                 )
@@ -309,14 +362,49 @@ class StaffOpsService:
             ).all()
             flagged_rows = await appointment_rows(session, flagged, view, self._clock())
         return AttentionPanelOut(
-            tickets=[TicketOut(t.id, t.reason, t.created_at, _patient_ref(p)) for t, p in tickets],
+            tickets=[
+                TicketOut(t.id, t.reason, t.created_at, _patient_ref(p) if p else None, t.branch_id, name)
+                for t, p, name in tickets
+            ],
             alerts=[
                 AlertOut(
-                    a.id, a.created_at, _patient_ref(p) if p else None, None if p else a.telegram_user_id
+                    a.id,
+                    a.created_at,
+                    _patient_ref(p) if p else None,
+                    None if p else a.telegram_user_id,
+                    a.branch_id,
+                    name,
+                    a.escalated_at,
                 )
-                for a, p in alerts
+                for a, p, name in alerts
             ],
             flagged=flagged_rows,
+        )
+
+    async def attention_signature(self, principal: StaffPrincipal) -> str:
+        """Changes whenever a ticket or alert the caller may settle appears, moves, escalates or is settled;
+        the attention stream sends an event when it does (E01-S06-T03). One read each, no personal data."""
+        access = principal.access
+        async with tenant_session(self._session_factory) as session:
+            tickets = (
+                await session.execute(
+                    select(HandoffTicket.id, HandoffTicket.branch_id)
+                    .where(HandoffTicket.status == "open", _tickets_for(access))
+                    .order_by(HandoffTicket.id)
+                )
+            ).all()
+            alerts = (
+                await session.execute(
+                    select(EmergencyAlert.id, EmergencyAlert.escalated_at)
+                    .where(EmergencyAlert.acknowledged_at.is_(None), _alerts_for(access))
+                    .order_by(EmergencyAlert.id)
+                )
+            ).all()
+        return fingerprint(
+            {
+                "tickets": [f"{row.id}:{row.branch_id}" for row in tickets],
+                "alerts": [f"{row.id}:{row.escalated_at is not None}" for row in alerts],
+            }
         )
 
     async def find_patients(self, principal: StaffPrincipal, phone: str) -> list[PatientRefOut]:
@@ -366,19 +454,36 @@ class StaffOpsService:
             walk_in = _checked_walk_in(new_patient)
         if not await self._doctor_exists(doctor_id, doctors_within(reach)):  # before a walk-in is registered
             raise OperationRefusedError(ResultCode.NOT_FOUND, "Doctor or patient not found.")
+        rosters = rosters_within(reach)
         if walk_in is not None:
-            patient_id = await self._create_walk_in(principal, *walk_in, doctor_id=doctor_id, start=start)
-        if patient_id is None:
+            name, phone = walk_in
+
+            async def register(session: AsyncSession) -> UUID:
+                return await self._create_walk_in(
+                    session, principal, name, phone, doctor_id=doctor_id, start=start, rosters=rosters
+                )
+
+            outcome = await self._booking.book_new_patient(
+                register=register,
+                doctor_id=doctor_id,
+                slot_start=start,
+                source="staff",
+                actor_type="staff",
+                staff_user_id=principal.user_id,
+                rosters=rosters,
+            )
+        elif patient_id is not None:
+            outcome = await self._booking.book(
+                patient_id=patient_id,
+                doctor_id=doctor_id,
+                slot_start=start,
+                source="staff",
+                actor_type="staff",
+                staff_user_id=principal.user_id,
+                rosters=rosters,
+            )
+        else:
             raise OperationRefusedError(ResultCode.VALIDATION_ERROR, "Choose a patient or enter a new one.")
-        outcome = await self._booking.book(
-            patient_id=patient_id,
-            doctor_id=doctor_id,
-            slot_start=start,
-            source="staff",
-            actor_type="staff",
-            staff_user_id=principal.user_id,
-            rosters=rosters_within(reach),
-        )
         if outcome.code is not ResultCode.OK or outcome.appointment_id is None:
             messages = {
                 ResultCode.SLOT_TAKEN: "That slot was just taken. Please pick another time.",
@@ -397,31 +502,39 @@ class StaffOpsService:
         return await self._appointment(outcome.appointment_id)
 
     async def _create_walk_in(
-        self, principal: StaffPrincipal, full_name: str, phone: str, *, doctor_id: UUID, start: datetime
+        self,
+        session: AsyncSession,
+        principal: StaffPrincipal,
+        full_name: str,
+        phone: str,
+        *,
+        doctor_id: UUID,
+        start: datetime,
+        rosters: ColumnElement[bool],
     ) -> UUID:
-        async with tenant_session(self._session_factory) as session:
-            try:  # the record group of the branch the slot is at (E01-S07-AC1)
-                group = await group_of_slot(session, doctor_id, start)
-            except LookupError:
-                raise OperationRefusedError(
-                    ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
-                ) from None
-            if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
-                raise OperationRefusedError(
-                    "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
-                )
-            patient = Patient(
-                phone=phone,
-                full_name=full_name,
-                consent_at=self._clock(),
-                consent_source="staff_verbal",
-                registered_via="staff",
-                record_group=group,
+        """In the booking's transaction, so a refused booking keeps no patient (E01-S07 security review)."""
+        try:  # the record group of the reached branch the slot is at (E01-S07-AC1)
+            group = await group_of_slot(session, doctor_id, start, rosters)
+        except LookupError:
+            raise OperationRefusedError(
+                ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
+            ) from None
+        if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
+            raise OperationRefusedError(
+                "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
             )
-            session.add(patient)
-            await session.flush()
-            self._audit(session, principal, "patient.create", {"source": "walk_in"}, "OK", patient.id)
-            return patient.id
+        patient = Patient(
+            phone=phone,
+            full_name=full_name,
+            consent_at=self._clock(),
+            consent_source="staff_verbal",
+            registered_via="staff",
+            record_group=group,
+        )
+        session.add(patient)
+        await session.flush()
+        self._audit(session, principal, "patient.create", {"source": "walk_in"}, "OK", patient.id)
+        return patient.id
 
     async def cancel(self, principal: StaffPrincipal, appointment_id: UUID, reason: str) -> AppointmentOut:
         """E6-S4-AC3: staff are not bound by the bot cut-off (GAP-21); linked patients get notices."""
@@ -542,27 +655,34 @@ class StaffOpsService:
     async def move_ticket(
         self, principal: StaffPrincipal, ticket_id: UUID, branch_id: UUID, reason: str
     ) -> dict[str, Any]:
-        """E01-S06-AC4: an open ticket goes to another branch's queue with a reason. The reason is free text,
-        so the audit row keeps its hash only."""
+        """E01-S06-AC4: an open ticket goes to another branch's queue with a reason, and its chat with it. The
+        reason is free text, so the audit row keeps its hash only."""
         principal.access.authorize(Permission.TICKETS_RESOLVE)
+        reached = (HandoffTicket.id == ticket_id, _tickets_for(principal.access))
         async with tenant_session(self._session_factory) as session:
-            ticket = await session.scalar(
-                select(HandoffTicket)
-                .where(HandoffTicket.id == ticket_id, _tickets_for(principal.access))
-                .with_for_update()
-            )
-            if ticket is None:
+            found = (await session.execute(select(HandoffTicket.conversation_id).where(*reached))).first()
+            if found is None:
+                raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
+            conversation = None
+            if found.conversation_id is not None:  # the inbox's claim locks the chat, then its tickets
+                conversation = await session.scalar(
+                    select(Conversation).where(Conversation.id == found.conversation_id).with_for_update()
+                )
+            ticket = await session.scalar(select(HandoffTicket).where(*reached).with_for_update())
+            if ticket is None or not _chat_reached(principal, ticket, conversation):
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
             target = await session.scalar(
                 select(Branch.id).where(Branch.id == branch_id, Branch.status == "active")
             )
-            if target is None:
+            if target is None or not await _same_record_group(session, ticket, conversation, branch_id):
                 raise OperationRefusedError(ResultCode.NOT_FOUND, "Branch not found.")
             if ticket.status != "open":
                 raise OperationRefusedError("CONFLICT", "Only an open ticket can be moved.")
             if ticket.branch_id != branch_id:
                 before = ticket.branch_id
                 ticket.branch_id, ticket.work_queue_id = branch_id, None
+                if conversation is not None:  # a branch's queue does not follow the chat to another branch
+                    conversation.branch_id, conversation.work_queue_id = branch_id, None
                 self._audit(
                     session,
                     principal,
@@ -577,6 +697,38 @@ class StaffOpsService:
                     ticket.patient_id,
                 )
             return {"id": ticket.id, "status": ticket.status, "branch_id": ticket.branch_id}
+
+    async def move_targets(self, principal: StaffPrincipal, ticket_id: UUID) -> list[BranchChoiceOut]:
+        """The active branches an open ticket may move to: its record group's, other than where it is now. The
+        desk's branch list shows only its own branches, so the move dialog asks here (E01-S06-T04)."""
+        principal.access.authorize(Permission.TICKETS_RESOLVE)
+        async with tenant_session(self._session_factory) as session:
+            ticket = await session.scalar(
+                select(HandoffTicket).where(
+                    HandoffTicket.id == ticket_id,
+                    HandoffTicket.status == "open",
+                    _tickets_for(principal.access),
+                )
+            )
+            if ticket is None:
+                raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
+            conversation = (
+                await session.get(Conversation, ticket.conversation_id) if ticket.conversation_id else None
+            )
+            if not _chat_reached(principal, ticket, conversation):
+                raise OperationRefusedError(ResultCode.NOT_FOUND, "Ticket not found.")
+            group = await _ticket_group(session, ticket, conversation)
+            rows = (
+                await session.execute(
+                    select(Branch.id, Branch.name)
+                    .where(Branch.status == "active", Branch.id.is_distinct_from(ticket.branch_id))
+                    .order_by(Branch.name, Branch.id)
+                )
+            ).all()
+            groups = await branch_groups(session) if group is not None else {}
+        return [
+            BranchChoiceOut(row.id, row.name) for row in rows if group is None or groups.get(row.id) == group
+        ]
 
     async def acknowledge_alert(self, principal: StaffPrincipal, alert_id: UUID) -> dict[str, Any]:
         principal.access.authorize(Permission.ALERTS_ACKNOWLEDGE)

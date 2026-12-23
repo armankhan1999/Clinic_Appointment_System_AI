@@ -31,7 +31,7 @@ from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import ClockTime, PatchBody, PlainText, RequestBody
+from clinic.shared.api.schemas import ClockTime, Identifier, PatchBody, PlainText, RequestBody
 
 router = APIRouter(tags=["settings"], route_class=StrictRoute)
 
@@ -114,6 +114,7 @@ class TenantSettingsPatch(PatchBody):
     profiles: ProfilesPatch | None = None
     roster_travel_buffer_minutes: TravelBuffer | None = None
     share_patient_record_across_branches: bool | None = None
+    handoff_central_queue_id: Identifier | None = None  # E01-S06-AC2: null means no central queue
     confirm_fallback: bool | None = None  # E03-S10-AC3: the admin saw the queued-message count
 
     @field_validator("emergency_phrases")
@@ -184,6 +185,7 @@ _RENAMED = {
     "emergency_casualty_number": "emergency.casualty_number",
     "emergency_escalation_minutes": "emergency.escalation_minutes",
     "roster_travel_buffer_minutes": "roster.travel_buffer_minutes",
+    "handoff_central_queue_id": "handoff.central_queue_id",
 }
 
 
@@ -199,8 +201,8 @@ def changes_of(body: TenantSettingsPatch | BranchSettingsPatch) -> dict[str, obj
             changes.update({f"channels.{channel}": None for channel in CHANNELS})
         elif value is None:
             changes[_RENAMED.get(name, name)] = None
-        else:
-            changes[_RENAMED.get(name, name)] = value
+        else:  # the settings document is JSON: an id is kept as text
+            changes[_RENAMED.get(name, name)] = str(value) if isinstance(value, UUID) else value
     return changes
 
 

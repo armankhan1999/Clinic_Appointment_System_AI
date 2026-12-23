@@ -87,7 +87,8 @@ type Slot = { start: string; time_label: string };                              
 |---|---|---|---|
 | `GET /schedule?date=YYYY-MM-DD` | `date` required | `{ date, doctors: [{ doctor_id, name, specialty, appointments: Appointment[] }] }` — every **active** doctor ordered by name, with that day's appointments of all statuses ordered by start | E6-S2-AC1/AC2 |
 | `GET /clinic/today` | — | `{ date: "YYYY-MM-DD", timezone }` (IANA name) — today in the clinic's time zone; the dashboard uses it for Today, booking dates, leave days and the metrics week instead of the PC's clock (it falls back to the PC's date only until the first answer arrives) | review L4, D-40 |
-| `GET /attention` | — | `{ tickets: [{ id, reason, created_at, patient: PatientRef }], alerts: [{ id, created_at, patient: PatientRef \| null, telegram_user_id: number \| null }], flagged: Appointment[] }` — open tickets and unacknowledged alerts, oldest first; every appointment with `staff_attention` set, by start. `telegram_user_id` is filled only when the sender has no patient record | E6-S2-AC3, E5-S3-AC3, E4-S4-AC2 |
+| `GET /attention` | — | `{ tickets: [{ id, reason, created_at, patient: PatientRef \| null, branch_id, branch_name }], alerts: [{ id, created_at, patient: PatientRef \| null, telegram_user_id: number \| null, branch_id, branch_name, escalated_at }], flagged: Appointment[] }` — open tickets and unacknowledged alerts of the caller's branches, oldest first, plus those with no branch (`branch_id` `null`: "Branch not chosen", shown to every desk that may settle them); every appointment with `staff_attention` set, by start. `telegram_user_id` is filled only when the sender has no patient record; a ticket's `patient` is `null` while the chat's person is unknown; `escalated_at` is set when nobody acknowledged the alert within `emergency.escalation_minutes` | E6-S2-AC3, E5-S3-AC3, E4-S4-AC2, E01-S06-AC1–AC3 |
+| `GET /attention/events` | — | `text/event-stream`: `event: attention` with `{ server_time }` whenever the tickets or alerts the caller may settle appear, move, escalate or are settled; a `: ping` comment every 15 s. The scope is the session's branches, never a branch the browser names; the stream ends after 5 minutes and the browser reconnects, and the page keeps its 30 s refresh while the stream is down | E01-S06-T03 |
 | `GET /doctors?active=true` | `active` optional; omitted → all doctors | `{ items: [{ id, name, specialty, active }] }`, ordered by name | E6-S4 |
 | `GET /availability?doctor_id=&date=` | both required | `{ date, slots: Slot[] }` — the bot's slot computation (schedule − leave − booked − past starts, inside the booking window). A date outside the window gives `slots: []`. Unknown or inactive doctor → `404`. Per-patient limits are checked only when booking | E6-S4 |
 | `POST /patients/lookup` | `{ phone: 3–30 chars }` | `{ items: PatientRef[] }` — exact match on the normalised phone (numbers without a country code are read as Indian, region `IN`), excluding deleted patients; never a full listing. Unparseable number → `422`. A POST body keeps the number out of URLs and any log that records them; `GET /patients?phone=` no longer exists (`404`) (review L1, D-41) | E6-S4-AC1 |
@@ -96,7 +97,9 @@ type Slot = { start: string; time_label: string };                              
 | `POST /appointments/{id}/attendance` | `{ status: "completed" \| "no_show" }` | `200 Appointment`. Before the start time → `409 CONFLICT`; a cancelled appointment → `409 CONFLICT`; a receptionist changing an existing mark → `403 FORBIDDEN` (only an admin can switch completed ↔ no_show, GAP-22) | E6-S5 |
 | `POST /appointments/{id}/clear-attention` | — | `200 Appointment` (the flag is removed) | E4-S4-AC2 |
 | `POST /tickets/{id}/resolve` | — | `200 { id, status: "resolved", resolved_by, resolved_at }`; resolving an already resolved ticket returns it unchanged | E5-S4-AC2 |
-| `POST /alerts/{id}/acknowledge` | — | `200 { id, acknowledged_by, acknowledged_at }`; repeating it returns the first acknowledgement | E5-S3-AC3 |
+| `GET /tickets/{id}/move-targets` | — (`tickets.resolve`) | `200 { items: [{ id, name }] }`: the active branches an open ticket may move to, other than its own: every branch of its record group, or every branch when the hospital shares records or the ticket and its chat have neither a person nor a branch yet | E01-S06-T04 |
+| `POST /tickets/{id}/move` | `{ branch_id, reason: 3–500 chars }` (`tickets.resolve`) | `200 { id, status, branch_id }`: an open ticket and its chat go to the branch (their work queue is cleared), audit `handoff.moved` with from and to branch and the reason's SHA-256 only. `404` for a ticket outside the caller's reach, a chat at a branch the caller does not reach, an inactive or unknown branch, or a branch of another record group than the ticket's person (or, with no person, than the branch the ticket or chat is at); `409 CONFLICT` for a ticket that is not open; moving to its own branch changes nothing | E01-S06-AC4 |
+| `POST /alerts/{id}/acknowledge` | — | `200 { id, acknowledged_by, acknowledged_at }`; repeating it returns the first acknowledgement and cancels the escalation timer | E5-S3-AC3, E01-S06-AC3 |
 
 Unknown appointment, ticket or alert ids → `404 NOT_FOUND`.
 
@@ -154,6 +157,13 @@ applies from `effective_from` up to, not including, `effective_to`. Rows the HIS
 Roster rules (`PUT /doctors/{id}/schedule`): overlapping sessions of one doctor → `409 ROSTER_OVERLAP`; sessions at
 two branches closer together than the hospital setting `roster.travel_buffer_minutes` (0–240, default 30) →
 `409 TRAVEL_BUFFER_TOO_SHORT`; a branch whose slots the HIS masters → `409 MANAGED_BY_HIS`.
+
+Routing settings (E01-S06): `handoff.central_queue_id` (`PATCH /tenant/settings` field `handoff_central_queue_id`, hospital
+only, default `null`) names the work queue that takes handoffs from chats with no branch chosen; it must be an active
+queue of no branch, else `422 not_a_central_queue`. `emergency.escalation_minutes` (1–60, default 2, a branch may
+override it) is how long an unacknowledged alert waits before it is marked escalated and audited as
+`emergency_alert.escalated`. Not connected yet: the SMS to a branch's escalation contacts, which needs a staff SMS
+sender and a registered DLT template.
 
 ### One patient record across a chain's branches (Phase 2, E01-S07)
 

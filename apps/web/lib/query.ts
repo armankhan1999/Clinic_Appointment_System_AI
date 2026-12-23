@@ -11,6 +11,7 @@ export const queryKeys = {
   schedule: (date: string) => ["schedule", date] as const,
   scheduleAll: ["schedule"] as const,
   attention: ["attention"] as const,
+  moveTargets: (ticketId: string) => ["move-targets", ticketId] as const,
   doctors: (filter: "active" | "all") => ["doctors", filter] as const,
   doctorsAll: ["doctors"] as const,
   availability: (doctorId: string, date: string) => ["availability", doctorId, date] as const,

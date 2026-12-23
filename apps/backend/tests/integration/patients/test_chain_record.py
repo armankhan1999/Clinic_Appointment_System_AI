@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import true
 
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.identity.app.access import Access
@@ -17,6 +18,10 @@ from clinic.identity.app.staff_auth import Client, staff_context
 from clinic.patients.api.staff import PersonQuery
 from clinic.patients.app.chain_record import CROSS_BRANCH_VIEWED, PersonRecord, group_of_slot
 from clinic.patients.app.registry import PersonDirectory, Registry
+from clinic.services.availability import AvailabilityService
+from clinic.services.booking import BookingService
+from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.staff_ops import NewPatient, OperationRefusedError, StaffOpsService
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.errors import Forbidden, NotFound
@@ -216,10 +221,70 @@ async def test_a_walk_in_takes_the_record_group_of_the_branch_of_the_slot(hospit
     monday, tuesday = datetime(2031, 1, 6, 4, 30, tzinfo=UTC), datetime(2031, 1, 7, 4, 30, tzinfo=UTC)
     with tenant_scope(staff_context(north, uuid.uuid7())):
         async with UnitOfWork(hospitals.factory, current_tenant()) as uow:
-            assert await group_of_slot(uow.session, doctor, monday) == "kor_llp"
-            assert await group_of_slot(uow.session, doctor, tuesday) == "default"
+            assert await group_of_slot(uow.session, doctor, monday, true()) == "kor_llp"
+            assert await group_of_slot(uow.session, doctor, tuesday, true()) == "default"
             with pytest.raises(LookupError):
-                await group_of_slot(uow.session, doctor, monday.replace(hour=12))
+                await group_of_slot(uow.session, doctor, monday.replace(hour=12), true())
+
+
+async def test_a_walk_in_is_never_registered_for_a_slot_outside_reach_or_a_refused_booking(
+    hospitals: Hospitals,
+) -> None:
+    """Security review of E01-S07: a Whitefield desk cannot reach Koramangala's roster through a walk-in,
+    and a person registered for a booking that is then refused is not kept."""
+    north, doctor, ids = hospitals.world.north, uuid.uuid7(), hospitals.ids
+    await hospitals.run(
+        north, "insert into doctors (id, name, specialty) values (:id, 'Dr. Rao', 'Ortho')", id=doctor
+    )
+    await hospitals.run(
+        north,
+        "insert into doctor_branches (doctor_id, branch_id) values (:doctor, :kor), (:doctor, :white)",
+        doctor=doctor,
+        kor=ids["koramangala"],
+        white=ids["whitefield"],
+    )
+    await hospitals.run(
+        north,
+        "insert into doctor_schedules (doctor_id, weekday, start_time, end_time, branch_id) values "
+        "(:doctor, 0, '09:00', '13:00', :kor), (:doctor, 1, '09:00', '13:00', :white)",
+        doctor=doctor,
+        kor=ids["koramangala"],
+        white=ids["whitefield"],
+    )
+    await hospitals.run(north, "insert into tenant_counters (counter, prefix) values ('appointment', 'NTH')")
+    monday, tuesday = datetime(2031, 1, 6, 4, 30, tzinfo=UTC), datetime(2031, 1, 7, 4, 30, tzinfo=UTC)
+    settings = ClinicSettingsService(hospitals.factory)
+
+    def desk_ops(now: datetime) -> StaffOpsService:
+        booking = BookingService(hospitals.factory, settings, clock=lambda: now)
+        availability = AvailabilityService(hospitals.factory, settings, clock=lambda: now)
+        return StaffOpsService(hospitals.factory, settings, booking, availability, clock=lambda: now)
+
+    desk = await hospitals.principal("front_desk_executive", "whitefield")
+    walk_in = NewPatient("Ravi Kumar", "+919812345601", verbal_consent=True)
+    with tenant_scope(staff_context(north, desk.user_id)):
+        with pytest.raises(OperationRefusedError) as unreached:  # Koramangala's Monday session
+            await desk_ops(datetime(2031, 1, 5, tzinfo=UTC)).book(
+                desk, doctor_id=doctor, start=monday, patient_id=None, new_patient=walk_in
+            )
+        with pytest.raises(OperationRefusedError) as too_far:  # Whitefield's, beyond the booking window
+            await desk_ops(datetime(2030, 1, 5, tzinfo=UTC)).book(
+                desk, doctor_id=doctor, start=tuesday, patient_id=None, new_patient=walk_in
+            )
+        assert await hospitals.run(north, "select id from patients where full_name = 'Ravi Kumar'") == []
+        booked = await desk_ops(datetime(2031, 1, 5, tzinfo=UTC)).book(
+            desk, doctor_id=doctor, start=tuesday, patient_id=None, new_patient=walk_in
+        )
+    assert unreached.value.code == too_far.value.code == "SLOT_UNAVAILABLE"
+    [kept] = await hospitals.run(
+        north, "select id, record_group from patients where full_name = 'Ravi Kumar'"
+    )
+    assert (booked.patient.id, kept.record_group) == (kept.id, "default")
+    refused = await hospitals.run(
+        north,
+        "select patient_id, result from audit_log where action = 'appointment.book' and result <> 'OK'",
+    )
+    assert [(row.patient_id, row.result) for row in refused] == [(None, "SLOT_UNAVAILABLE")]
 
 
 async def test_pages_end_at_whole_days_and_the_cursor_is_a_day(hospitals: Hospitals) -> None:

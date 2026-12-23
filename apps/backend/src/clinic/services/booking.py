@@ -13,13 +13,14 @@ Lock order: patient, doctor, the appointment being moved, the tenant's reference
 - Doctor: FOR KEY SHARE, the lock the new row's foreign key needs anyway, taken before the slot is checked.
   Bookings share it. A leave takes the doctor FOR UPDATE (services/admin.py), so it waits for the bookings
   under way and counts them as affected, and a booking that waited for a leave reads that leave.
-- Counter: its holder must never wait for a booking queued behind it, so nothing is written before it.
+- Counter: its holder must never wait for a booking queued behind it, so nothing is written before it. A
+  walk-in's new patient row (`book_new_patient`) is the one exception: no other transaction can hold it.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from typing import Literal
+from typing import Literal, NoReturn
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,8 @@ from clinic.shared.tenancy import current_tenant
 
 type BookingSource = Literal["bot", "staff"]
 type LimitReason = Literal["same_doctor_same_day", "max_upcoming"]
+# Adds a new person in the booking's transaction and returns their id (the desk's walk-in).
+type Registration = Callable[[AsyncSession], Awaitable[UUID]]
 
 # Rule M-10: the Phase 1 keys and their per-tenant replacements both mean "slot taken" (data LLD 3, 4.4).
 # 0005 rebuilds ux_appt_doctor_start_booked tenant-leading under the same name; 0018 replaces both with the
@@ -68,6 +71,28 @@ class BookingCheck:
 
 
 @dataclass(frozen=True)
+class BranchCard:
+    """Where the appointment is, for the confirmation and the reminders (E01-S09-AC3)."""
+
+    name: str
+    address: str
+    map_url: str | None
+
+    def text(self) -> str:
+        where = f"At: {self.name}, {self.address}"
+        return f"{where}\nMap: {self.map_url}" if self.map_url else where
+
+
+async def branch_card(session: AsyncSession, branch_id: UUID) -> BranchCard | None:
+    row = (
+        await session.execute(
+            select(Branch.name, Branch.address, Branch.map_url).where(Branch.id == branch_id)
+        )
+    ).first()
+    return BranchCard(row.name, row.address, row.map_url) if row else None
+
+
+@dataclass(frozen=True)
 class BookingOutcome:
     code: ResultCode
     doctor_name: str | None = None
@@ -76,6 +101,19 @@ class BookingOutcome:
     appointment_id: UUID | None = None
     reason: LimitReason | None = None
     alternatives: tuple[Slot, ...] = ()
+    branch: BranchCard | None = None
+
+
+class _UnregisterError(Exception):
+    """Rolls back a person registered for a booking that was refused; `outcome` is None for a taken slot."""
+
+    def __init__(self, outcome: BookingOutcome | None) -> None:
+        super().__init__("the booking was refused")
+        self.outcome = outcome
+
+
+def _unregister(outcome: BookingOutcome | None) -> NoReturn:
+    raise _UnregisterError(outcome)
 
 
 @dataclass(frozen=True)
@@ -266,6 +304,51 @@ class BookingService:
         rosters: ColumnElement[bool] | None = None,
     ) -> BookingOutcome:
         """`rosters` limits the bookable roster to what the staff member reaches (P3-S05-AC2)."""
+        return await self._book(
+            patient_id,
+            doctor_id=doctor_id,
+            slot_start=slot_start,
+            source=source,
+            actor_type=actor_type,
+            staff_user_id=staff_user_id,
+            rosters=rosters,
+        )
+
+    async def book_new_patient(
+        self,
+        *,
+        register: Registration,
+        doctor_id: UUID,
+        slot_start: datetime,
+        source: BookingSource,
+        actor_type: ActorType,
+        staff_user_id: UUID | None,
+        rosters: ColumnElement[bool] | None,
+    ) -> BookingOutcome:
+        """A walk-in: `register` adds the person in the booking's own transaction, so a refused booking leaves
+        no patient row behind. It runs first and writes only a new row no other transaction can be waiting
+        on, so the lock order above still holds."""
+        return await self._book(
+            register,
+            doctor_id=doctor_id,
+            slot_start=slot_start,
+            source=source,
+            actor_type=actor_type,
+            staff_user_id=staff_user_id,
+            rosters=rosters,
+        )
+
+    async def _book(
+        self,
+        who: UUID | Registration,
+        *,
+        doctor_id: UUID,
+        slot_start: datetime,
+        source: BookingSource,
+        actor_type: ActorType,
+        staff_user_id: UUID | None,
+        rosters: ColumnElement[bool] | None,
+    ) -> BookingOutcome:
         view = await self._settings.get()
         now = self._now()
         audit_args = {
@@ -274,9 +357,11 @@ class BookingService:
             "source": source,
         }
         actor_id = str(staff_user_id) if staff_user_id else None
+        kept = who if isinstance(who, UUID) else None  # the person a refusal's audit may name
         try:
             async with UnitOfWork(self._session_factory, current_tenant()) as uow:
                 session = uow.session
+                patient_id = who if isinstance(who, UUID) else await who(session)
                 patient = await session.scalar(
                     select(Patient)
                     .where(Patient.id == patient_id, Patient.deleted_at.is_(None))
@@ -294,8 +379,13 @@ class BookingService:
                 )
                 if check.code is not ResultCode.SLOT_TAKEN:
                     if check.code is not ResultCode.OK or check.slot is None:
-                        self._audit(session, actor_type, actor_id, audit_args, check.code, patient_id)
-                        return BookingOutcome(check.code, check.doctor_name, check.slot, reason=check.reason)
+                        refused = BookingOutcome(
+                            check.code, check.doctor_name, check.slot, reason=check.reason
+                        )
+                        if kept is None:
+                            _unregister(refused)
+                        self._audit(session, actor_type, actor_id, audit_args, check.code, kept)
+                        return refused
                     branch_id = await _branch_of(session, doctor_id, check.slot)
                     appointment = Appointment(
                         ref=await allocate_appointment_ref(session),
@@ -318,19 +408,27 @@ class BookingService:
                         check.slot,
                         reference=appointment.ref,
                         appointment_id=appointment.id,
+                        branch=await branch_card(session, branch_id),
                     )
+                if kept is None:
+                    _unregister(None)
         except IntegrityError as exc:
             if constraint_name(exc) not in DOUBLE_BOOKING_CONSTRAINTS:
                 raise
+        except _UnregisterError as rolled_back:
+            if rolled_back.outcome is not None:
+                async with tenant_session(self._session_factory) as session:
+                    self._audit(session, actor_type, actor_id, audit_args, rolled_back.outcome.code, None)
+                return rolled_back.outcome
         return await self._slot_taken(
-            view, now, patient_id, doctor_id, slot_start, actor_type, actor_id, audit_args, rosters
+            view, now, kept, doctor_id, slot_start, actor_type, actor_id, audit_args, rosters
         )
 
     async def _slot_taken(
         self,
         view: ClinicSettingsView,
         now: datetime,
-        patient_id: UUID,
+        patient_id: UUID | None,
         doctor_id: UUID,
         slot_start: datetime,
         actor_type: ActorType,
@@ -559,7 +657,7 @@ class BookingService:
         actor_id: str | None,
         args: dict[str, str],
         result: ResultCode,
-        patient_id: UUID,
+        patient_id: UUID | None,
     ) -> None:
         AuditService.record(
             session,

@@ -19,6 +19,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clinic.channels.app.branch_routing import usable_central_queue
 from clinic.db.models import ClinicSettings
 from clinic.identity.app.access import HOSPITAL, Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
@@ -27,6 +28,7 @@ from clinic.platform.app.entitlements import Entitlements, FeatureState
 from clinic.platform.contracts import ProfileVisibility
 from clinic.platform.domain.settings import (
     BY_NAME,
+    CENTRAL_QUEUE,
     CHAIN,
     CHANNELS,
     RATING_SUMMARIES_PUBLIC,
@@ -165,6 +167,7 @@ class TenantSettings:
             if not changed:
                 return _tenant_page(row)
             _check_tenant(after)
+            await _check_central_queue(uow.session, changes)
             await self._check_plan(changes, after)
             overriding = await _branches_overriding(uow.session)
             for channel in _switched_off(before, after):
@@ -433,6 +436,22 @@ def _check_tenant(after: Mapping[str, object]) -> None:
         )
     if problems:
         raise ValidationProblem("Some settings are not valid. Nothing was saved.", problems)
+
+
+async def _check_central_queue(session: AsyncSession, changes: Mapping[str, object]) -> None:
+    """E01-S06-AC2: the queue must be this tenant's, active and of no branch."""
+    chosen = changes.get(CENTRAL_QUEUE)
+    if chosen is not None and not await usable_central_queue(session, UUID(str(chosen))):
+        raise ValidationProblem(
+            "Some settings are not valid. Nothing was saved.",
+            [
+                FieldProblem(
+                    "/handoff_central_queue_id",
+                    "not_a_central_queue",
+                    "Choose an active work queue that belongs to no branch.",
+                )
+            ],
+        )
 
 
 def _check_branch(after: Mapping[str, object], hospital: Mapping[str, object]) -> None:

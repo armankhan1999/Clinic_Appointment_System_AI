@@ -18,7 +18,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import Text, func, or_, select
+from sqlalchemy import ColumnElement, Text, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Appointment, ClinicSettings, Doctor, DoctorSchedule, Patient
@@ -52,10 +52,12 @@ async def record_group_for(session: AsyncSession, branch_id: UUID) -> str | None
     return group
 
 
-async def group_of_slot(session: AsyncSession, doctor_id: UUID, start: datetime) -> str:
+async def group_of_slot(
+    session: AsyncSession, doctor_id: UUID, start: datetime, rosters: ColumnElement[bool]
+) -> str:
     """The record group of the branch where the doctor's roster has `start` (E01-S07-AC1), for a person first
     registered by booking them. A Phase 1 roster names no branch: its one clinic is the default group. Raises
-    LookupError when no roster session covers `start`."""
+    LookupError when no roster session the caller reaches (`rosters`) covers `start`."""
     zone = ZoneInfo(await session.scalar(select(ClinicSettings.timezone)) or DEFAULT_TIMEZONE)
     local = start.astimezone(zone)
     session_row = (
@@ -68,6 +70,7 @@ async def group_of_slot(session: AsyncSession, doctor_id: UUID, start: datetime)
                 DoctorSchedule.end_time > local.time(),
                 or_(DoctorSchedule.valid_from.is_(None), DoctorSchedule.valid_from <= local.date()),
                 or_(DoctorSchedule.valid_to.is_(None), DoctorSchedule.valid_to >= local.date()),
+                rosters,
             )
             .order_by(DoctorSchedule.branch_id.is_(None))
             .limit(1)

@@ -25,7 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.db.models import Appointment, Doctor, Patient, Reminder
 from clinic.domain.messages import Button, Reply, callback
 from clinic.domain.slots import format_date_long, format_time_12h
+from clinic.org.infra.models import Branch
 from clinic.services.availability import utc_now
+from clinic.services.booking import BranchCard
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.shared.db import tenant_session
 
@@ -56,6 +58,7 @@ class DueAppointment:
     doctor_name: str
     telegram_user_id: int
     existing: frozenset[str]
+    branch: BranchCard | None = None  # E01-S09-AC3
 
 
 @dataclass(frozen=True)
@@ -68,15 +71,13 @@ class ReminderRunReport:
 def reminder_reply(kind: ReminderType, due: DueAppointment, view: ClinicSettingsView) -> Reply:
     local = due.start.astimezone(view.tz)
     when = f"{format_date_long(local.date())} at {format_time_12h(local)}"
+    where = due.branch.text() if due.branch is not None else f"Address: {view.address}"
     if kind == "2h":
-        return Reply(
-            f"Reminder: your appointment with {due.doctor_name} is today at {format_time_12h(local)}.\n"
-            f"Address: {view.address}"
-        )
+        today = format_time_12h(local)
+        return Reply(f"Reminder: your appointment with {due.doctor_name} is today at {today}.\n{where}")
     appointment_id = str(due.id)
     return Reply(
-        f"Reminder: your appointment {due.reference} with {due.doctor_name} is on {when}.\n"
-        f"Address: {view.address}",
+        f"Reminder: your appointment {due.reference} with {due.doctor_name} is on {when}.\n{where}",
         inline_buttons=(
             (
                 Button("Confirm", callback(REMINDER_CONFIRM, appointment_id)),
@@ -147,9 +148,13 @@ class ReminderService:
                         Appointment.created_at,
                         Doctor.name,
                         Patient.telegram_user_id,
+                        Branch.name.label("branch_name"),
+                        Branch.address,
+                        Branch.map_url,
                     )
                     .join(Doctor, Doctor.id == Appointment.doctor_id)
                     .join(Patient, Patient.id == Appointment.patient_id)
+                    .outerjoin(Branch, Branch.id == Appointment.branch_id)
                     .where(
                         Appointment.status == "booked",
                         Appointment.start_time > now,
@@ -173,7 +178,14 @@ class ReminderService:
             existing.setdefault(appointment_id, set()).add(kind)
         return [
             DueAppointment(
-                row[0], row[1], row[2], row[3], row[4], row[5], frozenset(existing.get(row[0], set()))
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                row[5],
+                frozenset(existing.get(row[0], set())),
+                BranchCard(row.branch_name, row.address, row.map_url) if row.branch_name else None,
             )
             for row in rows
             if row[5] is not None
