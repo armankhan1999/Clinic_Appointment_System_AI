@@ -197,5 +197,6 @@ class InboundProcessor:
 def _body(message: InboundMessage) -> bytes:
     """What is sealed and kept of a message: never an Aadhaar number (NFR-PRIV-7)."""
     text = scrub_aadhaar(message.text) if message.text is not None else None
-    content = {"text": text, "action": message.action, "name": message.sender_name}
+    name = scrub_aadhaar(message.sender_name) if message.sender_name is not None else None
+    content = {"text": text, "action": message.action, "name": name}
     return json.dumps({k: v for k, v in content.items() if v is not None}, ensure_ascii=False).encode()
