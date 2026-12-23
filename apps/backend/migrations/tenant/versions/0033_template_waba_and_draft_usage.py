@@ -41,7 +41,8 @@ WITHOUT_DRAFT = {"ck_ai_usage_purpose": ("ai_usage", f"CHECK (purpose IN ({PURPO
 BUSINESS_ACCOUNT = {
     "ck_channel_accounts_business_account": (
         "channel_accounts",
-        "CHECK (business_account_id ~ '^[0-9]{5,30}$' AND channel = 'whatsapp')",
+        "CHECK (business_account_id IS NULL OR "
+        "(business_account_id ~ '^[0-9]{5,30}$' AND channel = 'whatsapp'))",
     )
 }
 

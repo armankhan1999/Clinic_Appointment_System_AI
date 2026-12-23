@@ -113,7 +113,8 @@ class ChannelAccount(MutableRow, Base):
             "channel IN ('whatsapp', 'telegram', 'sms', 'voice', 'email', 'webchat')", name="channel"
         ),
         CheckConstraint(
-            "business_account_id ~ '^[0-9]{5,30}$' AND channel = 'whatsapp'", name="business_account"
+            "business_account_id IS NULL OR (business_account_id ~ '^[0-9]{5,30}$' AND channel = 'whatsapp')",
+            name="business_account",
         ),
         CheckConstraint(
             "status <> 'active' OR channel IN ('email', 'webchat') OR credentials_ct IS NOT NULL",

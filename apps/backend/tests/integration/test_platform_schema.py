@@ -99,6 +99,8 @@ LOOKUP_FUNCTIONS = {
     "lock_staff_sign_in_attempt": set(),
     "count_staff_sign_in_failure": set(),
     "staff_identity_of": set(),
+    # p010: the AI switch of the tenant in context (P6-S08-T03); the staff API's chain admin calls it.
+    "set_tenant_ai_enabled": {"app"},
 }
 TENANT_1_ID = uuid.UUID("00000000-0000-7000-8000-000000000001")
 
