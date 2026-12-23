@@ -4099,10 +4099,10 @@
    "note": "The rollout service sits behind POST /api/ops/v1/ai/rollouts, which waits for the operator API (P3-S08-T03)."
   },
   "P6-S06-T03": {
-   "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "54df778",
-   "note": "eval_hindi.py (8 scenarios) and eval_suites.py; the gate runs every registered suite and reports per category. Live: 7/8 then HI-03 passed on rerun (flaky: asks for a time when told any time works). Path tests/integration/, not tests/evals/hindi/."
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "794c3d1",
+   "note": "HI-03 fix: booking prompt v002 offers the earliest times when any time suits (794c3d1); eval rerun pending: DB tests pending (Supabase overloaded 24 Dec)"
   },
   "P6-S02-T05": {
    "status": "done",
@@ -8433,6 +8433,15 @@
    "status": "review",
    "commit": "a4bc566",
    "note": "Security finding fixed: old DPO notified, step-up on contacts; route table bounds and listing fixed (21 unit passed); DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P6-S06-T03"
+   ],
+   "status": "review",
+   "commit": "794c3d1",
+   "note": "HI-03 fix: booking prompt v002 offers the earliest times when any time suits (794c3d1); eval rerun pending: DB tests pending (Supabase overloaded 24 Dec)"
   }
  ]
 }
