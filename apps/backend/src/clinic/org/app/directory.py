@@ -144,6 +144,20 @@ class DirectoryPage:
 
 
 @dataclass(frozen=True, slots=True)
+class CardTap:
+    """A Book tap on a forwarded doctor card (E09-S04-AC3): the doctor to book, or, when they take no
+    bookings (unpublished, inactive or unknown), None and the published doctors of the slug's primary
+    department, which an unknown slug has none of."""
+
+    doctor: DirectoryDoctor | None
+    others: list[DirectoryDoctor]
+
+
+# Others offered when the card's doctor takes no bookings: a short list, ranked as the directory ranks.
+CARD_OTHERS: Final = 3
+
+
+@dataclass(frozen=True, slots=True)
 class _Found:
     doctor: Doctor
     department_id: UUID | None
@@ -192,6 +206,24 @@ class Directory:
         slots = await self._next_free([found[0].doctor.id], days=SLOT_DAYS)
         [entry] = await self._entries(found, slots, DirectoryQuery())
         return entry
+
+    async def card_tap(self, slug: str) -> CardTap:
+        try:
+            return CardTap(await self.profile(slug), [])
+        except NotFound:
+            pass
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            department = await uow.session.scalar(
+                select(DoctorDepartment.department_id)
+                .join(Doctor, Doctor.id == DoctorDepartment.doctor_id)
+                .where(Doctor.slug == slug, DoctorDepartment.is_primary)
+            )
+            found = await _published(uow.session, None, slug=None) if department is not None else []
+        same = [item for item in found if item.department_id == department]
+        slots = await self._next_free([item.doctor.id for item in same], days=SLOT_DAYS)
+        query = DirectoryQuery()
+        ranked = sorted(same, key=lambda item: directory_key(_facts(item, slots.get(item.doctor.id), query)))
+        return CardTap(None, await self._entries(ranked[:CARD_OTHERS], slots, query))
 
     async def published_doctor(self, slug: str) -> tuple[UUID, str]:
         """The id and name of the published, active doctor with this public page, for booking from it."""

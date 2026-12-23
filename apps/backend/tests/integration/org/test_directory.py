@@ -122,3 +122,33 @@ async def test_published_doctors_in_the_neutral_order_with_card_fields_and_curso
     assert shown.name == "Dr. Arjun Mehta"
     with pytest.raises(NotFound):
         await service.profile("dr-meera-iyer")
+
+
+async def test_a_book_tap_on_an_unpublished_doctors_card_offers_their_departments_doctors(
+    session_factory: Factory,
+) -> None:
+    chain = await build_chain(session_factory, patients=0)
+    async with session_factory() as session:
+        for doctor_id, slug, status in (
+            (chain.rao, "dr-kavya-rao", "published"),
+            (chain.mehta, "dr-arjun-mehta", "published"),
+            (chain.kumar, "dr-ravi-kumar", "published"),
+            (chain.iyer, "dr-meera-iyer", "unpublished"),
+        ):
+            await session.execute(
+                update(Doctor).where(Doctor.id == doctor_id).values(profile_status=status, slug=slug)
+            )
+        await session.commit()
+    service = directory(session_factory)
+
+    booked = await service.card_tap("dr-kavya-rao")
+    refused = await service.card_tap("dr-meera-iyer")
+    unknown = await service.card_tap("dr-nobody")
+
+    assert booked.doctor is not None
+    assert (booked.doctor.slug, booked.others) == ("dr-kavya-rao", [])
+    assert refused.doctor is None
+    assert [d.slug for d in refused.others] == ["dr-arjun-mehta", "dr-kavya-rao"], (
+        "Orthopaedics only, in the directory's order; Dr Kumar is in Cardiology"
+    )
+    assert (unknown.doctor, unknown.others) == (None, [])
