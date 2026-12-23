@@ -33,8 +33,10 @@ from clinic.assistant.wiring import staff_assistant
 from clinic.channels.api import staff as channels_staff
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.wiring import staff_channels
+from clinic.compliance.api import staff as compliance_staff
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.compliance.infra.consents import SqlConsents
+from clinic.compliance.wiring import staff_compliance
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
 from clinic.identity.api import staff as routes_auth
@@ -289,14 +291,14 @@ def create_app(
         openapi_url="/api/v1/openapi.json" if development else None,
         lifespan=lifespan,
     )
-    app.state.services = _services(
-        settings, session_factory, clock, mail or mail_sender(settings), PhoneIndex(crypto)
-    )
+    sender = mail or mail_sender(settings)
+    app.state.services = _services(settings, session_factory, clock, sender, PhoneIndex(crypto))
     app.state.scheduling = scheduling
     app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.state.patients = patients
     app.state.channels = channels
     app.state.assistant = assistant
+    app.state.compliance = staff_compliance(settings, session_factory, audit, sender)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -321,6 +323,7 @@ def create_app(
     app.include_router(patients_staff.router, prefix="/api/v1")
     app.include_router(channels_staff.router, prefix="/api/v1")
     app.include_router(assistant_staff.router, prefix="/api/v1")
+    app.include_router(compliance_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")
