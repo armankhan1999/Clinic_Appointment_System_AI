@@ -3749,6 +3749,96 @@
    "date": "23 Dec 2026",
    "commit": "0742f4b",
    "note": "Aadhaar (Verhoeff) replaced in inbound bodies and the Phase 1 chat; open: raw webhook payloads keep it sealed up to 30 days (needs provider-aware scrub)"
+  },
+  "E19-S01-T01": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  "E19-S02-T03": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  "E19-S05-T01": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  "E19-S07-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  "E19-S08-T02": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  "E19-S10-T02": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Deferred per user 15 Dec 2026: no cloud accounts or DevOps yet; the breaker already logs circuit_breaker_state for the alarm"
+  },
+  "E19-S03-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "e271ea2",
+   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+  },
+  "E19-S03-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "e271ea2",
+   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+  },
+  "E19-S03-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "e271ea2",
+   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+  },
+  "E19-S01-T02": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E19-S01-T03": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E19-S02-T02": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E19-S02-T04": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E19-S07-T01": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
+  },
+  "E19-S09-T02": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
   }
  },
  "log": [
@@ -6343,6 +6433,53 @@
    "status": "review",
    "commit": "0742f4b",
    "note": "Aadhaar (Verhoeff) replaced in inbound bodies and the Phase 1 chat; open: raw webhook payloads keep it sealed up to 30 days (needs provider-aware scrub)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S01-T01",
+    "E19-S02-T03",
+    "E19-S05-T01",
+    "E19-S07-T02",
+    "E19-S08-T02"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Blocked: needs a Razorpay Technology Partner account and sandbox recordings; the local adapter stands behind the PaymentGateway port meanwhile"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S10-T02"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Deferred per user 15 Dec 2026: no cloud accounts or DevOps yet; the breaker already logs circuit_breaker_state for the alarm"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S03-T01",
+    "E19-S03-T02",
+    "E19-S03-T06"
+   ],
+   "status": "done",
+   "commit": "e271ea2",
+   "note": "Signed webhook route, inbox-payments state machine and duplicate refunds; integration tests on set l"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E19-S01-T02",
+    "E19-S01-T03",
+    "E19-S02-T02",
+    "E19-S02-T04",
+    "E19-S07-T01",
+    "E19-S09-T02"
+   ],
+   "status": "doing",
+   "commit": "9b28ce8",
+   "note": "Services and security fixes in (one live intent, locks, pending link cancels); staff routes, jobs wiring and screens next"
   }
  ]
 }
