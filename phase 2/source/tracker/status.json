@@ -3355,10 +3355,10 @@
    "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
   },
   "E10-S12-T03": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "7bc10f6",
-   "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
+   "commit": "94ad964",
+   "note": "Phase 1 FAQ path and Approved answers both need a second person; stale If-Match 412, co-author 403, alias takeover 409; tests/integration/knowledge/test_answer_approval.py 5 passed on set h"
   },
   "E10-S04-T02": {
    "status": "review",
@@ -3397,16 +3397,16 @@
    "note": "AI switch and usage screen done; the 80% allowance notice waits for the E05 allowance (P6-S08-T02)"
   },
   "E10-S08-T01": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "edd7843",
-   "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
+   "commit": "94ad964",
+   "note": "Schema-qualified calls; tests/integration/assistant/test_checkpoint_delete.py 3 passed on set h (tenant-only prune and erasure, app role refused 42501)"
   },
   "E10-S08-T05": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "edd7843",
-   "note": "0037 definer delete and prune functions, daily checkpoints.prune at 02:40; integration test written, run on set h pending"
+   "commit": "94ad964",
+   "note": "Schema-qualified calls; tests/integration/assistant/test_checkpoint_delete.py 3 passed on set h (tenant-only prune and erasure, app role refused 42501)"
   },
   "E10-S12-T09": {
    "status": "done",
@@ -3423,8 +3423,8 @@
   "E10-S12-T06": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "bdb7d7e",
-   "note": "Security review fix: Phase 1 FAQ create/rename/delete now wait for a second person (0038); only approved answers served"
+   "commit": "94ad964",
+   "note": "Phase 1 FAQ path and Approved answers both need a second person; stale If-Match 412, co-author 403, alias takeover 409; tests/integration/knowledge/test_answer_approval.py 5 passed on set h"
   },
   "P6-S01-T04": {
    "status": "deferred",
@@ -3617,6 +3617,12 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  "E10-S03-T07": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "ff1c95f",
+   "note": "Runbook section written; the alarm itself waits for E10-S03-T04 (cloud monitoring, deferred)"
   }
  },
  "log": [
@@ -5938,6 +5944,35 @@
    "status": "deferred",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass (AI safety, redaction, isolation and limits keep their own tests)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S12-T03",
+    "E10-S12-T06"
+   ],
+   "status": "done",
+   "commit": "94ad964",
+   "note": "Phase 1 FAQ path and Approved answers both need a second person; stale If-Match 412, co-author 403, alias takeover 409; tests/integration/knowledge/test_answer_approval.py 5 passed on set h"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S08-T01",
+    "E10-S08-T05"
+   ],
+   "status": "done",
+   "commit": "94ad964",
+   "note": "Schema-qualified calls; tests/integration/assistant/test_checkpoint_delete.py 3 passed on set h (tenant-only prune and erasure, app role refused 42501)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S03-T07"
+   ],
+   "status": "review",
+   "commit": "ff1c95f",
+   "note": "Runbook section written; the alarm itself waits for E10-S03-T04 (cloud monitoring, deferred)"
   }
  ]
 }
