@@ -1609,10 +1609,10 @@
    "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S01-T01": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
    "commit": "94fece1",
-   "note": "Was marked done without its floor: added platform.retention_classes (p012, 12 classes of data LLD 5.1) and ck_retention_policies_log_floor (0044). 0044 applied to clinic_test_h by the harness; round-trip not run (DB pooler timeouts 23-24 Dec)."
+   "note": "Round trips passed on set h: tenant 0047->0043->0047 (covers 0044) and platform p012->p011->p012"
   },
   "E02-S04-T01": {
    "status": "done",
@@ -4441,16 +4441,16 @@
    "note": "docs/product/tenant-settings/doctor-profiles.md"
   },
   "E02-S01-T02": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "c282cac",
-   "note": "Old DPO address mailed too, contacts need a fresh sign-in, fields bounded (a4bc566); DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "0fbf559",
+   "note": "test_privacy_settings.py 5 passed on set h; contacts now stored lower-case, only a duplicate role is 412 (0fbf559)"
   },
   "E02-S01-T03": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "c282cac",
-   "note": "Old DPO address mailed too, contacts need a fresh sign-in, fields bounded (a4bc566); DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "0fbf559",
+   "note": "test_privacy_settings.py 5 passed on set h; contacts now stored lower-case, only a duplicate role is 412 (0fbf559)"
   },
   "E02-S01-T04": {
    "status": "done",
@@ -4465,10 +4465,10 @@
    "note": "/settings/privacy with contacts, retention floors and notice versions; labelled controls, errors with role=alert. Keyboard/axe and the browser pass not run yet."
   },
   "E02-S01-T06": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "a4bc566",
-   "note": "Security finding fixed: old DPO notified, step-up on contacts; route table bounds and listing fixed (21 unit passed); DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "0fbf559",
+   "note": "test_privacy_settings.py 5 passed on set h; contacts now stored lower-case, only a duplicate role is 412 (0fbf559)"
   },
   "E02-S01-T07": {
    "status": "done",
@@ -4477,10 +4477,10 @@
    "note": "docs/api/staff-api.md: Privacy settings (E02-S01)."
   },
   "E02-S01-T08": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "94fece1",
-   "note": "AC1-AC5 automated in test_privacy_settings.py (not run yet, DB unavailable); AC6 Playwright with axe not written."
+   "commit": "0fbf559",
+   "note": "AC1-AC5 automated and passing on set h (5 passed); AC6 axe check left to the epic browser pass (21 Dec rule)"
   },
   "E09-S05-T01": {
    "status": "review",
@@ -4657,10 +4657,10 @@
    "note": "staff-api.md desk routes; LLD source rows re-keyed by doctor (no rooms table)"
   },
   "E02-S09-T02": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "1de8663",
-   "note": "Security fix: DB-stamped ts (0047 column grants), 90 s transaction_timeout per unit of work, daily audit.chain.sweep with alert; unit checks pass; DB tests pending (test DB connects time out)"
+   "commit": "ca38e15",
+   "note": "test_audit_chain.py 5 passed on set h (AC1, AC2 p95 < 5 ms, two sealers, app-role refusals, DB-stamped ts/id with 90 s limit, sweep alert); 0043<->0047 round trip passed"
   },
   "E02-S09-T03": {
    "status": "blocked",
@@ -8782,6 +8782,44 @@
    "status": "review",
    "commit": "1de8663",
    "note": "Security fix: DB-stamped ts (0047 column grants), 90 s transaction_timeout per unit of work, daily audit.chain.sweep with alert; unit checks pass; DB tests pending (test DB connects time out)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S09-T02"
+   ],
+   "status": "done",
+   "commit": "ca38e15",
+   "note": "test_audit_chain.py 5 passed on set h (AC1, AC2 p95 < 5 ms, two sealers, app-role refusals, DB-stamped ts/id with 90 s limit, sweep alert); 0043<->0047 round trip passed"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T01"
+   ],
+   "status": "done",
+   "commit": "94fece1",
+   "note": "Round trips passed on set h: tenant 0047->0043->0047 (covers 0044) and platform p012->p011->p012"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T02",
+    "E02-S01-T03",
+    "E02-S01-T06"
+   ],
+   "status": "done",
+   "commit": "0fbf559",
+   "note": "test_privacy_settings.py 5 passed on set h; contacts now stored lower-case, only a duplicate role is 412 (0fbf559)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T08"
+   ],
+   "status": "done",
+   "commit": "0fbf559",
+   "note": "AC1-AC5 automated and passing on set h (5 passed); AC6 axe check left to the epic browser pass (21 Dec rule)"
   }
  ]
 }
