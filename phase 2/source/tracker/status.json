@@ -1609,10 +1609,10 @@
    "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S01-T01": {
-   "status": "done",
-   "date": "20 Dec 2026",
-   "commit": "51e97dd",
-   "note": "Tables in revisions 0012 to 0016, merged to dev 20 Dec 2026; 103 database tests passed on the schema branch."
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "94fece1",
+   "note": "Was marked done without its floor: added platform.retention_classes (p012, 12 classes of data LLD 5.1) and ck_retention_policies_log_floor (0044). 0044 applied to clinic_test_h by the harness; round-trip not run (DB pooler timeouts 23-24 Dec)."
   },
   "E02-S04-T01": {
    "status": "done",
@@ -4439,6 +4439,48 @@
    "date": "23 Dec 2026",
    "commit": "ef3269d",
    "note": "docs/product/tenant-settings/doctor-profiles.md"
+  },
+  "E02-S01-T02": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "95bb243",
+   "note": "Built and wired; tests/integration/compliance/test_privacy_settings.py (AC1-AC5) written, not run: Supabase pooler 'authentication did not complete within 15000ms' on every attempt 23-24 Dec. ruff, mypy, route inventory pass."
+  },
+  "E02-S01-T03": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "95bb243",
+   "note": "Built and wired; tests/integration/compliance/test_privacy_settings.py (AC1-AC5) written, not run: Supabase pooler 'authentication did not complete within 15000ms' on every attempt 23-24 Dec. ruff, mypy, route inventory pass."
+  },
+  "E02-S01-T04": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "94fece1",
+   "note": "lib/api/privacy.ts; vitest privacy-api.test.ts 3 passed (If-Match, RETENTION_BELOW_MINIMUM to field, 403); tsc and eslint clean."
+  },
+  "E02-S01-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "94fece1",
+   "note": "/settings/privacy with contacts, retention floors and notice versions; labelled controls, errors with role=alert. Keyboard/axe and the browser pass not run yet."
+  },
+  "E02-S01-T06": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "94fece1",
+   "note": "Code review: writes need hospital-wide DPO permissions (branch admin 403), publish and retention need step-up, published notices frozen by trigger (0012), audit keeps hashes only, invisible characters refused (Hindi joiners allowed), first contact saves serialised by an advisory lock. Tests pending the DB."
+  },
+  "E02-S01-T07": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "7ea1287",
+   "note": "docs/api/staff-api.md: Privacy settings (E02-S01)."
+  },
+  "E02-S01-T08": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "94fece1",
+   "note": "AC1-AC5 automated in test_privacy_settings.py (not run yet, DB unavailable); AC6 Playwright with axe not written."
   }
  },
  "log": [
@@ -7917,6 +7959,70 @@
    "status": "done",
    "commit": "ef3269d",
    "note": "docs/product/tenant-settings/doctor-profiles.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T01"
+   ],
+   "status": "review",
+   "commit": "94fece1",
+   "note": "Was marked done without its floor: added platform.retention_classes (p012, 12 classes of data LLD 5.1) and ck_retention_policies_log_floor (0044). 0044 applied to clinic_test_h by the harness; round-trip not run (DB pooler timeouts 23-24 Dec)."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T02",
+    "E02-S01-T03"
+   ],
+   "status": "review",
+   "commit": "95bb243",
+   "note": "Built and wired; tests/integration/compliance/test_privacy_settings.py (AC1-AC5) written, not run: Supabase pooler 'authentication did not complete within 15000ms' on every attempt 23-24 Dec. ruff, mypy, route inventory pass."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T04"
+   ],
+   "status": "done",
+   "commit": "94fece1",
+   "note": "lib/api/privacy.ts; vitest privacy-api.test.ts 3 passed (If-Match, RETENTION_BELOW_MINIMUM to field, 403); tsc and eslint clean."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T05"
+   ],
+   "status": "review",
+   "commit": "94fece1",
+   "note": "/settings/privacy with contacts, retention floors and notice versions; labelled controls, errors with role=alert. Keyboard/axe and the browser pass not run yet."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T06"
+   ],
+   "status": "review",
+   "commit": "94fece1",
+   "note": "Code review: writes need hospital-wide DPO permissions (branch admin 403), publish and retention need step-up, published notices frozen by trigger (0012), audit keeps hashes only, invisible characters refused (Hindi joiners allowed), first contact saves serialised by an advisory lock. Tests pending the DB."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T07"
+   ],
+   "status": "done",
+   "commit": "7ea1287",
+   "note": "docs/api/staff-api.md: Privacy settings (E02-S01)."
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S01-T08"
+   ],
+   "status": "review",
+   "commit": "94fece1",
+   "note": "AC1-AC5 automated in test_privacy_settings.py (not run yet, DB unavailable); AC6 Playwright with axe not written."
   }
  ]
 }
