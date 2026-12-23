@@ -3221,6 +3221,120 @@
    "date": "23 Dec 2026",
    "commit": "3e7ab17",
    "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
+  },
+  "E09-S01-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "DoctorProfiles: draft on every edit, second-person publish (SEGREGATION_OF_DUTIES), registration check by someone outside registration_enterers and not the last editor (0036, 736d7f6), If-Match on publish and check (412 when changed since read), 404 plus security.cross_tenant_denied for another tenant, audit with hashes/IP/UA, doctor.changed. Verified: test_doctor_profiles.py 2 passed on set g."
+  },
+  "E09-S01-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "b9a1c13",
+   "note": "Built by E01-S04 rosters (b9a1c13, 7e84118): 409 ROSTER_OVERLAP names the branch and times; test_rosters.py covers overlapping and touching ranges; the profile shows OPD hours from the roster."
+  },
+  "E09-S01-T04": {
+   "status": "blocked",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Photo upload needs the malware scanner (P7-S10-T05) and an image library; Pillow would be a new dependency needing the user's approval."
+  },
+  "E09-S01-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "apps/web/lib/api/org.ts: profile schema, get/update/publish/check with ETag and If-Match, query key per doctor; SEGREGATION_OF_DUTIES, 412 and banned_claim shown in the editor. The separate Vitest file was skipped per user 21 Dec (lean runs)."
+  },
+  "E09-S01-T06": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "Profile tab in the doctor detail: editor, publish, registration check, banned-claim list, 412 reload. tsc and eslint clean; tests/e2e/doctor-profile.spec.ts written, not run (browser pass waits for dev migrations)."
+  },
+  "E09-S01-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "736d7f6",
+   "note": "Security review findings fixed: checker kept out of everyone who entered a registration value (0036 registration_enterers + check constraint), approvals bound to the reviewed version (If-Match, 412), tenant isolation 404 + log, audit rows carry hashes only (test asserts no KMC in args). Photo upload part waits for E09-S01-T04."
+  },
+  "E09-S01-T08": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E09-S03-T07": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E09-S06-T05": {
+   "status": "deferred",
+   "date": "23 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E09-S03-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "20df0e2",
+   "note": "branches.latitude/longitude numeric(9,6) with range checks in revision 0011."
+  },
+  "E09-S03-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "Directory.search/profile and GET /api/patient/v1/doctors, /doctors/{slug}: published only, tenant from host, visible fields, one Availability.next_free read, FeeMaster fee, order_rule, cursor pages of 20, filters. Verified: test_directory.py 1 passed on set g; test_no_paid_placement.py guard. The assistant's list_doctors tool should call Directory.search (builder B)."
+  },
+  "E09-S03-T03": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "lib/public-read.ts + features/doctors/doctors.ts (zod), server-rendered pages with cursor links; doctors.spec.ts AC4 (50 doctors, pages of 20) passes against the contract API. Lighthouse CI LCP not measured: no CI (P1 deferred)."
+  },
+  "E09-S03-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "Patient /doctors and /doctors/{slug} in en and hi: filters (specialty, branch, city, language, availability), cards with qualifications, registration, languages, next slot, fee; order rule on the page; empty state with Talk to staff. Verified: doctors.spec.ts with axe, keyboard, en and hi plus accessibility and shell specs, 46 passed (phone and desktop, contract API). NVDA/TalkBack manual pass pending QA."
+  },
+  "E09-S03-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "docs/api/patient-api.md: /doctors and /doctors/{slug}, the order rule in en and hi, the same words as the page."
+  },
+  "E09-S06-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "claims_check.find_claims + banned_phrases v1 (2026-12-23.1, en/Devanagari/romanised Hindi); publish refuses with 422 banned_claim, pointer, span, rule. Verified: tests/unit/org/test_claims_check.py 10 passed; integration publish refusal in test_doctor_profiles.py."
+  },
+  "E09-S06-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "No rating field or switch: RATING_SUMMARIES_PUBLIC stays a constant; tests/unit/org/test_no_paid_placement.py fails if a rating, star, review or paid-placement field appears in the doctors table, the directory DTOs or the profile answer."
+  },
+  "E09-S08-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "8b0b1b7",
+   "note": "profiles.visible_fields defaults to every field in DOC_DEFAULTS for existing and new tenants; the directory applies it with the registration fields always shown."
+  },
+  "E09-S02-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "a0556bd",
+   "note": "Fee client and formatPaise in apps/web/lib/api/org.ts."
+  },
+  "E09-S02-T05": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "04a52d8",
+   "note": "Price list: follow-up 'free within N days' field and its display; HIS rows read-only and the overlap error existed (a0556bd). fee-master.spec.ts not written."
   }
  },
  "log": [
@@ -5219,6 +5333,161 @@
    "status": "doing",
    "commit": "1baf733",
    "note": "Chain-admin switch done (p010 definer checked: pg_catalog,pg_temp; app role only); operator endpoint and operator notice still open"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T02"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "DoctorProfiles: draft on every edit, second-person publish (SEGREGATION_OF_DUTIES), registration check by someone outside registration_enterers and not the last editor (0036, 736d7f6), If-Match on publish and check (412 when changed since read), 404 plus security.cross_tenant_denied for another tenant, audit with hashes/IP/UA, doctor.changed. Verified: test_doctor_profiles.py 2 passed on set g."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T03"
+   ],
+   "status": "done",
+   "commit": "b9a1c13",
+   "note": "Built by E01-S04 rosters (b9a1c13, 7e84118): 409 ROSTER_OVERLAP names the branch and times; test_rosters.py covers overlapping and touching ranges; the profile shows OPD hours from the roster."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T04"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Photo upload needs the malware scanner (P7-S10-T05) and an image library; Pillow would be a new dependency needing the user's approval."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T05"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "apps/web/lib/api/org.ts: profile schema, get/update/publish/check with ETag and If-Match, query key per doctor; SEGREGATION_OF_DUTIES, 412 and banned_claim shown in the editor. The separate Vitest file was skipped per user 21 Dec (lean runs)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T06"
+   ],
+   "status": "review",
+   "commit": "04a52d8",
+   "note": "Profile tab in the doctor detail: editor, publish, registration check, banned-claim list, 412 reload. tsc and eslint clean; tests/e2e/doctor-profile.spec.ts written, not run (browser pass waits for dev migrations)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T07"
+   ],
+   "status": "done",
+   "commit": "736d7f6",
+   "note": "Security review findings fixed: checker kept out of everyone who entered a registration value (0036 registration_enterers + check constraint), approvals bound to the reviewed version (If-Match, 412), tenant isolation 404 + log, audit rows carry hashes only (test asserts no KMC in args). Photo upload part waits for E09-S01-T04."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S01-T08",
+    "E09-S03-T07",
+    "E09-S06-T05"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S03-T01"
+   ],
+   "status": "done",
+   "commit": "20df0e2",
+   "note": "branches.latitude/longitude numeric(9,6) with range checks in revision 0011."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S03-T02"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "Directory.search/profile and GET /api/patient/v1/doctors, /doctors/{slug}: published only, tenant from host, visible fields, one Availability.next_free read, FeeMaster fee, order_rule, cursor pages of 20, filters. Verified: test_directory.py 1 passed on set g; test_no_paid_placement.py guard. The assistant's list_doctors tool should call Directory.search (builder B)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S03-T03"
+   ],
+   "status": "review",
+   "commit": "04a52d8",
+   "note": "lib/public-read.ts + features/doctors/doctors.ts (zod), server-rendered pages with cursor links; doctors.spec.ts AC4 (50 doctors, pages of 20) passes against the contract API. Lighthouse CI LCP not measured: no CI (P1 deferred)."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S03-T04"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "Patient /doctors and /doctors/{slug} in en and hi: filters (specialty, branch, city, language, availability), cards with qualifications, registration, languages, next slot, fee; order rule on the page; empty state with Talk to staff. Verified: doctors.spec.ts with axe, keyboard, en and hi plus accessibility and shell specs, 46 passed (phone and desktop, contract API). NVDA/TalkBack manual pass pending QA."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S03-T06"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "docs/api/patient-api.md: /doctors and /doctors/{slug}, the order rule in en and hi, the same words as the page."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S06-T01"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "claims_check.find_claims + banned_phrases v1 (2026-12-23.1, en/Devanagari/romanised Hindi); publish refuses with 422 banned_claim, pointer, span, rule. Verified: tests/unit/org/test_claims_check.py 10 passed; integration publish refusal in test_doctor_profiles.py."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S06-T03"
+   ],
+   "status": "done",
+   "commit": "04a52d8",
+   "note": "No rating field or switch: RATING_SUMMARIES_PUBLIC stays a constant; tests/unit/org/test_no_paid_placement.py fails if a rating, star, review or paid-placement field appears in the doctors table, the directory DTOs or the profile answer."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S08-T01"
+   ],
+   "status": "done",
+   "commit": "8b0b1b7",
+   "note": "profiles.visible_fields defaults to every field in DOC_DEFAULTS for existing and new tenants; the directory applies it with the registration fields always shown."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S02-T04"
+   ],
+   "status": "done",
+   "commit": "a0556bd",
+   "note": "Fee client and formatPaise in apps/web/lib/api/org.ts."
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E09-S02-T05"
+   ],
+   "status": "review",
+   "commit": "04a52d8",
+   "note": "Price list: follow-up 'free within N days' field and its display; HIS rows read-only and the overlap error existed (a0556bd). fee-master.spec.ts not written."
   }
  ]
 }
