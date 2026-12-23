@@ -247,7 +247,7 @@ function GapRow({ item }: { item: ReconciliationItem }) {
     onSuccess: () => {
       setOpen(false);
       setNote("");
-      notify({ tone: "success", title: "Gap resolved", description: "Your note is kept with the gap and in the audit log." });
+      notify({ tone: "success", title: "Gap resolved", description: "Your note is kept with the gap. The audit log records who resolved it." });
     },
     onSettled: () =>
       Promise.all([
