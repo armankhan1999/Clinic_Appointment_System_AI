@@ -21,6 +21,8 @@ from clinic.platform.domain.settings import (
     BRANCH_KEYS,
     CHANNELS,
     ESCALATION_MINUTES,
+    INTERLEAVE_RATIO,
+    LABEL_PREFIX,
     LOCALES,
     LOCALES_IN_EVERY_PLAN,
     PROFILE_FIELDS,
@@ -58,6 +60,7 @@ Cutoff = Annotated[int, Field(ge=0, le=1440)]
 Window = Annotated[int, Field(ge=1, le=365)]
 Escalation = Annotated[int, Field(ge=ESCALATION_MINUTES[0], le=ESCALATION_MINUTES[1])]
 TravelBuffer = Annotated[int, Field(ge=TRAVEL_BUFFER_MINUTES[0], le=TRAVEL_BUFFER_MINUTES[1])]
+Interleave = Annotated[int, Field(ge=INTERLEAVE_RATIO[0], le=INTERLEAVE_RATIO[1])]
 
 
 def _phrases(value: list[str] | None) -> list[str] | None:
@@ -93,6 +96,11 @@ class ProfilesPatch(PatchBody):
         return _distinct(value)
 
 
+class QueuePatch(PatchBody):
+    token_prefix: str | None = Field(default=None, pattern=LABEL_PREFIX, max_length=4)
+    interleave_ratio: Interleave | None = None
+
+
 class TenantSettingsPatch(PatchBody):
     clinic_name: PlainText | None = Field(default=None, min_length=2, max_length=120)
     phone: PlainText | None = Field(default=None, min_length=3, max_length=30)
@@ -112,6 +120,7 @@ class TenantSettingsPatch(PatchBody):
     enabled_languages: list[Language] | None = Field(default=None, min_length=1, max_length=len(LOCALES))
     channels: TenantChannelsPatch | None = None
     profiles: ProfilesPatch | None = None
+    queue: QueuePatch | None = None
     roster_travel_buffer_minutes: TravelBuffer | None = None
     share_patient_record_across_branches: bool | None = None
     handoff_central_queue_id: Identifier | None = None  # E01-S06-AC2: null means no central queue
@@ -152,6 +161,7 @@ class BranchSettingsPatch(RequestBody):
     max_per_doctor_per_day: int | None = Field(default=None, ge=1, le=10)
     default_language: Language | None = None
     channels: BranchChannelsPatch | None = None
+    queue: QueuePatch | None = None
     confirm_fallback: bool | None = None
 
     @field_validator("emergency_phrases")
@@ -194,7 +204,7 @@ def changes_of(body: TenantSettingsPatch | BranchSettingsPatch) -> dict[str, obj
     changes: dict[str, object] = {}
     for name in body.model_fields_set - {"confirm_fallback"}:
         value = getattr(body, name)
-        if isinstance(value, TenantChannelsPatch | BranchChannelsPatch | ProfilesPatch):
+        if isinstance(value, TenantChannelsPatch | BranchChannelsPatch | ProfilesPatch | QueuePatch):
             for inner in value.model_fields_set:
                 changes[f"{name}.{inner}"] = getattr(value, inner)
         elif name == "channels":  # null on a branch: every channel back to the hospital's value

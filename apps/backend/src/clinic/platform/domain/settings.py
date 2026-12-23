@@ -22,6 +22,12 @@ ESCALATION_MINUTES: Final = (1, 60)
 # Minimum gap between one doctor's sessions at two branches (data LLD 3.4, range Proposed; E01-S04-AC2).
 TRAVEL_BUFFER_MINUTES: Final = (0, 240)
 DEFAULT_TRAVEL_BUFFER_MINUTES: Final = 30  # Proposed
+# The OPD queue (plan feature F13), backend LLD settings rows queue.token_prefix and queue.interleave_ratio.
+QUEUE: Final = "F13"
+LABEL_PREFIX: Final = r"^[A-Z0-9]{1,4}$"
+DEFAULT_LABEL_PREFIX: Final = "OPD"  # Proposed
+INTERLEAVE_RATIO: Final = (1, 5)  # range Proposed
+DEFAULT_INTERLEAVE_RATIO: Final = 2
 # Only a chain has sessions at more than one branch, so only a chain sets the buffer (backend LLD 11.3).
 CHAIN: Final = "F1.chain"
 SHARE_RECORD_ACROSS_BRANCHES: Final = "share_patient_record_across_branches"
@@ -94,6 +100,8 @@ KEYS: Final[tuple[SettingKey, ...]] = (
     *(SettingKey(f"channels.{name}", "channels", None, branch=True) for name in CHANNELS),
     SettingKey("profiles.visible_fields", "profiles", None, branch=False),
     SettingKey("roster.travel_buffer_minutes", "roster", None, branch=False),
+    SettingKey("queue.token_prefix", "queue", None, branch=True),
+    SettingKey("queue.interleave_ratio", "queue", None, branch=True),
     # Read by record_group_for() (revision 0034) under this exact name; off until the chain's DPO confirms
     # the legal basis for one record across legal entities (E01-S07-AC5).
     SettingKey(SHARE_RECORD_ACROSS_BRANCHES, "patients", None, branch=False),
@@ -107,6 +115,8 @@ DOC_DEFAULTS: Final[Mapping[str, object]] = {
     **{f"channels.{name}": on for name, on in DEFAULT_CHANNELS.items()},
     "profiles.visible_fields": list(PROFILE_FIELDS),
     "roster.travel_buffer_minutes": DEFAULT_TRAVEL_BUFFER_MINUTES,
+    "queue.token_prefix": DEFAULT_LABEL_PREFIX,
+    "queue.interleave_ratio": DEFAULT_INTERLEAVE_RATIO,
     SHARE_RECORD_ACROSS_BRANCHES: False,
     CENTRAL_QUEUE: None,
 }

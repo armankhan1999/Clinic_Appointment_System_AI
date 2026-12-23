@@ -19,6 +19,8 @@ from clinic.org.infra.models import Branch
 from clinic.platform.domain.settings import (
     DEFAULT_CHANNELS,
     DEFAULT_ESCALATION_MINUTES,
+    DEFAULT_INTERLEAVE_RATIO,
+    DEFAULT_LABEL_PREFIX,
     DEFAULT_TRAVEL_BUFFER_MINUTES,
     KEYS,
     PROFILE_FIELDS,
@@ -64,6 +66,8 @@ class ClinicSettingsView:
     escalation_minutes: int = DEFAULT_ESCALATION_MINUTES
     travel_buffer_minutes: int = DEFAULT_TRAVEL_BUFFER_MINUTES
     visible_profile_fields: frozenset[str] = frozenset(PROFILE_FIELDS)
+    token_prefix: str = DEFAULT_LABEL_PREFIX
+    interleave_ratio: int = DEFAULT_INTERLEAVE_RATIO
     # Where each value comes from, by settings key (P2-S06-T02): all "tenant" for the hospital itself.
     sources: Mapping[str, Source] = field(default_factory=lambda: MappingProxyType({}))
 
@@ -92,6 +96,8 @@ def view_of(values: Mapping[str, Effective], timezone: str) -> ClinicSettingsVie
         escalation_minutes=value("emergency.escalation_minutes"),
         travel_buffer_minutes=value("roster.travel_buffer_minutes"),
         visible_profile_fields=frozenset(cast(list[str], value("profiles.visible_fields"))),
+        token_prefix=value("queue.token_prefix"),
+        interleave_ratio=value("queue.interleave_ratio"),
         sources=MappingProxyType({name: each.source for name, each in values.items()}),
     )
 

@@ -11,6 +11,7 @@ from clinic.org.contracts import Fees
 from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.app.booking import Booking
 from clinic.scheduling.app.holds import SlotHolds
+from clinic.scheduling.app.queue import OpdQueue
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.db.unit_of_work import SessionSource
 from clinic.shared.ports import AuditWriter
@@ -21,6 +22,7 @@ class SchedulingServices:
     availability: Availability
     booking: Booking
     holds: SlotHolds
+    queue: OpdQueue
 
 
 def build_scheduling(
@@ -34,7 +36,7 @@ def build_scheduling(
     availability = Availability(router, settings, clock=clock)
     holds = SlotHolds(router, settings, availability, audit)
     booking = Booking(router, settings, availability, fees, audit, holds=holds)
-    return SchedulingServices(availability, booking, holds)
+    return SchedulingServices(availability, booking, holds, OpdQueue(router, settings, audit, clock=clock))
 
 
 def scheduling_services(request: Request) -> SchedulingServices:

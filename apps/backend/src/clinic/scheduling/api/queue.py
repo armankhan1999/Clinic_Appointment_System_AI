@@ -1,0 +1,122 @@
+"""The OPD queue for staff (E13-S01; backend LLD 7.3): check a booked patient in, issue a walk-in token, and
+read a doctor's waiting tokens in call order. Plan feature F13."""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Annotated, Final
+from uuid import UUID
+
+from fastapi import APIRouter, Query, Request, Response
+
+from clinic.identity.api.deps import requires
+from clinic.identity.api.patient import client_of
+from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.scheduling.api.deps import Scheduling
+from clinic.scheduling.app.queue import QueueEntry, TokenView
+from clinic.shared.api.endpoint import endpoint
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
+
+QUEUE_FEATURE: Final = "F13"
+
+router = APIRouter(tags=["queue"], route_class=StrictRoute)
+
+Arriver = Annotated[StaffPrincipal, requires(Permission.APPOINTMENTS_ARRIVE)]
+Reader = Annotated[StaffPrincipal, requires(Permission.QUEUE_READ)]
+
+
+class ArriveIn(RequestBody):
+    # The desk read back the patient's full name and date of birth (two identifiers, E13-S01-AC4).
+    identifiers_confirmed: bool
+
+
+class WalkInIn(RequestBody):
+    patient_id: Identifier
+    doctor_id: Identifier
+    branch_id: Identifier
+    identifiers_confirmed: bool
+
+
+class QueueParams(QueryParams):
+    branch_id: Identifier
+    doctor_id: Identifier
+
+
+@dataclass(frozen=True)
+class TokenOut:
+    token_id: UUID
+    label: str
+    kind: str
+    status: str
+    doctor_id: UUID | None
+    branch_id: UUID
+    appointment_id: UUID | None
+    service_date: date
+    arrived_opd_at: datetime
+    version: int
+
+
+@dataclass(frozen=True)
+class QueueEntryOut:
+    position: int
+    token: TokenOut
+    patient_name: str | None
+    booked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class QueueOut:
+    items: list[QueueEntryOut]
+
+
+def token_out(view: TokenView) -> TokenOut:
+    return TokenOut(**{name: getattr(view, name) for name in TokenOut.__dataclass_fields__})
+
+
+def entry_out(entry: QueueEntry) -> QueueEntryOut:
+    return QueueEntryOut(entry.position, token_out(entry.token), entry.patient_name, entry.booked_at)
+
+
+@router.post("/appointments/{appointment_id}/arrive")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="state", rate_limit="W")
+async def arrive(
+    appointment_id: UUID,
+    body: ArriveIn,
+    request: Request,
+    response: Response,
+    principal: Arriver,
+    scheduling: Scheduling,
+) -> TokenOut:
+    """201 with a new token; 200 with the same token when the visit was already checked in (AC3)."""
+    token, new = await scheduling.queue.arrive(
+        principal, appointment_id, identifiers_confirmed=body.identifiers_confirmed, client=client_of(request)
+    )
+    response.status_code = 201 if new else 200
+    return token_out(token)
+
+
+@router.post("/queue/tokens")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="key", rate_limit="W")
+async def issue_walk_in(
+    body: WalkInIn, request: Request, response: Response, principal: Arriver, scheduling: Scheduling
+) -> TokenOut:
+    token, new = await scheduling.queue.walk_in(
+        principal,
+        patient_id=body.patient_id,
+        doctor_id=body.doctor_id,
+        branch_id=body.branch_id,
+        identifiers_confirmed=body.identifiers_confirmed,
+        client=client_of(request),
+    )
+    response.status_code = 201 if new else 200
+    return token_out(token)
+
+
+@router.get("/queue")
+@endpoint(auth="staff", entitlement=QUEUE_FEATURE, idempotency="none", rate_limit="R")
+async def read_queue(
+    query: Annotated[QueueParams, Query()], principal: Reader, scheduling: Scheduling
+) -> QueueOut:
+    entries = await scheduling.queue.waiting(principal, query.branch_id, query.doctor_id)
+    return QueueOut([entry_out(entry) for entry in entries])

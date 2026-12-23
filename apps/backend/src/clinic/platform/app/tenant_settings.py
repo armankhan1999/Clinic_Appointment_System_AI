@@ -31,6 +31,7 @@ from clinic.platform.domain.settings import (
     CENTRAL_QUEUE,
     CHAIN,
     CHANNELS,
+    QUEUE,
     RATING_SUMMARIES_PUBLIC,
     REGIONAL_LANGUAGES,
     REQUIRED_PROFILE_FIELDS,
@@ -297,9 +298,12 @@ class TenantSettings:
 
     async def _check_plan(self, changes: Mapping[str, object], after: Mapping[str, object]) -> None:
         """Regional languages are feature F10.regional (backend LLD 11.3); English and Hindi are in every
-        plan. Channels are never gated. The travel buffer between branches is a chain's setting (F1.chain)."""
+        plan. Channels are never gated. The travel buffer between branches is a chain's setting (F1.chain);
+        the queue settings are the OPD queue's (F13)."""
         if "roster.travel_buffer_minutes" in changes or SHARE_RECORD_ACROSS_BRANCHES in changes:
             await self._entitlements.require(CHAIN)
+        if any(name.startswith("queue.") for name in changes):
+            await self._entitlements.require(QUEUE)
         languages: list[str] = []
         if "default_language" in changes:
             languages.append(str(after["default_language"]))

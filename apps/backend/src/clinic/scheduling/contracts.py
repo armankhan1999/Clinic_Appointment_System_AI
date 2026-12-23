@@ -19,6 +19,7 @@ from clinic.scheduling.app.availability import (
     SlotOffer,
 )
 from clinic.scheduling.app.booking import Booked, Booking, BookingChannel, BookingRequest
+from clinic.scheduling.app.queue import IdentifiersRequired, TokenView, check_in_booked
 from clinic.scheduling.domain.errors import (
     HisUnavailableError,
     LimitReachedError,
@@ -38,10 +39,13 @@ __all__ = [
     "EarliestQuery",
     "EarliestResult",
     "HisUnavailableError",
+    "IdentifiersRequired",
     "LimitReachedError",
     "SlotOffer",
     "SlotTaken",
     "SlotUnavailableError",
+    "TokenView",
+    "check_in_booked",
     "last_completed_visit",
 ]
 

@@ -76,6 +76,7 @@ from clinic.platform.app.tenant_settings import TenantSettings
 from clinic.platform.infra.entitlements import SqlEntitlementStore
 from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfiles
 from clinic.platform.infra.queued_messages import SqlQueuedMessages
+from clinic.scheduling.api import queue as routes_queue
 from clinic.scheduling.api import staff as routes_scheduling
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
 from clinic.scheduling.app.patient_booking import PatientBooking
@@ -325,6 +326,7 @@ def create_app(
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(org_staff.router, prefix="/api/v1")
     app.include_router(routes_scheduling.router, prefix="/api/v1")
+    app.include_router(routes_queue.router, prefix="/api/v1")
     app.include_router(routes_fees.router, prefix="/api/v1")
     app.include_router(routes_rosters.router, prefix="/api/v1")
     app.include_router(routes_profiles.router, prefix="/api/v1")
