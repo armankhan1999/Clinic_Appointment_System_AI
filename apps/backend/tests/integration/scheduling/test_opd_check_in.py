@@ -100,7 +100,7 @@ async def test_check_in_needs_two_identifiers_and_issues_one_token_per_visit_in_
     assert (again.token_id, again_new) == (token.token_id, False), "AC3: the same token, nothing new"
     assert (later.label, walk_in.label, walk_in.kind) == ("OPD-002", "OPD-003", "walk_in")
     assert (walk_in_again.token_id, walk_in_new) == (walk_in.token_id, False)
-    order = await queue.waiting(staff, chain.whitefield, chain.rao)
+    order = (await queue.board(staff, chain.whitefield, chain.rao)).waiting
     assert [(entry.position, entry.token.label) for entry in order] == [
         (1, "OPD-001"),
         (2, "OPD-002"),
@@ -129,7 +129,7 @@ async def test_without_the_opd_queue_in_the_plan_every_queue_route_is_refused(
             staff, patient_id=chain.patients[0], doctor_id=chain.rao, branch_id=chain.whitefield,
             identifiers_confirmed=True, client=CLIENT,
         ),
-        queue.waiting(staff, chain.whitefield, chain.rao),
+        queue.board(staff, chain.whitefield, chain.rao),
         desk_queue.call_next(operator, chain.rao, chain.whitefield, CLIENT, key=str(uuid.uuid7())),
         desk_queue.start(operator, uuid.uuid7(), CLIENT),
         desk_queue.set_status(operator, uuid.uuid7(), "skip", CLIENT),

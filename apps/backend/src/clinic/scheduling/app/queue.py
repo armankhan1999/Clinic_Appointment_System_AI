@@ -77,6 +77,19 @@ class QueueEntry:
     booked_at: datetime | None
 
 
+@dataclass(frozen=True, slots=True)
+class QueueBoard:
+    """One doctor's day at one branch: who waits in call order, who is with the doctor (called or in
+    consultation) and who was skipped once and may be recalled, the last two by call time."""
+
+    waiting: list[QueueEntry]
+    with_doctor: list[QueueEntry]
+    recall: list[QueueEntry]
+
+
+BOARD_STATES: Final = ("waiting", "called", "in_consultation", "skipped")
+
+
 def token_view(token: QueueToken) -> TokenView:
     return TokenView(
         token.id,
@@ -309,8 +322,8 @@ class OpdQueue:
                 self._audit_check_in(session, view, client)
             return view, new
 
-    async def waiting(self, principal: StaffPrincipal, branch_id: UUID, doctor_id: UUID) -> list[QueueEntry]:
-        """Today's waiting tokens of one doctor at one branch, in call order."""
+    async def board(self, principal: StaffPrincipal, branch_id: UUID, doctor_id: UUID) -> QueueBoard:
+        """Today's open tokens of one doctor at one branch: waiting in call order, with the doctor, recall."""
         reach = principal.access.authorize(Permission.QUEUE_READ)
         await self._entitlements.require(QUEUE)
         branch = await self._settings.get(branch_id)
@@ -325,9 +338,10 @@ class OpdQueue:
                         QueueToken.branch_id == branch_id,
                         QueueToken.doctor_id == doctor_id,
                         QueueToken.service_date == day,
-                        QueueToken.status == "waiting",
+                        QueueToken.status.in_(BOARD_STATES),
                         within(reach, branch=QueueToken.branch_id, department=QueueToken.department_id),
                     )
+                    .order_by(QueueToken.called_at, QueueToken.sequence_no)
                 )
             ).all()
             called = (
@@ -348,16 +362,26 @@ class OpdQueue:
             [
                 Waiting(token.id, KINDS[token.kind], token.sequence_no, token.arrived_opd_at, booked)
                 for token, booked, _ in rows
+                if token.status == "waiting"
             ],
             ratio=branch.interleave_ratio,
             booked_since_walk_in=since,
         )
-        return [
-            QueueEntry(
-                i + 1, token_view(by_id[item.token_id][0]), by_id[item.token_id][2], by_id[item.token_id][1]
-            )
-            for i, item in enumerate(order)
-        ]
+
+        def entries(tokens: list[UUID]) -> list[QueueEntry]:
+            return [
+                QueueEntry(i + 1, token_view(by_id[each][0]), by_id[each][2], by_id[each][1])
+                for i, each in enumerate(tokens)
+            ]
+
+        def having(*states: str) -> list[UUID]:
+            return [token.id for token, _, _ in rows if token.status in states]
+
+        return QueueBoard(
+            waiting=entries([item.token_id for item in order]),
+            with_doctor=entries(having("called", "in_consultation")),
+            recall=entries(having("skipped")),
+        )
 
     def _audit_check_in(self, session: AsyncSession, token: TokenView, client: Client) -> None:
         self._audit.write(

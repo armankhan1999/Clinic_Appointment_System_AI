@@ -38,6 +38,7 @@ export type PermissionCode =
   | "payments.rules.read"
   | "privacy_contacts.manage"
   | "profile.publish"
+  | "queue.operate"
   | "queue.read"
   | "reconciliation.manage"
   | "refunds.approve"

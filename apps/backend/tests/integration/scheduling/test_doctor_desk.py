@@ -123,6 +123,9 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
     assert three.label == "OPD-003"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "skipped"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "skipped", "a repeat"
+    board = await queue.board(rao, chain.whitefield, chain.rao)
+    assert [e.token.token_id for e in board.with_doctor] == [two.token_id], "in consultation, after a reload"
+    assert ([e.token.token_id for e in board.recall], board.waiting) == ([three.token_id], [])
     assert (await desk.set_status(rao, three.token_id, "recall", CLIENT)).status == "called"
     assert (await desk.set_status(rao, three.token_id, "skip", CLIENT)).status == "no_show", "AC3: left"
     with pytest.raises(Conflict):

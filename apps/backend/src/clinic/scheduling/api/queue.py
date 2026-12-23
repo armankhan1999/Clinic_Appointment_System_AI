@@ -80,6 +80,8 @@ class QueueEntryOut:
 @dataclass(frozen=True)
 class QueueOut:
     items: list[QueueEntryOut]
+    with_doctor: list[QueueEntryOut]
+    recall: list[QueueEntryOut]
 
 
 def token_out(view: TokenView) -> TokenOut:
@@ -130,8 +132,13 @@ async def issue_walk_in(
 async def read_queue(
     query: Annotated[QueueParams, Query()], principal: Reader, scheduling: Scheduling
 ) -> QueueOut:
-    entries = await scheduling.queue.waiting(principal, query.branch_id, query.doctor_id)
-    return QueueOut([entry_out(entry) for entry in entries])
+    """`items`: waiting, in call order; `with_doctor`: called or in consultation; `recall`: skipped once."""
+    board = await scheduling.queue.board(principal, query.branch_id, query.doctor_id)
+    return QueueOut(
+        [entry_out(each) for each in board.waiting],
+        [entry_out(each) for each in board.with_doctor],
+        [entry_out(each) for each in board.recall],
+    )
 
 
 @router.post("/queue/doctors/{doctor_id}/call-next")

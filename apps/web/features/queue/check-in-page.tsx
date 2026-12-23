@@ -18,6 +18,8 @@ import { Checkbox } from "@slotsense/ui/checkbox";
 import { Input } from "@slotsense/ui/input";
 import { Label } from "@slotsense/ui/label";
 
+import { DoctorQueue } from "./doctor-queue";
+
 const SELECT = "h-11 w-full rounded-md border bg-background px-3 text-body-sm";
 
 /** Two identifiers, read back by the desk before any token is issued (E13-S01-AC4). */
@@ -262,6 +264,7 @@ export function CheckInPage() {
   const issued = useTokenIssued(branch, doctorId);
   const canArrive = can(session.data, "appointments.arrive");
   const canRead = can(session.data, "queue.read");
+  const canOperate = can(session.data, "queue.operate");
 
   return (
     <div className="space-y-6">
@@ -305,7 +308,14 @@ export function CheckInPage() {
               <WalkInForm branchId={branch} doctorId={doctorId} onIssued={issued} />
             </section>
           ) : null}
-          {canRead ? (
+          {canOperate && canRead ? (
+            <section className="space-y-3" aria-labelledby={`${ids}-desk`}>
+              <h2 id={`${ids}-desk`} className="text-heading-sm font-semibold">
+                Doctor&apos;s queue
+              </h2>
+              <DoctorQueue key={`${branch}:${doctorId}`} branchId={branch} doctorId={doctorId} />
+            </section>
+          ) : canRead ? (
             <section className="space-y-3" aria-labelledby={`${ids}-waiting`}>
               <h2 id={`${ids}-waiting`} className="text-heading-sm font-semibold">
                 Waiting
