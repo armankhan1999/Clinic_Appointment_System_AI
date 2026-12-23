@@ -6,6 +6,7 @@ Patient rows are locked FOR NO KEY UPDATE: see the lock order in services/bookin
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Appointment, Patient
 from clinic.domain.patients import first_name
+from clinic.patients.app.chain_record import DEFAULT_RECORD_GROUP
 from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.payments.app.ending import end_open_intents
@@ -105,6 +107,11 @@ def _audit(session: AsyncSession, patient_id: UUID, outcome: RegistrationOutcome
     )
 
 
+# Telegram registrations have no branch: they are records of the default group (E01-S07), and the bot finds
+# a number only there.
+BOT_GROUPS: Final = (DEFAULT_RECORD_GROUP,)
+
+
 class PatientService:
     def __init__(
         self, session_factory: async_sessionmaker[AsyncSession], phones: PhoneIndex | None = None
@@ -126,7 +133,7 @@ class PatientService:
         async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
                 select(Patient)
-                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .where(PhoneIndex.matches(keys, phone, BOT_GROUPS), Patient.deleted_at.is_(None))
                 .order_by(Patient.phone.is_(None), Patient.id)  # the Phase 1 record first
             )
         return _phone_check(owner, telegram_user_id)
@@ -155,7 +162,7 @@ class PatientService:
                 return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine))
             owner = await session.scalar(
                 select(Patient)
-                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .where(PhoneIndex.matches(keys, phone, BOT_GROUPS), Patient.deleted_at.is_(None))
                 .order_by(Patient.phone.is_(None), Patient.id)
                 .with_for_update(key_share=True)
             )
@@ -164,6 +171,9 @@ class PatientService:
                 _audit(session, owner.id, RegistrationOutcome.LINKED_ELSEWHERE)
                 return RegistrationResult(RegistrationOutcome.LINKED_ELSEWHERE, None)
             if owner is not None:  # walk-in record created by staff with the same phone (IMP-14)
+                # A record found by its sealed copy alone gets the plaintext back while Phase 1 reads it: the
+                # order above prefers a record that holds it, so the unique index is free.
+                owner.phone = owner.phone or phone
                 owner.telegram_user_id = telegram_user_id
                 owner.full_name = full_name
                 owner.consent_at = consented_at
@@ -192,7 +202,7 @@ class PatientService:
         async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
                 select(Patient)
-                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .where(PhoneIndex.matches(keys, phone, BOT_GROUPS), Patient.deleted_at.is_(None))
                 .order_by(Patient.phone.is_(None), Patient.id)  # the Phase 1 record first
             )
             if owner is None:

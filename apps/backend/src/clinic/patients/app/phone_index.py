@@ -9,10 +9,11 @@ Without a wrapping key (LOCAL_KMS_KEY unset) no field can be sealed: the index i
 plaintext lookups, and the process says so once at start.
 """
 
+from collections.abc import Collection
 from typing import Final
 
 import structlog
-from sqlalchemy import ColumnElement, or_
+from sqlalchemy import ColumnElement, and_, or_
 
 from clinic.db.models import Patient
 from clinic.patients.app.family import PERSON_PHONE
@@ -35,10 +36,15 @@ class PhoneIndex:
         return None if self._crypto is None else await self._crypto.keys(current_tenant())
 
     @staticmethod
-    def matches(keys: TenantKeys | None, e164: str) -> ColumnElement[bool]:
-        if keys is None:
-            return Patient.phone == e164
-        return or_(Patient.phone == e164, Patient.phone_bidx.in_(keys.blind_index_candidates(_DOMAIN, e164)))
+    def matches(
+        keys: TenantKeys | None, e164: str, groups: Collection[str] | None = None
+    ) -> ColumnElement[bool]:
+        """Rows with the number. With `groups`, only rows of those record groups (E01-S07-AC5): the caller
+        passes the groups its reach covers, so another legal entity's record is never found."""
+        found: ColumnElement[bool] = Patient.phone == e164
+        if keys is not None:
+            found = or_(found, Patient.phone_bidx.in_(keys.blind_index_candidates(_DOMAIN, e164)))
+        return found if groups is None else and_(found, Patient.record_group.in_(groups))
 
     @staticmethod
     def seal(keys: TenantKeys | None, patient: Patient) -> None:

@@ -8,6 +8,11 @@ leaves the row `pending` and the reminder unsent rather than risking a duplicate
 Rules: the 24h reminder is skipped for bookings made less than 24 h ahead (E4-S1-AC2); the 2h reminder
 is skipped for bookings made less than 2 h ahead (GAP-19); inside the 2h window only the 2h reminder is
 sent and an unsent 24h one is recorded as skipped (GAP-39).
+
+Recipients (E06-S05): the account holders of the person's family links that receive reminders, each told
+whose visit it is; a person on no family yet (a Phase 1 record) gets their own. This sender reaches
+Telegram only: an appointment none of whose recipients is on Telegram is left unclaimed for the channel
+reminders of E14.
 """
 
 import asyncio
@@ -26,6 +31,7 @@ from clinic.db.models import Appointment, Doctor, Patient, Reminder
 from clinic.domain.messages import Button, Reply, callback
 from clinic.domain.slots import format_date_long, format_time_12h
 from clinic.org.infra.models import Branch
+from clinic.patients.contracts import reminder_recipients
 from clinic.services.availability import utc_now
 from clinic.services.booking import BranchCard
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
@@ -50,13 +56,20 @@ class MessageSender(Protocol):
 
 
 @dataclass(frozen=True)
+class Recipient:
+    chat_id: int
+    # Whose visit it is, for an account holder reminded of a family member's; None for the person's own.
+    person_name: str | None = None
+
+
+@dataclass(frozen=True)
 class DueAppointment:
     id: UUID
     reference: str
     start: datetime
     created_at: datetime
     doctor_name: str
-    telegram_user_id: int
+    recipients: tuple[Recipient, ...]
     existing: frozenset[str]
     branch: BranchCard | None = None  # E01-S09-AC3
 
@@ -68,16 +81,24 @@ class ReminderRunReport:
     failed: int = 0
 
 
-def reminder_reply(kind: ReminderType, due: DueAppointment, view: ClinicSettingsView) -> Reply:
+def reminder_reply(
+    kind: ReminderType, due: DueAppointment, view: ClinicSettingsView, person_name: str | None = None
+) -> Reply:
+    """The person's name, doctor, branch, date and time only: never a reason for the visit (E06-S05-AC3)."""
     local = due.start.astimezone(view.tz)
     when = f"{format_date_long(local.date())} at {format_time_12h(local)}"
     where = due.branch.text() if due.branch is not None else f"Address: {view.address}"
+    whose = "your" if person_name is None else f"{person_name}'s"
     if kind == "2h":
         today = format_time_12h(local)
-        return Reply(f"Reminder: your appointment with {due.doctor_name} is today at {today}.\n{where}")
+        return Reply(f"Reminder: {whose} appointment with {due.doctor_name} is today at {today}.\n{where}")
+    text = f"Reminder: {whose} appointment {due.reference} with {due.doctor_name} is on {when}.\n{where}"
+    if person_name is not None:
+        # The buttons act for the sender's own record; a family member's visit is managed in the app.
+        return Reply(text)
     appointment_id = str(due.id)
     return Reply(
-        f"Reminder: your appointment {due.reference} with {due.doctor_name} is on {when}.\n{where}",
+        text,
         inline_buttons=(
             (
                 Button("Confirm", callback(REMINDER_CONFIRM, appointment_id)),
@@ -149,6 +170,8 @@ class ReminderService:
                         Doctor.name,
                         Patient.telegram_user_id,
                         Branch.name.label("branch_name"),
+                        Patient.id.label("patient_id"),
+                        Patient.full_name,
                         Branch.address,
                         Branch.map_url,
                     )
@@ -159,13 +182,13 @@ class ReminderService:
                         Appointment.status == "booked",
                         Appointment.start_time > now,
                         Appointment.start_time <= now + DAY_AHEAD,
-                        Patient.telegram_user_id.is_not(None),
                         Patient.deleted_at.is_(None),
                     )
                 )
             ).all()
             if not rows:
                 return []
+            family = await reminder_recipients(session, [row.patient_id for row in rows])
             existing_rows = (
                 await session.execute(
                     select(Reminder.appointment_id, Reminder.type).where(
@@ -176,20 +199,32 @@ class ReminderService:
         existing: dict[UUID, set[str]] = {}
         for appointment_id, kind in existing_rows:
             existing.setdefault(appointment_id, set()).add(kind)
-        return [
-            DueAppointment(
-                row[0],
-                row[1],
-                row[2],
-                row[3],
-                row[4],
-                row[5],
-                frozenset(existing.get(row[0], set())),
-                BranchCard(row.branch_name, row.address, row.map_url) if row.branch_name else None,
+        due: list[DueAppointment] = []
+        for row in rows:
+            if row.patient_id in family.linked:
+                name = row.full_name or ""
+                recipients = tuple(
+                    Recipient(r.telegram_user_id, None if r.is_self else name)
+                    for r in family.of(row.patient_id)
+                    if r.telegram_user_id is not None
+                )
+            else:
+                recipients = () if row.telegram_user_id is None else (Recipient(row.telegram_user_id),)
+            if not recipients:
+                continue
+            due.append(
+                DueAppointment(
+                    row[0],
+                    row[1],
+                    row[2],
+                    row[3],
+                    row[4],
+                    recipients,
+                    frozenset(existing.get(row[0], set())),
+                    BranchCard(row.branch_name, row.address, row.map_url) if row.branch_name else None,
+                )
             )
-            for row in rows
-            if row[5] is not None
-        ]
+        return due
 
     async def _claim(self, appointment_id: UUID, kind: ReminderType, status: str) -> bool:
         async with tenant_session(self._session_factory) as session:
@@ -204,21 +239,31 @@ class ReminderService:
     async def _deliver(
         self, due: DueAppointment, kind: ReminderType, view: ClinicSettingsView, now: datetime
     ) -> bool:
-        reply = reminder_reply(kind, due, view)
         attempts = 0
+        delivered = 0
         error: str | None = None
-        for delay in (0.0, *self._retry_delays):
-            if delay:
-                await asyncio.sleep(delay)
-            attempts += 1
-            try:
-                await self._sender.send(due.telegram_user_id, reply)
-            except DeliveryError as exc:
-                error = type(exc).__name__
-                log.warning("reminder_delivery_failed", reminder=kind, attempt=attempts)
-                continue
+        for recipient in due.recipients:
+            reply = reminder_reply(kind, due, view, recipient.person_name)
+            failure: str | None = None
+            for delay in (0.0, *self._retry_delays):
+                if delay:
+                    await asyncio.sleep(delay)
+                attempts += 1
+                try:
+                    await self._sender.send(recipient.chat_id, reply)
+                except DeliveryError as exc:
+                    failure = type(exc).__name__
+                    log.warning("reminder_delivery_failed", reminder=kind, attempt=attempts)
+                    continue
+                failure = None
+                break
+            if failure is None:
+                delivered += 1
+            else:
+                error = failure
+        # Sent when anyone it was for received it; a holder who did not is in the warning above.
+        if delivered:
             error = None
-            break
         async with tenant_session(self._session_factory) as session:
             reminder = await session.scalar(
                 select(Reminder).where(Reminder.appointment_id == due.id, Reminder.type == kind)

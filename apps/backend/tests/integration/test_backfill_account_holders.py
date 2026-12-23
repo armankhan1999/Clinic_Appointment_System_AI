@@ -153,3 +153,26 @@ async def test_a_phase1_registration_seals_the_number_and_is_found_again_by_its_
         row.phone = None  # only the sealed copy is left, as after the contract revision
     assert await service.check_phone(phone, telegram_user_id=7_102) is PhoneCheck.LINKED_ELSEWHERE
     assert await service.check_phone(fictional_phone(), telegram_user_id=7_102) is PhoneCheck.AVAILABLE
+
+
+async def test_a_registration_links_a_record_found_by_its_sealed_copy_and_restores_its_number(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Security review of fcf2788: a walk-in whose plaintext number is empty (only the sealed copy holds it)
+    is linked to the Telegram user, and gets the number back where Phase 1 reads it."""
+    crypto = local_crypto()
+    keys = await crypto.keys(current_tenant())
+    phone = fictional_phone()
+    async with session_factory() as session, session.begin():
+        walk_in = await make_patient(session, phone=phone)
+        PhoneIndex.seal(keys, walk_in)
+        walk_in.phone = None
+    registered = await PatientService(session_factory, PhoneIndex(crypto)).register_from_telegram(
+        telegram_user_id=7_201, phone=phone, full_name="Asha Rao", consented_at=datetime.now(UTC)
+    )
+    assert registered.outcome is RegistrationOutcome.LINKED_WALK_IN
+    assert registered.patient is not None
+    assert (registered.patient.id, registered.patient.phone) == (walk_in.id, phone)
+    async with session_factory() as session:
+        row = await session.get_one(Patient, walk_in.id)
+        assert (row.phone, row.telegram_user_id) == (phone, 7_201)

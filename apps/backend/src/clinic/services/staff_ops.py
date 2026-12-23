@@ -29,7 +29,13 @@ from clinic.domain.results import ResultCode
 from clinic.domain.slots import format_time_12h
 from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
 from clinic.org.infra.models import Branch
-from clinic.patients.app.chain_record import branch_groups, group_of_slot, record_group_for, records_shared
+from clinic.patients.app.chain_record import (
+    branch_groups,
+    group_of_slot,
+    reached_groups,
+    record_group_for,
+    records_shared,
+)
 from clinic.patients.app.phone_index import PhoneIndex
 from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService, fingerprint
@@ -414,7 +420,7 @@ class StaffOpsService:
     async def find_patients(self, principal: StaffPrincipal, phone: str) -> list[PatientRefOut]:
         """E6-S4-AC1: exact lookup on the normalised phone only, never a listing. A patient belongs to the
         hospital and not to a branch, so any branch that may search finds the same person."""
-        principal.access.authorize(Permission.PATIENTS_SEARCH)
+        reach = principal.access.authorize(Permission.PATIENTS_SEARCH)
         try:
             normalised = normalise_phone(phone, DEFAULT_PHONE_REGION)
         except InvalidPhoneError as exc:
@@ -423,9 +429,13 @@ class StaffOpsService:
             ) from exc
         keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
+            # Only the record groups the caller's branches belong to (E01-S07-AC5).
+            groups = await reached_groups(session, reach)
             patients = (
                 await session.scalars(
-                    select(Patient).where(PhoneIndex.matches(keys, normalised), Patient.deleted_at.is_(None))
+                    select(Patient).where(
+                        PhoneIndex.matches(keys, normalised, groups), Patient.deleted_at.is_(None)
+                    )
                 )
             ).all()
         return [_patient_ref(p) for p in patients]
@@ -525,7 +535,10 @@ class StaffOpsService:
                 ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
             ) from None
         keys = await self._phones.keys()
-        if await session.scalar(select(Patient.id).where(PhoneIndex.matches(keys, phone))) is not None:
+        # The plaintext number is unique across the tenant until the contract revision, so that half stays
+        # tenant-wide, as in Phase 1; the sealed copies of family members count only in this record group.
+        taken = or_(Patient.phone == phone, PhoneIndex.matches(keys, phone, (group,)))
+        if await session.scalar(select(Patient.id).where(taken)) is not None:
             raise OperationRefusedError(
                 "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
             )

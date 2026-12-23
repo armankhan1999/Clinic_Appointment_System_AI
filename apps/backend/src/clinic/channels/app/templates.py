@@ -388,6 +388,13 @@ class Templates:
         raise NotFound()
 
 
+# Data minimisation (E06-S05-AC3): a reminder may reach a family member's phone, so it never carries a reason
+# for the visit or any clinical text.
+ALLOWED_VARIABLES: Final[Mapping[str, frozenset[str]]] = {
+    "reminder": frozenset({"person_name", "doctor", "branch", "date", "time"}),
+}
+
+
 def _check(name: str, versions: Sequence[Version]) -> None:
     problems: list[FieldProblem] = []
     if name not in TEMPLATE_PURPOSES:
@@ -411,6 +418,15 @@ def _check(name: str, versions: Sequence[Version]) -> None:
             problems.append(
                 FieldProblem(
                     f"/versions/{index}/variables", "unnamed_placeholder", "Name every blank, in order."
+                )
+            )
+        allowed = ALLOWED_VARIABLES.get(name)
+        if allowed is not None and not set(version.variables) <= allowed:
+            problems.append(
+                FieldProblem(
+                    f"/versions/{index}/variables",
+                    "variable_not_allowed",
+                    "A reminder names only the person, the doctor, the branch, the date and the time.",
                 )
             )
     if problems:
