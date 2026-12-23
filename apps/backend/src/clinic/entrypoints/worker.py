@@ -68,7 +68,7 @@ log = structlog.get_logger(__name__)
 
 INBOX_QUEUE: Final = "inbox-messaging"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications", AGENT_TURNS)
+RELEASE_QUEUES: Final = (INBOX_QUEUE, "notifications", AGENT_TURNS, "events")
 
 
 def release_subscriptions(
@@ -99,6 +99,7 @@ def release_subscriptions(
         ),
         *channels.deliveries.subscriptions(),
         assistant.turns.subscription(),
+        assistant.settings_changed.subscription(),
     )
 
 

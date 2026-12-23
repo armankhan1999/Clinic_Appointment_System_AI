@@ -398,6 +398,7 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
         "channels.deliver",
         "channels.track_status",
         "assistant.turn",
+        "assistant.settings_changed",
         "channels.send_clinic_notice",
         "timers.run",
         "jobs.run",

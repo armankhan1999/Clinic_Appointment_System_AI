@@ -24,6 +24,7 @@ from clinic.assistant.app.admin import AssistantAdmin
 from clinic.assistant.app.drafts import ReplyDrafts
 from clinic.assistant.app.gate import TenantAiGate
 from clinic.assistant.app.metering import AiUsageMeter
+from clinic.assistant.app.phrase_cases import SettingsChanged
 from clinic.assistant.app.tasks import GuardedAiTasks
 from clinic.assistant.app.translation import draft_translation
 from clinic.assistant.app.turns import TurnRunner
@@ -196,6 +197,7 @@ class StatelessAuditWriter:
 @dataclass(frozen=True, slots=True)
 class ChatAssistant:
     turns: TurnRunner
+    settings_changed: SettingsChanged
     closers: tuple[Closer, ...]
 
 
@@ -259,4 +261,6 @@ def chat_assistant(
         routes=plan_routes(Entitlements(SqlEntitlementStore(sessions, settings.db_platform_schema))),
         route_prompts={"knowledge": knowledge_prompt},
     )
-    return ChatAssistant(turns, models.closers + checkpoints.closers)
+    # The turns' settings cache is dropped on tenant.settings_changed, so the next message reads the change.
+    changed = SettingsChanged(crypto, (clinic_settings,))
+    return ChatAssistant(turns, changed, models.closers + checkpoints.closers)
