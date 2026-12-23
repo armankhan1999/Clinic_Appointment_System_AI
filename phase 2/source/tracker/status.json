@@ -4189,22 +4189,22 @@
    "note": "Built; its integration test could not run (DB and network timed out on connect); rerun test_counter_qr.py"
   },
   "E19-S05-T04": {
-   "status": "blocked",
-   "date": "23 Dec 2026",
-   "commit": "",
-   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+   "status": "todo",
+   "date": "24 Dec 2026",
+   "commit": "a39d6a3",
+   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
   },
   "E19-S05-T03": {
-   "status": "blocked",
-   "date": "23 Dec 2026",
-   "commit": "",
-   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+   "status": "todo",
+   "date": "24 Dec 2026",
+   "commit": "a39d6a3",
+   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
   },
   "E19-S06-T01": {
-   "status": "blocked",
-   "date": "23 Dec 2026",
-   "commit": "",
-   "note": "Needs a new dependency: a QR renderer for the counter screen, a PDF library for receipts; ask the user"
+   "status": "todo",
+   "date": "24 Dec 2026",
+   "commit": "a39d6a3",
+   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
   },
   "E06-S05-T02": {
    "status": "done",
@@ -8403,6 +8403,17 @@
    "status": "done",
    "commit": "30c45ce",
    "note": "staff-api.md desk routes; LLD source rows re-keyed by doctor (no rooms table)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T03",
+    "E19-S05-T04",
+    "E19-S06-T01"
+   ],
+   "status": "todo",
+   "commit": "a39d6a3",
+   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
   }
  ]
 }
