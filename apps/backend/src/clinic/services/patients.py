@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Appointment, Patient
 from clinic.domain.patients import first_name
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService
@@ -105,8 +106,11 @@ def _audit(session: AsyncSession, patient_id: UUID, outcome: RegistrationOutcome
 
 
 class PatientService:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession], phones: PhoneIndex | None = None
+    ) -> None:
         self._session_factory = session_factory
+        self._phones = phones or PhoneIndex(None)
 
     async def get_by_telegram(self, telegram_user_id: int) -> PatientView | None:
         async with tenant_session(self._session_factory) as session:
@@ -118,9 +122,12 @@ class PatientService:
         return _view(patient) if patient else None
 
     async def check_phone(self, phone: str, *, telegram_user_id: int) -> PhoneCheck:
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
-                select(Patient).where(Patient.phone == phone, Patient.deleted_at.is_(None))
+                select(Patient)
+                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .order_by(Patient.phone.is_(None), Patient.id)  # the Phase 1 record first
             )
         return _phone_check(owner, telegram_user_id)
 
@@ -137,6 +144,7 @@ class PatientService:
     async def _register(
         self, telegram_user_id: int, phone: str, full_name: str, consented_at: datetime
     ) -> RegistrationResult:
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             mine = await session.scalar(
                 select(Patient).where(
@@ -147,7 +155,8 @@ class PatientService:
                 return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine))
             owner = await session.scalar(
                 select(Patient)
-                .where(Patient.phone == phone, Patient.deleted_at.is_(None))
+                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .order_by(Patient.phone.is_(None), Patient.id)
                 .with_for_update(key_share=True)
             )
             if owner is not None and _phone_check(owner, telegram_user_id) is PhoneCheck.LINKED_ELSEWHERE:
@@ -172,14 +181,19 @@ class PatientService:
                 session.add(patient)
                 outcome = RegistrationOutcome.REGISTERED
             await session.flush()
+            PhoneIndex.seal(keys, patient)  # dual write (data LLD 4.4): found by the desk's family search
+            await session.flush()
             _audit(session, patient.id, outcome)
             return RegistrationResult(outcome, _view(patient))
 
     async def flag_phone_conflict(self, phone: str) -> None:
         """E1-S2-AC4: the sender's own number belongs to another Telegram account; ask staff to follow up."""
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             owner = await session.scalar(
-                select(Patient).where(Patient.phone == phone, Patient.deleted_at.is_(None))
+                select(Patient)
+                .where(PhoneIndex.matches(keys, phone), Patient.deleted_at.is_(None))
+                .order_by(Patient.phone.is_(None), Patient.id)  # the Phase 1 record first
             )
             if owner is None:
                 return

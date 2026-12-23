@@ -38,7 +38,13 @@ from clinic.shared.crypto.envelope import (
     open_sealed,
     seal,
 )
-from clinic.shared.crypto.kms import EncryptionContext, KeyPurpose, KeyUnavailableError, KeyWrapper
+from clinic.shared.crypto.kms import (
+    EncryptionContext,
+    KeyPurpose,
+    KeyUnavailableError,
+    KeyWrapper,
+    UnconfiguredKeyWrapper,
+)
 from clinic.shared.tenancy import TenantContext
 
 log = structlog.get_logger(__name__)
@@ -155,6 +161,11 @@ class Crypto:
         self._wrapper = wrapper
         self._clock = clock
         self._rings: OrderedDict[UUID, _Ring] = OrderedDict()
+
+    @property
+    def configured(self) -> bool:
+        """Whether a wrapping key is set (LOCAL_KMS_KEY today): without one every use answers 503."""
+        return not isinstance(self._wrapper, UnconfiguredKeyWrapper)
 
     async def keys(self, ctx: TenantContext) -> TenantKeys:
         """The keys of the tenant of `ctx`, from memory or from the store."""

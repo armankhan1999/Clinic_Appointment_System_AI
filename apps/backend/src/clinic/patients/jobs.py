@@ -6,10 +6,12 @@ never sees a key. This job, which the pre-deploy migration job runs right after 
 for every live patient with a Phase 1 number it seals the number onto the patient row and onto the holder
 whose id is the patient's, and makes that holder and its `self` link for a patient with neither (a walk-in).
 
-Batches of 5,000 patients by id, one transaction per batch under the tenant's context, so a stop loses at most
-a batch and a re-run does only what is left: each write is guarded by the value it read. A number that already
-belongs to another holder of the record group (one who signed in on the web first) is left on the patient row;
-the desk binds that person to the family (E06-S09). Logs carry counts only, never a number or a row id.
+Batches of 1,000 patients by id (data LLD 4.4 allows up to 5,000), one transaction per batch under the
+tenant's context, holding the row lock that erasure takes, so a stop loses at most a batch, an erasure waits
+for at most one batch, and a re-run does only what is left: each write is guarded by the value it read.
+A number that already belongs to another holder of the record group (one who signed in on the web first) is
+left on the patient row; the desk binds that person to the family (E06-S09). Logs carry counts only, never a
+number or a row id.
 """
 
 import uuid
@@ -19,7 +21,6 @@ from typing import Any, Final, cast
 
 import structlog
 from sqlalchemy import (
-    Column,
     CursorResult,
     LargeBinary,
     SmallInteger,
@@ -29,6 +30,7 @@ from sqlalchemy import (
     and_,
     column,
     exists,
+    func,
     or_,
     select,
     update,
@@ -36,6 +38,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.expression import Values
 
 from clinic.db.models import Patient
 from clinic.domain.patients import InvalidPhoneError, normalise_phone
@@ -51,7 +54,8 @@ from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
 log = structlog.get_logger(__name__)
 
 JOB_NAME: Final = "backfill_account_holders"
-BATCH_SIZE: Final = 5_000
+# Each batch holds row locks on its patients until it commits, so erasure waits at most one short batch.
+BATCH_SIZE: Final = 1_000
 _ACTOR: Final = Actor(kind="system", audit_id="migrate")
 _PATIENTS: Final = cast(Table, Patient.__table__)
 _HOLDERS: Final = cast(Table, AccountHolder.__table__)
@@ -92,6 +96,7 @@ class _Row:
     patient_sealed: bool
     holder_exists: bool
     holder_sealed: bool
+    holder_erased: bool
     linked: bool
 
 
@@ -105,6 +110,7 @@ async def _pending(session: AsyncSession, after: uuid.UUID | None, limit: int) -
             Patient.phone_ct.is_not(None).label("patient_sealed"),
             AccountHolder.id.is_not(None).label("holder_exists"),
             AccountHolder.phone_ct.is_not(None).label("holder_sealed"),
+            func.coalesce(AccountHolder.status == "erased", False).label("holder_erased"),
             linked.label("linked"),
         )
         .outerjoin(AccountHolder, AccountHolder.id == Patient.id)
@@ -113,18 +119,34 @@ async def _pending(session: AsyncSession, after: uuid.UUID | None, limit: int) -
             Patient.phone.is_not(None),
             or_(
                 Patient.phone_ct.is_(None),
-                and_(AccountHolder.id.is_not(None), AccountHolder.phone_ct.is_(None)),
+                and_(
+                    AccountHolder.id.is_not(None),
+                    AccountHolder.status != "erased",
+                    AccountHolder.phone_ct.is_(None),
+                ),
                 and_(AccountHolder.id.is_(None), ~linked),
             ),
         )
         .order_by(Patient.id)
         .limit(limit)
+        # The lock that delete_patient takes: an erasure waits for this batch, and the batch never writes a
+        # number for a patient erased after it read them.
+        .with_for_update(key_share=True, of=Patient)
     )
     if after is not None:
         query = query.where(Patient.id > after)
     rows = (await session.execute(query)).all()
     return [
-        _Row(r.id, r.phone, r.record_group, r.patient_sealed, r.holder_exists, r.holder_sealed, r.linked)
+        _Row(
+            r.id,
+            r.phone,
+            r.record_group,
+            r.patient_sealed,
+            r.holder_exists,
+            r.holder_sealed,
+            r.holder_erased,
+            r.linked,
+        )
         for r in rows
     ]
 
@@ -208,9 +230,12 @@ async def _batch(session: AsyncSession, keys: TenantKeys, rows: Sequence[_Row]) 
             )
         )
     for chunk in _chunks(seals):
-        counts.patients_sealed += await _seal(session, _PATIENTS, chunk, guard=_PATIENTS.c.phone)
+        counts.patients_sealed += await _seal(session, _PATIENTS, chunk)
     holders = [
-        r for r in rows if r.id in numbers and (not r.holder_sealed if r.holder_exists else not r.linked)
+        r
+        for r in rows
+        if r.id in numbers
+        and (not r.holder_sealed and not r.holder_erased if r.holder_exists else not r.linked)
     ]
     if holders:
         await _holders(session, keys, holders, numbers, counts)
@@ -236,7 +261,7 @@ async def _holders(
         ).all()
     }
     completed: list[_Seal] = []
-    created: list[dict[str, Any]] = []
+    created: list[_Seal] = []
     for row in rows:
         if any((row.record_group, c) in held for c in candidates[row.id]):
             counts.numbers_taken += 1
@@ -244,30 +269,31 @@ async def _holders(
         e164 = numbers[row.id]
         sealed, index = keys.seal(HOLDER_PHONE, row.id, e164), keys.blind_index("phone", e164)
         held.add((row.record_group, index.value))  # a second row of the batch with the number is taken
-        if row.holder_exists:
-            completed.append(
-                (
-                    row.id,
-                    None,
-                    sealed.ciphertext,
-                    index.value,
-                    last4(e164),
-                    sealed.key_version,
-                    index.key_version,
-                )
-            )
-        else:
-            created.append(
-                {"id": row.id, "phone_ct": sealed.ciphertext, "phone_bidx": index.value,
-                 "phone_last4": last4(e164), "enc_key_version": sealed.key_version,
-                 "bidx_key_version": index.key_version, "record_group": row.record_group}
-            )  # fmt: skip
+        seal = (row.id, row.phone, sealed.ciphertext, index.value, last4(e164), sealed.key_version,
+                index.key_version)  # fmt: skip
+        (completed if row.holder_exists else created).append(seal)
     for chunk in _chunks(completed):
         counts.holders_completed += await _seal(session, _HOLDERS, chunk)
     for part in _chunks(created):
+        given = _given(part)
+        # From the patient row as it is now: a patient erased since the read, or whose number changed,
+        # gets no holder.
+        live = (
+            select(
+                given.c.row_id, given.c.ct, given.c.bidx, given.c.l4, given.c.ev, given.c.bv,
+                _PATIENTS.c.record_group,
+            )
+            .select_from(given)
+            .join(_PATIENTS, _PATIENTS.c.id == given.c.row_id)
+            .where(_PATIENTS.c.deleted_at.is_(None), _PATIENTS.c.phone == given.c.read)
+        )  # fmt: skip
+        columns = ["id", "phone_ct", "phone_bidx", "phone_last4", "enc_key_version", "bidx_key_version"]
         made = (
             await session.scalars(
-                insert(AccountHolder).values(part).on_conflict_do_nothing().returning(AccountHolder.id)
+                insert(AccountHolder)
+                .from_select([*columns, "record_group"], live)
+                .on_conflict_do_nothing()
+                .returning(AccountHolder.id)
             )
         ).all()
         counts.holders_created += len(made)
@@ -282,19 +308,24 @@ async def _holders(
             )
 
 
-async def _seal(
-    session: AsyncSession, table: Table, rows: Sequence[_Seal], *, guard: Column[Any] | None = None
-) -> int:
-    """One UPDATE ... FROM (VALUES ...) for `rows`, each written only while the row has no sealed number yet
-    and, with `guard`, still holds the value that was sealed."""
-    given = values(
+def _given(rows: Sequence[_Seal]) -> Values:
+    return values(
         column("row_id", Uuid()), column("read", Text()), column("ct", LargeBinary()),
         column("bidx", LargeBinary()), column("l4", Text()), column("ev", SmallInteger()),
         column("bv", SmallInteger()), name="sealed",
     ).data(list(rows))  # fmt: skip
+
+
+async def _seal(session: AsyncSession, table: Table, rows: Sequence[_Seal]) -> int:
+    """One UPDATE ... FROM (VALUES ...) for `rows`. A patient row is written only while it is live, has no
+    sealed number yet and still holds the value that was sealed; a holder only while it is not erased and
+    has no number yet."""
+    given = _given(rows)
     conditions = [table.c.id == given.c.row_id, table.c.phone_ct.is_(None)]
-    if guard is not None:
-        conditions.append(guard == given.c.read)
+    if table is _PATIENTS:
+        conditions += [table.c.deleted_at.is_(None), table.c.phone == given.c.read]
+    else:
+        conditions.append(table.c.status != "erased")
     written = cast(
         CursorResult[Any],
         await session.execute(

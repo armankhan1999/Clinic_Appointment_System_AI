@@ -30,6 +30,7 @@ from clinic.domain.slots import format_time_12h
 from clinic.identity.contracts import Access, Permission, Place, StaffPrincipal, within
 from clinic.org.infra.models import Branch
 from clinic.patients.app.chain_record import branch_groups, group_of_slot, record_group_for, records_shared
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.payments.app.ending import end_open_intents
 from clinic.services.audit import AuditService, fingerprint
 from clinic.services.availability import AvailabilityService, utc_now
@@ -285,12 +286,14 @@ class StaffOpsService:
         availability: AvailabilityService,
         *,
         clock: Callable[[], datetime] = utc_now,
+        phones: PhoneIndex | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._settings = settings
         self._booking = booking
         self._availability = availability
         self._clock = clock
+        self._phones = phones or PhoneIndex(None)
 
     # ---- reads -----------------------------------------------------------------------------------
 
@@ -418,10 +421,11 @@ class StaffOpsService:
             raise OperationRefusedError(
                 ResultCode.VALIDATION_ERROR, "That is not a valid phone number.", pointers=["/phone"]
             ) from exc
+        keys = await self._phones.keys()
         async with tenant_session(self._session_factory) as session:
             patients = (
                 await session.scalars(
-                    select(Patient).where(Patient.phone == normalised, Patient.deleted_at.is_(None))
+                    select(Patient).where(PhoneIndex.matches(keys, normalised), Patient.deleted_at.is_(None))
                 )
             ).all()
         return [_patient_ref(p) for p in patients]
@@ -520,7 +524,8 @@ class StaffOpsService:
             raise OperationRefusedError(
                 ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
             ) from None
-        if await session.scalar(select(Patient.id).where(Patient.phone == phone)) is not None:
+        keys = await self._phones.keys()
+        if await session.scalar(select(Patient.id).where(PhoneIndex.matches(keys, phone))) is not None:
             raise OperationRefusedError(
                 "CONFLICT", "A patient with this phone already exists. Look them up by phone instead."
             )
@@ -533,6 +538,8 @@ class StaffOpsService:
             record_group=group,
         )
         session.add(patient)
+        await session.flush()
+        PhoneIndex.seal(keys, patient)  # dual write (data LLD 4.4): found by the desk's family search
         await session.flush()
         self._audit(session, principal, "patient.create", {"source": "walk_in"}, "OK", patient.id)
         return patient.id

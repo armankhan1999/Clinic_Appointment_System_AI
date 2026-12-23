@@ -14,6 +14,7 @@ from clinic.config import DbTarget, Settings
 from clinic.conversation.service import ConversationService
 from clinic.db.session import make_engine, make_session_factory
 from clinic.org.app.directory import listed_doctor, patient_roster
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.services.alerts import AlertService
 from clinic.services.availability import AvailabilityService, Listing
 from clinic.services.booking import BookingService
@@ -22,6 +23,7 @@ from clinic.services.doctors import DoctorService
 from clinic.services.faq import FaqService
 from clinic.services.handoff import HandoffService
 from clinic.services.patients import PatientService
+from clinic.shared.crypto import build_crypto
 from clinic.shared.db import install_context_guard
 
 
@@ -65,7 +67,9 @@ def build_bot_runtime(settings: Settings) -> BotRuntime:
         handoff=HandoffService(session_factory),
     )
     conversation = ConversationService(
-        patients=PatientService(session_factory),
+        patients=PatientService(
+            session_factory, PhoneIndex(build_crypto(settings, session_factory, settings.db_platform_schema))
+        ),
         settings=clinic_settings,
         agent=agent,
         memory=ConversationMemory(),

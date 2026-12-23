@@ -61,6 +61,7 @@ from clinic.patients.app.change_requests import ChangeRequests
 from clinic.patients.app.family import FamilyLinks
 from clinic.patients.app.family_edits import FamilyEdits
 from clinic.patients.app.family_settings import FamilySettings
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.platform.api import settings as settings_api
 from clinic.platform.app.entitlements import Entitlements
@@ -130,6 +131,7 @@ def _services(
     session_factory: async_sessionmaker[AsyncSession],
     clock: Callable[[], datetime],
     mail: MailSender,
+    phones: PhoneIndex,
 ) -> ApiServices:
     clinic_settings = ClinicSettingsService(session_factory)
     booking = BookingService(session_factory, clinic_settings, clock=clock)
@@ -153,7 +155,9 @@ def _services(
         lifecycle=people.lifecycle,
         invitations=people.invitations,
         entitlements=entitlements,
-        ops=StaffOpsService(session_factory, clinic_settings, booking, availability, clock=clock),
+        ops=StaffOpsService(
+            session_factory, clinic_settings, booking, availability, clock=clock, phones=phones
+        ),
         admin=AdminService(session_factory, clinic_settings, auth, people.store, clock=clock),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
         tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
@@ -276,7 +280,9 @@ def create_app(
         openapi_url="/api/v1/openapi.json" if development else None,
         lifespan=lifespan,
     )
-    app.state.services = _services(settings, session_factory, clock, mail or mail_sender(settings))
+    app.state.services = _services(
+        settings, session_factory, clock, mail or mail_sender(settings), PhoneIndex(crypto)
+    )
     app.state.scheduling = scheduling
     app.state.doctor_services = _doctor_services(settings, session_factory, clock)
     app.state.patients = patients

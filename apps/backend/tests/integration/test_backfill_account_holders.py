@@ -9,13 +9,18 @@ id, for each Telegram patient, without a number.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import Patient
 from clinic.patients.app.family import HOLDER_PHONE, PERSON_PHONE
+from clinic.patients.app.phone_index import PhoneIndex
 from clinic.patients.infra.models import AccountHolder, FamilyLink
-from clinic.patients.jobs import BackfillCounts, backfill_account_holders
+from clinic.patients.jobs import BackfillCounts, _batch, _pending, backfill_account_holders
+from clinic.services.patients import PatientService, PhoneCheck, RegistrationOutcome
+from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.tenancy import TENANT_1_ID, current_tenant
 
 from .factories import fictional_phone, make_patient
@@ -95,3 +100,56 @@ async def test_the_backfill_seals_every_number_and_completes_one_holder_per_pati
     again = await backfill_account_holders(session_factory, crypto, [TENANT_1_ID], batch_size=2)
 
     assert again == BackfillCounts(tenants=1, numbers_taken=1)
+
+
+async def test_a_patient_erased_after_the_batch_read_them_gets_no_holder_and_no_seal(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with session_factory() as session, session.begin():
+        walk_in = await make_patient(session, phone=fictional_phone())
+    keys = await local_crypto().keys(current_tenant())
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        rows = await _pending(uow.session, None, 10)
+        assert [row.id for row in rows] == [walk_in.id]
+        # The batch holds the row lock that delete_patient takes: an erasure waits for the batch.
+        async with session_factory() as other, other.begin():
+            with pytest.raises(DBAPIError) as waited:
+                await other.execute(
+                    select(Patient.id)
+                    .where(Patient.id == walk_in.id)
+                    .with_for_update(key_share=True, nowait=True)
+                )
+            assert getattr(waited.value.orig, "sqlstate", None) == "55P03"  # lock_not_available
+        # And were the erasure to land between the read and the writes, nothing is written for the person.
+        await uow.session.execute(
+            update(Patient)
+            .where(Patient.id == walk_in.id)
+            .values(phone=None, full_name="Deleted patient", deleted_at=func.now())
+        )
+        counts = await _batch(uow.session, keys, rows)
+    assert (counts.patients_sealed, counts.holders_created) == (0, 0)
+    async with session_factory() as session:
+        assert await session.get(AccountHolder, walk_in.id) is None
+        row = await session.get_one(Patient, walk_in.id)
+        assert row.phone_ct is None
+
+
+async def test_a_phase1_registration_seals_the_number_and_is_found_again_by_its_blind_index(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    crypto = local_crypto()
+    service = PatientService(session_factory, PhoneIndex(crypto))
+    phone = fictional_phone()
+    registered = await service.register_from_telegram(
+        telegram_user_id=7_101, phone=phone, full_name="Asha Rao", consented_at=datetime.now(UTC)
+    )
+    assert registered.outcome is RegistrationOutcome.REGISTERED
+    assert registered.patient is not None
+    keys = await crypto.keys(current_tenant())
+    async with session_factory() as session, session.begin():
+        row = await session.get_one(Patient, registered.patient.id)
+        assert row.phone_ct is not None
+        assert keys.open_text(PERSON_PHONE, row.id, row.phone_ct) == phone
+        row.phone = None  # only the sealed copy is left, as after the contract revision
+    assert await service.check_phone(phone, telegram_user_id=7_102) is PhoneCheck.LINKED_ELSEWHERE
+    assert await service.check_phone(fictional_phone(), telegram_user_id=7_102) is PhoneCheck.AVAILABLE
