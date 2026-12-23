@@ -2293,10 +2293,10 @@
    "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
   },
   "E01-S02-T03": {
-   "status": "done",
-   "date": "21 Dec 2026",
-   "commit": "8b0b1b7",
-   "note": "Tenant and branch settings, branches, plans and specialties (p009); merged to dev 21 Dec; integration tests passed on the branch."
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "1e77fec",
+   "note": "SEC: go-live gate adds compliance's blocked items (privacy contacts); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E01-S02-T08": {
    "status": "done",
@@ -2965,10 +2965,10 @@
    "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
   },
   "E01-S07-T03": {
-   "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "83d5278",
-   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "3b7f7bb",
+   "note": "SEC: a plaintext number is dropped only once sealed (else 409), sealed-only numbers shown to staff; unit 185 passed; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E01-S07-T05": {
    "status": "done",
@@ -3236,9 +3236,9 @@
   },
   "E09-S01-T04": {
    "status": "blocked",
-   "date": "23 Dec 2026",
-   "commit": "",
-   "note": "Photo upload needs the malware scanner (P7-S10-T05) and an image library; Pillow would be a new dependency needing the user's approval."
+   "date": "24 Dec 2026",
+   "commit": "2ee54e4",
+   "note": "Pillow 13.0.0 added (D-91, PIL.ImageMath banned); still blocked on the malware scanner P7-S10-T05"
   },
   "E09-S01-T05": {
    "status": "done",
@@ -3853,10 +3853,10 @@
    "note": "Edit, removal and date of birth by OTP, desk corrections and change-request review; test_family_edit.py passed on set g. Not done: telling the holder of a decision (needs a channels message purpose)."
   },
   "E06-S08-T08": {
-   "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "c165ed5",
-   "note": "Holder told the decision as a family_update notice in the decision transaction (B's 52a09d3); test assertion not run yet"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "202a42d",
+   "note": "SEC: the decision notice goes only to a still-linked holder (link_ended skip at send time); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E06-S08-T02": {
    "status": "done",
@@ -3938,9 +3938,9 @@
   },
   "E06-S01-T03": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "cfd5f1b",
-   "note": "Cross-group number stored sealed only, same answer as a new number (coordinator finding); integration test written; not run: the test database refused connections on 23 Dec"
+   "date": "24 Dec 2026",
+   "commit": "3b7f7bb",
+   "note": "SEC: a plaintext number is dropped only once sealed (else 409), sealed-only numbers shown to staff; unit 185 passed; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E06-S01-T05": {
    "status": "done",
@@ -4262,9 +4262,9 @@
   },
   "E06-S06-T02": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "Claims with OTP plus name and DOB, age rule, 3 tries; integration test written; not run: the test database refused connections on 23 Dec. Not built: a front-desk review item for a refused claim"
+   "date": "24 Dec 2026",
+   "commit": "202a42d",
+   "note": "SEC: attempts serialised by a row lock, notice checked first, blocked holder and other record group refused, open requests closed on claim; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E06-S06-T03": {
    "status": "review",
@@ -4279,10 +4279,10 @@
    "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
   },
   "E06-S06-T05": {
-   "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "Generic mismatch answer, age from input in the tenant zone, candidates locked, third mismatch uses up the code, code bound to the number"
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "202a42d",
+   "note": "SEC: attempts serialised by a row lock, notice checked first, blocked holder and other record group refused, open requests closed on claim; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E06-S06-T06": {
    "status": "done",
@@ -4483,34 +4483,34 @@
    "note": "AC1-AC5 automated in test_privacy_settings.py (not run yet, DB unavailable); AC6 Playwright with axe not written."
   },
   "E09-S05-T01": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "e103814",
-   "note": "AI bio draft from profile fields, grounding check, second-person approval, AI-assisted label; unit tests 13 passed"
+   "commit": "079df67",
+   "note": "Revision 0045 bio_draft_issued_at, reversible, refuses data loss on downgrade; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S05-T02": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "e103814",
-   "note": "AI bio draft from profile fields, grounding check, second-person approval, AI-assisted label; unit tests 13 passed"
+   "commit": "dc7b64a",
+   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S05-T03": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "e103814",
-   "note": "AI bio draft from profile fields, grounding check, second-person approval, AI-assisted label; unit tests 13 passed"
+   "commit": "dc7b64a",
+   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S05-T04": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "e103814",
-   "note": "SEC: fields-only prompt, name redaction, numbers and claims must be in evidence, persistent AI-assisted mark, approval by a second person"
+   "commit": "dc7b64a",
+   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S05-T05": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "e103814",
-   "note": "test_bio_drafts.py written; not run: shared test DB connect timeouts 24 Dec. Langfuse trace check of AC5 not done"
+   "commit": "dc7b64a",
+   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S08-T03": {
    "status": "done",
@@ -4593,20 +4593,20 @@
   "E13-S01-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "d78558f",
-   "note": "Arrive and walk-in tokens, idempotent check-in on the contract; test_opd_check_in.py written, DB run pending (timeouts 24 Dec)"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S01-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "d78558f",
-   "note": "Arrive and walk-in tokens, idempotent check-in on the contract; test_opd_check_in.py written, DB run pending (timeouts 24 Dec)"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S01-T07": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "d78558f",
-   "note": "SEC: reach-scoped reads (404 outside), IDENTIFIERS_REQUIRED before any write, branch row lock for labels, audit ids only"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S01-T08": {
    "status": "done",
@@ -4623,8 +4623,8 @@
   "E13-S01-T06": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "2cd0461",
-   "note": "/queue check-in screen, two columns from 1024 px; browser pass pending with the E13 pass"
+   "commit": "9aa675c",
+   "note": "SEC: identifier ticks keyed by patient and mounted with the open panel; tsc, eslint clean; live browser check pending"
   },
   "E13-S01-T09": {
    "status": "review",
@@ -4635,20 +4635,20 @@
   "E13-S02-T02": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "30c45ce",
-   "note": "Call next, Start with the consultant rule, HIS start kept; test_doctor_desk.py written, DB run pending (timeouts 24 Dec)"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S02-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "30c45ce",
-   "note": "Call next, Start with the consultant rule, HIS start kept; test_doctor_desk.py written, DB run pending (timeouts 24 Dec)"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S02-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "30c45ce",
-   "note": "Call next, Start with the consultant rule, HIS start kept; test_doctor_desk.py written, DB run pending (timeouts 24 Dec)"
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E13-S02-T08": {
    "status": "done",
@@ -8613,6 +8613,97 @@
    "status": "done",
    "commit": "5d093ee",
    "note": "Patient and staff API docs; booking answer carries the payment due"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T02",
+    "E06-S06-T05"
+   ],
+   "status": "review",
+   "commit": "202a42d",
+   "note": "SEC: attempts serialised by a row lock, notice checked first, blocked holder and other record group refused, open requests closed on claim; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S08-T08"
+   ],
+   "status": "review",
+   "commit": "202a42d",
+   "note": "SEC: the decision notice goes only to a still-linked holder (link_ended skip at send time); DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E09-S05-T01"
+   ],
+   "status": "review",
+   "commit": "079df67",
+   "note": "Revision 0045 bio_draft_issued_at, reversible, refuses data loss on downgrade; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E09-S05-T02",
+    "E09-S05-T03",
+    "E09-S05-T04",
+    "E09-S05-T05"
+   ],
+   "status": "review",
+   "commit": "dc7b64a",
+   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S01-T03",
+    "E01-S07-T03"
+   ],
+   "status": "review",
+   "commit": "3b7f7bb",
+   "note": "SEC: a plaintext number is dropped only once sealed (else 409), sealed-only numbers shown to staff; unit 185 passed; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E09-S01-T04"
+   ],
+   "status": "blocked",
+   "commit": "2ee54e4",
+   "note": "Pillow 13.0.0 added (D-91, PIL.ImageMath banned); still blocked on the malware scanner P7-S10-T05"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S01-T03",
+    "E13-S01-T04",
+    "E13-S01-T07",
+    "E13-S02-T02",
+    "E13-S02-T03",
+    "E13-S02-T04"
+   ],
+   "status": "review",
+   "commit": "6555123",
+   "note": "SEC: F13 required in every queue call, walk-ins kept to their branch and record group, call-next scoped by reach and idempotent per key; DB tests pending (Supabase overloaded 24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S01-T06"
+   ],
+   "status": "review",
+   "commit": "9aa675c",
+   "note": "SEC: identifier ticks keyed by patient and mounted with the open panel; tsc, eslint clean; live browser check pending"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E01-S02-T03"
+   ],
+   "status": "review",
+   "commit": "1e77fec",
+   "note": "SEC: go-live gate adds compliance's blocked items (privacy contacts); DB tests pending (Supabase overloaded 24 Dec)"
   }
  ]
 }
