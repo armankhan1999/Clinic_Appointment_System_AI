@@ -3015,8 +3015,8 @@
   "E10-S09-T01": {
    "status": "done",
    "date": "23 Dec 2026",
-   "commit": "a34b04a",
-   "note": "AI gate, usage API, guarded AI tasks and Suggest reply wired in the API; gate and switch tested (set h)"
+   "commit": "059bd88",
+   "note": "Security fix: role-separated JSON turns, evidence from hospital messages only, patient turns untrusted"
   },
   "E10-S09-T02": {
    "status": "done",
@@ -3059,6 +3059,108 @@
    "date": "23 Dec 2026",
    "commit": "",
    "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
+  },
+  "E10-S01-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S01-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S02-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S02-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S02-T07": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S03-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S08-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S08-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "P6-S08-T04": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S10-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S11-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  "E10-S01-T02": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Graph, state and TenantCheckpointer built and unit-tested; Postgres saver check needs DB_AGENT_STATE_PASSWORD (in-memory saver outside production)"
+  },
+  "E10-S01-T03": {
+   "status": "doing",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "One agent node on the Phase 1 loop with the 5-call limit; the six subgraphs are not split yet"
+  },
+  "E10-S02-T01": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "46835d7",
+   "note": "Emergency filter first on every message (also staff-owned chats), staff alert audited by phrase id, injection screen en/hi/romanised; wired in 1db076e"
+  },
+  "E10-S02-T02": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "46835d7",
+   "note": "Emergency filter first on every message (also staff-owned chats), staff alert audited by phrase id, injection screen en/hi/romanised; wired in 1db076e"
+  },
+  "E10-S02-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "46835d7",
+   "note": "Emergency filter first on every message (also staff-owned chats), staff alert audited by phrase id, injection screen en/hi/romanised; wired in 1db076e"
+  },
+  "E10-S08-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "1db076e",
+   "note": "Checkpoint holds redacted text only; raw message and sent reply stay on the turn context (test)"
   }
  },
  "log": [
@@ -4922,6 +5024,72 @@
    "status": "blocked",
    "commit": "",
    "note": "Needs builder B's assistant tool registry and booking graph (assistant/tools, assistant/graph do not exist yet)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T04",
+    "E10-S01-T05",
+    "E10-S02-T03",
+    "E10-S02-T04",
+    "E10-S02-T07",
+    "E10-S03-T02",
+    "E10-S08-T02",
+    "E10-S08-T04",
+    "P6-S08-T04",
+    "E10-S10-T05",
+    "E10-S11-T05"
+   ],
+   "status": "done",
+   "commit": "1db076e",
+   "note": "Chat turns on agent-turns: guards, menu when AI off or capped, Phase 1 tools with session identity, staged writes in the checkpoint; unit + set-h tests"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T02"
+   ],
+   "status": "review",
+   "commit": "1db076e",
+   "note": "Graph, state and TenantCheckpointer built and unit-tested; Postgres saver check needs DB_AGENT_STATE_PASSWORD (in-memory saver outside production)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S01-T03"
+   ],
+   "status": "doing",
+   "commit": "1db076e",
+   "note": "One agent node on the Phase 1 loop with the 5-call limit; the six subgraphs are not split yet"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S02-T01",
+    "E10-S02-T02",
+    "E10-S02-T06"
+   ],
+   "status": "done",
+   "commit": "46835d7",
+   "note": "Emergency filter first on every message (also staff-owned chats), staff alert audited by phrase id, injection screen en/hi/romanised; wired in 1db076e"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S08-T06"
+   ],
+   "status": "done",
+   "commit": "1db076e",
+   "note": "Checkpoint holds redacted text only; raw message and sent reply stay on the turn context (test)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S09-T01"
+   ],
+   "status": "done",
+   "commit": "059bd88",
+   "note": "Security fix: role-separated JSON turns, evidence from hospital messages only, patient turns untrusted"
   }
  ]
 }
