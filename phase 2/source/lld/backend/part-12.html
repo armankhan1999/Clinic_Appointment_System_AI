@@ -60,7 +60,7 @@
 ├── prompts/      &lt;prompt_key&gt;/v&lt;NNN&gt;.md, routing.models/, registry.py, routing.py, changes.toml (9.9)
 ├── infra/        vertex.py (the only module that imports google-genai), checkpointer.py, langfuse.py
 └── contracts.py  Assistant, Interrupts, AiTasks, ModelGateway</pre>
-<figcaption>Assistant package. Other contexts that need a model (knowledge, care, estimates, engagement) call <code>assistant.contracts.AiTasks</code>; an Import Linter contract fails CI if anything outside <code>assistant.infra</code> imports the Google SDK (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S02">P6-S02</a>).</figcaption></figure>
+<figcaption>Assistant package. Other contexts that need a model (knowledge, care, estimates, engagement) call <code>assistant.contracts.AiTasks</code>; an Import Linter contract fails CI if anything outside <code>assistant.infra.vertex</code> imports the Google SDK (Phase 1's <code>clinic.agent.llm</code> is the one listed exception until P6-S01) (<a href="SlotSense-AI-Phase-2-Product-Backlog.html#P6-S02">P6-S02</a>).</figcaption></figure>
 
 <h4 id="s9-2-state">State schema</h4>
 <p>One state type for the supervisor and its subgraphs. Fields above the line are written only by code from the queue envelope and the verified channel identity; the model has no tool that writes them. Free text in state is the redacted form (9.8).</p>

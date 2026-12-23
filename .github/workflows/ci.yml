@@ -60,6 +60,8 @@ jobs:
           uv run ruff format --check
       - name: Type check
         run: uv run mypy
+      - name: Module boundaries (Import Linter)
+        run: uv run lint-imports --no-cache
       - name: Migrate the test schema
         run: uv run alembic -x schema=clinic_test upgrade head
       - name: Tests (unit + integration; live and eval excluded)

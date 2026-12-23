@@ -79,8 +79,44 @@ plugins = ["pydantic.mypy"]
 mypy_path = ["src", "scripts", "migrations/tenant"]
 files = ["src", "tests", "migrations", "scripts"]
 
+# Module boundaries (backend LLD 6.2; `uv run lint-imports`). The Google SDK is imported only by the model
+# provider boundary (P6-S02-AC2); grimp sees google-genai and google-auth as the namespace package `google`.
+# Phase 1's bot keeps its own client until it moves onto the assistant (P6-S01); a stale entry fails the run.
+[tool.importlinter]
+root_package = "clinic"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "google-sdk"
+name = "Only the model provider boundary imports the Google SDK"
+type = "forbidden"
+source_modules = ["clinic"]
+forbidden_modules = ["google"]
+allow_indirect_imports = true
+ignored_imports = ["clinic.assistant.infra.vertex -> google", "clinic.agent.llm -> google"]
+
+[[tool.importlinter.contracts]]
+id = "shared-kernel"
+name = "The shared kernel imports no context"
+type = "forbidden"
+source_modules = ["clinic.shared"]
+forbidden_modules = [
+    "clinic.platform", "clinic.identity", "clinic.org", "clinic.patients", "clinic.scheduling",
+    "clinic.channels", "clinic.assistant", "clinic.knowledge", "clinic.care", "clinic.engagement",
+    "clinic.payments", "clinic.estimates", "clinic.integration", "clinic.compliance", "clinic.analytics",
+    "clinic.entrypoints",
+]
+
+[[tool.importlinter.contracts]]
+id = "pure-domain"
+name = "Domain code has no I/O libraries"
+type = "forbidden"
+source_modules = ["clinic.*.domain"]
+forbidden_modules = ["sqlalchemy", "fastapi", "httpx", "boto3", "google", "langgraph"]
+
 [dependency-groups]
 dev = [
+    "import-linter>=2.18",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",
