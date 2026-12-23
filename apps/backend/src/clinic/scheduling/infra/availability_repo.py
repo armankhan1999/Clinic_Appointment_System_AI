@@ -34,9 +34,11 @@ type Audience = Literal["staff", "patient"]
 
 # Statuses that hold a slot: the same list as the double-booking guard (revision 0018).
 SLOT_HOLDING: Final = ("pending_payment", "pending_his", "booked", "booked_pay_at_counter")
-# Holds that take a slot, as the slot guard (revision 0017) reads them. A payment or HIS hold names an
-# appointment that is already in SLOT_HOLDING; an overbooking hold never takes a slot.
+# Holds that take a slot, as the slot guard (revisions 0017 and 0040) reads them: a waitlist hold, and a
+# booking hold until it expires. A payment or HIS hold names an appointment that is already in SLOT_HOLDING;
+# an overbooking hold never takes a slot.
 BLOCKING_HOLDS: Final = ("waitlist",)
+EXPIRING_HOLDS: Final = ("booking",)
 # Until connector health (E04-S10) reports on HIS links, a HIS-mastered branch whose copy of slots was not
 # refreshed for this long counts as down: its slots are shown as unconfirmed and are not bookable instantly.
 HIS_STALE_AFTER: Final = timedelta(minutes=15)
@@ -144,7 +146,10 @@ class AvailabilityRepository:
             select(SlotHold.doctor_id, SlotHold.start_time, SlotHold.end_time).where(
                 SlotHold.doctor_id.in_(doctor_ids),
                 SlotHold.status == "active",
-                SlotHold.kind.in_(BLOCKING_HOLDS),
+                or_(
+                    SlotHold.kind.in_(BLOCKING_HOLDS),
+                    and_(SlotHold.kind.in_(EXPIRING_HOLDS), SlotHold.expires_at > func.now()),
+                ),
                 SlotHold.start_time < end,
                 SlotHold.end_time > start,
             )

@@ -435,6 +435,13 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
     "migrations/tenant/versions/0036_registration_enterers.py": {
         "column": Checked(2, "loops over the module constant ENTERERS (and the literal profile_editors)"),
     },
+    "migrations/tenant/versions/0040_booking_holds.py": {
+        "{s}": Checked(2, _CHECKED_NEWTABLES + "; the schema, in APPOINTMENT_GUARD and HOLD_GUARD"),
+        "{lock}": Checked(2, "module constant DOCTOR_LOCK"),
+        "{held}": Checked(1, "the module constants NEW_GUARD and OLD_GUARD"),
+        "{message}": Checked(1, "the module constants NEW_GUARD and OLD_GUARD"),
+        "{skip}": Checked(1, "the module constants NEW_GUARD and OLD_GUARD"),
+    },
     "migrations/tenant/versions/0039_record_group_for_app_only.py": {
         "s": Checked(2, _CHECKED_NEWTABLES + "; s is where.schema"),
         "SIGNATURE": Checked(2, "module constant: the signature of record_group_for"),

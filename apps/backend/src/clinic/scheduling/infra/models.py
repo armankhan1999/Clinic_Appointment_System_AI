@@ -16,10 +16,11 @@ from clinic.db.profiles import AppendOnlyRow, MutableRow, TenantRow, mutable_key
 
 
 class SlotHold(MutableRow, Base):
-    """A hold on a doctor's slot: payment window, HIS hold, waitlist offer or overbooking (data LLD 3.6).
+    """A hold on a doctor's slot: payment window, HIS hold, waitlist offer, overbooking, or the minutes from
+    choosing a time to Confirm (kind `booking`, revision 0040) (data LLD 3.6).
 
-    Two active waitlist holds of a doctor never overlap (ex_slot_holds_no_overlap), and a trigger keeps one
-    from overlapping an appointment."""
+    Two active waitlist or booking holds of a doctor never overlap (ex_slot_holds_no_overlap), and a trigger
+    keeps one from overlapping an appointment; an unexpired booking hold keeps appointments off its slot."""
 
     __tablename__ = "slot_holds"
     __table_args__ = (
@@ -29,8 +30,10 @@ class SlotHold(MutableRow, Base):
         tenant_fk("branch_id", "branches"),
         tenant_fk("released_by", "staff_users"),
         CheckConstraint("end_time > start_time", name="times"),
-        CheckConstraint("kind IN ('waitlist', 'overbook') OR appointment_id IS NOT NULL", name="bound"),
-        CheckConstraint("kind IN ('payment', 'his', 'waitlist', 'overbook')", name="kind"),
+        CheckConstraint(
+            "kind IN ('waitlist', 'overbook', 'booking') OR appointment_id IS NOT NULL", name="bound"
+        ),
+        CheckConstraint("kind IN ('payment', 'his', 'waitlist', 'overbook', 'booking')", name="kind"),
         CheckConstraint(
             "release_reason IS DISTINCT FROM 'staff_withdrew' OR released_by IS NOT NULL",
             name="staff_release",
