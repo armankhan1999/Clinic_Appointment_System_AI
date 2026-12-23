@@ -240,6 +240,25 @@ and alerted without a model; staff reply by hand, and every AI screen says AI is
 turns per conversation on the larger model, a daily token allowance per tenant, and the kill switch per tenant.
 The 80% allowance notice waits for the plan allowance of E05 (P6-S08-T02).
 
+### Privacy settings (Phase 2, E02-S01)
+
+Notice wording and retention belong to the data protection officer, contacts to the DPO and the chain admin; every
+staff member may read the contacts. Each change is audited (the audit row keeps hashes of the before and after
+images only) and mailed to the DPO and the chain admins.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `GET /consent-notices` | `consent_notices.manage` | Every version per kind and language, newest first |
+| `POST /consent-notices` | `consent_notices.manage` | `{kind, locale: en\|hi, body_text}`; a draft with the next version number; `Idempotency-Key` |
+| `POST /consent-notices/{id}/publish` | `consent_notices.manage` | Sign-in within 5 minutes (`STEP_UP_REQUIRED`); retires the published version of that kind and language; new consents use the new one, earlier consents keep theirs; `409` if it is not a draft |
+| `GET /retention-policies` | `retention.manage` | Each category with its class, floor, default and period; `ETag` |
+| `PUT /retention-policies` | `retention.manage` | `{policies: [{data_category, period_days, action}]}`, `If-Match`, sign-in within 5 minutes; below the floor `422 RETENTION_BELOW_MINIMUM` with `data_category` and `minimum_days` (audit and security logs: 365); a changed rule goes back to `draft` until a dry run and the DPO enable it |
+| `GET /privacy-contacts` | any staff | DPO, grievance officer and breach contact; `ETag` |
+| `PUT /privacy-contacts` | `privacy_contacts.manage` | `{dpo?, grievance_officer?, breach_contact?}` each `{name, email, phone?, is_public}`, `If-Match`; only the roles given change and none can be cleared |
+
+Go-live needs a DPO and a breach contact: until both are saved, `Compliance.checklist_items` reports the item
+`privacy_contacts` as blocked with "Privacy contacts missing".
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 
