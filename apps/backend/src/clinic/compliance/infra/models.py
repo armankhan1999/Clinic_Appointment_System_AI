@@ -296,6 +296,12 @@ class RetentionPolicy(MutableRow, Base):
         CheckConstraint("octet_length(dry_run_counts_doc::text) <= 65536", name="dry_run_counts_doc"),
         CheckConstraint("period_days >= 1", name="period_days"),
         CheckConstraint("char_length(retention_class_code) BETWEEN 1 AND 20", name="text"),
+        # Revision 0044: audit and security logs are kept at least 365 days (E02-S01-AC2, NFR-PRIV-2).
+        CheckConstraint(
+            "period_days >= 365 OR (retention_class_code NOT IN ('RC-AUDIT', 'RC-SEC') "
+            "AND data_category NOT IN ('audit_log', 'security_log'))",
+            name="log_floor",
+        ),
     )
 
     data_category: Mapped[str]

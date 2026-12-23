@@ -163,6 +163,10 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
             2, "the maintenance role, checked with _IDENTIFIER.fullmatch in _maintenance_role"
         ),
     },
+    "migrations/platform/versions/p012_retention_classes.py": {
+        "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "readers": Checked(2, _SET_ROLES),
+    },
     "migrations/platform/versions/p009_plans_and_specialties.py": {
         "ops": Checked(2, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
         "readers": Checked(2, _SET_ROLES),

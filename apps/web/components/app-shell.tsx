@@ -22,6 +22,7 @@ import {
   ReceiptIndianRupee,
   ScrollText,
   Settings,
+  ShieldCheck,
   Stethoscope,
   Undo2,
   UserCog,
@@ -77,6 +78,12 @@ const ADMIN: NavItem[] = [
   { href: "/settings/answers", label: "Approved answers", icon: ClipboardCheck, anyOf: ["answers.manage"] },
   { href: "/settings/translations", label: "Assistant texts", icon: Languages, anyOf: ["tenant.texts.read"] },
   { href: "/settings/ai", label: "AI switch and usage", icon: Power, anyOf: ["assistant.settings.manage", "assistant.usage.read"] },
+  {
+    href: "/settings/privacy",
+    label: "Privacy settings",
+    icon: ShieldCheck,
+    anyOf: ["privacy_contacts.manage", "retention.manage", "consent_notices.manage"],
+  },
   { href: "/admin/staff", label: "Staff accounts", icon: Users, anyOf: ["staff.manage"] },
   { href: "/admin/settings", label: "Clinic settings", icon: Settings, anyOf: ["settings.read"] },
 ];
