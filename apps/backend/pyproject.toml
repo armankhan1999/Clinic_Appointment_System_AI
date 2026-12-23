@@ -21,6 +21,8 @@ dependencies = [
     "pydantic>=2.14.2",
     "pydantic-settings>=2.16.2",
     "python-telegram-bot[job-queue]>=22.8",
+    "qrcode==8.3.1",
+    "reportlab==5.2.0",
     "spacy>=3.8.21",
     "sqlalchemy[asyncio]>=2.1.6",
     "structlog>=26.1.0",
