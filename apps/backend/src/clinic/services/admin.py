@@ -30,6 +30,7 @@ from clinic.knowledge.app.answers import TOPIC_TAKEN, names_taken, stage_text_dr
 from clinic.knowledge.domain.errors import SegregationOfDuties
 from clinic.org.app.profiles import return_to_draft
 from clinic.org.infra.models import DoctorBranch
+from clinic.payments.app.ending import end_open_intents
 from clinic.platform.domain.settings import KEYS
 from clinic.services.audit import AuditService
 from clinic.services.availability import utc_now
@@ -299,6 +300,7 @@ class AdminService:
                 appointment.cancelled_at = now
                 appointment.cancelled_by_kind = "staff"
                 appointment.cancel_reason = reason
+                await end_open_intents(session, appointment.id, actor="staff")  # E19: no payment for it
                 patient = patients[appointment.patient_id]
                 if patient.telegram_user_id is not None and patient.deleted_at is None:
                     queue_notice(

@@ -10,7 +10,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -23,6 +23,7 @@ from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.config import Settings
 from clinic.db.models import Appointment, StaffUser
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
+from clinic.identity.infra.staff_sessions import SqlStaffSessions
 from clinic.payments.app.common import ACCESS_TOKEN, REFRESH_TOKEN, WEBHOOK_SECRET, GatewayRunner
 from clinic.payments.app.gateway_accounts import GatewayAccounts, OauthStates
 from clinic.payments.app.intents import IntentCreated, Intents
@@ -41,6 +42,9 @@ from clinic.payments.infra.models import PaymentGatewayAccount, PaymentIntent
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.domain.entitlements import EntitlementSnapshot, Feature
 from clinic.scheduling.infra.models import SlotHold
+from clinic.services.admin import AdminService
+from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.staff_auth import StaffAuthService
 from clinic.shared.api.pagination import Cursors
 from clinic.shared.crypto import Crypto, LocalKeyWrapper
 from clinic.shared.db.unit_of_work import UnitOfWork
@@ -49,7 +53,8 @@ from clinic.shared.tenancy import TENANT_1_ID, current_tenant
 from tests.unit.test_crypto import FakeKeyStore
 from tests.unit.test_entitlements import AS_OF, FakeStore, grant
 
-from ..scheduling.chain import MONDAY, at, build_chain
+from ..org.test_rosters import admin
+from ..scheduling.chain import MONDAY, NOW, at, build_chain
 
 Factory = async_sessionmaker[AsyncSession]
 FEE = 80_000
@@ -362,6 +367,31 @@ async def test_a_disconnected_account_s_webhook_secret_is_retired_a_day_after_it
         row = await session.get(PaymentGatewayAccount, desk.account_id)
         assert row is not None
         assert (row.status, row.webhook_secret_ct, row.enc_key_version) == ("revoked", None, None)
+
+
+async def test_a_doctor_leave_ends_the_open_payment_request_of_each_visit_it_cancels(
+    session_factory: Factory,
+) -> None:
+    desk = await open_desk(session_factory)
+    made = await desk.intents().create(desk.staff(COLLECTOR), desk.appointment_id, "before-leave")
+    async with session_factory() as session:
+        visit = await session.get(Appointment, desk.appointment_id)
+        assert visit is not None
+        doctor, branch = visit.doctor_id, visit.branch_id
+    leaves = AdminService(
+        session_factory,
+        ClinicSettingsService(session_factory),
+        StaffAuthService(session_factory, secret=bytes(32)),
+        SqlStaffSessions(session_factory, "platform"),  # a leave ends no session
+        clock=lambda: NOW,
+    )
+    manager = replace(admin(branch), user_id=desk.staff(COLLECTOR).user_id)
+
+    await leaves.create_leave(manager, doctor, MONDAY, "Camp", True, branch)
+
+    [intent] = await _intents_of(session_factory, desk.appointment_id)
+    assert (intent.id, intent.status) == (made.intent.id, "cancelled")
+    assert intent.link_cancel_pending_since is not None  # the retry job cancels the link at the gateway
 
 
 async def test_a_refresh_with_the_breaker_open_waits_for_the_next_run_and_keeps_the_account(
