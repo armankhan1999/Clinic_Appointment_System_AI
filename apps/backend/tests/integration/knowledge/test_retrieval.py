@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.assistant.contracts import EMBEDDING_DIMENSIONS
 from clinic.config import Settings
+from clinic.knowledge.app.indexer import retract_document
 from clinic.knowledge.app.retrieval import SEARCH_SETTINGS, KnowledgeSearch, Passage
 from clinic.shared.db import tenant_session
 from clinic.shared.tenancy import TENANT_1_ID, TenantContext, tenant_scope
@@ -77,7 +78,7 @@ async def hospital(
             await session.execute(SEARCH_SETTINGS, {"schema": schema})
             for statement in ROWS:
                 await session.execute(text(statement), {**keys, **served, "vector": LITERAL})
-    return served
+    return {**served, "doc": str(keys["doc"])}
 
 
 def shown(passages: tuple[Passage, ...]) -> set[tuple[str, str]]:
@@ -106,3 +107,28 @@ async def test_a_search_sees_only_its_own_tenants_approved_patient_passages(
                 tenant,
                 embedder,
             )
+
+
+async def test_a_retracted_document_is_not_served_to_the_next_question(
+    settings: Settings,
+    migrator_engine: AsyncEngine,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """E10-S04-AC4: retraction deactivates every chunk in the caller's transaction; there is no answer cache,
+    so the next search no longer finds it, while the other tenant's copy of the same words is untouched."""
+    schema = settings.db_test_schema
+    await add_tenant_b(migrator_engine, schema)
+    for tenant in (TENANT_1_ID, TENANT_B_ID):
+        async with schema_tx(migrator_engine, schema, tenant) as conn:
+            await conn.execute(text("select create_tenant_partitions(:t)"), {"t": tenant})
+    mine = await hospital(session_factory, schema, TENANT_1_ID, "Demo")
+    theirs = await hospital(session_factory, schema, TENANT_B_ID, "Sunrise")
+    with tenant_scope(scope(TENANT_1_ID)):
+        async with tenant_session(session_factory) as session:
+            await retract_document(session, uuid.UUID(mine["doc"]))
+
+    search = KnowledgeSearch(session_factory, FixedEmbedder())
+    with tenant_scope(scope(TENANT_1_ID)):
+        assert shown(await search.search(QUESTION, locale="en")) == {("answer", mine["answer"])}
+    with tenant_scope(scope(TENANT_B_ID)):
+        assert ("chunk", theirs["served"]) in shown(await search.search(QUESTION, locale="en"))
