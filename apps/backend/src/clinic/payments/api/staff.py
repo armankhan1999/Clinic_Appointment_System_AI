@@ -21,7 +21,7 @@ from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.payments.app.gateway_accounts import GatewayAccountView
-from clinic.payments.app.intents import IntentDetail, IntentFilter, IntentView
+from clinic.payments.app.intents import CounterQr, IntentDetail, IntentFilter, IntentView
 from clinic.payments.app.refunds import QuoteView, RefundFilter, RefundView
 from clinic.payments.app.rules import DepartmentChange, PaymentRulesView, RulesChange
 from clinic.payments.domain.rules import FallbackMode, RefundTier
@@ -38,6 +38,8 @@ router = APIRouter(tags=["payments"], route_class=StrictRoute)
 FEATURE: Final = "F19"
 SETTINGS_PAGE: Final = "/settings/payments"
 REASON_CODE: Final = r"^[a-z0-9_]{1,40}$"
+# A HIS receipt number as hospitals print them: letters, digits and / - _ . (payments CHECK: 1 to 100).
+HIS_RECEIPT: Final = r"^[A-Za-z0-9][A-Za-z0-9/._-]{0,99}$"
 # OAuth parameters as the gateway sends them: URL-safe text, bounded.
 OAUTH_VALUE: Final = r"^[A-Za-z0-9._~-]{1,512}$"
 
@@ -46,6 +48,7 @@ RulesReader = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_RULES_READ)
 RulesManager = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_RULES_MANAGE)]
 PaymentReader = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_READ)]
 Collector = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_COLLECT)]
+Cashier = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_COUNTER)]
 RefundReader = Annotated[StaffPrincipal, requires(Permission.REFUNDS_READ)]
 RefundRequester = Annotated[StaffPrincipal, requires(Permission.REFUNDS_REQUEST)]
 RefundApprover = Annotated[StaffPrincipal, requires(Permission.REFUNDS_APPROVE)]
@@ -227,6 +230,42 @@ async def send_intent_link(
 @endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="M")
 async def cancel_intent(intent_id: uuid.UUID, principal: Collector, payments: Payments) -> IntentView:
     return await payments.intents.cancel(principal, intent_id)
+
+
+# --- the counter ----------------------------------------------------------------------------------------
+
+
+class CounterQrIn(RequestBody):
+    appointment_id: Identifier
+
+
+class ExternalIn(RequestBody):
+    # Cash is recorded as `other`; the HIS receipt number is the proof (E19-S05-AC3).
+    method: Literal["card", "other"]
+    his_receipt_ref: str = Field(pattern=HIS_RECEIPT)
+
+
+@router.post("/counter-qr", status_code=201)
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def show_counter_qr(
+    body: CounterQrIn, key: IdempotencyKeyHeader, response: Response, principal: Cashier, payments: Payments
+) -> CounterQr:
+    shown = await payments.intents.show_qr(principal, body.appointment_id, key)
+    response.headers["ETag"] = etag(shown.intent.version)
+    response.headers["Cache-Control"] = "no-store"
+    if shown.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return shown
+
+
+@router.post("/payment-intents/{intent_id}/external")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="key", rate_limit="M")
+async def record_external_payment(
+    intent_id: uuid.UUID, body: ExternalIn, key: IdempotencyKeyHeader, principal: Cashier, payments: Payments
+) -> IntentView:
+    return await payments.intents.record_external(
+        principal, intent_id, body.his_receipt_ref, body.method, key
+    )
 
 
 # --- refunds ----------------------------------------------------------------------------------------------

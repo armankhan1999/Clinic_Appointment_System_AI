@@ -36,9 +36,10 @@ from clinic.payments.app.common import GatewayRunner, active_account, holder_for
 from clinic.payments.app.ending import end_intent, mark_cancel_pending
 from clinic.payments.app.ports import GatewayCallFailed, IntentRef
 from clinic.payments.contracts import MIN_PAISE, intent_created, request_hash
-from clinic.payments.domain.errors import PaymentRejected, PaymentUnavailable
+from clinic.payments.domain.errors import PaymentRejected, PaymentUnavailable, UpstreamTimeout
+from clinic.payments.domain.rules import rules_of
 from clinic.payments.domain.state_machine import OPEN_INTENT
-from clinic.payments.infra.models import Payment, PaymentGatewayAccount, PaymentIntent, Refund
+from clinic.payments.infra.models import Payment, PaymentEvent, PaymentGatewayAccount, PaymentIntent, Refund
 from clinic.platform.app.entitlements import Entitlements
 from clinic.services.availability import utc_now
 from clinic.services.booking import constraint_name
@@ -56,6 +57,8 @@ LINK_ATTEMPTS: Final = 3
 OTHER_INTENT_HOURS: Final = 24
 EXPIRY_BATCH: Final = 200
 RESEND_SCOPE: Final = "payments.link_resend"
+EXTERNAL_SCOPE: Final = "payments.external"
+COUNTER_PAYABLE: Final = ("booked", "booked_pay_at_counter")
 # Revision 0041's key: open and paid intents, one per appointment.
 LIVE_INTENT: Final = ("created", "link_sent", "paid", "partially_refunded")
 LIVE_INTENT_KEY: Final = "ux_payment_intents_appointment_live"
@@ -116,6 +119,17 @@ class IntentDetail:
 @dataclass(frozen=True, slots=True)
 class IntentCreated:
     intent: IntentView
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CounterQr:
+    """The counter's QR. `upi_payload` is the UPI string the screen draws; None on a replay, whose QR was
+    already shown (the gateway makes each QR once)."""
+
+    intent: IntentView
+    upi_payload: str | None
+    closes_at: datetime
     replayed: bool
 
 
@@ -516,7 +530,7 @@ class Intents:
                 return False  # disconnected: the mark stays until the link's own expiry passes
             call = await self._runner.call_for(uow, account)
             link_ref, since = row.provider_link_id, row.link_cancel_pending_since
-            account_id = account.id
+            account_id, is_qr = account.id, row.channel == "counter_qr"
         if link_ref is None:
             try:
                 found = await self._runner.run(
@@ -551,22 +565,233 @@ class Intents:
                         .returning(PaymentIntent.id)
                     )
                     return cleared.first() is not None
+        close = self._runner.gateway.close_qr if is_qr else self._runner.gateway.cancel_link
         done = await self._runner.attempt(
-            ctx.tenant_id,
-            account_id,
-            "cancel_link",
-            partial(self._runner.gateway.cancel_link, call, link_ref),
+            ctx.tenant_id, account_id, "close_qr" if is_qr else "cancel_link", partial(close, call, link_ref)
         )
         if not done:
             log.warning("payment_link_cancel_pending", intent_id=str(intent_id))
             return False
         async with UnitOfWork(self._router, ctx) as uow:
-            await uow.session.execute(
+            closed = await uow.session.scalar(
                 update(PaymentIntent)
                 .where(PaymentIntent.id == intent_id, PaymentIntent.link_cancel_pending_since == since)
                 .values(link_cancel_pending_since=None)
+                .returning(PaymentIntent)
             )
+            if is_qr and closed is not None:
+                self._audit.write(uow.session, _qr_audit("payment.qr_close", closed))
         return True
+
+    # --- the counter (E19-S05) -----------------------------------------------------------------------------
+
+    async def show_qr(
+        self, principal: StaffPrincipal, appointment_id: uuid.UUID, idempotency_key: str
+    ) -> CounterQr:
+        """POST /counter-qr: a single-use UPI QR for the visit's fee, made by the gateway with the intent's id
+        as its reference and closing after the hospital's counter time. A gateway that cannot make one is 409
+        (reason qr_not_supported: send a link instead). When the gateway fails, the intent ends at once, so
+        none is left open: no answer is 504 UPSTREAM_TIMEOUT, a refusal PAYMENT_REJECTED."""
+        await self._entitlements.require(FEATURE)
+        reach = principal.access.authorize(Permission.PAYMENTS_COUNTER)
+        if not self._runner.gateway.capabilities().single_use_qr:
+            raise Conflict(
+                "This gateway cannot show a QR for an exact amount. Send a payment link instead.",
+                reason="qr_not_supported",
+            )
+        ctx = current_tenant()
+        async with UnitOfWork(self._router, ctx) as uow:
+            session = uow.session
+            appointment = await _appointment_within(session, appointment_id, reach, lock=True)
+            principal.access.authorize(
+                Permission.PAYMENTS_COUNTER, Place(appointment.branch_id, appointment.department_id)
+            )
+            amount = appointment.fee_paise or 0
+            fingerprint = request_hash(
+                {"appointment_id": appointment.id, "amount_paise": amount, "purpose": "counter"}
+            )
+            existing = await _by_key(session, idempotency_key)
+            if existing is not None:
+                if existing.request_hash != fingerprint:
+                    raise IdempotencyConflict(
+                        "This Idempotency-Key was already used for a different payment.", reason="key_reused"
+                    )
+                return CounterQr(await _view(session, existing), None, existing.expires_at, replayed=True)
+            if appointment.status not in COUNTER_PAYABLE:
+                raise Conflict("This appointment is not waiting for a payment.", reason="not_payable")
+            if amount < MIN_PAISE:
+                raise ValidationProblem(
+                    "There is nothing to pay for this appointment.",
+                    [FieldProblem("/appointment_id", "nothing_to_pay", "This visit has no fee to collect.")],
+                )
+            await _refuse_live_intent(session, appointment.id)
+            account = await active_account(session, appointment.branch_id)
+            settings_doc = await session.scalar(select(ClinicSettings.settings_doc))
+            closes = self._clock() + timedelta(minutes=rules_of(settings_doc or {}).counter_qr_minutes)
+            row = PaymentIntent(
+                id=uuid.uuid7(),
+                tenant_id=ctx.tenant_id,
+                gateway_account_id=account.id,
+                purpose="counter",
+                appointment_id=appointment.id,
+                patient_id=appointment.patient_id,
+                account_holder_id=appointment.booked_by_account_holder_id,
+                amount_paise=amount,
+                channel="counter_qr",
+                expires_at=closes,
+                idempotency_key=idempotency_key,
+                request_hash=fingerprint,
+            )
+            session.add(row)
+            await session.flush()
+            self._audit.write(session, intent_created(row, "staff"))
+            call = await self._runner.call_for(uow, account)
+            reference = IntentRef(row.id, row.amount_paise, row.currency, row.purpose)
+            intent_id, account_id = row.id, account.id
+        try:
+            qr = await self._runner.run(
+                ctx.tenant_id,
+                account_id,
+                "create_upi_qr",
+                partial(self._runner.gateway.create_upi_qr, call, reference, close_by=closes),
+            )
+        except GatewayCallFailed as error:
+            await self._end_unshown(ctx, intent_id)
+            if error.unknown:
+                raise UpstreamTimeout("The payment gateway did not answer. Try again.") from error
+            raise PaymentRejected(
+                "The gateway could not make a QR. Send a payment link or take the payment on the HIS."
+            ) from error
+        except PaymentUnavailable:
+            await self._end_unshown(ctx, intent_id)
+            raise
+        async with UnitOfWork(self._router, ctx) as uow:
+            session = uow.session
+            shown = await lock_intent(session, intent_id)
+            if shown is None:
+                raise NotFound("Payment request not found.")
+            shown.provider_link_id = qr.qr_ref
+            ended = shown.status not in OPEN_INTENT  # cancelled while the gateway made it: close it again
+            if ended:
+                await mark_cancel_pending(session, shown)
+            else:
+                shown.status = "link_sent"
+                shown.version += 1
+                self._audit.write(session, _qr_audit("payment.qr_create", shown))
+            await session.flush()
+            view = await _view(session, shown)
+        if ended:
+            await self._cancel_link(ctx, intent_id)
+            raise Conflict("This payment request was cancelled.", reason="intent_closed")
+        return CounterQr(view, qr.image_payload, qr.closes_at, replayed=False)
+
+    async def record_external(
+        self,
+        principal: StaffPrincipal,
+        intent_id: uuid.UUID,
+        his_receipt_ref: str,
+        method: Literal["card", "other"],
+        idempotency_key: str,
+    ) -> IntentView:
+        """POST /payment-intents/{id}/external: cash or card taken on the HIS against a counter intent, with
+        the HIS receipt number, recorded as verified_via external. It never marks a gateway payment paid: the
+        intent's QR is closed at the gateway, and a capture that still arrives is a duplicate to refund."""
+        await self._entitlements.require(FEATURE)
+        reach = principal.access.authorize(Permission.PAYMENTS_COUNTER)
+        ctx = current_tenant()
+        async with UnitOfWork(self._router, ctx) as uow:
+            session = uow.session
+            await _intent_within(session, intent_id, reach)
+            row = await lock_intent(session, intent_id)
+            if row is None:
+                raise NotFound("Payment request not found.")
+            replay = await claim(
+                session,
+                scope=EXTERNAL_SCOPE,
+                key=idempotency_key,
+                actor=f"staff:{principal.user_id}",
+                body={"intent_id": str(intent_id), "his_receipt_ref": his_receipt_ref, "method": method},
+            )
+            if replay is not None:
+                return await _view(session, row)
+            if row.channel != "counter_qr":
+                raise Conflict("Only a counter payment can be recorded from the HIS.", reason="not_counter")
+            if row.status not in OPEN_INTENT:
+                raise Conflict("This payment request is no longer open.", reason="intent_closed")
+            now = await session.scalar(select(func.now()))
+            payment_id = uuid.uuid7()
+            try:
+                async with session.begin_nested():
+                    session.add(
+                        Payment(
+                            id=payment_id,
+                            payment_intent_id=row.id,
+                            gateway_account_id=row.gateway_account_id,
+                            provider_payment_id=f"his:{his_receipt_ref}",
+                            method=method,
+                            amount_paise=row.amount_paise,
+                            status="captured",
+                            captured_at=now,
+                            verified_via="external",
+                            his_receipt_ref=his_receipt_ref,
+                        )
+                    )
+                    await session.flush()
+            except IntegrityError as error:
+                if constraint_name(error) != "uq_payments_provider":
+                    raise
+                raise Conflict(
+                    "This HIS receipt number is already recorded.", reason="receipt_recorded"
+                ) from error
+            old = row.status
+            row.status = "paid"
+            row.version += 1
+            if row.provider_link_id is not None:
+                await mark_cancel_pending(session, row)
+            session.add(
+                PaymentEvent(
+                    payment_intent_id=row.id,
+                    payment_id=payment_id,
+                    source="api_response",
+                    event_type="payment.external",
+                    old_status=old,
+                    new_status="paid",
+                    amount_paise=row.amount_paise,
+                    occurred_at=now,
+                )
+            )
+            await complete(
+                session,
+                scope=EXTERNAL_SCOPE,
+                key=idempotency_key,
+                status=200,
+                resource_type="payment",
+                resource_id=payment_id,
+            )
+            self._audit.write(
+                session,
+                AuditEntry(
+                    action="payment.external_recorded",
+                    entity_type="payment",
+                    entity_id=str(payment_id),
+                    patient_id=row.patient_id,
+                    args={"intent_id": str(row.id), "method": method, "amount_paise": row.amount_paise},
+                ),
+            )
+            pending = row.link_cancel_pending_since is not None
+            view = await _view(session, row)
+        if pending:
+            await self._cancel_link(ctx, intent_id)
+        return view
+
+    async def _end_unshown(self, ctx: TenantContext, intent_id: uuid.UUID) -> None:
+        """The QR was not made, or its answer was lost: the intent ends now, so the cashier can try again at
+        once. A QR the lost answer made was never on screen, so no one can pay it, and the gateway closes it
+        itself at its close time."""
+        async with UnitOfWork(self._router, ctx) as uow:
+            row = await lock_intent(uow.session, intent_id)
+            if row is not None and row.status in OPEN_INTENT:
+                await end_intent(uow.session, row, "failed", self._audit, actor="system")
 
     # --- jobs ----------------------------------------------------------------------------------------------
 
@@ -655,6 +880,16 @@ async def _refuse_live_intent(session: AsyncSession, appointment_id: uuid.UUID) 
         "cancelled. Try again in a few minutes.",
         reason="cancel_pending",
         intent_id=str(live.id),
+    )
+
+
+def _qr_audit(action: str, row: PaymentIntent) -> AuditEntry:
+    return AuditEntry(
+        action=action,
+        entity_type="payment_intent",
+        entity_id=str(row.id),
+        patient_id=row.patient_id,
+        args={"intent_id": str(row.id), "amount_paise": row.amount_paise},
     )
 
 
