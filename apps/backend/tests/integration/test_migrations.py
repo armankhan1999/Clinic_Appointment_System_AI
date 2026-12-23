@@ -41,6 +41,20 @@ async def _tables(engine: AsyncEngine, schema: str) -> set[str]:
         return set(rows.scalars().all()) - {"alembic_version"}
 
 
+async def _parent_tables(engine: AsyncEngine, schema: str) -> set[str]:
+    """Tables and partitioned parents, as test_schema lists them: the monthly partitions of messages are
+    made from the date of the upgrade (revision 0014) and views such as inbox_items are not tables."""
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = :schema and c.relkind in ('r', 'p') and not c.relispartition"
+            ),
+            {"schema": schema},
+        )
+        return set(rows.scalars().all()) - {"alembic_version"}
+
+
 async def _definer_search_paths(engine: AsyncEngine, schema: str) -> dict[str, list[str]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
@@ -66,14 +80,15 @@ async def test_upgrade_downgrade_upgrade(
         assert await _tables(migrator_engine, schema) == set()
 
         run_alembic(settings, "upgrade", "head")
-        assert await _tables(migrator_engine, schema) == EXPECTED_TABLES
+        assert await _parent_tables(migrator_engine, schema) == EXPECTED_TABLES
 
         run_alembic(settings, "downgrade", "base")
+        assert await _tables(migrator_engine, schema) == set()  # partitions and views went too
         # 0006 is built from nothing here, so no earlier run of the later ones can hide what they leave.
         run_alembic(settings, "upgrade", "0006")
         at_0006 = await schema_objects(settings, schema)
         run_alembic(settings, "upgrade", "head")
-        assert await _tables(migrator_engine, schema) == EXPECTED_TABLES
+        assert await _parent_tables(migrator_engine, schema) == EXPECTED_TABLES
         assert await schema_objects(settings, schema) != at_0006
         run_alembic(settings, "downgrade", "0006")
         assert await schema_objects(settings, schema) == at_0006
