@@ -1,5 +1,5 @@
-"""Staff endpoints of the payments context (E19-S01, S02, S04, S07, S09; backend LLD 7.3 payment-gateways,
-payment-rules, payment-intents, refund-requests).
+"""Staff endpoints of the payments context (E19-S01, S02, S04, S07, S08, S09; backend LLD 7.3
+payment-gateways, payment-rules, payment-intents, refund-requests, reconciliation).
 
 Every route names its permission, and the use case checks it again with the caller's branch reach, so another
 branch's or tenant's record is 404. Tokens and webhook secrets never leave the service. Writes that start
@@ -9,21 +9,24 @@ The OAuth callback is a browser redirect: it never answers with a problem, only 
 payments settings page carrying the outcome (`connected`, `failed` or `try_again`).
 """
 
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 
 from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.payments.app.gateway_accounts import GatewayAccountView
 from clinic.payments.app.intents import CounterQr, IntentDetail, IntentFilter, IntentView
+from clinic.payments.app.reconciliation import ItemFilter, ItemView, RunView
 from clinic.payments.app.refunds import QuoteView, RefundFilter, RefundView
 from clinic.payments.app.rules import DepartmentChange, PaymentRulesView, RulesChange
+from clinic.payments.domain.reconciliation import Category
 from clinic.payments.domain.rules import FallbackMode, RefundTier
 from clinic.payments.wiring import PaymentServices
 from clinic.shared.api.concurrency import ExpectedVersion, etag
@@ -52,6 +55,7 @@ Cashier = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_COUNTER)]
 RefundReader = Annotated[StaffPrincipal, requires(Permission.REFUNDS_READ)]
 RefundRequester = Annotated[StaffPrincipal, requires(Permission.REFUNDS_REQUEST)]
 RefundApprover = Annotated[StaffPrincipal, requires(Permission.REFUNDS_APPROVE)]
+Reconciler = Annotated[StaffPrincipal, requires(Permission.RECONCILIATION_MANAGE)]
 
 
 def payment_services(request: Request) -> PaymentServices:
@@ -351,5 +355,90 @@ async def reject_refund(
     payments: Payments,
 ) -> RefundView:
     view = await payments.refunds.reject(principal, refund_id, version, body.reason_code)
+    response.headers["ETag"] = etag(view.version)
+    return view
+
+
+# --- reconciliation ---------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunPageOut:
+    items: list[RunView]
+    next_cursor: str | None
+
+
+class ItemListParams(CursorQuery):
+    status: Literal["open", "resolved", "all"] = "open"
+    category: Category | None = None
+
+
+@dataclass(frozen=True)
+class ItemPageOut:
+    items: list[ItemView]
+    next_cursor: str | None
+
+
+class ResolveIn(RequestBody):
+    owner_staff_user_id: Identifier
+    note: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("note")
+    @classmethod
+    def _visible(cls, value: str) -> str:
+        """No control, format or other invisible characters: they hide text from the next reader."""
+        text = value.strip()
+        if not text or any(
+            unicodedata.category(c) in ("Cc", "Cf", "Co", "Cn", "Cs") and c not in "\n\t" for c in text
+        ):
+            raise ValueError("note_not_plain_text")
+        return text
+
+
+@router.get("/reconciliation/runs")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def reconciliation_runs(
+    query: Annotated[CursorQuery, Query()], principal: Reconciler, payments: Payments
+) -> RunPageOut:
+    page = await payments.reconciliation.runs(principal, query.cursor, query.limit)
+    return RunPageOut(list(page.items), page.next_cursor)
+
+
+@router.get("/reconciliation/runs/{run_id}/items")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R")
+async def reconciliation_items(
+    run_id: uuid.UUID, query: Annotated[ItemListParams, Query()], principal: Reconciler, payments: Payments
+) -> ItemPageOut:
+    which: ItemFilter = query.status
+    page = await payments.reconciliation.items(
+        principal, run_id, which, query.category, query.cursor, query.limit
+    )
+    return ItemPageOut(list(page.items), page.next_cursor)
+
+
+@router.get("/reconciliation/runs/{run_id}/items.csv")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="X")
+async def export_reconciliation(run_id: uuid.UUID, principal: Reconciler, payments: Payments) -> Response:
+    body = await payments.reconciliation.export_csv(principal, run_id)
+    return Response(
+        body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="reconciliation-{run_id}.csv"'},
+    )
+
+
+@router.post("/reconciliation/items/{item_id}/resolve")
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="state", rate_limit="W")
+async def resolve_reconciliation_item(
+    item_id: uuid.UUID,
+    body: ResolveIn,
+    version: ExpectedVersion,
+    response: Response,
+    principal: Reconciler,
+    payments: Payments,
+) -> ItemView:
+    view = await payments.reconciliation.resolve(
+        principal, item_id, version, body.owner_staff_user_id, body.note
+    )
     response.headers["ETag"] = etag(view.version)
     return view

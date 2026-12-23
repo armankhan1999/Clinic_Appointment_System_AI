@@ -25,7 +25,8 @@
 <tr><td class="id">POST</td><td><code>/refund-requests/{request_id}/reject</code></td><td>Reject with reason</td><td>FIN</td><td><code>F19</code></td><td>State</td><td>W</td></tr>
 <tr><td class="id">GET</td><td><code>/reconciliation/runs</code></td><td>Daily reconciliation runs (8.5)</td><td>FIN</td><td><code>F19</code></td><td></td><td>R</td></tr>
 <tr><td class="id">GET</td><td><code>/reconciliation/runs/{run_id}/items</code></td><td>Matched, unmatched and HIS receipt gaps</td><td>FIN</td><td><code>F19</code></td><td></td><td>R</td></tr>
-<tr><td class="id">POST</td><td><code>/reconciliation/items/{item_id}/resolve</code></td><td>Resolve an unmatched item with reason</td><td>FIN</td><td><code>F19</code></td><td>State</td><td>W</td></tr>
+<tr><td class="id">GET</td><td><code>/reconciliation/runs/{run_id}/items.csv</code></td><td>CSV export of every item of a run with category, INR amounts and ageing; formula-like cells prefixed with <code>'</code></td><td>FIN</td><td><code>F19</code></td><td></td><td>X</td></tr>
+<tr><td class="id">POST</td><td><code>/reconciliation/items/{item_id}/resolve</code></td><td>Close a gap with an owner and a note (If-Match; audit <code>recon.resolve</code>)</td><td>FIN</td><td><code>F19</code></td><td>State</td><td>W</td></tr>
 </tbody></table></div>
 
 <h4 id="api-estimates">Estimates (<code>api-estimates</code>): tariffs, estimates, cashless insurance cases</h4>

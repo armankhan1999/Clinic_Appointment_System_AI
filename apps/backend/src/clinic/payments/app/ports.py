@@ -111,6 +111,7 @@ class SettlementLine:
     tax_paise: int = 0
     settled_on: date | None = None
     utr: str | None = None
+    settlement_ref: str | None = None  # for a payment or refund: the batch it was settled in
 
 
 class GatewayCallFailed(Exception):  # noqa: N818  # the port's name, as DeliveryFailed in channels

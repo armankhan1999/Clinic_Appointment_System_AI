@@ -354,6 +354,11 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/refund-requests",
     "POST /api/v1/refund-requests/{refund_id}/approve",
     "POST /api/v1/refund-requests/{refund_id}/reject",
+    # E19-S08: daily reconciliation and its gaps
+    "GET /api/v1/reconciliation/runs",
+    "GET /api/v1/reconciliation/runs/{run_id}/items",
+    "GET /api/v1/reconciliation/runs/{run_id}/items.csv",
+    "POST /api/v1/reconciliation/items/{item_id}/resolve",
 }
 
 

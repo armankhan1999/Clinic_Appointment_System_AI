@@ -20,6 +20,7 @@ from clinic.payments.app.intents import Intents
 from clinic.payments.app.polling import IntentPoller
 from clinic.payments.app.ports import PaymentGateway
 from clinic.payments.app.processing import PaymentProcessor
+from clinic.payments.app.reconciliation import Reconciliation
 from clinic.payments.app.refunds import Refunds
 from clinic.payments.app.rules import PaymentRules
 from clinic.payments.infra.local_gateway import LocalGateway, NotConnectedGateway
@@ -39,6 +40,7 @@ class PaymentServices:
     refunds: Refunds
     rules: PaymentRules
     poller: IntentPoller
+    reconciliation: Reconciliation
 
 
 def payment_gateway(settings: AppRoleSettings) -> PaymentGateway:
@@ -88,4 +90,13 @@ def payment_services(
     )
     poller = IntentPoller(sessions, runner, PaymentProcessor(audit))
     rules = PaymentRules(sessions, entitlements, audit)
-    return PaymentServices(runner, accounts, intents, refunds, rules, poller)
+    reconciliation = Reconciliation(
+        sessions,
+        runner,
+        entitlements,
+        audit,
+        Cursors(secret, "reconciliation-runs"),
+        Cursors(secret, "reconciliation-items"),
+        clock=clock,
+    )
+    return PaymentServices(runner, accounts, intents, refunds, rules, poller, reconciliation)

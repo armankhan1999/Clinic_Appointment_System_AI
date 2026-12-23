@@ -96,3 +96,28 @@ minutes). If the gateway does not answer, the request ends at once and the cashi
 on the HIS is recorded with the HIS receipt number (`verified_via = external`); the QR is then closed at the
 gateway. A QR payment that still arrives after that is a duplicate: it is refunded in full automatically
 (`payment_duplicate_refunded`) and listed for finance as a reconciliation gap.
+
+## Daily reconciliation (E19-S08)
+
+`payments.reconcile` runs every hour. From 06:00 in the hospital's zone it reconciles the previous local day for
+each connected gateway account whose adapter has a settlement report, with that account's own token. One run row
+per account and day (`reconciliation_runs`) holds the outcome; each gap is one `reconciliation_items` row in one
+category (paid not booked, booked not paid, missing HIS receipt, amount mismatch, refund mismatch, settlement
+differs, unknown payment).
+
+- **Report API down.** The run is `failed` and is tried again at the next hourly runs, six times
+  (`payments_reconciliation_report_unavailable` at warning). After the seventh attempt the day is `not_reconciled`
+  and `payments_reconciliation_not_reconciled` is logged at error with `gateway_account_id` and `business_date`:
+  this is the line SlotSense operations alert on. The finance manager sees the day as Not reconciled on the
+  reconciliation screen. Not built yet: an email or in-app alert to the finance manager.
+- **Re-run a business day.** Only a `failed` run is tried again by itself. To re-run a day that ended `completed`
+  or `not_reconciled`, a database operator deletes that day's run row in a reviewed change (its items go with it,
+  `ON DELETE CASCADE`); the next hourly run after 06:00 does the day again. Resolved items of the deleted run
+  are lost with it, so export the run's CSV first.
+- **Gateway without a settlement report** (the local adapter, and any gateway whose adapter says so): no run is
+  made; its days wait for the settlement file the finance manager uploads (E19-S08-T09, not built yet).
+- **Ageing.** An open gap older than two working days (Monday to Friday, less the hospital-wide closed holidays)
+  is shown as aged on the screen and in the CSV.
+- **Who closes a gap.** A person with `reconciliation.manage` (finance manager) assigns an owner and records a
+  note; `recon.resolve` keeps actor, owner and note. The CSV export (`recon.export`) prefixes any cell a
+  spreadsheet would read as a formula with `'`.
