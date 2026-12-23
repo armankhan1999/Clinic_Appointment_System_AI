@@ -2989,10 +2989,10 @@
    "note": "AC1-AC5 automated in test_chain_record.py (set g, passed); Playwright patient-record.spec.ts written, run waits for dev migrations"
   },
   "E01-S06-T02": {
-   "status": "review",
+   "status": "blocked",
    "date": "23 Dec 2026",
-   "commit": "da5d704",
-   "note": "Escalation timer (0035), escalated state and audit, ack cancels; POST /tickets/{id}/move with audit. Not connected: escalation SMS (no staff SMS sender or DLT template). No integration test yet"
+   "commit": "3e7ab17",
+   "note": "Built and tested: timer, escalated state, audit, ack cancels, move with chat (set g). Blocked: escalation SMS (no staff SMS sender or DLT template)"
   },
   "E10-S11-T06": {
    "status": "done",
@@ -3031,10 +3031,10 @@
    "note": "Staff API done and tested; ops endpoint / new-phrase eval cases still to do"
   },
   "E01-S06-T01": {
-   "status": "doing",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "da5d704",
-   "note": "AC1/AC5 branch scoping and 404 by id already in staff_ops; AC2 central queue (handoff.central_queue_id) not built"
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
   },
   "E01-S09-T01": {
    "status": "blocked",
@@ -3161,6 +3161,42 @@
    "date": "23 Dec 2026",
    "commit": "1db076e",
    "note": "Checkpoint holds redacted text only; raw message and sent reply stay on the turn context (test)"
+  },
+  "E01-S06-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
+  },
+  "E01-S06-T04": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
+  },
+  "E01-S06-T05": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
+  },
+  "E01-S06-T06": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
+  },
+  "E01-S06-T07": {
+   "status": "review",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
+  },
+  "E01-S09-T03": {
+   "status": "done",
+   "date": "23 Dec 2026",
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
   }
  },
  "log": [
@@ -5090,6 +5126,38 @@
    "status": "done",
    "commit": "059bd88",
    "note": "Security fix: role-separated JSON turns, evidence from hospital messages only, patient turns untrusted"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T01",
+    "E01-S06-T03",
+    "E01-S06-T05",
+    "E01-S06-T06",
+    "E01-S09-T03"
+   ],
+   "status": "done",
+   "commit": "3e7ab17",
+   "note": "Central queue setting, branch labels, session-scoped attention stream, record-group move with chat; tests on set g and Vitest pass"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T02"
+   ],
+   "status": "blocked",
+   "commit": "3e7ab17",
+   "note": "Built and tested: timer, escalated state, audit, ack cancels, move with chat (set g). Blocked: escalation SMS (no staff SMS sender or DLT template)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E01-S06-T04",
+    "E01-S06-T07"
+   ],
+   "status": "review",
+   "commit": "3e7ab17",
+   "note": "UI and AC1-AC5 automated (set g); AC6 Playwright spec branch-alerts.spec.ts written, not run until a person applies migrations to dev"
   }
  ]
 }
