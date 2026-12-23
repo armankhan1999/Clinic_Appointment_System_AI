@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import TextClause, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,7 +16,7 @@ from clinic.compliance.app.retention_policies import PolicyChange, RetentionPoli
 from clinic.compliance.contracts import ChecklistItem, Compliance
 from clinic.compliance.domain.privacy import RetentionBelowMinimum
 from clinic.compliance.infra.consents import SqlConsents
-from clinic.config import Settings
+from clinic.config import Settings, get_settings
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.errors import Forbidden, PreconditionFailed, StepUpRequired
@@ -26,7 +26,10 @@ from clinic.shared.ports import AuditEntry, ConsentGiven
 from clinic.shared.tenancy import current_tenant
 
 ORIGIN = Origin(ip="203.0.113.7", user_agent="privacy-settings-test")
-DPO_PERMISSIONS = frozenset({"consent_notices.manage", "retention.manage", "privacy_contacts.manage"})
+# The DPO template of revision p006, as the privacy services use it; every role holds tenant.read.
+DPO_PERMISSIONS = frozenset(
+    {"consent_notices.manage", "retention.manage", "privacy_contacts.manage", "tenant.read"}
+)
 STEP_UP = timedelta(minutes=5)
 
 
@@ -57,11 +60,25 @@ def principal(
     )  # fmt: skip
 
 
+async def in_test_schema(uow: UnitOfWork) -> None:
+    """text() is not schema-translated: this transaction resolves table names in the test schema."""
+    schema = get_settings().db_test_schema
+    await uow.session.execute(text("SELECT set_config('search_path', :schema, true)"), {"schema": schema})
+
+
+async def execute_raw(sessions: async_sessionmaker[AsyncSession], statement: TextClause) -> None:
+    """One unit of work that runs `statement` in the test schema."""
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(statement)
+
+
 async def staff(
     sessions: async_sessionmaker[AsyncSession], email: str, *, chain_admin: bool = False
 ) -> uuid.UUID:
     user_id = uuid.uuid7()
     async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
         await uow.session.execute(
             text("insert into staff_users (id, email, display_name) values (:id, :email, 'Staff')"),
             {"id": user_id, "email": email},
@@ -100,10 +117,11 @@ async def test_ac1_publishing_wording_retires_the_old_version_and_old_consents_k
     )
     patient = uuid.uuid7()
     async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
         await uow.session.execute(
             text(
                 "insert into patients (id, telegram_user_id, phone, full_name, registered_via) "
-                "values (:id, 7001, '+919800000001', 'Kiran Rao', 'telegram')"
+                "values (:id, 7001, '+919800000001', 'Kiran Rao', 'bot')"
             ),
             {"id": patient},
         )
@@ -122,6 +140,7 @@ async def test_ac1_publishing_wording_retires_the_old_version_and_old_consents_k
     listed = {view.version_no: view.status for view in await notices.list(dpo)}
     assert listed == {1: "retired", 2: "published"}
     async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
         current = await SqlConsents().published_notice(uow.session, "consent_text", "hi")
         kept_version = await uow.session.scalar(
             text("select notice_version_id from consent_records where id = :id"), {"id": old_consent}
@@ -156,8 +175,7 @@ async def test_ac2_log_retention_below_365_days_is_refused_by_the_api_and_the_da
         await retention.update(dpo, [PolicyChange("audit_log", 400, "delete")], view.version, ORIGIN)
 
     with pytest.raises(DBAPIError, match="ck_retention_policies_log_floor"):
-        async with UnitOfWork(session_factory, current_tenant()) as uow:
-            await uow.session.execute(text("update retention_policies set period_days = 30"))
+        await execute_raw(session_factory, text("update retention_policies set period_days = 30"))
 
 
 async def test_ac4_a_branch_admin_without_the_dpo_role_gets_403(
@@ -186,7 +204,7 @@ async def test_ac3_ac5_contacts_are_audited_as_hashes_and_mailed_to_the_dpo_and_
     session_factory: async_sessionmaker[AsyncSession], kept: tuple[KeptAudit, KeptMail]
 ) -> None:
     audit, mail = kept
-    await staff(session_factory, "Owner@Hospital.example", chain_admin=True)
+    await staff(session_factory, "owner@hospital.example", chain_admin=True)
     dpo = principal(
         await staff(session_factory, "meena@hospital.example"), "data_protection_officer", DPO_PERMISSIONS
     )

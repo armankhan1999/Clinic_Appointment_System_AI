@@ -8,7 +8,7 @@ sum of its rows' versions, which only grows because rows are never deleted here.
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Final
 from uuid import uuid7
@@ -34,6 +34,7 @@ log = structlog.get_logger(__name__)
 
 # What go-live needs (E02-S01-AC3): someone to receive rights requests and someone to call about a breach.
 REQUIRED: Final[tuple[ContactRole, ...]] = ("dpo", "breach_contact")
+UNIQUE_VIOLATION: Final = "23505"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,8 @@ class PrivacyContacts:
         origin: Origin,
     ) -> ContactsView:
         principal.access.authorize(Permission.PRIVACY_CONTACTS_MANAGE, HOSPITAL)
+        # Stored as the API normalises it, so a caller that skips the API cannot break the lower-case rule.
+        contacts = {role: replace(c, email=c.email.strip().lower()) for role, c in contacts.items()}
         try:
             async with UnitOfWork(self._sessions, current_tenant()) as uow:
                 await require_fresh_sign_in(
@@ -126,8 +129,10 @@ class PrivacyContacts:
                         uow, "privacy contacts", principal.display_name, also_to=(old_dpo,)
                     )
                 view = _view(rows)
-        except IntegrityError as exc:  # another change added the same role meanwhile
-            raise PreconditionFailed() from exc
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != UNIQUE_VIOLATION:
+                raise
+            raise PreconditionFailed() from exc  # another change added the same role meanwhile
         if pending is not None:
             await self._mail.send(pending)
             log.info("privacy_contacts_changed", roles=sorted(changed))
