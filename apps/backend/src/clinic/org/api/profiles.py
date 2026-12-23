@@ -1,0 +1,138 @@
+"""Doctor profiles for staff (E09-S01-T02; backend LLD 7.3): read, edit as a draft, publish by a second
+person, and record the registration check."""
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from pydantic import Field
+
+from clinic.identity.api.deps import requires
+from clinic.identity.app.access import StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.org.api.deps import Doctors
+from clinic.org.app.profiles import ProfileView
+from clinic.shared.api.client import origin_of
+from clinic.shared.api.concurrency import ExpectedVersion, etag
+from clinic.shared.api.endpoint import endpoint
+from clinic.shared.api.routing import StrictRoute
+from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody
+
+router = APIRouter(tags=["doctors"], route_class=StrictRoute)
+
+DoctorReader = Annotated[StaffPrincipal, requires(Permission.DOCTORS_READ)]
+DoctorManager = Annotated[StaffPrincipal, requires(Permission.DOCTORS_MANAGE)]
+Publisher = Annotated[StaffPrincipal, requires(Permission.PROFILE_PUBLISH)]
+LanguageTag = Annotated[str, Field(min_length=2, max_length=35)]
+
+
+class ProfilePatch(PatchBody):
+    """An empty text clears the field; the specialty cannot be cleared."""
+
+    specialty: PlainText | None = Field(default=None, max_length=120)
+    qualifications: PlainText | None = Field(default=None, max_length=300)
+    registration_council: PlainText | None = Field(default=None, max_length=120)
+    registration_number: PlainText | None = Field(default=None, max_length=60)
+    hpr_id: PlainText | None = Field(default=None, max_length=64)
+    languages: list[LanguageTag] | None = Field(default=None, max_length=20)
+    branch_ids: list[Identifier] | None = Field(default=None, min_length=1, max_length=50)
+
+
+class RegistrationCheckIn(RequestBody):
+    public_register: PlainText = Field(min_length=1, max_length=200)  # such as "NMC Indian Medical Register"
+
+
+@dataclass(frozen=True)
+class OpdHoursOut:
+    branch_id: UUID
+    weekday: int
+    start: dt.time
+    end: dt.time
+
+
+@dataclass(frozen=True)
+class ProfileOut:
+    id: UUID
+    name: str
+    specialty: str
+    qualifications: str | None
+    registration_council: str | None
+    registration_number: str | None
+    hpr_id: str | None
+    languages: list[str]
+    branch_ids: list[UUID]
+    department_id: UUID | None
+    opd_hours: list[OpdHoursOut]
+    status: str
+    slug: str | None
+    edited_by_you: bool
+    registration_entered_by_you: bool
+    published_at: dt.datetime | None
+    registration_checked: bool
+    registration_checked_at: dt.datetime | None
+    registration_check_register: str | None
+    version: int
+
+
+def profile_out(view: ProfileView, response: Response) -> ProfileOut:
+    response.headers["ETag"] = etag(view.version)
+    fields = {name: getattr(view, name) for name in ProfileOut.__dataclass_fields__ if name != "opd_hours"}
+    hours = [OpdHoursOut(h.branch_id, h.weekday, h.start, h.end) for h in view.opd_hours]
+    return ProfileOut(**fields, opd_hours=hours)
+
+
+@router.get("/doctors/{doctor_id}/profile")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def read_profile(
+    doctor_id: UUID, request: Request, response: Response, principal: DoctorReader, doctors: Doctors
+) -> ProfileOut:
+    return profile_out(await doctors.profiles.read(principal, doctor_id, origin_of(request)), response)
+
+
+@router.patch("/doctors/{doctor_id}/profile")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
+async def change_profile(
+    doctor_id: UUID,
+    body: ProfilePatch,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: DoctorManager,
+    doctors: Doctors,
+) -> ProfileOut:
+    changes = body.model_dump(exclude_unset=True)
+    view = await doctors.profiles.change(principal, doctor_id, version, changes, origin_of(request))
+    return profile_out(view, response)
+
+
+@router.post("/doctors/{doctor_id}/profile/publish")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def publish_profile(
+    doctor_id: UUID,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Publisher,
+    doctors: Doctors,
+) -> ProfileOut:
+    view = await doctors.profiles.publish(principal, doctor_id, version, origin_of(request))
+    return profile_out(view, response)
+
+
+@router.post("/doctors/{doctor_id}/registration-check")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def check_registration(
+    doctor_id: UUID,
+    body: RegistrationCheckIn,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Publisher,
+    doctors: Doctors,
+) -> ProfileOut:
+    view = await doctors.profiles.check_registration(
+        principal, doctor_id, version, body.public_register, origin_of(request)
+    )
+    return profile_out(view, response)

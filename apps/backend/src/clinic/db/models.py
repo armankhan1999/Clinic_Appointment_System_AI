@@ -251,7 +251,6 @@ class Doctor(Base):
         _tenant_fk("doctors", "profile_submitted_by", "staff_users", ondelete="RESTRICT"),
         _tenant_fk("doctors", "profile_published_by", "staff_users", ondelete="RESTRICT"),
         _tenant_fk("doctors", "registration_checked_by", "staff_users", ondelete="RESTRICT"),
-        _tenant_fk("doctors", "registration_entered_by", "staff_users", ondelete="RESTRICT"),
         Index("ix_doctors_tenant_id_active", "tenant_id", "active"),
         Index(
             "ux_doctors_tenant_hpr",
@@ -302,7 +301,10 @@ class Doctor(Base):
     registration_checked_by: Mapped[uuid.UUID | None]
     registration_checked_at: Mapped[datetime | None]
     registration_check_register: Mapped[str | None]
-    registration_entered_by: Mapped[uuid.UUID | None]  # revision 0036
+    # Revision 0036: everyone who changed a registration field since the last check (E09-S01-AC3).
+    registration_enterers: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(Uuid()), server_default=text("'{}'::uuid[]")
+    )
     slug: Mapped[str | None]
     roster_role: Mapped[str] = mapped_column(server_default=text("'consultant'"))
     video_follow_up_window_days: Mapped[int | None] = mapped_column(SmallInteger)

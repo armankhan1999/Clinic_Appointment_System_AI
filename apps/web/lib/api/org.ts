@@ -193,6 +193,8 @@ export type NewFee = {
   branch_id: string | null;
   department_id: string | null;
   doctor_id: string | null;
+  /** Follow-ups only: free when the last completed visit with the doctor was this many days ago or less. */
+  follow_up_window_days: number | null;
 };
 
 /** Every fee row the caller may see, following the cursor; a price list is a few hundred rows at most. */
@@ -217,4 +219,60 @@ export const changeFeeItem = (item: Pick<FeeItem, "id" | "version">, change: { f
     method: "PATCH",
     body: change,
     ifMatch: versionTag(item.version),
+  });
+
+/*
+ * Doctor profiles (E09-S01): a change is saved as a draft and goes live only when someone other than the last
+ * editor publishes it; the registration badge needs a recorded check by someone other than that editor.
+ */
+export const doctorProfileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  specialty: z.string(),
+  qualifications: z.string().nullable(),
+  registration_council: z.string().nullable(),
+  registration_number: z.string().nullable(),
+  hpr_id: z.string().nullable(),
+  languages: z.array(z.string()),
+  branch_ids: z.array(z.string()),
+  department_id: z.string().nullable(),
+  opd_hours: z.array(z.object({ branch_id: z.string(), weekday: z.number().int(), start: z.string(), end: z.string() })),
+  status: z.enum(["draft", "pending_approval", "published", "unpublished"]),
+  slug: z.string().nullable(),
+  edited_by_you: z.boolean(),
+  registration_entered_by_you: z.boolean(),
+  published_at: z.string().nullable(),
+  registration_checked: z.boolean(),
+  registration_checked_at: z.string().nullable(),
+  registration_check_register: z.string().nullable(),
+  version: z.number().int(),
+});
+export type DoctorProfile = z.infer<typeof doctorProfileSchema>;
+
+/** Only what changed; an empty text clears a field (the specialty cannot be cleared). */
+export type DoctorProfileChange = Partial<
+  Record<"specialty" | "qualifications" | "registration_council" | "registration_number" | "hpr_id", string>
+> & { languages?: string[]; branch_ids?: string[] };
+
+const profilePath = (doctorId: string) => `/doctors/${encodeURIComponent(doctorId)}`;
+
+export const getDoctorProfile = (doctorId: string, signal?: AbortSignal) =>
+  apiRequestWithEtag(`${profilePath(doctorId)}/profile`, doctorProfileSchema, { signal });
+
+export const updateDoctorProfile = (doctorId: string, change: DoctorProfileChange, etag: string) =>
+  apiRequestWithEtag(`${profilePath(doctorId)}/profile`, doctorProfileSchema, { method: "PATCH", body: change, ifMatch: etag });
+
+/**
+ * Approves the version the reviewer read: `etag` is that version's, and a newer one answers 412. 403
+ * SEGREGATION_OF_DUTIES when the caller edited the draft last.
+ */
+export const publishDoctorProfile = (doctorId: string, etag: string) =>
+  apiRequestWithEtag(`${profilePath(doctorId)}/profile/publish`, doctorProfileSchema, { method: "POST", ifMatch: etag });
+
+/** As publishing; also 403 for anyone who entered a registration value since the last check. */
+export const checkDoctorRegistration = (doctorId: string, publicRegister: string, etag: string) =>
+  apiRequestWithEtag(`${profilePath(doctorId)}/registration-check`, doctorProfileSchema, {
+    method: "POST",
+    body: { public_register: publicRegister },
+    ifMatch: etag,
   });

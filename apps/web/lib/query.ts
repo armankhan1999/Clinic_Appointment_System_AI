@@ -19,6 +19,7 @@ export const queryKeys = {
   patientsByPhone: (phone: string) => ["patients", phone] as const,
   weeklySchedule: (doctorId: string) => ["weekly-schedule", doctorId] as const,
   leaves: (doctorId: string) => ["leaves", doctorId] as const,
+  doctorProfile: (doctorId: string) => ["doctor-profile", doctorId] as const,
   faq: ["faq"] as const,
   settings: ["settings"] as const,
   audit: (filters: Record<string, unknown>) => ["audit", filters] as const,

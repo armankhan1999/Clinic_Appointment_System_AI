@@ -256,7 +256,10 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/tickets/{ticket_id}/move",
     "GET /api/v1/attention/events",
     "GET /api/v1/tickets/{ticket_id}/move-targets",
-    "POST /api/v1/tickets/{ticket_id}/move",
+    "GET /api/v1/doctors/{doctor_id}/profile",
+    "PATCH /api/v1/doctors/{doctor_id}/profile",
+    "POST /api/v1/doctors/{doctor_id}/profile/publish",
+    "POST /api/v1/doctors/{doctor_id}/registration-check",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",
     "DELETE /api/v1/auth/sessions/{session_id}",
@@ -307,6 +310,8 @@ PATIENT_PATHS = {
     "/session",
     "/session/logout",
     "/family",
+    "/doctors",
+    "/doctors/{slug}",
 }
 
 

@@ -4,7 +4,7 @@ import { chooseLocale, localePath, splitLocale } from "@slotsense/i18n/locales";
 import { contentSecurityPolicy, reportingEndpoints } from "@slotsense/config/security-headers";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { MISSING_PAGE, NO_HOSPITAL_PAGE, PAGES } from "@/lib/pages";
+import { isPage, MISSING_PAGE, NO_HOSPITAL_PAGE } from "@/lib/pages";
 import { API_PREFIX } from "@/lib/patient-api";
 import { encodeSite, SITE_HEADER, SITE_STATUS, siteAt } from "@/lib/site";
 
@@ -34,7 +34,7 @@ export async function proxy(request: NextRequest) {
   headers.set(SITE_HEADER, encodeSite(site));
   // Next.js reads the nonce from the request's policy and puts it on every script and style it renders.
   headers.set(CSP_HEADER, policy);
-  const found = PAGES.has(path);
+  const found = isPage(path);
   const page = site.state !== "open" ? NO_HOSPITAL_PAGE : found ? path : MISSING_PAGE;
   const status = site.state === "open" && !found ? 404 : SITE_STATUS[site.state];
   // Always a rewrite, also to the same address: the visitor keeps the address they asked for.

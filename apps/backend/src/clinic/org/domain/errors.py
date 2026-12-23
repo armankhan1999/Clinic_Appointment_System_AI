@@ -61,3 +61,12 @@ class HolidayExistsError(Conflict):
 
     code = "HOLIDAY_EXISTS"
     title = "Holiday already recorded"
+
+
+class SegregationOfDutiesError(ProblemError):
+    """The person who last edited a doctor profile, or its registration number, cannot also approve it
+    (E09-S01-AC1, AC3; backend LLD 7.3)."""
+
+    code = "SEGREGATION_OF_DUTIES"
+    status = 403
+    title = "Someone else must approve this"

@@ -105,6 +105,7 @@ function AddFee({ session, doctors, departments }: { session: Session; doctors: 
       branch_id: branch === ANY ? null : branch,
       department_id: department === ANY ? null : department,
       doctor_id: doctor === ANY ? null : doctor,
+      follow_up_window_days: visitType === "follow_up" && data.get("window") ? Number(data.get("window")) : null,
     });
   };
   const choice = (id: string, label: string, value: string, onChange: (value: string) => void, options: { id: string; name: string }[], anyLabel: string) => (
@@ -158,6 +159,15 @@ function AddFee({ session, doctors, departments }: { session: Session; doctors: 
           <FieldLabel htmlFor="fee-from">Effective from</FieldLabel>
           <Input id="fee-from" name="from" type="date" min={today} required defaultValue={today} />
         </Field>
+        {visitType === "follow_up" ? (
+          <Field>
+            <FieldLabel htmlFor="fee-window">Free within (days)</FieldLabel>
+            <Input id="fee-window" name="window" type="number" inputMode="numeric" min={1} max={365} step={1} aria-describedby="fee-window-note" />
+            <FieldDescription id="fee-window-note">
+              A follow-up is free when the last completed visit with the same doctor was this many days ago or less. Leave empty to always charge.
+            </FieldDescription>
+          </Field>
+        ) : null}
         <div className="sm:col-span-2 lg:col-span-3 space-y-2">
           <InlineError error={create.error} title="The fee was not added" />
           <Button type="submit" disabled={create.isPending}>
@@ -224,7 +234,12 @@ export function PriceList({ session }: { session: Session }) {
                   <td className="px-4 py-2">
                     {item.branch_id ? names.branch(item.branch_id) : <Pill tone="neutral">Hospital price</Pill>}
                   </td>
-                  <td className="px-4 py-2 text-right font-semibold tabular-nums">{formatPaise(item.fee_paise)}</td>
+                  <td className="px-4 py-2 text-right font-semibold tabular-nums">
+                    {formatPaise(item.fee_paise)}
+                    {item.follow_up_window_days !== null ? (
+                      <span className="block text-body-sm font-normal text-muted-foreground">free within {item.follow_up_window_days} days</span>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-2">
                     {formatLongDate(item.effective_from)}
                     {item.effective_to ? ` to ${formatLongDate(item.effective_to)}` : " onwards"}

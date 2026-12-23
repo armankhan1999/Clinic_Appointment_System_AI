@@ -152,6 +152,7 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("branch.went_live", 1): ("events",),
         ("branch.deactivated", 1): ("events",),
         ("roster.changed", 1): ("events",),
+        ("doctor.changed", 1): ("events",),
         ("leave.added", 1): ("events",),
         ("ai.usage_recorded", 1): ("metering",),
         ("person.registered", 1): ("events",),

@@ -1,0 +1,53 @@
+# Patient API: doctor directory
+
+The patient API is mounted at `/api/patient/v1` (`apps/backend/src/clinic/api/patient_app.py`). The hospital is
+taken from the request's `Host` only (backend LLD 7.4). Errors are RFC 9457 problem details with an UPPER_SNAKE
+`code`. This page covers the doctor directory of E09-S03 (`clinic/org/api/patient_directory.py`).
+
+## The order rule (E09-S03-AC1)
+
+Every list has one order, and the response names it in `order_rule`
+(`next_free_slot_then_distance_then_language`):
+
+1. the earliest free slot in the next 14 days; a doctor with none comes last;
+2. then the distance from the patient's shared location, or from the chosen city, to the doctor's nearest
+   branch; a branch in the chosen city counts as 0 km;
+3. then whether the doctor speaks the patient's language;
+4. then the name, only so that the order is stable.
+
+Nothing else moves a doctor: there is no field for paid placement, sponsorship, boosting or ratings
+(`apps/backend/tests/unit/org/test_no_paid_placement.py` fails if one is added). The patient app states the rule
+on the page in the same words:
+
+- en: "Sorted by the earliest free time, then the nearest branch, then the language you speak. No doctor can pay
+  to be shown higher."
+- hi: "सबसे जल्दी खाली समय, फिर सबसे पास की शाखा, फिर आपकी भाषा के क्रम में। कोई डॉक्टर पैसे देकर ऊपर नहीं दिख सकता।"
+
+## `GET /doctors`
+
+No sign-in; rate class P. Published, active doctors with at least one active branch whose patient channels are
+not paused.
+
+| Query | Rule | Effect |
+|---|---|---|
+| `q` | text, 1-60 | specialty or department name contains it (case-insensitive) |
+| `language` | language tag | a doctor who speaks it comes first among equals |
+| `city` | text, 1-80 | branches in this city count as nearest |
+| `latitude`, `longitude` | both or neither, WGS 84 | distance to the nearest branch, in km |
+| `branch` | text, 1-120 | only doctors at a branch whose name contains it |
+| `within_days` | 1-14 | only doctors with a free slot within this many days |
+| `cursor` | from `next_cursor` | the next page |
+
+Answer `200`: `{ "items": [Doctor], "next_cursor": string | null, "order_rule": string }`, 20 doctors a page.
+A cursor of another list, or of a doctor who has left the list, answers `422 INVALID_CURSOR`: start again.
+
+`Doctor`: `slug`, `name`, `specialty`, `department`, `qualifications`, `languages`, `consult_modes`, `bio`
+(approved bios only), `bio_ai_assisted`, `fee_paise` (the listed new-visit fee at the branch of the next slot),
+`registration_council`, `registration_number`, `hpr_id`, `registration_checked`, `branches[] {name, city}`,
+`next_slot {start, branch_name, time_zone} | null`, `distance_km | null`. A field the hospital hides
+(`profiles.visible_fields`, E09-S08) is `null`; the name, registration council and number are always shown.
+
+## `GET /doctors/{slug}`
+
+The same `Doctor` for one published profile. Anything else, including another hospital's doctor, is
+`404 NOT_FOUND`.

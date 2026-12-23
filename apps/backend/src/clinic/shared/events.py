@@ -235,6 +235,16 @@ ROSTER_CHANGED: Final = EventSchema(
     queues=("events",),
 )
 
+# A doctor's profile was edited or published (E09-S01; backend LLD 8.2 doctor.changed): scheduling drops its
+# slot caches and the integration pushes to the HIS where we are master. Consumers re-read the doctor.
+DOCTOR_CHANGED: Final = EventSchema(
+    type="doctor.changed",
+    version=1,
+    aggregate_type="doctor",
+    fields={"doctor_id": "id", "changed_at": "time"},
+    queues=("events",),
+)
+
 # Leave was recorded (E01-S04-AC3); consumers re-read the leave for its branch and hours.
 LEAVE_ADDED: Final = EventSchema(
     type="leave.added",
@@ -300,6 +310,7 @@ EVENTS: Final = registry(
     BRANCH_WENT_LIVE,
     BRANCH_DEACTIVATED,
     ROSTER_CHANGED,
+    DOCTOR_CHANGED,
     LEAVE_ADDED,
     AI_USAGE_RECORDED,
     PERSON_REGISTERED,

@@ -46,11 +46,13 @@ from clinic.identity.wiring import account_services
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.org.api import fees as routes_fees
 from clinic.org.api import holidays as routes_holidays
+from clinic.org.api import profiles as routes_profiles
 from clinic.org.api import rosters as routes_rosters
 from clinic.org.api import staff as org_staff
 from clinic.org.api.deps import DoctorServices, build_doctor_services
 from clinic.org.app.branches import Branches
 from clinic.org.app.departments import Departments
+from clinic.org.app.directory import Directory
 from clinic.org.app.fee_master import FeeMaster
 from clinic.patients.api import staff as patients_staff
 from clinic.patients.api.deps import PatientsServices
@@ -67,6 +69,7 @@ from clinic.platform.infra.patient_site import SqlHostedTenants, SqlPublicProfil
 from clinic.platform.infra.queued_messages import SqlQueuedMessages
 from clinic.scheduling.api import staff as routes_scheduling
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
+from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.contracts import last_completed_visit
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
@@ -74,6 +77,7 @@ from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.services.staff_auth import StaffAuthService
 from clinic.services.staff_ops import OperationRefusedError, StaffOpsService
+from clinic.shared.api.pagination import Cursors
 from clinic.shared.crypto import Crypto, build_crypto
 from clinic.shared.db import install_context_guard, tenant_session
 from clinic.shared.errors import ProblemError
@@ -212,8 +216,20 @@ def create_app(
         directory=PersonDirectory(session_factory, crypto, audit),
         record=PersonRecord(session_factory, audit),
     )
+    clinic_settings = ClinicSettingsService(session_factory)
+    directory = Directory(
+        session_factory,
+        clinic_settings,
+        FeeMaster(last_visit=last_completed_visit),
+        Availability(session_factory, clinic_settings, clock=clock).next_free,
+        Cursors(secret, "doctor-directory"),
+    )
     patient_app = create_patient_app(
-        sites, patient_sessions=patient_sessions, patients=patients, development=development
+        sites,
+        patient_sessions=patient_sessions,
+        patients=patients,
+        directory=directory,
+        development=development,
     )
     channels = staff_channels(settings, session_factory, crypto, audit, secret, clock=clock)
     assistant = staff_assistant(
@@ -270,6 +286,7 @@ def create_app(
     app.include_router(routes_scheduling.router, prefix="/api/v1")
     app.include_router(routes_fees.router, prefix="/api/v1")
     app.include_router(routes_rosters.router, prefix="/api/v1")
+    app.include_router(routes_profiles.router, prefix="/api/v1")
     app.include_router(routes_holidays.router, prefix="/api/v1")
     app.include_router(patients_staff.router, prefix="/api/v1")
     app.include_router(channels_staff.router, prefix="/api/v1")

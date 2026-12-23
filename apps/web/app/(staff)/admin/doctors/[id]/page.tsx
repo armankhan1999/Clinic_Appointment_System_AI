@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { LoadingState } from "@/components/states";
 import { DoctorDetail } from "@/features/admin/doctors/doctor-detail";
 
-export const metadata: Metadata = { title: "Doctor hours and leave" };
+export const metadata: Metadata = { title: "Doctor hours, leave and profile" };
 // Content appears after the browser confirms the session; see app/(staff)/layout.tsx.
 export const instant = false;
 

@@ -15,6 +15,7 @@ import { getDoctors } from "@/lib/api/endpoints";
 import { queryKeys } from "@/lib/query";
 
 import { LeaveManager } from "./leave-manager";
+import { ProfileEditor } from "./profile-editor";
 import { ScheduleEditor } from "./schedule-editor";
 
 export function DoctorDetail() {
@@ -62,6 +63,7 @@ export function DoctorDetail() {
         <TabsList>
           <TabsTrigger value="hours">Weekly hours</TabsTrigger>
           <TabsTrigger value="leave">Leave days</TabsTrigger>
+          <TabsTrigger value="profile">Profile</TabsTrigger>
         </TabsList>
         {/* Both panels stay mounted so switching tabs never discards unsaved hours or a leave in progress. */}
         <TabsContent value="hours" forceMount hidden={tab !== "hours"}>
@@ -69,6 +71,9 @@ export function DoctorDetail() {
         </TabsContent>
         <TabsContent value="leave" forceMount hidden={tab !== "leave"}>
           <LeaveManager doctorId={doctor.id} doctorName={doctor.name} />
+        </TabsContent>
+        <TabsContent value="profile" forceMount hidden={tab !== "profile"}>
+          <ProfileEditor doctorId={doctor.id} />
         </TabsContent>
       </Tabs>
     </>

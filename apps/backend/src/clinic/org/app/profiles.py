@@ -1,0 +1,442 @@
+"""Doctor profiles: edit, second-person publish and the recorded registration check (E09-S01-T02; backend
+LLD 7.3 doctors; rules in `org.domain.profile`).
+
+A doctor is found only through the caller's reach (`doctors_within`); any other id, another tenant's included,
+is 404 and logged as `security.cross_tenant_denied`. A change is felt at every branch the doctor works at, so
+it needs the permission at each of them. Every write is audited as `doctor.profile_published` (edit and
+publish, E09-S01-AC6) or `doctor.registration_checked`, with hashes of the values, never the values, and is
+announced as `doctor.changed` in the same transaction.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, time
+from typing import Any, Final
+from uuid import UUID
+
+import structlog
+from sqlalchemy import exists, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from clinic.db.models import Doctor, DoctorSchedule
+from clinic.identity.app.access import Place, StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.org.domain.claims_check import BannedClaimsError, find_claims
+from clinic.org.domain.errors import SegregationOfDutiesError
+from clinic.org.domain.profile import LANGUAGE_TAG, PUBLISHABLE, REGISTRATION_FIELDS, slug_for
+from clinic.org.infra.models import Branch, DoctorBranch, DoctorDepartment
+from clinic.services.staff_places import doctors_within
+from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
+from clinic.shared.errors import (
+    Conflict,
+    FieldProblem,
+    Forbidden,
+    NotFound,
+    PreconditionFailed,
+    ValidationProblem,
+)
+from clinic.shared.events import DOCTOR_CHANGED
+from clinic.shared.origin import Origin
+from clinic.shared.outbox import DomainEvent
+from clinic.shared.ports import AuditEntry, AuditWriter
+from clinic.shared.tenancy import current_tenant
+
+log = structlog.get_logger(__name__)
+
+TEXT_FIELDS: Final = ("qualifications", "registration_council", "registration_number", "hpr_id", "specialty")
+HPR_UNIQUE: Final = "ux_doctors_tenant_hpr"
+
+
+@dataclass(frozen=True, slots=True)
+class OpdHours:
+    branch_id: UUID
+    weekday: int
+    start: time
+    end: time
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileView:
+    id: UUID
+    name: str
+    specialty: str
+    qualifications: str | None
+    registration_council: str | None
+    registration_number: str | None
+    hpr_id: str | None
+    languages: list[str]
+    branch_ids: list[UUID]
+    department_id: UUID | None
+    opd_hours: list[OpdHours]
+    status: str
+    slug: str | None
+    edited_by_you: bool  # the editor cannot publish or check the registration (SEGREGATION_OF_DUTIES)
+    registration_entered_by_you: bool  # nor can anyone who entered a registration value since the last check
+    published_at: datetime | None
+    registration_checked: bool  # only then the badge 'Registration checked by the hospital' (AC3)
+    registration_checked_at: datetime | None
+    registration_check_register: str | None
+    version: int
+
+
+class DoctorProfiles:
+    def __init__(
+        self,
+        router: SessionSource,
+        audit: AuditWriter,
+        clock: Callable[[], datetime],
+        *,
+        security_log: Callable[..., Any] | None = None,
+    ) -> None:
+        self._router = router
+        self._audit = audit
+        self._clock = clock
+        self._security_log = security_log or log.warning
+
+    async def read(self, principal: StaffPrincipal, doctor_id: UUID, origin: Origin) -> ProfileView:
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            doctor = await self._doctor(uow.session, principal, Permission.DOCTORS_READ, doctor_id, origin)
+            return await _view(uow.session, doctor, principal)
+
+    async def change(
+        self,
+        principal: StaffPrincipal,
+        doctor_id: UUID,
+        expected_version: int,
+        changes: Mapping[str, Any],
+        origin: Origin,
+    ) -> ProfileView:
+        """Saves as draft (AC1): a published profile leaves the patient pages until someone else publishes."""
+        _check_languages(changes.get("languages"))
+        try:
+            async with UnitOfWork(self._router, current_tenant()) as uow:
+                session = uow.session
+                doctor = await self._whole_doctor(
+                    session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin
+                )
+                if doctor.version != expected_version:
+                    raise PreconditionFailed("Someone else changed this profile. Reload it and try again.")
+                before = _facts(doctor)
+                for name in TEXT_FIELDS:
+                    if name in changes:
+                        value = changes[name]
+                        setattr(
+                            doctor, name, value.strip() if isinstance(value, str) and value.strip() else None
+                        )
+                if doctor.specialty is None:
+                    raise ValidationProblem(
+                        "The specialty is required.",
+                        [FieldProblem("/specialty", "required", "Enter a specialty.")],
+                    )
+                if "languages" in changes:
+                    doctor.languages = list(dict.fromkeys(changes["languages"] or ()))
+                if changes.get("branch_ids") is not None:
+                    await self._set_branches(session, principal, doctor, set(changes["branch_ids"]))
+                if any(before[name] != getattr(doctor, name) for name in REGISTRATION_FIELDS):
+                    if principal.user_id not in doctor.registration_enterers:
+                        doctor.registration_enterers = [*doctor.registration_enterers, principal.user_id]
+                    doctor.registration_checked_by = None
+                    doctor.registration_checked_at = None
+                    doctor.registration_check_register = None
+                now = self._clock()
+                doctor.profile_status = "draft"
+                doctor.profile_published_by = None
+                doctor.profile_published_at = None
+                doctor.profile_submitted_by = principal.user_id
+                doctor.profile_submitted_at = now
+                doctor.updated_by = principal.user_id
+                doctor.version += 1
+                await session.flush()
+                self._announce(uow, doctor, now)
+                self._audit.write(session, _published(doctor, before, "edited", sorted(changes), origin))
+                return await _view(session, doctor, principal)
+        except IntegrityError as error:
+            if HPR_UNIQUE not in str(error.orig):
+                raise
+            raise Conflict("Another doctor already has this HPR ID.", reason="hpr_id_taken") from None
+
+    async def publish(
+        self, principal: StaffPrincipal, doctor_id: UUID, expected_version: int, origin: Origin
+    ) -> ProfileView:
+        """Someone other than the last editor, with `profile.publish`, approves what they read (AC1)."""
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            session = uow.session
+            doctor = await self._whole_doctor(
+                session, principal, Permission.PROFILE_PUBLISH, doctor_id, origin
+            )
+            _reviewed(doctor, expected_version)
+            if doctor.profile_status == "published":
+                return await _view(session, doctor, principal)
+            if doctor.profile_status not in PUBLISHABLE or doctor.profile_submitted_by is None:
+                raise Conflict("Complete the profile before it is published.", reason="profile_incomplete")
+            if doctor.profile_submitted_by == principal.user_id:
+                raise SegregationOfDutiesError(
+                    "Someone other than the last editor must publish this profile."
+                )
+            claims = find_claims(
+                {"specialty": doctor.specialty, "qualifications": doctor.qualifications, "bio": doctor.bio}
+            )
+            if claims:  # E09-S06-AC1
+                raise BannedClaimsError(claims)
+            before = _facts(doctor)
+            now = self._clock()
+            if doctor.slug is None:
+                doctor.slug = await _free_slug(session, doctor)
+            doctor.profile_status = "published"
+            doctor.profile_published_by = principal.user_id
+            doctor.profile_published_at = now
+            doctor.version += 1
+            await session.flush()
+            self._announce(uow, doctor, now)
+            self._audit.write(session, _published(doctor, before, "published", [], origin))
+            return await _view(session, doctor, principal)
+
+    async def check_registration(
+        self,
+        principal: StaffPrincipal,
+        doctor_id: UUID,
+        expected_version: int,
+        register: str,
+        origin: Origin,
+    ) -> ProfileView:
+        """Records who checked the numbers on which public register and when (AC3). SlotSense never checks
+        an HPR ID itself; the badge only says that a person at the hospital did, and that person neither
+        entered the number nor made the last edit."""
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            session = uow.session
+            doctor = await self._whole_doctor(
+                session, principal, Permission.PROFILE_PUBLISH, doctor_id, origin
+            )
+            _reviewed(doctor, expected_version)
+            if doctor.registration_number is None and doctor.hpr_id is None:
+                raise Conflict("Enter the registration number or HPR ID first.", reason="no_registration")
+            if not doctor.registration_enterers:
+                raise Conflict(
+                    "Nobody is recorded as having entered this number. Enter it again, then ask someone "
+                    "else to check it.",
+                    reason="registration_not_entered",
+                )
+            if principal.user_id in (*doctor.registration_enterers, doctor.profile_submitted_by):
+                raise SegregationOfDutiesError(
+                    "Someone other than the person who entered the number or last edited the profile must "
+                    "check it."
+                )
+            before = _facts(doctor)
+            now = self._clock()
+            doctor.registration_checked_by = principal.user_id
+            doctor.registration_checked_at = now
+            doctor.registration_check_register = register.strip()
+            doctor.registration_enterers = []  # the check covers what they entered
+            doctor.version += 1
+            await session.flush()
+            self._announce(uow, doctor, now)
+            self._audit.write(
+                session,
+                AuditEntry(
+                    action="doctor.registration_checked",
+                    entity_type="doctor",
+                    entity_id=str(doctor.id),
+                    before=before,
+                    after=_facts(doctor),
+                    args={"doctor_id": str(doctor.id)},
+                    ip=origin.ip,
+                    user_agent=origin.user_agent,
+                ),
+            )
+            return await _view(session, doctor, principal)
+
+    async def _doctor(
+        self,
+        session: AsyncSession,
+        principal: StaffPrincipal,
+        permission: Permission,
+        doctor_id: UUID,
+        origin: Origin,
+        *,
+        lock: bool = False,
+    ) -> Doctor:
+        reach = principal.access.authorize(permission)
+        query = select(Doctor).where(Doctor.id == doctor_id, doctors_within(reach))
+        doctor = await session.scalar(query.with_for_update() if lock else query)
+        if doctor is None:
+            self._security_log(
+                "security.cross_tenant_denied",
+                entity="doctor",
+                actor=str(principal.user_id),
+                client_ip=origin.ip,
+            )
+            raise NotFound("Doctor not found.")
+        return doctor
+
+    async def _whole_doctor(
+        self,
+        session: AsyncSession,
+        principal: StaffPrincipal,
+        permission: Permission,
+        doctor_id: UUID,
+        origin: Origin,
+    ) -> Doctor:
+        """Locked; the profile is shown for every branch the doctor works at, so each must be in reach."""
+        doctor = await self._doctor(session, principal, permission, doctor_id, origin, lock=True)
+        for branch_id in await _branch_ids(session, doctor.id):
+            if not principal.access.reaches(permission, Place(branch_id)):
+                raise Forbidden("This doctor also works at a branch that you do not manage.")
+        return doctor
+
+    async def _set_branches(
+        self, session: AsyncSession, principal: StaffPrincipal, doctor: Doctor, wanted: set[UUID]
+    ) -> None:
+        if not wanted:
+            raise ValidationProblem(
+                "A doctor works at one branch at least.",
+                [FieldProblem("/branch_ids", "required", "Choose at least one branch.")],
+            )
+        rows = {
+            row.branch_id: row
+            for row in await session.scalars(select(DoctorBranch).where(DoctorBranch.doctor_id == doctor.id))
+        }
+        current = {branch_id for branch_id, row in rows.items() if row.status == "active"}
+        for branch_id in wanted ^ current:
+            if not principal.access.reaches(Permission.DOCTORS_MANAGE, Place(branch_id)):
+                raise NotFound("Branch not found.")
+        added = wanted - current
+        if added:
+            usable = set(
+                await session.scalars(
+                    select(Branch.id).where(Branch.id.in_(added), Branch.status != "inactive")
+                )
+            )
+            if usable != added:
+                raise NotFound("Branch not found.")
+        for branch_id in current - wanted:
+            rostered = await session.scalar(
+                select(
+                    exists().where(
+                        DoctorSchedule.doctor_id == doctor.id, DoctorSchedule.branch_id == branch_id
+                    )
+                )
+            )
+            if rostered:
+                raise Conflict(
+                    "The doctor has OPD hours at that branch. Remove them from the roster first.",
+                    reason="opd_hours_at_branch",
+                )
+            rows[branch_id].status = "ended"
+        for branch_id in added:
+            if branch_id in rows:
+                rows[branch_id].status = "active"
+            else:
+                session.add(DoctorBranch(doctor_id=doctor.id, branch_id=branch_id))
+
+    def _announce(self, uow: UnitOfWork, doctor: Doctor, now: datetime) -> None:
+        uow.outbox.add(DomainEvent.of(DOCTOR_CHANGED, doctor.id, {"doctor_id": doctor.id, "changed_at": now}))
+
+
+def _check_languages(languages: object) -> None:
+    if not isinstance(languages, list | tuple):
+        return
+    wrong = [
+        FieldProblem(f"/languages/{index}", "not_a_language_tag", "Use a language tag such as hi or en-IN.")
+        for index, tag in enumerate(languages)
+        if not isinstance(tag, str) or not LANGUAGE_TAG.fullmatch(tag)
+    ]
+    if wrong:
+        raise ValidationProblem("Some languages are not valid language tags.", wrong)
+
+
+async def _branch_ids(session: AsyncSession, doctor_id: UUID) -> list[UUID]:
+    return list(
+        await session.scalars(
+            select(DoctorBranch.branch_id)
+            .where(DoctorBranch.doctor_id == doctor_id, DoctorBranch.status == "active")
+            .order_by(DoctorBranch.branch_id)
+        )
+    )
+
+
+async def _free_slug(session: AsyncSession, doctor: Doctor) -> str:
+    wanted = slug_for(doctor.name, doctor.id, taken=False)
+    taken = await session.scalar(select(exists().where(Doctor.slug == wanted, Doctor.id != doctor.id)))
+    return slug_for(doctor.name, doctor.id, taken=True) if taken else wanted
+
+
+def _facts(doctor: Doctor) -> dict[str, object]:
+    """What the audit row hashes before and after (AuditEntry stores hashes only)."""
+    return {
+        "specialty": doctor.specialty,
+        "qualifications": doctor.qualifications,
+        "registration_council": doctor.registration_council,
+        "registration_number": doctor.registration_number,
+        "hpr_id": doctor.hpr_id,
+        "languages": list(doctor.languages or ()),
+        "status": doctor.profile_status,
+        "registration_check_register": doctor.registration_check_register,
+    }
+
+
+def _published(
+    doctor: Doctor, before: dict[str, object], change: str, fields: list[str], origin: Origin
+) -> AuditEntry:
+    return AuditEntry(
+        action="doctor.profile_published",
+        entity_type="doctor",
+        entity_id=str(doctor.id),
+        before=before,
+        after=_facts(doctor),
+        args={
+            "doctor_id": str(doctor.id),
+            "change": change,
+            "status": doctor.profile_status,
+            "fields": fields,
+        },
+        ip=origin.ip,
+        user_agent=origin.user_agent,
+    )
+
+
+def _reviewed(doctor: Doctor, expected_version: int) -> None:
+    """An approval is of the version the approver read: checked on the locked row."""
+    if doctor.version != expected_version:
+        raise PreconditionFailed("This profile changed after you opened it. Reload it and review it again.")
+
+
+async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal) -> ProfileView:
+    branch_ids = await _branch_ids(session, doctor.id)
+    department_id = await session.scalar(
+        select(DoctorDepartment.department_id).where(
+            DoctorDepartment.doctor_id == doctor.id, DoctorDepartment.is_primary
+        )
+    )
+    hours = await session.execute(
+        select(
+            DoctorSchedule.branch_id,
+            DoctorSchedule.weekday,
+            DoctorSchedule.start_time,
+            DoctorSchedule.end_time,
+        )
+        .where(DoctorSchedule.doctor_id == doctor.id, DoctorSchedule.branch_id.in_(branch_ids))
+        .order_by(DoctorSchedule.weekday, DoctorSchedule.start_time)
+    )
+    return ProfileView(
+        id=doctor.id,
+        name=doctor.name,
+        specialty=doctor.specialty,
+        qualifications=doctor.qualifications,
+        registration_council=doctor.registration_council,
+        registration_number=doctor.registration_number,
+        hpr_id=doctor.hpr_id,
+        languages=list(doctor.languages or ()),
+        branch_ids=branch_ids,
+        department_id=department_id,
+        opd_hours=[OpdHours(row[0], row[1], row[2], row[3]) for row in hours if row[0] is not None],
+        status=doctor.profile_status,
+        slug=doctor.slug,
+        edited_by_you=doctor.profile_submitted_by == principal.user_id,
+        registration_entered_by_you=principal.user_id in doctor.registration_enterers,
+        published_at=doctor.profile_published_at,
+        registration_checked=doctor.registration_checked_by is not None,
+        registration_checked_at=doctor.registration_checked_at,
+        registration_check_register=doctor.registration_check_register,
+        version=doctor.version,
+    )
