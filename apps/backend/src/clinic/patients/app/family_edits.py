@@ -67,6 +67,8 @@ UPDATED: Final = "family.member_updated"
 CHECK_DETAILS: Final = "Please check the details. Nothing was saved."
 SELF_LINK: Final = "You cannot remove yourself from your own number. Please ask at the front desk."
 CHANGED_MEANWHILE: Final = "This person was changed meanwhile. Please reload and try again."
+LINK_ENDED: Final = "The family link ended, so the request was closed."
+DESK_CORRECTED: Final = "The front desk corrected the date of birth, so the request was closed."
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +223,12 @@ class FamilyEdits:
             before = _values(person)
             await self._write(session, person, checked, staff_id=principal.user_id)
             after = _values(person)
+            closed: list[UUID] = []
+            if after["date_of_birth"] != before["date_of_birth"]:
+                # A waiting request was asked against the old date: approving it later would undo this one.
+                closed = await close_pending(
+                    session, person.id, reason=DESK_CORRECTED, staff_id=principal.user_id
+                )
             if after != before:
                 self._audit.write(
                     session,
@@ -231,7 +239,11 @@ class FamilyEdits:
                         patient_id=person.id,
                         before=before,
                         after=after,
-                        args={"fields": sorted(k for k in after if after[k] != before[k]), "source": "desk"},
+                        args={
+                            "fields": sorted(k for k in after if after[k] != before[k]),
+                            "source": "desk",
+                            "closed_change_requests": [str(each) for each in closed],
+                        },
                         ip=client.ip,
                         user_agent=client.user_agent,
                     ),
@@ -417,6 +429,14 @@ class FamilyEdits:
         link.updated_by = staff_id
         link.version = FamilyLink.version + 1
         await session.flush()
+        # Security review: a holder who is no longer linked cannot have their request approved later.
+        closed = await close_pending(
+            session,
+            link.patient_id,
+            reason=LINK_ENDED,
+            staff_id=staff_id,
+            requested_by=link.account_holder_id,
+        )
         self._audit.write(
             session,
             AuditEntry(
@@ -430,6 +450,7 @@ class FamilyEdits:
                     "account_holder_id": str(link.account_holder_id),
                     "operation": "remove",
                     "source": source,
+                    "closed_change_requests": [str(each) for each in closed],
                 },
                 ip=client.ip,
                 user_agent=client.user_agent,
@@ -453,6 +474,36 @@ class FamilyEdits:
                 ),
             )
         log.warning("security.idor_attempt", operation=operation)
+
+
+async def close_pending(
+    session: AsyncSession,
+    person_id: UUID,
+    *,
+    reason: str,
+    staff_id: UUID | None,
+    requested_by: UUID | None = None,
+) -> list[UUID]:
+    """Closes a person's waiting date-of-birth requests (all, or one holder's) as rejected with `reason`, in
+    the caller's transaction; answers their ids for the audit row."""
+    query = update(PatientChangeRequest).where(
+        PatientChangeRequest.patient_id == person_id,
+        PatientChangeRequest.field == "date_of_birth",
+        PatientChangeRequest.status == "pending",
+    )
+    if requested_by is not None:
+        query = query.where(PatientChangeRequest.requested_by == requested_by)
+    closed = await session.scalars(
+        query.values(
+            status="rejected",
+            reviewed_by=staff_id,
+            reviewed_at=func.now(),
+            reason=reason,
+            updated_by=staff_id,
+            version=PatientChangeRequest.version + 1,
+        ).returning(PatientChangeRequest.id)
+    )
+    return list(closed)
 
 
 async def _active_holder(session: AsyncSession, holder_id: UUID) -> _Holder:

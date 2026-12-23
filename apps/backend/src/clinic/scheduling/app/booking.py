@@ -19,7 +19,7 @@ HIS-mastered branch cannot be booked instantly.
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
-from typing import Final, Literal
+from typing import Final, Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Appointment, Doctor, Patient
+from clinic.identity.app.staff_auth import Client
 from clinic.org.contracts import FeeQuery, FeeQuote, Fees, VisitType
 from clinic.org.infra.models import Branch, DoctorDepartment
 from clinic.payments.contracts import HeldPayment, PaymentHolds, held_payment
@@ -74,6 +75,15 @@ STAFF_CHANNELS: Final = frozenset({"desk", "contact_centre"})
 ALTERNATIVES: Final = 3  # E01-S08-AC4; the catalogue allows up to 5
 
 
+class FamilyGate(Protocol):
+    """Whether an account holder may book for a person (`FamilyLinks.bookable`): read and share-locked in the
+    booking's own transaction, so a removal of the person cannot commit between the check and the insert."""
+
+    async def bookable(
+        self, session: AsyncSession, holder_id: UUID, person_id: UUID, client: Client
+    ) -> object: ...
+
+
 @dataclass(frozen=True, slots=True)
 class BookingRequest:
     """A slot chosen from a search. `branch_ids` is the caller's reach, never widened by the caller's input;
@@ -90,12 +100,17 @@ class BookingRequest:
     branch_ids: frozenset[UUID] | None = None
     search: EarliestQuery | None = None
     hold: HoldClaim | None = None  # the booking hold this booking converts (POST /slot-holds)
+    family: FamilyGate | None = (
+        None  # with booked_by_account_holder_id: the link, checked in this transaction
+    )
     ip: str | None = None
     user_agent: str | None = None
 
     def __post_init__(self) -> None:
         if self.start.utcoffset() is None:
             raise ValueError("start must be an aware instant")
+        if (self.booked_by_account_holder_id is None) != (self.family is None):
+            raise ValueError("a holder's booking checks the family link, and only a holder's does")
 
     @property
     def audience(self) -> Audience:
@@ -191,6 +206,15 @@ class Booking:
         )
         if patient is None or doctor is None:
             raise NotFound()
+        if request.family is not None and request.booked_by_account_holder_id is not None:
+            # E06-S08 security review: a 404 here if the link ended after the picker's check; the share lock
+            # makes a removal wait until this booking commits, and then see the visit ahead.
+            await request.family.bookable(
+                session,
+                request.booked_by_account_holder_id,
+                request.patient_id,
+                Client(request.ip, request.user_agent),
+            )
         held = None
         if request.hold is not None:
             if self._holds is None:

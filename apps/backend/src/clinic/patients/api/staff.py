@@ -274,7 +274,8 @@ class ChangeRequestOut:
     person_id: UUID
     person_name: str
     field: str
-    old_value: date | None
+    old_value: date | None  # the stored date when the caregiver asked
+    current_value: date | None  # the stored date now
     requested_value: date
     holder_phone_last4: str | None
     requested_at: datetime
@@ -288,6 +289,7 @@ def _change_out(item: ChangeItem) -> ChangeRequestOut:
         item.person_name,
         item.field,
         item.old_value,
+        item.current_value,
         item.requested_value,
         item.holder_last4,
         item.requested_at,

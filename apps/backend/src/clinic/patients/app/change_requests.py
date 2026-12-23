@@ -6,7 +6,11 @@ it against the request version they read, in one unit of work that writes the da
 version and keeps the old value as the audit row's before hash, and emits `person.updated` for duplicate
 matching to score the person again (E07-S05). A rejection changes nothing on the person. Both decisions write
 `family.member_updated`; the caregiver's family page stops showing the change as waiting. The queue shows
-only persons in the reviewer's reach.
+only persons in the reviewer's reach whose requester is still linked to them.
+
+Approval re-checks under the row locks (security review): the requester's family link must still be active,
+and the stored date must still be the one the caregiver asked against, else 409. Locks are taken in the order
+family link, person, request, the same as a caregiver's edit, so the two cannot deadlock.
 """
 
 from dataclasses import dataclass
@@ -15,7 +19,7 @@ from typing import Final, Literal
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 
 from clinic.db.models import Patient
 from clinic.identity.app.access import StaffPrincipal
@@ -23,7 +27,7 @@ from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.patients.app.chain_record import reached_groups, reaches_group
 from clinic.patients.app.family_edits import NEW_VALUE, OLD_VALUE, UPDATED
-from clinic.patients.infra.models import AccountHolder, PatientChangeRequest
+from clinic.patients.infra.models import AccountHolder, FamilyLink, PatientChangeRequest
 from clinic.shared.api.pagination import CursorPage, Cursors
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -39,6 +43,10 @@ type Decision = Literal["approved", "rejected"]
 
 DECIDED: Final = "This change was already decided."
 CHANGED_MEANWHILE: Final = "This change request was changed meanwhile. Please reload and try again."
+LINK_ENDED: Final = "The person who asked is no longer linked to this patient, so this cannot be approved."
+RECORD_CHANGED: Final = (
+    "The date of birth changed after this was asked. Check the record and reject this request."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +55,8 @@ class ChangeItem:
     person_id: UUID
     person_name: str
     field: str
-    old_value: date | None
+    old_value: date | None  # the stored date when the caregiver asked
+    current_value: date | None  # the stored date now
     requested_value: date
     holder_last4: str | None
     requested_at: datetime
@@ -71,10 +80,20 @@ class ChangeRequests:
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
             query = (
-                select(PatientChangeRequest, Patient.full_name, AccountHolder.phone_last4)
+                select(
+                    PatientChangeRequest, Patient.full_name, Patient.date_of_birth, AccountHolder.phone_last4
+                )
                 .join(Patient, Patient.id == PatientChangeRequest.patient_id)
                 .join(AccountHolder, AccountHolder.id == PatientChangeRequest.requested_by)
-                .where(PatientChangeRequest.status == "pending", Patient.deleted_at.is_(None))
+                .where(
+                    PatientChangeRequest.status == "pending",
+                    Patient.deleted_at.is_(None),
+                    exists().where(
+                        FamilyLink.account_holder_id == PatientChangeRequest.requested_by,
+                        FamilyLink.patient_id == PatientChangeRequest.patient_id,
+                        FamilyLink.status == "active",
+                    ),
+                )
                 .order_by(PatientChangeRequest.id)
                 .limit(limit + 1)
             )
@@ -84,7 +103,7 @@ class ChangeRequests:
             if cursor is not None:
                 query = query.where(PatientChangeRequest.id > self._cursors.decode(cursor))
             rows = (await session.execute(query)).all()
-        items = [_item(keys, row[0], row[1], row[2]) for row in rows]
+        items = [_item(keys, row[0], row[1], row[2], row[3]) for row in rows]
         return self._cursors.page(items, limit, [item.request_id for item in items])
 
     async def decide(
@@ -101,25 +120,48 @@ class ChangeRequests:
         keys = await self._crypto.keys(current_tenant())
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             session = uow.session
-            request = await session.scalar(
-                select(PatientChangeRequest).where(PatientChangeRequest.id == request_id).with_for_update()
-            )
-            if request is None:
+            asked = (
+                await session.execute(
+                    select(PatientChangeRequest.patient_id, PatientChangeRequest.requested_by).where(
+                        PatientChangeRequest.id == request_id
+                    )
+                )
+            ).first()
+            if asked is None:
                 raise NotFound()
+            linked = await session.scalar(
+                select(FamilyLink.id)
+                .where(
+                    FamilyLink.account_holder_id == asked.requested_by,
+                    FamilyLink.patient_id == asked.patient_id,
+                    FamilyLink.status == "active",
+                )
+                .with_for_update(read=True)  # a removal waits until this decision commits
+            )
             person = await session.scalar(
                 select(Patient)
-                .where(Patient.id == request.patient_id, Patient.deleted_at.is_(None))
+                .where(Patient.id == asked.patient_id, Patient.deleted_at.is_(None))
                 .with_for_update()
             )
             if person is None or not await reaches_group(
                 session, reach, person.record_group, Permission.PATIENTS_IDENTITY_DECIDE
             ):
                 raise NotFound()
-            if request.version != expected_version:
+            request = await session.scalar(
+                select(PatientChangeRequest).where(PatientChangeRequest.id == request_id).with_for_update()
+            )
+            if request is None:
+                raise NotFound()
+            if request.version != expected_version or request.requested_by != asked.requested_by:
                 raise PreconditionFailed(CHANGED_MEANWHILE)
             if request.status != "pending":
                 raise Conflict(DECIDED, reason="already_decided")
             requested = date.fromisoformat(keys.open_text(NEW_VALUE, request.id, request.new_value_ct))
+            if decision == "approved":
+                if linked is None:
+                    raise Conflict(LINK_ENDED, reason="link_ended")
+                if _old_value(keys, request) != person.date_of_birth:
+                    raise Conflict(RECORD_CHANGED, reason="record_changed")
             before = {
                 "date_of_birth": None if person.date_of_birth is None else person.date_of_birth.isoformat()
             }
@@ -171,19 +213,30 @@ class ChangeRequests:
             holder_last4 = await session.scalar(
                 select(AccountHolder.phone_last4).where(AccountHolder.id == request.requested_by)
             )
-            return _item(keys, request, person.full_name, holder_last4)
+            now = requested if decision == "approved" else person.date_of_birth
+            return _item(keys, request, person.full_name, now, holder_last4)
 
 
-def _item(keys: TenantKeys, request: PatientChangeRequest, name: str | None, last4: str | None) -> ChangeItem:
-    old = (
-        None if request.old_value_ct is None else keys.open_text(OLD_VALUE, request.id, request.old_value_ct)
-    )
+def _old_value(keys: TenantKeys, request: PatientChangeRequest) -> date | None:
+    if request.old_value_ct is None:
+        return None
+    return date.fromisoformat(keys.open_text(OLD_VALUE, request.id, request.old_value_ct))
+
+
+def _item(
+    keys: TenantKeys,
+    request: PatientChangeRequest,
+    name: str | None,
+    current: date | None,
+    last4: str | None,
+) -> ChangeItem:
     return ChangeItem(
         request.id,
         request.patient_id,
         name or "",
         request.field,
-        None if old is None else date.fromisoformat(old),
+        _old_value(keys, request),
+        current,
         date.fromisoformat(keys.open_text(NEW_VALUE, request.id, request.new_value_ct)),
         last4,
         request.created_at,

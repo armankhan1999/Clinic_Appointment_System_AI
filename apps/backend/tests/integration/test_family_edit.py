@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 from clinic.db.models import Patient
+from clinic.patients.app.family_edits import DESK_CORRECTED, LINK_ENDED
 from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
 
 from .api_harness import login
@@ -54,6 +55,16 @@ async def family_of_three(
     return csrf, today, {m["full_name"]: m for m in family["members"]}
 
 
+async def ask_birth_date(clinic: Clinic, csrf: dict[str, str], person_id: str, born: str) -> str:
+    """A new date of birth, confirmed by the code sent to the holder; answers the change request id."""
+    member = f"{FAMILY}/{person_id}"
+    asked = await outside(clinic.phone.patch(member, json={"date_of_birth": born}, headers=csrf))
+    code = {"challenge_id": asked.json()["code_sent"]["challenge_id"], "code": clinic.sender.last_code()}
+    saved = await outside(clinic.phone.patch(member, json={"date_of_birth": born, **code}, headers=csrf))
+    assert saved.status_code == 200, saved.text
+    return str(saved.json()["review"]["change_request_id"])
+
+
 async def test_a_member_leaves_the_number_but_not_while_a_visit_is_ahead(
     clinic: Clinic, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -74,6 +85,7 @@ async def test_a_member_leaves_the_number_but_not_while_a_visit_is_ahead(
     assert kept.json()["doctor_name"] == "Dr. Meera Iyer"
 
     # AC1: the link ends with a timestamp, the person record stays, the member leaves the picker.
+    waiting = await ask_birth_date(clinic, csrf, kamla["person_id"], "1956-01-01")
     gone = await outside(clinic.phone.delete(f"{FAMILY}/{kamla['link_id']}", headers=csrf))
     assert gone.status_code == 204, gone.text
     again = await outside(clinic.phone.delete(f"{FAMILY}/{kamla['link_id']}", headers=csrf))
@@ -84,6 +96,10 @@ async def test_a_member_leaves_the_number_but_not_while_a_visit_is_ahead(
         id=kamla["link_id"],
     )
     assert tuple(link) == ("revoked", True, True)
+    [closed] = await clinic.rows(
+        "select status, reason from patient_change_requests where id = :id", id=waiting
+    )
+    assert tuple(closed) == ("rejected", LINK_ENDED), "security review: an unlinked holder's request closes"
     listed = (await outside(clinic.phone.get(FAMILY))).json()["members"]
     assert {m["full_name"] for m in listed} == {"Asha Verma", "Rohan Verma"}
     self_link = await outside(clinic.phone.delete(f"{FAMILY}/{asha['link_id']}", headers=csrf))
@@ -100,6 +116,7 @@ async def test_a_member_leaves_the_number_but_not_while_a_visit_is_ahead(
     desk = await login(clinic.desk, "desk")
     refused = await outside(clinic.desk.delete(f"/api/v1/family-links/{rohan['link_id']}", headers=desk))
     assert refused.status_code == 403
+    assert (await outside(clinic.desk.get(QUEUE))).json()["items"] == [], "nothing of an ended link waits"
     admin = await login(clinic.admin, "admin")
     blocked = await outside(clinic.admin.delete(f"/api/v1/family-links/{rohan['link_id']}", headers=admin))
     assert (blocked.status_code, blocked.json()["reason"]) == (409, "visit_ahead")
@@ -109,7 +126,8 @@ async def test_a_member_leaves_the_number_but_not_while_a_visit_is_ahead(
         "select entity_id, before_hash is not null as b, after_hash is not null as a, "
         "args_json::text as args from audit_log where action = 'family.member_updated' order by id"
     )
-    assert [(r.entity_id, r.b, r.a) for r in audit] == [(kamla["link_id"], True, True)]
+    assert [(r.entity_id, r.b, r.a) for r in audit] == [(kamla["link_id"], True, True)] * 2
+    assert f'"closed_change_requests": ["{waiting}"]' in audit[1].args
 
 
 async def test_a_new_date_of_birth_needs_the_holders_code_and_the_front_desks_approval(
@@ -217,6 +235,35 @@ async def test_a_new_date_of_birth_needs_the_holders_code_and_the_front_desks_ap
         "order by id"
     )
     assert [e.source for e in events] == ["patient_web", "change_request", "desk"]
+
+    # Security review: approval re-checks the stored date, and a desk correction closes what waits on it.
+    later = (date.fromisoformat(new_birth) - timedelta(days=30)).isoformat()
+    second = await ask_birth_date(clinic, csrf, kamla["person_id"], later)
+    [moved] = await clinic.rows(  # changed outside this flow, as a hospital system could
+        "update patients set date_of_birth = date_of_birth - 1 where id = :id returning date_of_birth",
+        id=kamla["person_id"],
+    )
+    queue = await outside(clinic.desk.get(QUEUE))
+    [item] = queue.json()["items"]
+    assert (item["old_value"], item["current_value"]) == (new_birth, moved.date_of_birth.isoformat())
+    outdated = await outside(
+        clinic.desk.post(
+            f"{QUEUE}/{second}/approve", headers={**desk, "If-Match": queue.json()["etags"][second]}
+        )
+    )
+    assert (outdated.status_code, outdated.json()["reason"]) == (409, "record_changed")
+    current = await outside(clinic.desk.get(person))
+    corrected = await outside(
+        clinic.desk.patch(
+            person, json={"date_of_birth": later}, headers={**desk, "If-Match": current.headers["ETag"]}
+        )
+    )
+    assert corrected.status_code == 200, corrected.text
+    [closed] = await clinic.rows(
+        "select status, reason from patient_change_requests where id = :id", id=second
+    )
+    assert tuple(closed) == ("rejected", DESK_CORRECTED)
+    assert (await outside(clinic.desk.get(QUEUE))).json()["items"] == []
 
 
 async def test_nothing_changes_when_neither_channel_sends_the_code(clinic: Clinic) -> None:

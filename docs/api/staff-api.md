@@ -172,6 +172,19 @@ sender and a registered DLT template.
 | `POST /persons/search` | `patients.search` for the whole hospital | `{ mobile, branch_id? }`; the number only in the body | `{ families, unlinked, records_not_shared }`. With `branch_id`, only that branch's record group is searched; when the number has a record only in another group, `families` and `unlinked` are empty and `records_not_shared` is `true` (the screen's "Records not shared" notice). A branch of another tenant or an unknown one → `404` | E01-S07-AC2, AC5 |
 | `GET /persons/{person_id}?before=` | `patients.read` | `before`: the `next_before` of the newer page, a day `YYYY-MM-DD` (a time is refused with `422`) | `{ person_id, full_name, date_of_birth, sex, phone_last4, preferred_locale, appointments: [{ branch_id, branch_name, date, department_name, full, appointment_id, ref, start_time, status, doctor_name, consult_mode }], next_before }`, newest first, about 50 a page; a page ends at a whole day of the hospital's calendar and `next_before` is that day, so paging never reveals the time of a minimised row. At a branch or department the caller's `appointments.read` does not reach, `full` is `false` and only branch, date and department are set; each such branch shown writes audit `patient.cross_branch_viewed` (viewer, branch, patient). Hospital-wide roles such as the call centre see every row in full | E01-S07-AC3, AC4 |
 
+Corrections and date-of-birth reviews (E06-S08), each person scoped by the caller's record-group reach (`404`
+outside it):
+
+| Method & path | Permission | Request | Response |
+|---|---|---|---|
+| `PATCH /persons/{person_id}` | `patients.identity.decide` (Registration desk, Front-desk executive) | `If-Match` from `GET /persons/{person_id}`; any of `{ full_name, date_of_birth, sex }` | the person with a new `ETag`; `412` on a stale version. A new date of birth closes waiting requests for it as rejected |
+| `DELETE /family-links/{link_id}` | `patients.family.manage` (Registration desk, branch admin) | | `204`; `409 CONFLICT` `visit_ahead` naming the visit, as in the patient API |
+| `GET /patient-change-requests?status=pending&cursor=` | `patients.identity.decide` | | `{ items: [{ change_request_id, person_id, person_name, field, old_value, current_value, requested_value, holder_phone_last4, requested_at, status }], next_cursor, etags }`, oldest first; only requests whose requester is still linked |
+| `POST /patient-change-requests/{id}/approve` | `patients.identity.decide` | `If-Match`: `etags[id]` | the request (`approved`) with a new `ETag`; the stored date changes now and `person.updated` is emitted. `412` stale; `409` `already_decided`, `link_ended` (the requester was unlinked) or `record_changed` (`current_value` is no longer `old_value`: reject it) |
+| `POST /patient-change-requests/{id}/reject` | `patients.identity.decide` | `If-Match`; `{ reason }` (1 to 300) | the request (`rejected`); nothing changes on the person |
+
+Not yet: telling the account holder about a decision; it needs a channels message purpose.
+
 Record groups: one phone number is one record within a tenant and a record group
 (`ux_account_holders_tenant_phone`). The hospital setting `share_patient_record_across_branches` (default `false`)
 decides the group of a branch: off, each legal entity (`branches.legal_entity_code`) is its own group; on, the whole

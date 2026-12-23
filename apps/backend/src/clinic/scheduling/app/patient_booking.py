@@ -3,10 +3,11 @@ GET /availability and POST /appointments).
 
 The doctor comes from the published directory by the slug of their page, the person from the signed-in
 holder's family by the picker's id (`FamilyLinks.bound`: a person this holder may not book for is 404 and
-logged as `security.idor_attempt`, E06-S03-AC5), and the times from `Availability` for patients, so a branch
-with patient channels paused offers nothing. Choosing a time places a booking hold for the signed-in holder
-(`SlotHolds`, 5 minutes, a countdown in server time), so the Confirm step cannot lose the slot to someone
-else; a time taken meanwhile answers SLOT_TAKEN with the next free ones (E01-S08-AC4). `Booking.book`
+logged as `security.idor_attempt`, E06-S03-AC5; `Booking.book` checks the link again, share-locked, in its own
+transaction, so a removal in between stops the booking), and the times from `Availability` for patients, so a
+branch with patient channels paused offers nothing. Choosing a time places a booking hold for the signed-in
+holder (`SlotHolds`, 5 minutes, a countdown in server time), so the Confirm step cannot lose the slot to
+someone else; a time taken meanwhile answers SLOT_TAKEN with the next free ones (E01-S08-AC4). `Booking.book`
 converts the holder's hold and re-reads the calendar in its own transaction behind the database's slot guard,
 so nothing is booked twice and a lapsed hold answers HOLD_EXPIRED.
 """
@@ -110,6 +111,7 @@ class PatientBooking:
                 channel="web",
                 booked_by_account_holder_id=holder_id,
                 hold=HoldClaim(hold_id, Holder(holder_id)),
+                family=self._family,
                 ip=client.ip,
                 user_agent=client.user_agent,
             ),

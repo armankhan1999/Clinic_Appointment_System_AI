@@ -83,6 +83,32 @@ body is `409 IDEMPOTENCY_CONFLICT`.
 | `409 LIMIT_REACHED` | the person's limits, counted per person: `reason` `max_upcoming` or `same_doctor_same_day` |
 | `503 HIS_UNAVAILABLE` | the branch's hospital system masters its slots and does not answer |
 
-Not yet: the LLD's slot hold (`POST /slot-holds`, a countdown while the patient confirms) comes with the
-widget's booking (E03-S07-T01). Without it the Confirm can lose a race, never double-book: the database's slot
-guard settles it and the answer is `SLOT_TAKEN`.
+`hold_id` (from `POST /slot-holds`) is required: the booking converts that hold. A used or lapsed hold is
+`409 HOLD_EXPIRED`. The family link is checked again inside the booking's transaction, so a person removed
+meanwhile is `404 NOT_FOUND` and nothing is booked.
+
+## `POST /slot-holds` and `DELETE /slot-holds/{hold_id}`
+
+Signed-in holder, `X-CSRF-Token`, `Idempotency-Key` on the POST, rate class P (E03-S07-T01). Body
+`{ "doctor": slug, "branch_id": uuid, "start": instant }` holds the time for 5 minutes for this holder:
+`201 { hold_id, doctor_name, slot, expires_at, server_time }`; count down with `expires_at - server_time`, not
+the phone's clock. A holder keeps one time: a new hold lets go of the previous one, and a second hold racing it
+is `409 CONFLICT` reason `hold_exists`. A time held or booked by someone else is `409 SLOT_TAKEN` with
+`alternatives[]`. `DELETE` lets the time go (`204`); another holder's hold is `404`.
+
+## `PATCH /family/{person_id}` and `DELETE /family/{link_id}`
+
+Signed-in holder, `X-CSRF-Token`, `Idempotency-Key` on the PATCH, rate class P (E06-S08).
+
+PATCH body: any of `{ full_name, date_of_birth, sex }`; a field left out keeps its value. Name and sex change at
+once. A new `date_of_birth` is saved in two calls: the first answers `200 { member, code_sent: { challenge_id,
+destination_last4 }, review: null }` and changes nothing, after a code goes to the holder's own number; the
+second, with `challenge_id` and the 6-digit `code`, answers `review: { change_request_id, date_of_birth }`: the
+date waits for the front desk (`member.date_of_birth_waiting` is `true`) and the stored one stays until a
+Registration desk or Front-desk executive approves it. A wrong code is `400 OTP_INVALID`; if neither WhatsApp nor
+SMS sends the code, `503 PROVIDER_UNAVAILABLE` and nothing is recorded.
+
+DELETE ends the link (`204`, again `204`); the person's hospital record stays. `409 CONFLICT` with reason
+`visit_ahead` names the visit still ahead (`appointment_id`, `appointment_ref`, `start`, `doctor_name`,
+`time_zone`); reason `self_link` for the holder's own link. Another number's person or link is `404` and
+audited as `security.idor_attempt`. Ending a link closes that holder's waiting date-of-birth requests.

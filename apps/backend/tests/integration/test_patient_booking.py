@@ -10,10 +10,13 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.routing import Mount
 
+from clinic.api.patient_app import PATIENT_API_PATH
 from clinic.config import Settings
 from clinic.db.models import Doctor, StaffUser
 from clinic.org.infra.models import BranchDepartment, Department, DoctorBranch, DoctorDepartment
@@ -267,3 +270,55 @@ async def test_one_holder_keeps_one_time_even_when_their_holds_race(
             "where kind = 'booking' and status = 'active' returning id"
         )
     assert constraint_name(refused.value) == "ux_slot_holds_booking_holder"
+
+
+async def test_a_removal_between_the_pickers_check_and_the_insert_stops_the_booking(
+    clinic: Clinic, session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Security review (E06-S08): the booking checks the family link again, share-locked, in its own
+    transaction, so a removal that commits after the picker's check books nothing."""
+    await add_doctors(session_factory)
+    csrf = await clinic.sign_in(fictional_phone())
+    added = await clinic.add(
+        csrf, full_name="Asha Verma", date_of_birth="1985-02-14", sex="female", relationship="self",
+        notice_version_id=clinic.notices["consent_text"],
+    )  # fmt: skip
+    assert added.status_code == 201, added.text
+    asha = added.json()["person_id"]
+    times = await outside(clinic.phone.get(AVAILABILITY, params={"doctor": "dr-kavya-rao"}))
+    first = times.json()["slots"][0]
+    chosen = {"doctor": "dr-kavya-rao", "branch_id": first["branch_id"], "start": first["start"]}
+    held = await outside(
+        clinic.phone.post(HOLDS, json=chosen, headers={**csrf, "Idempotency-Key": "toctou-hold-0001"})
+    )
+    assert held.status_code == 201, held.text
+
+    mounted = next(r.app for r in clinic.app.routes if isinstance(r, Mount) and r.path == PATIENT_API_PATH)
+    assert isinstance(mounted, FastAPI)
+    directory = mounted.state.directory
+    looked_up = directory.published_doctor
+
+    async def removed_meanwhile(slug: str) -> tuple[uuid.UUID, str]:
+        found: tuple[uuid.UUID, str] = await looked_up(slug)
+        await clinic.rows(  # the desk ends the link after the picker's check, before the booking's insert
+            "update family_links set status = 'revoked', revoked_at = now() "
+            "where patient_id = :p returning id",
+            p=asha,
+        )
+        return found
+
+    monkeypatch.setattr(directory, "published_doctor", removed_meanwhile)
+    booked = await outside(
+        clinic.phone.post(
+            APPOINTMENTS,
+            json={**chosen, "person_id": asha, "hold_id": held.json()["hold_id"]},
+            headers={**csrf, "Idempotency-Key": "toctou-booking-0001"},
+        )
+    )
+    assert (booked.status_code, booked.json()["code"]) == (404, "NOT_FOUND"), booked.text
+    assert not await clinic.rows("select 1 from appointments where patient_id = :p", p=asha)
+    idor = await clinic.rows(
+        "select entity_id, args_json ->> 'operation' as operation from audit_log "
+        "where action = 'security.idor_attempt'"
+    )
+    assert [tuple(r) for r in idor] == [(asha, "book")]
