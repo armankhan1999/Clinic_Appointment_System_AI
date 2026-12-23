@@ -3349,10 +3349,10 @@
    "note": "get_fee from FeeMaster; passages never ground amounts or times; test booking quotes the preparation item with its source and hands off (unit tests test_price_sources.py, test_knowledge_answers.py)"
   },
   "E10-S04-T03": {
-   "status": "review",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "7bc10f6",
-   "note": "Built with unit tests; integration test on set h pending (retrieval SQL, answer approval)"
+   "commit": "53bff47",
+   "note": "tests/integration/knowledge/test_retrieval.py passed on set h (two tenants, vector+text, approved-only); fixed unqualified schema in the text SQL"
   },
   "E10-S12-T03": {
    "status": "done",
@@ -3529,10 +3529,10 @@
    "note": "Valkey is not set up (decision D-69, local adapters); per-thread serialisation waits for it"
   },
   "P6-S02-T02": {
-   "status": "blocked",
+   "status": "done",
    "date": "23 Dec 2026",
-   "commit": "",
-   "note": "Needs Import Linter, a new dev dependency outside the approved list: waiting for the user's approval"
+   "commit": "44195b9",
+   "note": "Import Linter 2.18 (D-88): google-sdk, shared-kernel, pure-domain contracts kept; tests/unit/test_module_boundaries.py passed (leak module breaks it); CI step added"
   },
   "E10-S01-T09": {
    "status": "deferred",
@@ -5973,6 +5973,33 @@
    "status": "review",
    "commit": "ff1c95f",
    "note": "Runbook section written; the alarm itself waits for E10-S03-T04 (cloud monitoring, deferred)"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "E10-S04-T03"
+   ],
+   "status": "done",
+   "commit": "53bff47",
+   "note": "tests/integration/knowledge/test_retrieval.py passed on set h (two tenants, vector+text, approved-only); fixed unqualified schema in the text SQL"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T02"
+   ],
+   "status": "done",
+   "commit": "PENDING",
+   "note": "x"
+  },
+  {
+   "date": "23 Dec 2026",
+   "tasks": [
+    "P6-S02-T02"
+   ],
+   "status": "done",
+   "commit": "44195b9",
+   "note": "Import Linter 2.18 (D-88): google-sdk, shared-kernel, pure-domain contracts kept; tests/unit/test_module_boundaries.py passed (leak module breaks it); CI step added"
   }
  ]
 }
