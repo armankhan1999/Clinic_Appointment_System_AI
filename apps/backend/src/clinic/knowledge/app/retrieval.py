@@ -107,6 +107,12 @@ LIMIT :top_k
 )
 
 
+SEARCH_SETTINGS: Final = text(
+    "SELECT set_config('search_path', CAST(:schema AS text), true), "
+    "set_config('hnsw.iterative_scan', 'relaxed_order', true)"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Passage:
     id: uuid.UUID
@@ -133,6 +139,11 @@ def query_terms(question: str) -> str:
     return " | ".join(words[:MAX_QUERY_TERMS])
 
 
+def _schema(session: AsyncSession) -> str:
+    """The tenant schema the session's engine maps tables to."""
+    return str(session.get_bind().get_execution_options()["schema_translate_map"][None])
+
+
 def _vector_literal(vector: Sequence[float] | None) -> str | None:
     return None if vector is None else "[" + ",".join(f"{x:.6f}" for x in vector) + "]"
 
@@ -156,7 +167,9 @@ class KnowledgeSearch:
         tenant = current_tenant().tenant_id
         params = {"tenant": tenant, "terms": terms, "top_k": TOP_K, "rrf_k": RRF_K}
         async with tenant_session(self._sessions) as session:
-            await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+            # The queries are text, which the schema map does not reach: name the tenant schema for this
+            # transaction only (the ORM's statements stay schema-qualified).
+            await session.execute(SEARCH_SETTINGS, {"schema": _schema(session)})
             chunks = (await session.execute(CHUNKS_SQL, {**params, "vector": _vector_literal(vector)})).all()
             answers = (
                 (await session.execute(ANSWERS_SQL, {**params, "locale": locale})).all() if terms else []
