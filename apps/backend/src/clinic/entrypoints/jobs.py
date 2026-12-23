@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from datetime import time
 from typing import Final
 
+from clinic.assistant.app.retention import prune_checkpoints
 from clinic.channels.app.delivery import release_held
 from clinic.channels.app.escalation import EmergencyEscalation
 from clinic.channels.app.inbox import HandoffSla
@@ -40,6 +41,8 @@ def release_jobs(timers: Timers) -> tuple[Job, ...]:
         Job("consumed_events.purge", Daily(time(2, 10)), "compliance", purge_consumed, role="maintenance"),
         Job("timers.purge", Daily(time(2, 20)), "compliance", purge_ended, role="maintenance"),
         Job("job_runs.purge", Daily(time(2, 30)), "compliance", OnPlatform(purge_runs), role="maintenance"),
+        # Assistant checkpoints older than 30 days (E10-S08-T05, HLD RET-AI).
+        Job("checkpoints.prune", Daily(time(2, 40)), "compliance", prune_checkpoints, role="maintenance"),
         timers.job,
     )
 
