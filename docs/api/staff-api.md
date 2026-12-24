@@ -316,6 +316,7 @@ Gateway tokens and webhook secrets never leave the server.
 | `GET /payment-rules`, `PUT /payment-rules` | `payments.rules.read`, `payments.rules.manage` | Hold 15-30 minutes, refund tiers, fallback, counter QR expiry, pay-to-confirm per branch department; `If-Match` on PUT; pay-to-confirm on an emergency department is `422 EMERGENCY_NOT_GATED` |
 | `POST /payment-intents` | `payments.collect` | `{appointment_id}`, `Idempotency-Key`; see below |
 | `GET /payment-intents`, `GET /payment-intents/{id}` | `payments.read` | `status` `open`, `paid`, `closed` or `all`, cursor pages; the detail has its payments and refunds and an `ETag` |
+| `GET /payment-intents/{id}/events` | `payments.read` | Server-sent events: `payment.status_changed` with `{intent_id, version}` when the request changes, a ping every 15 s, closed after 5 minutes; 404 before the stream for another branch's request. The counter screen polls every 5 s when the stream is down |
 | `POST /payment-intents/{id}/links` | `payments.collect` | Send the link again; `Idempotency-Key` |
 | `POST /payment-intents/{id}/cancel` | `payments.collect` | Ends an open request and cancels its link at the gateway |
 | `POST /counter-qr` | `payments.counter` | Single-use UPI QR for the visit's fee; `Idempotency-Key` |

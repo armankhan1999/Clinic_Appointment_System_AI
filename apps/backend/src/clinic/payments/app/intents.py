@@ -300,6 +300,14 @@ class Intents:
             views = [await _view(uow.session, row) for row in rows]
             return self._cursors.page(views, limit, [row.id for row in rows])
 
+    async def version_of(self, principal: StaffPrincipal, intent_id: uuid.UUID) -> int:
+        """The intent's version, which every status change bumps, for the counter's live stream (E19-S05-T03);
+        404 outside the caller's reach."""
+        await self._entitlements.require(FEATURE)
+        reach = principal.access.authorize(Permission.PAYMENTS_READ)
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            return (await _intent_within(uow.session, intent_id, reach)).version
+
     async def detail(self, principal: StaffPrincipal, intent_id: uuid.UUID) -> IntentDetail:
         await self._entitlements.require(FEATURE)
         reach = principal.access.authorize(Permission.PAYMENTS_READ)

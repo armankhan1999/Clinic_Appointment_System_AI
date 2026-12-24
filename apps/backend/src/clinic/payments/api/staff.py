@@ -9,14 +9,18 @@ The OAuth callback is a browser redirect: it never answers with a problem, only 
 payments settings page carrying the outcome (`connected`, `failed` or `try_again`).
 """
 
+import asyncio
+import json
 import unicodedata
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Final, Literal
 
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import Field, SecretStr, field_validator
 
 from clinic.identity.api.deps import requires
@@ -37,6 +41,10 @@ from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.pagination import CursorQuery
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
+from clinic.shared.observability import safe_exception_fields
+from clinic.shared.tenancy import current_tenant, tenant_scope
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["payments"], route_class=StrictRoute)
 
@@ -47,6 +55,12 @@ REASON_CODE: Final = r"^[a-z0-9_]{1,40}$"
 HIS_RECEIPT: Final = r"^[A-Za-z0-9][A-Za-z0-9/._-]{0,99}$"
 # OAuth parameters as the gateway sends them: URL-safe text, bounded.
 OAUTH_VALUE: Final = r"^[A-Za-z0-9._~-]{1,512}$"
+# The counter's live status stream (E19-S05-T03): how often it looks, how often it says it is alive, and how
+# long one stream lasts before the browser reconnects with its cookie (a lost permission stops it then).
+STATUS_POLL_S: Final = 2.0
+STATUS_PING_S: Final = 15.0
+STATUS_STREAM_S: Final = 300.0
+STATUS_EVENT: Final = "payment.status_changed"
 
 GatewayManager = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_GATEWAYS_MANAGE)]
 RulesReader = Annotated[StaffPrincipal, requires(Permission.PAYMENTS_RULES_READ)]
@@ -223,6 +237,46 @@ async def intent_detail(
     detail = await payments.intents.detail(principal, intent_id)
     response.headers["ETag"] = etag(detail.intent.version)
     return detail
+
+
+@router.get("/payment-intents/{intent_id}/events", response_class=StreamingResponse)
+@endpoint(auth="staff", entitlement=FEATURE, idempotency="none", rate_limit="R", activity=False)
+async def intent_events(
+    intent_id: uuid.UUID, request: Request, principal: PaymentReader, payments: Payments
+) -> StreamingResponse:
+    """`event: payment.status_changed` with the intent's id and version whenever it changes (backend LLD 8.6);
+    the counter then reads the intent through the REST API. Outside the caller's reach it is 404 before any
+    stream starts. The counter polls every 5 s whenever the stream is down."""
+    ctx = current_tenant()
+    first = await payments.intents.version_of(principal, intent_id)
+
+    async def stream() -> AsyncIterator[str]:
+        yield "retry: 5000\n\n"
+        loop = asyncio.get_running_loop()
+        started = pinged = loop.time()
+        seen: int | None = None
+        current = first
+        while loop.time() - started < STATUS_STREAM_S and not await request.is_disconnected():
+            if current != seen:
+                data = json.dumps({"intent_id": str(intent_id), "version": current})
+                yield f"event: {STATUS_EVENT}\ndata: {data}\n\n"
+                seen, pinged = current, loop.time()
+            elif loop.time() - pinged >= STATUS_PING_S:
+                yield ": ping\n\n"
+                pinged = loop.time()
+            await asyncio.sleep(STATUS_POLL_S)
+            try:
+                with tenant_scope(ctx):
+                    current = await payments.intents.version_of(principal, intent_id)
+            except Exception as exc:  # the browser reconnects; the counter polls meanwhile
+                log.warning("payment_status_stream_failed", **safe_exception_fields(exc))
+                return
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/payment-intents/{intent_id}/links")

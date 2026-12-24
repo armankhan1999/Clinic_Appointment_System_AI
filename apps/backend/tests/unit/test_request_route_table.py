@@ -357,6 +357,7 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/payment-intents",
     "GET /api/v1/payment-intents",
     "GET /api/v1/payment-intents/{intent_id}",
+    "GET /api/v1/payment-intents/{intent_id}/events",
     "POST /api/v1/payment-intents/{intent_id}/links",
     "POST /api/v1/payment-intents/{intent_id}/cancel",
     "POST /api/v1/counter-qr",
