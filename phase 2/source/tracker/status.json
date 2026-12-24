@@ -4142,9 +4142,9 @@
   },
   "E19-S09-T03": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "d80fdce",
-   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+   "date": "24 Dec 2026",
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec (payments.spec.ts, 8 passed): read-only rules for a clinic admin; editing needs a finance-admin E2E account"
   },
   "E19-S09-T04": {
    "status": "review",
@@ -4154,9 +4154,9 @@
   },
   "E19-S07-T03": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "d80fdce",
-   "note": "Screens built; lint, tsc, vitest pass; browser pass waits for the routes to be mounted and the dev DB migration"
+   "date": "24 Dec 2026",
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec: front desk sees the finance-only note on Refunds; the list and approval need a finance E2E account"
   },
   "E19-S07-T04": {
    "status": "review",
@@ -4191,8 +4191,8 @@
   "E19-S05-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "c536dde",
-   "note": "Counter screen built; lint, tsc, vitest pass; browser pass waits for the dev DB migration (tenant at 0006)"
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec: counter refused to admin and front desk with no request; the QR flow needs a cashier E2E account and a connected gateway (Razorpay partner account)"
   },
   "E19-S05-T03": {
    "status": "review",
@@ -9428,6 +9428,33 @@
    "status": "review",
    "commit": "28bc8e2",
    "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S09-T03"
+   ],
+   "status": "review",
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec (payments.spec.ts, 8 passed): read-only rules for a clinic admin; editing needs a finance-admin E2E account"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T04"
+   ],
+   "status": "review",
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec: counter refused to admin and front desk with no request; the QR flow needs a cashier E2E account and a connected gateway (Razorpay partner account)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S07-T03"
+   ],
+   "status": "review",
+   "commit": "97d0d1c",
+   "note": "Browser pass 24 Dec: front desk sees the finance-only note on Refunds; the list and approval need a finance E2E account"
   }
  ]
 }
