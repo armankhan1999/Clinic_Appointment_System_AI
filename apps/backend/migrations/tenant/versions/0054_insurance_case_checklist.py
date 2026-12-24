@@ -33,8 +33,14 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 PHASE = "expand"
 
-DEFAULT_DOC = """'{"schema_version": 1}'::jsonb"""
 COUNTERS = (("estimate", "EST"), ("insurance_case", "INS"))
+ADD_COLUMN = (
+    "ALTER TABLE insurance_cases ADD COLUMN IF NOT EXISTS checklist_doc jsonb NOT NULL "
+    """DEFAULT '{"schema_version": 1}'::jsonb"""
+)
+COPIED = """checklist_doc <> '{"schema_version": 1}'::jsonb"""
+USED = "counter IN ('estimate', 'insurance_case') AND next_value > 1"
+UNUSED = "DELETE FROM tenant_counters WHERE counter IN ('estimate', 'insurance_case') AND next_value = 1"
 CHECKS = {
     "ck_insurance_cases_checklist_doc": (
         "insurance_cases",
@@ -47,11 +53,7 @@ def upgrade() -> None:
     where = target()
     with step_by_step(op.get_context(), where.schema, "upgrade", "0053", revision):
         steps = Steps(revision, "upgrade", where)
-        steps.run(
-            "added insurance_cases.checklist_doc",
-            "ALTER TABLE insurance_cases ADD COLUMN IF NOT EXISTS checklist_doc jsonb NOT NULL "
-            f"DEFAULT {DEFAULT_DOC}",
-        )
+        steps.run("added insurance_cases.checklist_doc", ADD_COLUMN)
         steps.add_checks(CHECKS)
     bind = op.get_bind()
     for tenant_id in tenant_ids(bind):
@@ -70,18 +72,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     where = target()
-    names = ", ".join(f"'{counter}'" for counter, _ in COUNTERS)
-    refuse_data_loss(
-        revision,
-        {
-            "insurance_cases": f"checklist_doc <> {DEFAULT_DOC}",
-            "tenant_counters": f"counter IN ({names}) AND next_value > 1",
-        },
-    )
+    refuse_data_loss(revision, {"insurance_cases": COPIED, "tenant_counters": USED})
     bind = op.get_bind()
     for tenant_id in tenant_ids(bind):
         with as_tenant(bind, tenant_id):
-            bind.execute(text(f"DELETE FROM tenant_counters WHERE counter IN ({names}) AND next_value = 1"))  # noqa: S608  # constant names
+            bind.execute(text(UNUSED))
     with step_by_step(op.get_context(), where.schema, "downgrade", revision, "0053"):
         steps = Steps(revision, "downgrade", where)
         steps.run(
