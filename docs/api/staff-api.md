@@ -367,6 +367,29 @@ Enabling pay-to-confirm for an emergency department through `PUT /payment-rules`
 The intent is committed before the gateway is called; the link is made after, with up to 3 attempts on the same
 reference. Only a verified capture marks it paid.
 
+### Estimates and cashless insurance (Phase 2, E20; plan feature `F20`)
+
+Every route checks its permission with the caller's branch reach: another branch's or tenant's case is `404`.
+Payer and case writes that create something take `Idempotency-Key`; payer and validity updates take `If-Match`.
+Policy and member numbers are stored encrypted and shown as their last 4 characters only.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `GET /payers` | `payers.read` | Every payer with its non-payable items, checklist, desk contact and `version` |
+| `POST /payers` | `payers.manage` | `{code, name, kind, status?, desk_contact?, non_payables?, checklist?}`, `Idempotency-Key`; a used code is `409` |
+| `PATCH /payers/{id}` | `payers.manage` | Any of the fields but `code`, `If-Match`; the lists apply to estimates and cases created after the save |
+| `GET /insurance-settings`, `PUT /insurance-settings` | `payers.read`, `payers.manage` | `{validity_days}` 1-90 (default 7), `If-Match` on PUT |
+| `GET /insurance-cases` | `insurance.manage` | `status` `open` or `all`, cursor pages; each case has its status and the pre-authorisation and final-approval clocks |
+| `POST /insurance-cases` | `insurance.manage` | `{patient_id, branch_id, payer_id, admission_ref?, policy_number?, member_id?, is_emergency?}`, `Idempotency-Key`; the patient must be live and in the branch's record group, otherwise `422` with `/patient_id` `not_found` whatever the reason; copies the payer's checklist |
+| `GET /insurance-cases/{id}` | `insurance.manage` | The case, its copied checklist and every step with server time, actor and source |
+| `POST /insurance-cases/{id}/events` | `insurance.manage` | `{event, outcome?, note?, corrects_event_id?, reason?}`, `Idempotency-Key`; the time is the server clock's, never the request's; a mistake is a `correction` with a reason that voids the step it names |
+| `GET /insurance-cases/{id}/timeline.pdf` | `insurance.manage` | The timeline with UTC and hospital-local times; audited as `insurance.timeline_export` |
+
+IRDAI clocks (E20-S06): `preauth_submitted` starts a 1-hour clock that the next `preauth_decided` stops;
+`final_auth_requested` starts a 3-hour clock that `final_approved` stops. A second request while one waits is
+`409`. When a clock runs out, the worker emails the insurance desk and finance managers of the branch (case number
+and branch only) and audits `insurance.irdai_alert`.
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 

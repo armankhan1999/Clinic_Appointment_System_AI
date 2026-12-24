@@ -20,3 +20,21 @@ default, so a damaged document never makes a patient pay more.
 
 Values outside these limits return `422` with the field that is wrong. The limits are in
 `apps/backend/src/clinic/payments/domain/rules.py`.
+
+## Insurance settings (F20, E20-S09)
+
+Changed on the Insurance settings page. Payers are rows of `payers` (`POST /api/v1/payers` and
+`PATCH /api/v1/payers/{id}`, `payers.manage`); the estimate validity is the `validity_days` value under the
+`estimates` key of `clinic_settings.settings_doc` (`PUT /api/v1/insurance-settings`, `payers.manage`, `If-Match`).
+
+| Setting | Where | Allowed | Default | Why |
+|---|---|---|---|---|
+| Payer | `payers` row: code, name, kind (`insurer`, `tpa`, `government_scheme`, `corporate`), status | code 1-40 of `a-z 0-9 _`, unique per hospital and never changed | none | An inactive payer is not offered on new estimates or cases; existing ones keep it. |
+| Non-payable items | `payers.non_payables_doc` | up to 200 items, each a code and a name of 1-120 visible characters | none | Shown on the estimate so the patient sees what the policy will not pay. |
+| Document checklist | `payers.checklist_doc` | up to 50 items, each with a required flag | none | Copied into the case when it opens (`insurance_cases.checklist_doc`, revision 0054): a later change applies only to cases opened after it. |
+| TPA desk contact | `payers.desk_contact` | a work phone or email, up to 254 characters | none | A work contact of the hospital or the payer, never a patient's. |
+| Estimate validity | `estimates.validity_days` | 1-90 days | 7 | A later change never moves the date on an estimate already issued. |
+
+Values outside these limits return `422` with a pointer to the wrong field, for example `/validity_days` or
+`/checklist/2/name`. Saving the same values again writes no audit row and keeps the version. The limits are in
+`apps/backend/src/clinic/estimates/domain/insurance.py`.
