@@ -57,6 +57,7 @@ from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.patients.app.claim_window import ClaimCompletion, ClaimNotices
 from clinic.patients.claim_jobs import ClaimJobs
 from clinic.payments.app.processing import PaymentProcessor
+from clinic.payments.app.receipts import Receipts
 from clinic.payments.jobs import PaymentJobs
 from clinic.payments.wiring import payment_services
 from clinic.shared.crypto import build_crypto
@@ -80,7 +81,7 @@ log = structlog.get_logger(__name__)
 INBOX_QUEUE: Final = "inbox-messaging"
 PAYMENTS_INBOX_QUEUE: Final = "inbox-payments"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE, PAYMENTS_INBOX_QUEUE, "notifications", AGENT_TURNS, "events")
+RELEASE_QUEUES: Final = (INBOX_QUEUE, PAYMENTS_INBOX_QUEUE, "notifications", AGENT_TURNS, "events", "render")
 
 
 def release_subscriptions(
@@ -142,6 +143,10 @@ def release_subscriptions(
         *channels.deliveries.subscriptions(),
         assistant.turns.subscription(),
         assistant.settings_changed.subscription(),
+        # PDF receipts of captured payments (E19-S06); they write no before or after state either.
+        Receipts(
+            LocalObjectStore.from_settings(settings), SqlAuditWriter(secrets.token_bytes(32))
+        ).subscription(),
     )
 
 
