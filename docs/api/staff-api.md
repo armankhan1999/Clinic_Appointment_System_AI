@@ -175,7 +175,7 @@ sender and a registered DLT template.
 | `POST /doctors/{id}/registration-check` | `profile.publish`; `If-Match` | `{ public_register }` | `Profile` with `registration_checked: true` | E09-S01-AC3 |
 | `POST /doctors/{id}/profile/bio-drafts` | `doctors.manage`; `Idempotency-Key` | — | `{ en, hi, label: "AI-generated draft" }`: at most 120 words each, from the profile's fields only; nothing is saved but the time it was issued (`doctors.bio_draft_issued_at`, revision 0045); the live bio and its label do not change. A second ungrounded draft → `409 CONFLICT` (reason `bio_draft_ungrounded`: write the bio yourself); AI off → `409 AI_DISABLED`; model failure or time-out → `503` "Draft not available, try again" | E09-S05-AC1, AC2, AC4 |
 
-A changed, non-empty bio saved after a draft was issued is marked AI-assisted in that edit, so the mark is versioned and published by a second person; clearing the bio keeps it, and only `bio_ai_assisted: false` removes it (an audited edit), so a bio written with AI help is never shown unlabelled
+A changed, non-empty bio saved after a draft was issued is marked AI-assisted in that edit, so the mark is versioned and published by a second person; clearing the bio keeps it, and only `bio_ai_assisted: false` removes it (an audited edit), from the text current then: any later changed bio is marked again, a publish included. `bio_ai_assisted: false` together with a changed bio after a draft is `409` `ai_label_with_new_bio`, and a removal shows in `Profile.bio_ai_unmarked_at` until someone else publishes, so a bio written with AI help is never shown unlabelled
 (`bio_ai_assisted` in `Profile`; patient pages show the label with an approved bio). Not yet: the Langfuse trace
 check of E09-S05-AC5.
 

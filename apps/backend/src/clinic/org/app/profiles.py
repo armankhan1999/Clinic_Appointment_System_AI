@@ -12,7 +12,10 @@ it labelled, recording only when it was issued (revision 0045): nothing a patien
 edits the text into the profile like any other field; a changed, non-empty bio saved after a draft was issued
 is marked AI-assisted in that edit, so the mark goes through the profile version and the second person's
 publish, who approves the bio (approver and time stored). Clearing the bio keeps the mark; only an explicit
-edit with `bio_ai_assisted` false removes it, audited like any edit. Patient pages show only an approved bio.
+edit with `bio_ai_assisted` false removes it, audited like any edit, and only from the text current then:
+the time of the last draft is kept across a removal and a publish, so any later changed bio is marked again
+(security review: else a removed label, a publish and the old draft pasted back would show it unlabelled).
+Patient pages show only an approved bio.
 
 The mark cannot be dropped in the edit that brings a new text after a draft (security review, 24 Dec 2026):
 the bio is set first, so a pasted draft is marked, and `bio_ai_assisted` false with a changed bio while a
@@ -124,9 +127,9 @@ def _set_bio(doctor: Doctor, value: object) -> None:
 
 
 def _unmark_bio(doctor: Doctor) -> None:
-    """The explicit removal of the AI-assisted mark: the drafts issued so far no longer bring it back."""
+    """The explicit removal of the AI-assisted mark from the current text only: the draft stays recorded, so
+    the next changed bio is marked again."""
     doctor.bio_ai_assisted = False
-    doctor.bio_draft_issued_at = None
 
 
 def _enterers(doctor: Doctor) -> list[UUID | None]:
@@ -250,7 +253,7 @@ class DoctorProfiles:
                 if changes.get("bio_ai_assisted") is False:
                     if doctor.bio != before["bio"] and doctor.bio_draft_issued_at is not None:
                         raise Conflict(AI_LABEL_WITH_NEW_BIO, reason="ai_label_with_new_bio")
-                    if doctor.bio_ai_assisted or doctor.bio_draft_issued_at is not None:
+                    if doctor.bio_ai_assisted:
                         _unmark_bio(doctor)
                         doctor.bio_ai_unmarked_at = self._clock()
                 if doctor.specialty is None:
@@ -570,7 +573,7 @@ def _facts(doctor: Doctor) -> dict[str, object]:
         "bio": doctor.bio,
         "bio_status": doctor.bio_status,
         "bio_ai_assisted": doctor.bio_ai_assisted,
-        "bio_draft_issued": doctor.bio_draft_issued_at is not None,  # so removing the mark is an edit
+        "bio_draft_issued": doctor.bio_draft_issued_at is not None,
     }
 
 

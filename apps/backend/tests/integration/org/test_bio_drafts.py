@@ -179,12 +179,8 @@ async def test_a_draft_marks_only_a_bio_saved_after_it_and_removing_the_mark_is_
     assert (removed.bio_ai_assisted, removed.version) == (False, cleared.version + 1)
     assert [entry.action for entry in audit.entries[edits:]] == ["doctor.profile_published"]
     rewritten = await profiles.change(editor, chain.rao, removed.version, {"bio": written}, ORIGIN)
-    assert rewritten.bio_ai_assisted is False, "drafts before the removal no longer bring the mark back"
-    await profiles.draft_bio(editor, chain.rao, ORIGIN)
-    again = await profiles.change(
-        editor, chain.rao, rewritten.version, {"bio": json.loads(GOOD)["en"]}, ORIGIN
-    )
-    assert again.bio_ai_assisted is True
+    # Security review: a removal covers only the text current then; the draft stays recorded.
+    assert rewritten.bio_ai_assisted is True, "a changed bio after a draft is marked again"
 
 
 async def test_a_draft_pasted_with_the_label_removed_is_refused_and_a_removal_is_shown_to_the_publisher(
@@ -222,3 +218,28 @@ async def test_a_draft_pasted_with_the_label_removed_is_refused_and_a_removal_is
         False,
         None,
     )
+
+
+async def test_a_draft_pasted_back_after_a_removal_and_a_publish_is_labelled_again(
+    session_factory: Factory,
+) -> None:
+    """Security review (AI disclosure): draft, remove the label, publish, paste the old draft back: the label
+    is back, because a removal covers only the text current then and the draft stays recorded."""
+    chain = await build_chain(session_factory, patients=0)
+    editor = principal(await staff(session_factory, "boss"), {"doctors.read", "doctors.manage"})
+    approver = principal(await staff(session_factory, "second"), {"doctors.read", "profile.publish"})
+    model = Model(AiTaskResult("ok", GOOD, model="flash-lite"))
+    profiles = DoctorProfiles(session_factory, KeptAudit(), lambda: NOW, tasks=model)
+    drafted = json.loads(GOOD)["en"]
+
+    view = await profiles.read(editor, chain.rao, ORIGIN)
+    await profiles.draft_bio(editor, chain.rao, ORIGIN)
+    own = await profiles.change(
+        editor, chain.rao, view.version, {"bio": "Dr. Kavya Rao treats bones."}, ORIGIN
+    )
+    removed = await profiles.change(editor, chain.rao, own.version, {"bio_ai_assisted": False}, ORIGIN)
+    published = await profiles.publish(approver, chain.rao, removed.version, ORIGIN)
+    assert (published.bio_ai_assisted, published.bio_ai_unmarked_at) == (False, None)
+
+    pasted = await profiles.change(editor, chain.rao, published.version, {"bio": drafted}, ORIGIN)
+    assert (pasted.bio, pasted.bio_status, pasted.bio_ai_assisted) == (drafted, "draft", True)
