@@ -3787,10 +3787,10 @@
    "note": "Deferred per user 15 Dec 2026: no cloud accounts or DevOps yet; the breaker already logs circuit_breaker_state for the alarm"
   },
   "E19-S03-T01": {
-   "status": "done",
+   "status": "review",
    "date": "24 Dec 2026",
    "commit": "d978c40",
-   "note": "Revision 0050 narrows the gateway role to the 6 webhook columns; grant matrix in 2828430. Not verified on DB: set l was left unfinished by a timed-out run"
+   "note": "Revision 0050 narrows the gateway role to the 6 webhook columns (grant matrix 2828430); rerun test_tenant_policies.py and test_payment_webhook.py after the dev migration: set l was left unfinished by a timed-out run"
   },
   "E19-S03-T02": {
    "status": "done",
@@ -9234,6 +9234,15 @@
    "status": "done",
    "commit": "d978c40",
    "note": "Revision 0050 narrows the gateway role to the 6 webhook columns; grant matrix in 2828430. Not verified on DB: set l was left unfinished by a timed-out run"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S03-T01"
+   ],
+   "status": "review",
+   "commit": "d978c40",
+   "note": "Revision 0050 narrows the gateway role to the 6 webhook columns (grant matrix 2828430); rerun test_tenant_policies.py and test_payment_webhook.py after the dev migration: set l was left unfinished by a timed-out run"
   }
  ]
 }
