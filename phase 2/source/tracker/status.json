@@ -4923,14 +4923,20 @@
   "E13-S03-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "48ea1b2",
-   "note": "Move up, Transfer, Pause and Resume on /queue; transfer key kept across Retry; unit tests 4 passed, lint and tsc clean; browser pass pending the API restart"
+   "commit": "28bc8e2",
+   "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
   },
   "E13-S03-T05": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "48ea1b2",
-   "note": "Move up, Transfer, Pause and Resume on /queue; transfer key kept across Retry; unit tests 4 passed, lint and tsc clean; browser pass pending the API restart"
+   "commit": "28bc8e2",
+   "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
+  },
+  "E13-S03-T06": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "28bc8e2",
+   "note": "Security review fixes: board break scoped by reach (404 outside), ASCII room max 20 with no dot, room in the queue.transfer audit; test_queue_override.py passed on set g (priority test hit a DB timeout this run)"
   }
  },
  "log": [
@@ -9403,6 +9409,25 @@
    "status": "done",
    "commit": "0c19074",
    "note": "Held-claim security fixes: objection kept on held claims (22ddd36), contested hold not cleared by cancel and reclaim, held or disputed rivals become contested (0c19074); new tests passed on set g, other claim tests hit DB timeouts on 24 Dec"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T06"
+   ],
+   "status": "review",
+   "commit": "28bc8e2",
+   "note": "Security review fixes: board break scoped by reach (404 outside), ASCII room max 20 with no dot, room in the queue.transfer audit; test_queue_override.py passed on set g (priority test hit a DB timeout this run)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T04",
+    "E13-S03-T05"
+   ],
+   "status": "review",
+   "commit": "28bc8e2",
+   "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
   }
  ]
 }
