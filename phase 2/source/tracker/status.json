@@ -4263,8 +4263,8 @@
   "E06-S06-T02": {
    "status": "done",
    "date": "24 Dec 2026",
-   "commit": "a8f2675",
-   "note": "Dispute window plus security review fixes (D-94, rev 0049): test_profile_claims.py 7 passed on set g"
+   "commit": "0c19074",
+   "note": "Held-claim security fixes: objection kept on held claims (22ddd36), contested hold not cleared by cancel and reclaim, held or disputed rivals become contested (0c19074); new tests passed on set g, other claim tests hit DB timeouts on 24 Dec"
   },
   "E06-S06-T03": {
    "status": "review",
@@ -4737,14 +4737,14 @@
   "E13-S03-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "7697595",
-   "note": "Pause and resume with key replay, one break at a time, 404 outside scope, F13, audit; ETA shift waits for E13-S07; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "716e7d4",
+   "note": "Pause and resume with key replay; GET /queue now carries paused_until; ETA shift waits for E13-S07; test_queue_override.py passed on set g"
   },
   "E13-S03-T07": {
-   "status": "doing",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "7697595",
-   "note": "Pause and resume rows in docs/api/staff-api.md; override and transfer rows follow with E13-S03-T02"
+   "commit": "716e7d4",
+   "note": "staff-api.md rows for priority and transfer, paused_until on GET /queue; D-95 in the decision log; data LLD queue_tokens rows updated"
   },
   "E02-S02-T04": {
    "status": "done",
@@ -4913,6 +4913,24 @@
    "date": "24 Dec 2026",
    "commit": "330654c",
    "note": "Only the Not in your plan state (AC1); feature switches, GSTIN and branding screens not built"
+  },
+  "E13-S03-T02": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "716e7d4",
+   "note": "Priority override (prioritised_at, rev 0053) and in-place transfer per D-95: waiting only, same doctor and doctor not in today 409, branch lock, one queue_update notice, key replay, 403/404; test_queue_override.py passed on set g"
+  },
+  "E13-S03-T04": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "48ea1b2",
+   "note": "Move up, Transfer, Pause and Resume on /queue; transfer key kept across Retry; unit tests 4 passed, lint and tsc clean; browser pass pending the API restart"
+  },
+  "E13-S03-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "48ea1b2",
+   "note": "Move up, Transfer, Pause and Resume on /queue; transfer key kept across Retry; unit tests 4 passed, lint and tsc clean; browser pass pending the API restart"
   }
  },
  "log": [
@@ -9339,6 +9357,52 @@
    "status": "done",
    "commit": "d978c40",
    "note": "Revision 0050 narrows the gateway role to the 6 webhook columns; test_payment_webhook.py (9) and the grant matrix test_ac2 pass on set l at head"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T02"
+   ],
+   "status": "review",
+   "commit": "716e7d4",
+   "note": "Priority override (prioritised_at, rev 0053) and in-place transfer per D-95: waiting only, same doctor and doctor not in today 409, branch lock, one queue_update notice, key replay, 403/404; test_queue_override.py passed on set g"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T03"
+   ],
+   "status": "review",
+   "commit": "716e7d4",
+   "note": "Pause and resume with key replay; GET /queue now carries paused_until; ETA shift waits for E13-S07; test_queue_override.py passed on set g"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T07"
+   ],
+   "status": "done",
+   "commit": "716e7d4",
+   "note": "staff-api.md rows for priority and transfer, paused_until on GET /queue; D-95 in the decision log; data LLD queue_tokens rows updated"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T04",
+    "E13-S03-T05"
+   ],
+   "status": "review",
+   "commit": "48ea1b2",
+   "note": "Move up, Transfer, Pause and Resume on /queue; transfer key kept across Retry; unit tests 4 passed, lint and tsc clean; browser pass pending the API restart"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T02"
+   ],
+   "status": "done",
+   "commit": "0c19074",
+   "note": "Held-claim security fixes: objection kept on held claims (22ddd36), contested hold not cleared by cancel and reclaim, held or disputed rivals become contested (0c19074); new tests passed on set g, other claim tests hit DB timeouts on 24 Dec"
   }
  ]
 }
