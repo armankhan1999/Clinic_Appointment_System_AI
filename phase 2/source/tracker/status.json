@@ -4889,6 +4889,30 @@
    "date": "24 Dec 2026",
    "commit": "9b98002",
    "note": "Module controls verified (original method, two-person approval, cap, idempotency, no AI path); the gateway refund call waits for E19-S07-T02"
+  },
+  "E02-S04-T03": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "da931ca",
+   "note": "verify-identity, decide, export on the exports queue, rights_update notice; test_rights_decisions 4 passed. Left: patients.edits into staff_compliance in api/app.py; delivery needs P8-S05"
+  },
+  "P2-S07-T06": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "330654c",
+   "note": "hasFeature, isNotInPlan, NotInPlanState, sidebar hides F13 and F19 items; pages wired by their owners"
+  },
+  "P2-S07-T07": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "330654c",
+   "note": "Not in your plan state done; Off by your admin and plan-limit states not yet"
+  },
+  "E05-S06-T07": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "330654c",
+   "note": "Only the Not in your plan state (AC1); feature switches, GSTIN and branding screens not built"
   }
  },
  "log": [
@@ -9270,6 +9294,42 @@
    "status": "done",
    "commit": "794c3d1",
    "note": "HI-03 rerun passed 1/1 with booking v002 (eval-20261224T005221Z, gemini-3.5-flash-lite, p95 12.6 s); only HI-03 was rerun"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T03"
+   ],
+   "status": "doing",
+   "commit": "da931ca",
+   "note": "verify-identity, decide, export on the exports queue, rights_update notice; test_rights_decisions 4 passed. Left: patients.edits into staff_compliance in api/app.py; delivery needs P8-S05"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P2-S07-T06"
+   ],
+   "status": "done",
+   "commit": "330654c",
+   "note": "hasFeature, isNotInPlan, NotInPlanState, sidebar hides F13 and F19 items; pages wired by their owners"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P2-S07-T07"
+   ],
+   "status": "doing",
+   "commit": "330654c",
+   "note": "Not in your plan state done; Off by your admin and plan-limit states not yet"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E05-S06-T07"
+   ],
+   "status": "doing",
+   "commit": "330654c",
+   "note": "Only the Not in your plan state (AC1); feature switches, GSTIN and branding screens not built"
   }
  ]
 }
