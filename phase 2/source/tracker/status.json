@@ -4263,20 +4263,20 @@
   "E06-S06-T02": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "202a42d",
-   "note": "SEC: attempts serialised by a row lock, notice checked first, blocked holder and other record group refused, open requests closed on claim; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "6c2e9e4",
+   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
   },
   "E06-S06-T03": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
+   "date": "24 Dec 2026",
+   "commit": "6c2e9e4",
+   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
   },
   "E06-S06-T04": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "Patient app /claim form, en and hi; lint and tsc clean; browser pass pending"
+   "date": "24 Dec 2026",
+   "commit": "6c2e9e4",
+   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
   },
   "E06-S06-T05": {
    "status": "review",
@@ -4286,15 +4286,15 @@
   },
   "E06-S06-T06": {
    "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "patient-api.md: POST /family/claims and /verify"
+   "date": "24 Dec 2026",
+   "commit": "6c2e9e4",
+   "note": "patient-api.md and staff-api.md describe the dispute window, cancel, dispute and the desk review"
   },
   "E06-S06-T07": {
    "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "9b2699e",
-   "note": "test_profile_claims written; not run: test database refused connections"
+   "date": "24 Dec 2026",
+   "commit": "6c2e9e4",
+   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
   },
   "E06-S04-T01": {
    "status": "review",
@@ -8874,6 +8874,27 @@
    "status": "review",
    "commit": "c536dde",
    "note": "Counter screen built; lint, tsc, vitest pass; browser pass waits for the dev DB migration (tenant at 0006)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T02",
+    "E06-S06-T03",
+    "E06-S06-T04",
+    "E06-S06-T07"
+   ],
+   "status": "review",
+   "commit": "6c2e9e4",
+   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T06"
+   ],
+   "status": "done",
+   "commit": "6c2e9e4",
+   "note": "patient-api.md and staff-api.md describe the dispute window, cancel, dispute and the desk review"
   }
  ]
 }
