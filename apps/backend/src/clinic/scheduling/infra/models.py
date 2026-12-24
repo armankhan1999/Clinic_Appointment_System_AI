@@ -196,6 +196,7 @@ class QueueToken(MutableRow, Base):
     consultant_started_at: Mapped[datetime | None]
     consultant_started_source: Mapped[str | None]
     completed_at: Mapped[datetime | None]
+    prioritised_at: Mapped[datetime | None]  # a priority override; priority tokens are called in this order
     transferred_from_id: Mapped[uuid.UUID | None]
     room: Mapped[str | None]
     started_by_role: Mapped[str | None]
