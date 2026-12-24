@@ -42,6 +42,7 @@ from clinic.patients.app.claim_window import (
     CLAIMED,
     CONTESTED,
     DISPUTED,
+    HELD,
     OPEN,
     OPENED,
     ClaimCompletion,
@@ -464,10 +465,27 @@ class ProfileClaims:
         self, uow: UnitOfWork, rival: ProfileClaim, contender: UUID, client: Client
     ) -> ProblemError:
         """A second number matched a person already claimed: no claim opens, the code is used up, the
-        earlier claim waits for the desk, and the answer is the third mismatch's, which names no record."""
+        earlier claim waits for the desk as contested, and the answer is the third mismatch's, which names no
+        record. A claim already held for another reason, or disputed, becomes contested too, keeping any
+        objection, so its claimant cannot cancel it and claim again to clear the contest (security review)."""
         now = await self._now(uow)
         if rival.status == "pending":
             await self._completion.hold(uow, rival, now, "contested", args={"contender": str(contender)})
+        elif rival.hold_reason != "contested":
+            before = rival.status
+            rival.status, rival.hold_reason, rival.version = "held", "contested", rival.version + 1
+            self._audit.write(
+                uow.session,
+                AuditEntry(
+                    HELD,
+                    "profile_claim",
+                    str(rival.id),
+                    patient_id=rival.patient_id,
+                    after={"status": "held"},
+                    args={"reason": "contested", "contender": str(contender), "previous_status": before},
+                ),
+            )
+            await uow.session.flush()
         self._audit.write(
             uow.session,
             AuditEntry(

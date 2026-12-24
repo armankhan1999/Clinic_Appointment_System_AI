@@ -639,3 +639,48 @@ async def test_a_contested_claim_is_not_cleared_by_cancelling_and_claiming_again
     ends = await window_end(clinic, reclaim)
     assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 0
     assert await links_of(clinic, kamla["person_id"]) == [("parent", "active", True, True, False)]
+
+
+async def test_a_held_claim_contested_by_another_number_waits_for_the_desk(
+    clinic: Clinic, session_factory: Factory
+) -> None:
+    """Security review of the held claims, 3: a claim already held because no caregiver was told becomes
+    contested when another number claims the person, so its claimant cannot cancel it, and the number's next
+    claim after the desk closes it is held as contested too."""
+    _, _, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    first = fictional_phone()
+    async with clinic.another_phone() as phone:
+        claim, _, opened = await try_claim(clinic, phone, first, "Kamla Devi", kamla["date_of_birth"])
+    assert opened.status_code == 200, opened.text
+    ends = await window_end(clinic, claim)
+    assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 1
+    assert (await claim_row(clinic, claim))[:2] == ("held", "caregivers_not_told")
+
+    async with clinic.another_phone() as phone:
+        _, _, contest = await try_claim(
+            clinic, phone, fictional_phone(), "Kamla Devi", kamla["date_of_birth"]
+        )
+    assert answer_of(contest) == (422, "claim_refused")
+    assert (await claim_row(clinic, claim))[:2] == ("held", "contested")
+    [held] = await clinic.rows(
+        "SELECT count(*) AS n FROM audit_log WHERE action = 'family.profile_claim_held' AND entity_id = :id "
+        "AND args_json->>'reason' = 'contested'",
+        id=claim,
+    )
+    assert held.n == 1
+
+    async with clinic.another_phone() as mine:
+        headers = await clinic.sign_in(first, mine)
+        refused = await outside(mine.post(f"{CLAIMS}/{claim}/cancel", headers=headers))
+    assert (refused.status_code, refused.json()["reason"]) == (409, "claim_under_review")
+    assert (await claim_row(clinic, claim))[:2] == ("held", "contested")
+
+    await clinic.rows(  # it ended some other way; the row keeps its hold reason
+        "UPDATE profile_claims SET status = 'cancelled', closed_at = now() WHERE id = :id RETURNING id",
+        id=claim,
+    )
+    async with clinic.another_phone() as phone:
+        reclaim, _, reopened = await try_claim(clinic, phone, first, "Kamla Devi", kamla["date_of_birth"])
+    assert (reopened.status_code, reopened.json()["status"]) == (200, "held")
+    assert (await claim_row(clinic, reclaim))[:2] == ("held", "contested")
