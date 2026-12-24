@@ -7,7 +7,8 @@ runs, so JOBS carries the default lease.
 
 The payments jobs (`clinic.payments.jobs`) need the payments services, and the profile-claim job
 (`clinic.patients.claim_jobs`) its completion, which the worker connects before it consumes; the scheduler
-only starts their runs, so JOBS carries unconnected copies.
+only starts their runs, so JOBS carries unconnected copies. The rights-request deadline timer
+(`clinic.compliance.timers`) mails the DPO, so the worker connects its copy to the mail sender the same way.
 """
 
 from collections.abc import Mapping
@@ -22,6 +23,8 @@ from clinic.compliance.app.audit_chain import JOB_NAME as AUDIT_CHAIN_JOB
 from clinic.compliance.app.audit_chain import SWEEP_JOB_NAME as AUDIT_SWEEP_JOB
 from clinic.compliance.app.audit_chain import seal as seal_audit_chain
 from clinic.compliance.app.audit_chain import sweep as sweep_audit_chain
+from clinic.compliance.app.rights import TIMER_KIND as RIGHTS_DEADLINE
+from clinic.compliance.timers import RightsTimer
 from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
 from clinic.org.app.claims_recheck import recheck_published
 from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
@@ -33,11 +36,17 @@ from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
 from clinic.shared.messaging.purge import purge_consumed, purge_outbox
 from clinic.shared.timers import Timers, TimerWork, purge_ended
 
-# The work of each kind of one-off timer (revision 0004's kinds); a feature adds its own.
-TIMER_WORK: Final[Mapping[str, TimerWork]] = {
-    "handoff_sla": HandoffSla(),
-    "emergency_escalation": EmergencyEscalation(),
-}
+
+def timer_work(rights: RightsTimer) -> Mapping[str, TimerWork]:
+    """The work of each kind of one-off timer (revision 0004's kinds); a feature adds its own."""
+    return {
+        "handoff_sla": HandoffSla(),
+        "emergency_escalation": EmergencyEscalation(),
+        RIGHTS_DEADLINE: rights,
+    }
+
+
+TIMER_WORK: Final[Mapping[str, TimerWork]] = timer_work(RightsTimer())
 
 
 def release_jobs(timers: Timers, payments: PaymentJobs, claims: ClaimJobs) -> tuple[Job, ...]:

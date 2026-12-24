@@ -299,6 +299,14 @@ def create_app(
         scheduling.availability.next_free,
         Cursors(secret, "doctor-directory"),
     )
+    sender = mail or mail_sender(settings)
+    compliance = staff_compliance(
+        settings,
+        session_factory,
+        audit,
+        sender,
+        Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
+    )
     patient_app = create_patient_app(
         sites,
         patient_sessions=patient_sessions,
@@ -312,6 +320,7 @@ def create_app(
             clinic_settings,
             scheduling.holds,
         ),
+        compliance=compliance,
         development=development,
     )
     channels = staff_channels(settings, session_factory, crypto, audit, secret, clock=clock)
@@ -344,20 +353,13 @@ def create_app(
         openapi_url="/api/v1/openapi.json" if development else None,
         lifespan=lifespan,
     )
-    sender = mail or mail_sender(settings)
     app.state.services = _services(settings, session_factory, clock, sender, PhoneIndex(crypto))
     app.state.scheduling = scheduling
     app.state.doctor_services = _doctor_services(settings, session_factory, clock, assistant.tasks)
     app.state.patients = patients
     app.state.channels = channels
     app.state.assistant = assistant
-    app.state.compliance = staff_compliance(
-        settings,
-        session_factory,
-        audit,
-        sender,
-        Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
-    )
+    app.state.compliance = compliance
     app.state.payments = payments
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)

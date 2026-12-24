@@ -37,11 +37,14 @@ from clinic.assistant.app.turns import AGENT_TURNS
 from clinic.assistant.wiring import chat_assistant
 from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
+from clinic.compliance.app.privacy_mail import PrivacyMail
+from clinic.compliance.app.rights import RightsDeadline
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.compliance.infra.consents import SqlConsents
+from clinic.compliance.timers import RightsTimer
 from clinic.config import DbTarget, WorkerSettings
 from clinic.db.session import make_session_factory
-from clinic.entrypoints.jobs import TIMER_WORK, release_jobs
+from clinic.entrypoints.jobs import release_jobs, timer_work
 from clinic.entrypoints.lifecycle import (
     Drain,
     database_readiness,
@@ -90,10 +93,12 @@ def release_subscriptions(
     closers: list[Callable[[], Coroutine[Any, Any, None]]] | None = None,
     payments: PaymentJobs | None = None,
     claims: ClaimJobs | None = None,
+    rights: RightsTimer | None = None,
 ) -> tuple[Subscription, ...]:
     """The handlers of this release, over the databases of `router`. Clients to close at the end go to
-    `closers`; `payments`, the payments jobs of this worker, are connected to their services, and `claims`,
-    its profile-claim job, to the claim completion."""
+    `closers`; `payments`, the payments jobs of this worker, are connected to their services, `claims`, its
+    profile-claim job, to the claim completion, and `rights`, its rights-request deadline timer, to the
+    mail."""
     crypto = build_crypto(settings, router, settings.db_platform_schema)
     inbound = InboundProcessor(crypto)
     sessions = make_session_factory(router.engine_for(POOLED_ROUTE))
@@ -128,6 +133,11 @@ def release_subscriptions(
         # Its audit rows hash before and after states with a random key, as the payments jobs' do.
         audit = SqlAuditWriter(secrets.token_bytes(32))
         claims.connect(ClaimCompletion(SqlConsents(), audit, crypto, ClaimNotices(channels.outbound)))
+    if rights is not None:
+        # Its audit rows carry no before or after state either.
+        rights.connect(
+            RightsDeadline(PrivacyMail(mail_sender(settings)), SqlAuditWriter(secrets.token_bytes(32)))
+        )
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
@@ -267,8 +277,10 @@ def main(
     timers = None
     payments = None
     claims = None
+    rights = None
     if items is None:
-        timers = Timers(TIMER_WORK, lease=timedelta(seconds=settings.timer_lease_seconds))
+        rights = RightsTimer()
+        timers = Timers(timer_work(rights), lease=timedelta(seconds=settings.timer_lease_seconds))
         payments = PaymentJobs()
         claims = ClaimJobs()
         items = release_jobs(timers, payments, claims)
@@ -308,7 +320,7 @@ def main(
     router = DbRouter.from_settings(settings, DbTarget.app(settings))
     closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
     handlers = (
-        subscriptions(*release_subscriptions(settings, router, closers, payments, claims), *known)
+        subscriptions(*release_subscriptions(settings, router, closers, payments, claims, rights), *known)
         if defaults
         else known
     )

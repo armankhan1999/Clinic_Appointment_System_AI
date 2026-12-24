@@ -7,7 +7,11 @@ gets the reference number to give the person: the patient app and the chat show 
 
 A request stays `awaiting_verification`, and nothing is shared or changed, until the requester has passed an
 OTP check (P8-S03). A request made in the patient app comes from a session that signed in with an OTP, so it
-starts `verified`; desk, email and chat requests are verified later (E02-S04-T03).
+starts `verified`; desk, email and chat requests are verified later (E02-S04-T03). A chat request is logged in
+the turn's own transaction (`log_in_chat`), its first event naming the conversation it came from.
+
+A request logged by staff or from the patient app carries an Idempotency-Key: a retried POST gets the request
+the first one made, never a second request with a second clock.
 
 Three timers are set with the request, in its transaction: at 20 days the DPO is reminded, at 60 and 80 days
 the DPO and the chain admins are alerted. A timer finds a closed request and does nothing. The mail goes out
@@ -15,7 +19,7 @@ from the timer's transaction, so a retried timer can mail twice; a reminder twic
 """
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final, Literal
@@ -33,6 +37,7 @@ from clinic.identity.domain.permissions import Permission
 from clinic.patients.app.chain_record import reaches_group
 from clinic.patients.contracts import linked
 from clinic.services.availability import utc_now
+from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import NotFound
 from clinic.shared.origin import Origin
@@ -45,6 +50,7 @@ log = structlog.get_logger(__name__)
 type RightsKind = Literal["access", "correction", "erasure", "grievance", "nomination", "withdrawal"]
 type StaffChannel = Literal["desk", "email", "phone", "post"]
 type PatientChannel = Literal["web", "whatsapp", "telegram"]
+type ChatChannel = Literal["whatsapp", "telegram"]
 
 DUE: Final = timedelta(days=90)
 TARGET: Final = timedelta(days=30)  # the hospital's internal target (E02-S04-AC3, Proposed)
@@ -55,6 +61,7 @@ REMINDED: Final = "rights_request.reminded"
 REFERENCE_ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base 32: no I, L, O or U
 REFERENCE_LENGTH: Final = 10
 MAX_EVENTS: Final = 200
+SCOPE: Final = "POST /rights-requests"  # with the actor in front, so two people's keys never meet
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +97,7 @@ class RightsView:
     escalation_level: int
     version: int
     events: tuple[RightsEventView, ...] = ()
+    replayed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,10 +112,12 @@ def new_reference() -> str:
     return "RR-" + "".join(secrets.choice(REFERENCE_ALPHABET) for _ in range(REFERENCE_LENGTH))
 
 
-def _view(row: RightsRequest, events: tuple[RightsEventView, ...] = ()) -> RightsView:
+def _view(
+    row: RightsRequest, events: tuple[RightsEventView, ...] = (), *, replayed: bool = False
+) -> RightsView:
     return RightsView(
         row.id, row.reference, row.kind, row.channel, row.status, row.patient_id, row.account_holder_id,
-        row.received_at, row.due_at, row.target_at, row.escalation_level, row.version, events,
+        row.received_at, row.due_at, row.target_at, row.escalation_level, row.version, events, replayed,
     )  # fmt: skip
 
 
@@ -128,12 +138,17 @@ class RightsRequests:
         origin: Origin,
         *,
         received_at: datetime | None = None,
+        idempotency_key: str | None = None,
     ) -> RightsView:
         """A request received at the desk, by email, phone or post. `received_at` is when it arrived, never
         later than now: the clock runs from then."""
         reach = principal.access.authorize(Permission.RIGHTS_REQUESTS_CREATE)
         now = self._clock()
+        actor = f"staff:{principal.user_id}"
+        body = {"kind": kind, "channel": channel, "person_id": person_id, "received_at": received_at}
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            if (replayed := await _replay(uow, actor, idempotency_key, body)) is not None:
+                return replayed
             if person_id is not None:
                 person = await _person(uow.session, person_id)
                 if not await reaches_group(
@@ -143,6 +158,7 @@ class RightsRequests:
             row = await self._open(
                 uow, kind, channel, person_id, None, min(received_at or now, now), principal.user_id
             )
+            await _completed(uow, actor, idempotency_key, row)
             self._audit_logged(uow.session, row, origin)
             return _view(row)
 
@@ -155,17 +171,40 @@ class RightsRequests:
         origin: Origin,
         *,
         signed_in_with_otp: bool,
+        idempotency_key: str | None = None,
     ) -> RightsView:
         """A request from the account holder, about themselves or a person they are linked to."""
+        actor = f"holder:{holder_id}"
+        body = {"kind": kind, "channel": channel, "person_id": person_id}
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            if (replayed := await _replay(uow, actor, idempotency_key, body)) is not None:
+                return replayed
             if person_id is not None and not await linked(uow.session, holder_id, person_id):
                 raise NotFound()
             row = await self._open(uow, kind, channel, person_id, holder_id, self._clock(), None)
             if signed_in_with_otp:
                 row.status, row.verified_at = "verified", row.received_at
                 uow.session.add(_event(row.id, "verified", "patient_otp_session"))
+            await _completed(uow, actor, idempotency_key, row)
             self._audit_logged(uow.session, row, origin)
             return _view(row)
+
+    async def log_in_chat(
+        self,
+        uow: UnitOfWork,
+        kind: RightsKind,
+        channel: ChatChannel,
+        holder_id: UUID | None,
+        conversation_id: UUID,
+    ) -> RightsView:
+        """A request typed or tapped in a chat, in the turn's transaction (E02-S04-AC1). A chat proves no
+        identity, so it waits for the OTP check (AC2); its first event names the conversation, so the DPO can
+        find who asked even when no account holder is known for the contact."""
+        row = await self._open(
+            uow, kind, channel, None, holder_id, self._clock(), None, note=f"conversation:{conversation_id}"
+        )
+        self._audit_logged(uow.session, row, Origin(None, None))
+        return _view(row)
 
     async def list(
         self, principal: StaffPrincipal, *, page: int, page_size: int, open_only: bool = False
@@ -206,6 +245,8 @@ class RightsRequests:
         holder_id: UUID | None,
         received_at: datetime,
         staff_id: UUID | None,
+        *,
+        note: str | None = None,
     ) -> RightsRequest:
         row = RightsRequest(
             id=uuid7(),
@@ -221,7 +262,7 @@ class RightsRequests:
             created_by=staff_id,
         )
         uow.session.add(row)
-        uow.session.add(_event(row.id, "logged", "staff" if staff_id else "account_holder"))
+        uow.session.add(_event(row.id, "logged", "staff" if staff_id else "account_holder", note))
         await uow.session.flush()
         for reminder in REMINDERS:
             await set_timer(
@@ -279,8 +320,35 @@ class RightsDeadline:
         log.warning(REMINDED, day=day, level=reminder.level, recipients=len(notice.recipients))
 
 
-def _event(request_id: UUID, event: str, actor: str) -> RightsRequestEvent:
-    return RightsRequestEvent(id=uuid7(), rights_request_id=request_id, event=event, actor=actor)
+def _event(request_id: UUID, event: str, actor: str, note: str | None = None) -> RightsRequestEvent:
+    return RightsRequestEvent(id=uuid7(), rights_request_id=request_id, event=event, actor=actor, note=note)
+
+
+async def _replay(
+    uow: UnitOfWork, actor: str, key: str | None, body: Mapping[str, object]
+) -> RightsView | None:
+    """The request a first POST with `key` made, or None when this is the first (backend LLD 6.6)."""
+    if key is None:
+        return None
+    replay = await claim(uow.session, scope=f"{actor}:{SCOPE}", key=key, actor=actor, body=body)
+    if replay is None or replay.resource_id is None:
+        return None
+    row = await uow.session.get(RightsRequest, replay.resource_id)
+    if row is None:
+        raise NotFound()
+    return _view(row, replayed=True)
+
+
+async def _completed(uow: UnitOfWork, actor: str, key: str | None, row: RightsRequest) -> None:
+    if key is not None:
+        await complete(
+            uow.session,
+            scope=f"{actor}:{SCOPE}",
+            key=key,
+            status=201,
+            resource_type="rights_request",
+            resource_id=row.id,
+        )
 
 
 async def _person(session: AsyncSession, person_id: UUID) -> Patient:

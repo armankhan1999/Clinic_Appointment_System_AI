@@ -16,6 +16,8 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 
+from clinic.compliance.api import patient as patient_rights
+from clinic.compliance.wiring import ComplianceServices
 from clinic.identity.api import patient as patient_session
 from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.org.api import patient_directory
@@ -91,6 +93,7 @@ def create_patient_app(
     patients: PatientsServices,
     directory: Directory,
     booking: PatientBooking,
+    compliance: ComplianceServices,
     development: bool,
 ) -> FastAPI:
     violations = CspViolations()
@@ -115,6 +118,7 @@ def create_patient_app(
     app.state.patients = patients
     app.state.directory = directory
     app.state.booking = booking
+    app.state.compliance = compliance
     app.add_exception_handler(HTTPException, _not_routed)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(ProblemError, problem_handler)
@@ -126,5 +130,6 @@ def create_patient_app(
     app.include_router(patient_family.router)
     app.include_router(patient_directory.router)
     app.include_router(patient_booking.router)
+    app.include_router(patient_rights.router)
     app.include_router(csp_reports.router)
     return app

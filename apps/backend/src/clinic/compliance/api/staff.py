@@ -26,6 +26,7 @@ from clinic.identity.domain.sign_in import MAX_EMAIL_LENGTH, normalise_email
 from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
+from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Instant, PageQuery, PlainText, RequestBody
 from clinic.shared.errors import FieldProblem, ValidationProblem
@@ -410,11 +411,24 @@ def rights_list_out(page: RightsPage) -> RightsListOut:
 @router.post("/rights-requests", status_code=201)
 @endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
 async def log_rights_request(
-    body: RightsIn, request: Request, response: Response, principal: RightsLogger, compliance: Compliance
+    body: RightsIn,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    response: Response,
+    principal: RightsLogger,
+    compliance: Compliance,
 ) -> RightsOut:
     view = await compliance.rights.log_by_staff(
-        principal, body.kind, body.channel, body.person_id, origin_of(request), received_at=body.received_at
+        principal,
+        body.kind,
+        body.channel,
+        body.person_id,
+        origin_of(request),
+        received_at=body.received_at,
+        idempotency_key=key,
     )
+    if view.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
     response.headers["ETag"] = etag(view.version)
     return rights_out(view)
 
