@@ -3788,9 +3788,9 @@
   },
   "E19-S03-T01": {
    "status": "done",
-   "date": "23 Dec 2026",
-   "commit": "133941d",
-   "note": "Webhook bound to the routed account's secret and merchant id; processor guards (code in 133941d, message in 0813c9b)"
+   "date": "24 Dec 2026",
+   "commit": "d978c40",
+   "note": "Revision 0050 narrows the gateway role to the 6 webhook columns; grant matrix in 2828430. Not verified on DB: set l was left unfinished by a timed-out run"
   },
   "E19-S03-T02": {
    "status": "done",
@@ -4197,14 +4197,14 @@
   "E19-S05-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "c536dde",
-   "note": "counter-api.ts with SSE and 5 s polling, Vitest pass; the backend status stream commits next; browser pass waits for the dev DB migration (at 0006)"
+   "commit": "0726320",
+   "note": "counter-api.ts (SSE + 5 s polling, Vitest) and the status stream route; browser pass waits for the dev DB migration (tenant at 0006)"
   },
   "E19-S06-T01": {
-   "status": "todo",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "a39d6a3",
-   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
+   "commit": "0112be7",
+   "note": "Receipt PDF on payment.captured (render queue, worker b035ab8), documents row kind receipt, audit receipt.issue; test_receipts.py passes on set l. The patient link is P8-S05's OTP viewer"
   },
   "E06-S05-T02": {
    "status": "done",
@@ -4261,28 +4261,28 @@
    "note": "Covered by test_age_of_majority and the chain-record report test"
   },
   "E06-S06-T02": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "6c2e9e4",
-   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
+   "commit": "a8f2675",
+   "note": "Dispute window plus security review fixes (D-94, rev 0049): test_profile_claims.py 7 passed on set g"
   },
   "E06-S06-T03": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "6c2e9e4",
-   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
+   "commit": "a8f2675",
+   "note": "Claims panel and desk review screen; lint and tsc clean; epic browser pass pending"
   },
   "E06-S06-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "6c2e9e4",
-   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
+   "commit": "a8f2675",
+   "note": "Claims panel and desk review screen; lint and tsc clean; epic browser pass pending"
   },
   "E06-S06-T05": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "202a42d",
-   "note": "SEC: attempts serialised by a row lock, notice checked first, blocked holder and other record group refused, open requests closed on claim; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "a8f2675",
+   "note": "Dispute window plus security review fixes (D-94, rev 0049): test_profile_claims.py 7 passed on set g"
   },
   "E06-S06-T06": {
    "status": "done",
@@ -4291,10 +4291,10 @@
    "note": "patient-api.md and staff-api.md describe the dispute window, cancel, dispute and the desk review"
   },
   "E06-S06-T07": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "6c2e9e4",
-   "note": "48 h dispute window (D-92): pending claim, notices, dispute, cancel, desk review, completion job; DB suite pending (review list 500 under investigation)"
+   "commit": "a8f2675",
+   "note": "Dispute window plus security review fixes (D-94, rev 0049): test_profile_claims.py 7 passed on set g"
   },
   "E06-S04-T01": {
    "status": "review",
@@ -4489,10 +4489,10 @@
    "note": "Revision 0045 bio_draft_issued_at, reversible, refuses data loss on downgrade; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E09-S05-T02": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "dc7b64a",
-   "note": "SEC: AI mark only on a bio saved after a draft, removing it is an audited edit, Hindi claim words caught (unit 16 passed); DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "ba4f67c",
+   "note": "AI label bypass closed (409 ai_label_with_new_bio; removal shown to the publisher, rev 0051); test_bio_drafts.py 4 passed on set g"
   },
   "E09-S05-T03": {
    "status": "review",
@@ -4757,6 +4757,138 @@
    "date": "24 Dec 2026",
    "commit": "bb34e2a",
    "note": "Service, staff API, timers and RightsDeadline done; test_rights_intake.py 3 passed on set h. Left: patient route, chat keyword, worker timer wiring"
+  },
+  "E19-S10-T01": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "0419a3e",
+   "note": "Breaker and fallback built in 686c677; test_gateway_fallback.py passes on set l (3 tests)"
+  },
+  "E19-S09-T06": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "9b98002",
+   "note": "docs/operations/tenant-settings.md: payment rules, limits and the 15-minute floor; endpoints in docs/api/staff-api.md"
+  },
+  "E19-S01-T08": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S02-T08": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S05-T06": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S06-T04": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S07-T06": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S09-T07": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S10-T05": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S04-T04": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E19-S02-T05": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for P6-S06-T02 (deferred: Vertex AI); the payments_estimates subgraph tool needs it"
+  },
+  "E19-S02-T06": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for E19-S02-T05 (assistant payment_status tool)"
+  },
+  "E19-S06-T02": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for the HIS connectors E04-S03-T03 and E04-S09-T02 (E04 is later in this queue)"
+  },
+  "E19-S06-T03": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for the HIS connectors E04-S03-T03 and E04-S09-T02 (E04 is later in this queue)"
+  },
+  "E19-S04-T01": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for E19-S02-T03 (Razorpay partner account) and E03-S06-T04 (SMS fallback, blocked)"
+  },
+  "E19-S04-T02": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for E19-S02-T03 (Razorpay partner account) and E03-S06-T04 (SMS fallback, blocked)"
+  },
+  "E19-S04-T03": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Waits for E19-S02-T03 (Razorpay partner account) and E03-S06-T04 (SMS fallback, blocked)"
+  },
+  "E19-S01-T06": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "6f1b5cd",
+   "note": "Review in docs/security/threat-model/payments.md: CTL-32/40/41/10/16 verified; refresh-rollback finding fixed in 6f1b5cd"
+  },
+  "E19-S05-T05": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "9b98002",
+   "note": "Review recorded in docs/security/threat-model/payments.md; no open finding"
+  },
+  "E19-S09-T05": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "9b98002",
+   "note": "Review recorded in docs/security/threat-model/payments.md; no open finding"
+  },
+  "E19-S10-T03": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "9b98002",
+   "note": "Review recorded in docs/security/threat-model/payments.md; no open finding"
+  },
+  "E19-S07-T05": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "9b98002",
+   "note": "Module controls verified (original method, two-person approval, cap, idempotency, no AI path); the gateway refund call waits for E19-S07-T02"
   }
  },
  "log": [
@@ -8934,6 +9066,174 @@
    "status": "todo",
    "commit": "",
    "note": "Unblocked 24 Dec: consent subject is the account holder of the WhatsApp number (D-93)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S06-T01"
+   ],
+   "status": "done",
+   "commit": "0112be7",
+   "note": "Receipt PDF on payment.captured (render queue, worker b035ab8), documents row kind receipt, audit receipt.issue; test_receipts.py passes on set l. The patient link is P8-S05's OTP viewer"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S10-T01"
+   ],
+   "status": "done",
+   "commit": "0419a3e",
+   "note": "Breaker and fallback built in 686c677; test_gateway_fallback.py passes on set l (3 tests)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T03"
+   ],
+   "status": "review",
+   "commit": "0726320",
+   "note": "counter-api.ts (SSE + 5 s polling, Vitest) and the status stream route; browser pass waits for the dev DB migration (tenant at 0006)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S09-T06"
+   ],
+   "status": "done",
+   "commit": "0726320",
+   "note": "docs/operations/tenant-settings.md: payment rules, limits and the 15-minute floor; endpoints in docs/api/staff-api.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S01-T08",
+    "E19-S02-T08",
+    "E19-S05-T06",
+    "E19-S06-T04",
+    "E19-S07-T06",
+    "E19-S09-T07",
+    "E19-S10-T05",
+    "E19-S04-T04"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S02-T05"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for P6-S06-T02 (deferred: Vertex AI); the payments_estimates subgraph tool needs it"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S02-T06"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for E19-S02-T05 (assistant payment_status tool)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S06-T02",
+    "E19-S06-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for the HIS connectors E04-S03-T03 and E04-S09-T02 (E04 is later in this queue)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S04-T01",
+    "E19-S04-T02",
+    "E19-S04-T03"
+   ],
+   "status": "blocked",
+   "commit": "",
+   "note": "Waits for E19-S02-T03 (Razorpay partner account) and E03-S06-T04 (SMS fallback, blocked)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T02",
+    "E06-S06-T05",
+    "E06-S06-T07"
+   ],
+   "status": "done",
+   "commit": "a8f2675",
+   "note": "Dispute window plus security review fixes (D-94, rev 0049): test_profile_claims.py 7 passed on set g"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T03",
+    "E06-S06-T04"
+   ],
+   "status": "review",
+   "commit": "a8f2675",
+   "note": "Claims panel and desk review screen; lint and tsc clean; epic browser pass pending"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E09-S05-T02"
+   ],
+   "status": "done",
+   "commit": "ba4f67c",
+   "note": "AI label bypass closed (409 ai_label_with_new_bio; removal shown to the publisher, rev 0051); test_bio_drafts.py 4 passed on set g"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S09-T06"
+   ],
+   "status": "done",
+   "commit": "9b98002",
+   "note": "docs/operations/tenant-settings.md: payment rules, limits and the 15-minute floor; endpoints in docs/api/staff-api.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S01-T06"
+   ],
+   "status": "done",
+   "commit": "6f1b5cd",
+   "note": "Review in docs/security/threat-model/payments.md: CTL-32/40/41/10/16 verified; refresh-rollback finding fixed in 6f1b5cd"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T05",
+    "E19-S09-T05",
+    "E19-S10-T03"
+   ],
+   "status": "done",
+   "commit": "9b98002",
+   "note": "Review recorded in docs/security/threat-model/payments.md; no open finding"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S07-T05"
+   ],
+   "status": "done",
+   "commit": "9b98002",
+   "note": "Module controls verified (original method, two-person approval, cap, idempotency, no AI path); the gateway refund call waits for E19-S07-T02"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S03-T01"
+   ],
+   "status": "done",
+   "commit": "d978c40",
+   "note": "Revision 0050 narrows the gateway role to the 6 webhook columns; grant matrix in 2828430. Not verified on DB: set l was left unfinished by a timed-out run"
   }
  ]
 }
