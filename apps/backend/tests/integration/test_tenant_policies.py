@@ -302,6 +302,10 @@ GRANTS = text(
 
 type Grants = dict[tuple[str, str, str], frozenset[str]]
 
+GATEWAY_ACCOUNT_COLUMNS = (
+    "id", "provider", "merchant_account_id", "webhook_secret_ct", "connected_at", "created_at"
+)  # fmt: skip
+
 
 def expected_grants(roles: SchemaSet) -> Grants:
     """Data LLD 2.3's privileges for the tenant schema, written out in full."""
@@ -337,6 +341,11 @@ def expected_grants(roles: SchemaSet) -> Grants:
         **{("table", table, app): ("SELECT", "UPDATE") for table in ROOT_TABLES},
         **{("table", table, maintenance): ("SELECT", "INSERT", "UPDATE") for table in ROOT_TABLES},
         ("table", "webhook_inbox", gateway): ("INSERT",),
+        # The payment webhook check reads its account by id and provider (revision 0042, narrowed by 0050).
+        **{
+            ("column", f"payment_gateway_accounts.{column}", gateway): ("SELECT",)
+            for column in GATEWAY_ACCOUNT_COLUMNS
+        },
         ("sequence", "appointment_ref_seq", app): ("SELECT", "USAGE"),
         ("sequence", "audit_log_id_seq", app): ("SELECT", "USAGE"),
         **{
