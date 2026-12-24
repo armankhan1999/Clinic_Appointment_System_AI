@@ -147,6 +147,14 @@ DELETE ends the link (`204`, again `204`); the person's hospital record stays. `
 `time_zone`); reason `self_link` for the holder's own link. Another number's person or link is `404` and
 audited as `security.idor_attempt`. Ending a link closes that holder's waiting date-of-birth requests.
 
+## Data rights: `GET /rights-requests` and `POST /rights-requests` (E02-S04)
+
+`POST {kind: access|correction|erasure|grievance|nomination|withdrawal, person_id?}`, with `Idempotency-Key` (rate
+class P). The request is about the holder, or about a person on their number; any other person gives `404`. It
+starts `verified`, because the session signed in with a one-time code. `GET` (rate class R) lists the holder's own
+requests, newest first, at most 50. Both answers give `reference`, `kind`, `status`, `received_at` and `due_at` (90
+days after arrival); the list also gives `server_time`.
+
 ## Profile claims: `/family/claims`
 
 Starting and verifying need no session: the claim's own code is the proof. Rate class O (E06-S06). An adult

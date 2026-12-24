@@ -302,6 +302,31 @@ images only) and mailed to the DPO and the chain admins.
 Go-live needs a DPO and a breach contact: until both are saved, `Compliance.checklist_items` reports the item
 `privacy_contacts` as blocked with "Privacy contacts missing".
 
+### Data rights requests (Phase 2, E02-S04)
+
+Requests to see, correct or erase personal data, a grievance, a nominee or a consent withdrawal. DPDP Rules r.14(3)
+sets the ceiling: every request is answered within 90 days of arrival (`due_at`). The hospital's own target is 30 days
+(`target_at`). The DPO is reminded at 20 days, and the chain admins are alerted at 60 and 80 days (the
+`rights_deadline` timer).
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `POST /rights-requests` | `rights_requests.create` | `{kind, channel: desk\|email\|phone\|post, person_id?, received_at?}`; `received_at` may be earlier than now, never later; `Idempotency-Key`; the request waits as `awaiting_verification` |
+| `GET /rights-requests` | `rights_requests.manage` | Soonest due first; `open_only`, `page`, `page_size`; carries `server_time`, so the console counts deadlines on the server's clock |
+| `GET /rights-requests/{id}` | `rights_requests.manage` | With its history; `account_holder_id` is the requester; while none is set, `linked_holders` lists the person's family accounts linked when the request was logged; `ETag` |
+| `POST /rights-requests/{id}/verify-identity` | `rights_requests.manage` | `{account_holder_id?}`, `If-Match`. Accepted only after the requester signed in to the patient app with a one-time code since the request was logged. The requester is the request's own holder, or else the person's only linked holder, or else the one named. `409` `not_signed_in`, `holder_not_named` (several linked, none named), `other_holder`, `no_linked_holder`, `link_ended`; `422` `not_linked` |
+| `POST /rights-requests/{id}/decide` | `rights_requests.manage` | `{decision: approved\|rejected, reason?, correction?: {person_version, full_name?, date_of_birth?}}`, `If-Match`, sign-in within 5 minutes (`STEP_UP_REQUIRED`). A rejection needs a reason and a saved DPO contact (`409 dpo_contact_missing`). Any correction decision needs a reason. `409` `not_verified`, `already_decided`, `link_ended` (on an approval) |
+
+States: `awaiting_verification`, then `verified`, then the decision:
+
+- `rejected`: the reason goes to the holder with the DPO's contact and the Data Protection Board of India.
+- an approved access request: `in_progress` until its export is delivered.
+- an approved erasure: `approved` until the erasure cascade runs.
+- other approved kinds: `completed`.
+
+An approved correction is made through the desk's person correction. The reason text never enters audit rows or
+events.
+
 ### Payments (Phase 2, E19; plan feature `F19`)
 
 Amounts are integer paise. Every route names its permission and the service checks it again with the caller's
