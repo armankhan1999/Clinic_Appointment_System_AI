@@ -161,6 +161,7 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("handoff.requested", 1): ("events",),
         ("emergency.detected", 1): ("events",),
         ("agent.turn_completed", 1): ("events",),
+        ("payment.captured", 1): ("events-ordered", "render"),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

@@ -305,6 +305,17 @@ PERSON_UPDATED: Final = EventSchema(
     queues=("events",),
 )
 
+# Backend LLD 8.2 evt-payment_captured: the gateway confirmed a payment and its visit is booked (E19-S03). The
+# receipt is rendered from it on `render` (E19-S06); consumers read the amount from the payment row.
+PAYMENT_CAPTURED: Final = EventSchema(
+    type="payment.captured",
+    version=1,
+    aggregate_type="payment",
+    fields={"payment_id": "id", "payment_intent_id": "id"},
+    queues=("events-ordered", "render"),
+    fifo_key="payment_id",
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -328,6 +339,7 @@ EVENTS: Final = registry(
     PERSON_UPDATED,
     EMERGENCY_DETECTED,
     AGENT_TURN_COMPLETED,
+    PAYMENT_CAPTURED,
 )
 
 

@@ -100,6 +100,15 @@ follow_untyped_imports = true
 module = ["clinic.payments.infra.qr"]
 disallow_untyped_calls = false
 
+# ReportLab 5.2.0 (D-90) ships no type marker either; only the receipt adapter calls it.
+[[tool.mypy.overrides]]
+module = ["reportlab", "reportlab.*"]
+follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["clinic.payments.infra.receipt_pdf"]
+disallow_untyped_calls = false
+
 # Module boundaries (backend LLD 6.2; `uv run lint-imports`). The Google SDK is imported only by the model
 # provider boundary (P6-S02-AC2); grimp sees google-genai and google-auth as the namespace package `google`.
 # Phase 1's bot keeps its own client until it moves onto the assistant (P6-S01); a stale entry fails the run.

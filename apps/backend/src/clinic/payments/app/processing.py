@@ -59,6 +59,8 @@ from clinic.payments.infra.razorpay_events import EVENT_ID_HEADER, MalformedEven
 from clinic.scheduling.infra.models import SlotHold
 from clinic.services.booking import DOUBLE_BOOKING_CONSTRAINTS, constraint_name
 from clinic.shared.db.unit_of_work import UnitOfWork
+from clinic.shared.events import PAYMENT_CAPTURED
+from clinic.shared.outbox import DomainEvent
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.webhooks.inbox import InboxItem, Outcome
 
@@ -259,6 +261,12 @@ class PaymentProcessor:
             # Paid for a visit we could not book (its slot went, or it was cancelled meanwhile): back in full.
             refund = await auto_refund(uow, payment, "auto_late_payment", self._audit)
             await _gap(uow, intent, payment, "paid_not_booked", event.occurred_at, refund_id=refund.id)
+        else:  # the receipt (E19-S06), after this commits
+            uow.outbox.add(
+                DomainEvent.of(
+                    PAYMENT_CAPTURED, payment.id, {"payment_id": payment.id, "payment_intent_id": intent.id}
+                )
+            )
         await session.flush()
         await _record_event(
             uow,
