@@ -3823,10 +3823,10 @@
    "note": "Routes mounted, jobs in JOBS and the worker, PaymentHolds wired into Booking; DB tests pending (Supabase overloaded 24 Dec)"
   },
   "E19-S02-T04": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "4720198",
-   "note": "Link sent after commit, failure releases the hold; doctor leave cancels pending_payment holds; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "c6aaf1f",
+   "note": "test_pay_to_confirm.py and the doctor-leave cases of test_payment_safety.py pass on set l (24 Dec)"
   },
   "E19-S07-T01": {
    "status": "review",
@@ -4183,22 +4183,22 @@
    "note": "docs/operations/runbooks/payments.md and .env.example"
   },
   "E19-S05-T02": {
-   "status": "review",
-   "date": "23 Dec 2026",
-   "commit": "3fbee79",
-   "note": "Built; its integration test could not run (DB and network timed out on connect); rerun test_counter_qr.py"
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "c536dde",
+   "note": "test_counter_qr.py passes on set l (24 Dec)"
   },
   "E19-S05-T04": {
-   "status": "todo",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "a39d6a3",
-   "note": "Unblocked 24 Dec: qrcode 8.3.1 and ReportLab 5.2.0 approved (D-89, D-90)"
+   "commit": "c536dde",
+   "note": "Counter screen built; lint, tsc, vitest pass; browser pass waits for the dev DB migration (tenant at 0006)"
   },
   "E19-S05-T03": {
-   "status": "doing",
+   "status": "review",
    "date": "24 Dec 2026",
-   "commit": "988d6f8",
-   "note": "Server draws the QR as SVG (qr_svg); counter-api.ts with SSE and 5 s polling still to build"
+   "commit": "c536dde",
+   "note": "counter-api.ts with SSE and 5 s polling, Vitest pass; the backend status stream commits next; browser pass waits for the dev DB migration (at 0006)"
   },
   "E19-S06-T01": {
    "status": "todo",
@@ -4681,10 +4681,10 @@
    "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
   },
   "E19-S08-T03": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "d0c5021",
-   "note": "Job, matching, routes, CSV and ageing built; DB tests pending (Supabase overloaded 24 Dec)"
+   "commit": "c6aaf1f",
+   "note": "test_reconcile.py passes on set l (6 tests, 24 Dec); a day left Not reconciled mails the finance managers"
   },
   "E19-S08-T07": {
    "status": "done",
@@ -4711,10 +4711,10 @@
    "note": "Runs, gaps, resolve and CSV built; settlement-file upload waits for T09"
   },
   "E19-S08-T06": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "d0c5021",
-   "note": "Checked: account's own token under the tenant context, reconciliation.manage at route and service, branch reach on accounts, recon.resolve audit, CSV formula cells; upload part waits for T09"
+   "commit": "28fe3c8",
+   "note": "Review finding fixed: the recon.resolve audit records note_chars, the note stays on the gap only"
   },
   "E19-S02-T07": {
    "status": "done",
@@ -8820,6 +8820,60 @@
    "status": "done",
    "commit": "0fbf559",
    "note": "AC1-AC5 automated and passing on set h (5 passed); AC6 axe check left to the epic browser pass (21 Dec rule)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S02-T04"
+   ],
+   "status": "done",
+   "commit": "c6aaf1f",
+   "note": "test_pay_to_confirm.py and the doctor-leave cases of test_payment_safety.py pass on set l (24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T03"
+   ],
+   "status": "done",
+   "commit": "c6aaf1f",
+   "note": "test_reconcile.py passes on set l (6 tests, 24 Dec); a day left Not reconciled mails the finance managers"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T02"
+   ],
+   "status": "done",
+   "commit": "c536dde",
+   "note": "test_counter_qr.py passes on set l (24 Dec)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S08-T06"
+   ],
+   "status": "done",
+   "commit": "28fe3c8",
+   "note": "Review finding fixed: the recon.resolve audit records note_chars, the note stays on the gap only"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T03"
+   ],
+   "status": "review",
+   "commit": "c536dde",
+   "note": "counter-api.ts with SSE and 5 s polling, Vitest pass; the backend status stream commits next; browser pass waits for the dev DB migration (at 0006)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E19-S05-T04"
+   ],
+   "status": "review",
+   "commit": "c536dde",
+   "note": "Counter screen built; lint, tsc, vitest pass; browser pass waits for the dev DB migration (tenant at 0006)"
   }
  ]
 }
