@@ -4979,6 +4979,84 @@
    "date": "24 Dec 2026",
    "commit": "e84db34",
    "note": "Owner step: create clinic_ops_signin and its test twin (bootstrap_phase2.sql) and set DB_OPS_SIGNIN, DB_TEST_OPS_SIGNIN, DB_PLATFORM_OPS and DB_TEST_PLATFORM_OPS passwords; p013 waits, as the test conftest migrates to head"
+  },
+  "E20-S09-T02": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "7501753",
+   "note": "Payers, validity, cases, server-clock steps, 1h/3h timers and timeline PDF; tests/integration/estimates on set l"
+  },
+  "E20-S06-T02": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "7501753",
+   "note": "Payers, validity, cases, server-clock steps, 1h/3h timers and timeline PDF; tests/integration/estimates on set l"
+  },
+  "E20-S06-T03": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "7501753",
+   "note": "Payers, validity, cases, server-clock steps, 1h/3h timers and timeline PDF; tests/integration/estimates on set l"
+  },
+  "E20-S05-T01": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "7501753",
+   "note": "Desk events done (POST /insurance-cases/{id}/events); HIS source waits on E04-S03-T04, notifications on E20-S05-T02"
+  },
+  "E20-S09-T03": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0bcbf59",
+   "note": "Settings, case list and timeline pages; lint, tsc and Vitest clean; browser pass pending API restart"
+  },
+  "E20-S09-T04": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0bcbf59",
+   "note": "Settings, case list and timeline pages; lint, tsc and Vitest clean; browser pass pending API restart"
+  },
+  "E20-S06-T04": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0bcbf59",
+   "note": "Settings, case list and timeline pages; lint, tsc and Vitest clean; browser pass pending API restart"
+  },
+  "E20-S06-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "0bcbf59",
+   "note": "Settings, case list and timeline pages; lint, tsc and Vitest clean; browser pass pending API restart"
+  },
+  "E20-S09-T05": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "92d64e8",
+   "note": "tenant-settings.md and staff-api.md"
+  },
+  "E20-S06-T06": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "92d64e8",
+   "note": "Wording in docs/compliance/irdai-cashless-clocks.md; para numbers not yet checked against the Master Circular text"
+  },
+  "E20-S06-T07": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "7501753",
+   "note": "Verified by reading and tests: recorded_at from the server clock, corrections void and never edit (CTL-57); notes and policy/member numbers sealed (CTL-39); other branch and tenant 404 (CTL-15)"
+  },
+  "E20-S09-T06": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Backend AC covered by tests/integration/estimates (set l); axe and NVDA pass deferred to the release QA pass"
+  },
+  "E20-S06-T08": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Backend AC covered by tests/integration/estimates (set l); axe and NVDA pass deferred to the release QA pass"
   }
  },
  "log": [
@@ -9609,6 +9687,75 @@
    "status": "doing",
    "commit": "90ef75b",
    "note": "Hindi Devanagari test sets aside {placeholder} tokens per the owner (24 Dec); a Latin word outside braces still fails (commit body cites P8-S01-T03 by mistake); field LCP and real devices not covered yet"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S09-T02",
+    "E20-S06-T02",
+    "E20-S06-T03"
+   ],
+   "status": "done",
+   "commit": "7501753",
+   "note": "Payers, validity, cases, server-clock steps, 1h/3h timers and timeline PDF; tests/integration/estimates on set l"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S05-T01"
+   ],
+   "status": "doing",
+   "commit": "7501753",
+   "note": "Desk events done (POST /insurance-cases/{id}/events); HIS source waits on E04-S03-T04, notifications on E20-S05-T02"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S09-T03",
+    "E20-S09-T04",
+    "E20-S06-T04",
+    "E20-S06-T05"
+   ],
+   "status": "review",
+   "commit": "0bcbf59",
+   "note": "Settings, case list and timeline pages; lint, tsc and Vitest clean; browser pass pending API restart"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S09-T05"
+   ],
+   "status": "done",
+   "commit": "92d64e8",
+   "note": "tenant-settings.md and staff-api.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S06-T06"
+   ],
+   "status": "review",
+   "commit": "92d64e8",
+   "note": "Wording in docs/compliance/irdai-cashless-clocks.md; para numbers not yet checked against the Master Circular text"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S06-T07"
+   ],
+   "status": "done",
+   "commit": "7501753",
+   "note": "Verified by reading and tests: recorded_at from the server clock, corrections void and never edit (CTL-57); notes and policy/member numbers sealed (CTL-39); other branch and tenant 404 (CTL-15)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E20-S09-T06",
+    "E20-S06-T08"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Backend AC covered by tests/integration/estimates (set l); axe and NVDA pass deferred to the release QA pass"
   }
  ]
 }
