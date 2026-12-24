@@ -23,6 +23,8 @@ const claimSchema = z.object({
   person_id: z.string().nullable(),
   person_name: z.string().nullable(),
   time_zone: z.string(),
+  /** To a caregiver: a caregiver objected already, so the front desk decides it. */
+  objected: z.boolean(),
 });
 export const claimsSchema = z.object({ claims: z.array(claimSchema) });
 export type OpenClaim = z.infer<typeof claimSchema>;
@@ -89,9 +91,10 @@ export function ClaimsPanel({ locale, texts, problems, claims }: ClaimsPanelProp
           const text = {
             caregiver: { pending: texts.caregiverPending, disputed: texts.caregiverDisputed, held: texts.caregiverHeld },
             claimant: { pending: texts.claimantPending, disputed: texts.claimantDisputed, held: texts.claimantHeld },
-          }[claim.role][claim.status];
+          }[claim.role][claim.objected ? "disputed" : claim.status];
           const parts = text.replace("{until}", until).split("{name}");
-          const canAct = claim.role === "claimant" || claim.status === "pending";
+          // A caregiver can object to a held claim too, until one has: the desk sees the objection when it decides.
+          const canAct = claim.role === "claimant" || (claim.status !== "disputed" && !claim.objected);
           return (
             <li key={claim.claim_id} className="space-y-2">
               <p>

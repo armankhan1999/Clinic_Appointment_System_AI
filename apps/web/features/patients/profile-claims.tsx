@@ -146,7 +146,11 @@ function ClaimRow({ item, etag }: { item: ClaimReview; etag: string | undefined 
               item.disputed_at ? ` ${formatUtcTimestamp(item.disputed_at)}` : ""
             }. Uphold moves the profile to the claimant's number now; Reject keeps it with the family.`
           : item.kind === "held"
-            ? `${item.hold_reason ? HELD_BECAUSE[item.hold_reason] : "This claim needs a check."} Talk to the family and check an ID: Uphold moves the profile to the claimant's number now; Reject keeps it with the family.`
+            ? `${item.hold_reason ? HELD_BECAUSE[item.hold_reason] : "This claim needs a check."}${
+                item.disputed_at
+                  ? ` The family on the number ending ${item.disputed_by_last4 ?? "(not recorded)"} objected ${formatUtcTimestamp(item.disputed_at)}.`
+                  : ""
+              } Talk to the family and check an ID: Uphold moves the profile to the claimant's number now; Reject keeps it with the family.`
             : "The name or date of birth did not match three times. Call the number or wait for the person to come in with an ID, then note what you did."}
       </p>
       {rejecting ? (

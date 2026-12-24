@@ -17,7 +17,9 @@ claim review (`claim_review`). One open claim per person and per claimant.
 The answer must not tell a stranger that a record exists (security review of the window): the claimant's own
 open claim is refused before anything is matched; a match on a person another number already claims uses the
 code up, commits an audit entry, holds that claim for the desk and answers as the third mismatch does. A
-claimant whose earlier claim on the person was disputed or rejected opens a claim only the desk can decide.
+claimant whose earlier claim on the person was disputed, rejected, contested or held for an earlier dispute
+opens a claim only the desk can decide; a contested claim cannot be cancelled until the desk decides it. A
+caregiver's objection to a held claim is recorded on it for the desk.
 """
 
 from dataclasses import dataclass
@@ -84,6 +86,11 @@ HOLDER_BLOCKED: Final = "This number cannot claim a profile here. Please call th
 YOUR_CLAIM_WAITING: Final = "Your earlier claim is still waiting. Cancel it first or wait until it ends."
 CLAIM_ENDED: Final = "This claim has already ended."
 WINDOW_ENDED: Final = "The time to dispute this claim has ended. Please call the hospital."
+UNDER_REVIEW: Final = (
+    "The front desk is checking this claim, so it cannot be cancelled now. Please call the hospital."
+)
+# An earlier claim on the person the desk had to see: the same number's next claim waits for the desk too.
+DESK_HOLDS: Final = ("contested", "earlier_dispute")
 
 type Role = Literal["claimant", "caregiver"]
 
@@ -111,6 +118,7 @@ class OpenClaim:
     person_id: UUID | None
     person_name: str | None
     time_zone: str  # the hospital's, for showing `completes_at`
+    objected: bool  # a caregiver objected to it already; told to caregivers only
 
 
 class _Mismatch(Exception):  # noqa: N818  # a control-flow signal, never raised past this module
@@ -133,6 +141,7 @@ def _open_claim(claim: ProfileClaim, role: Role, person: Patient | None, zone: Z
         None if person is None else person.id,
         None if person is None else person.full_name,
         zone.key,
+        role == "caregiver" and claim.disputed_at is not None,
     )
 
 
@@ -253,7 +262,11 @@ class ProfileClaims:
                 return
             if claim.status not in OPEN:
                 raise Conflict(CLAIM_ENDED, reason="claim_closed")
+            if claim.status == "held" and claim.hold_reason == "contested":
+                # Cancelling would take the contest out of the desk's queue; the answer says not why.
+                raise Conflict(UNDER_REVIEW, reason="claim_under_review")
             now = await self._now(uow)
+            # The row keeps its hold reason, so the number's next claim on the person waits for the desk too.
             await self._completion.close(uow, claim, now, "cancelled", "claimant_cancelled", client=client)
 
     async def dispute(self, holder_id: UUID, claim_id: UUID, client: Client) -> OpenClaim:
@@ -280,35 +293,54 @@ class ProfileClaims:
             if person is None:
                 raise NotFound()
             zone = await tenant_zone(uow)
-            if claim.status in ("disputed", "held"):  # the desk decides it already
+            if claim.status == "disputed" or (claim.status == "held" and claim.disputed_at is not None):
+                return _open_claim(claim, "caregiver", person, zone)  # objected already: the desk decides
+            now = await self._now(uow)
+            if claim.status == "held":
+                # The desk decides a held claim whenever it gets to it, so the family's objection counts until
+                # then and is shown to the desk with the claim (security review of a8f2675).
+                self._disputed(uow, claim, person, holder_id, now, client)
+                await session.flush()
+                log.info("profile_claim_disputed", status="held")
                 return _open_claim(claim, "caregiver", person, zone)
             if claim.status != "pending" or claim.completes_at is None:
                 raise Conflict(CLAIM_ENDED, reason="claim_closed")
-            now = await self._now(uow)
             if now >= claim.completes_at:
                 raise Conflict(WINDOW_ENDED, reason="dispute_window_ended")
-            claim.status, claim.disputed_by, claim.disputed_at = "disputed", holder_id, now
-            claim.version += 1
-            self._audit.write(
-                session,
-                AuditEntry(
-                    DISPUTED,
-                    "profile_claim",
-                    str(claim.id),
-                    patient_id=person.id,
-                    after={"status": "disputed"},
-                    args={"disputed_by": str(holder_id)},
-                    ip=client.ip,
-                    user_agent=client.user_agent,
-                ),
-            )
+            claim.status = "disputed"
+            self._disputed(uow, claim, person, holder_id, now, client)
             await session.flush()
             caregivers = await caregivers_of(uow, person.id)
             await self._notices.tell(
                 uow, claim, person, "disputed", [link.account_holder_id for link in caregivers]
             )
-            log.info("profile_claim_disputed")
+            log.info("profile_claim_disputed", status="disputed")
             return _open_claim(claim, "caregiver", person, zone)
+
+    def _disputed(
+        self,
+        uow: UnitOfWork,
+        claim: ProfileClaim,
+        person: Patient,
+        holder_id: UUID,
+        now: datetime,
+        client: Client,
+    ) -> None:
+        claim.disputed_by, claim.disputed_at = holder_id, now
+        claim.version += 1
+        self._audit.write(
+            uow.session,
+            AuditEntry(
+                DISPUTED,
+                "profile_claim",
+                str(claim.id),
+                patient_id=person.id,
+                after={"status": claim.status},
+                args={"disputed_by": str(holder_id)},
+                ip=client.ip,
+                user_agent=client.user_agent,
+            ),
+        )
 
     async def _open(
         self, uow: UnitOfWork, keys: TenantKeys, claim: ClaimRequest, notice: Notice, client: Client
@@ -348,23 +380,29 @@ class ProfileClaims:
         rival = await self._rival(uow, person.id)
         if rival is not None:
             return await self._contested(uow, rival, holder.holder_id, client)
-        earlier = await session.scalar(
-            select(ProfileClaim.id)
-            .where(
-                ProfileClaim.claimant_id == holder.holder_id,
-                ProfileClaim.patient_id == person.id,
-                or_(ProfileClaim.status == "rejected", ProfileClaim.disputed_at.is_not(None)),
+        earlier = (
+            await session.scalars(
+                select(ProfileClaim.hold_reason).where(
+                    ProfileClaim.claimant_id == holder.holder_id,
+                    ProfileClaim.patient_id == person.id,
+                    or_(
+                        ProfileClaim.status == "rejected",
+                        ProfileClaim.disputed_at.is_not(None),
+                        ProfileClaim.hold_reason.in_(DESK_HOLDS),
+                    ),
+                )
             )
-            .limit(1)
-        )
+        ).all()
+        # A claim the family objected to, or another number contested, never completes by itself again, nor
+        # does the number's next claim on the person: cancelling does not clear it (security review).
+        hold = None if not earlier else "contested" if "contested" in earlier else "earlier_dispute"
         now = await self._now(uow)
         opened = ProfileClaim(
             id=claim.claim_id,
             patient_id=person.id,
             claimant_id=holder.holder_id,
-            # A claim the family objected to before never completes by itself again (security review).
-            status="pending" if earlier is None else "held",
-            hold_reason=None if earlier is None else "earlier_dispute",
+            status="pending" if hold is None else "held",
+            hold_reason=hold,
             share_history=claim.share_history,
             caregiver_reminders=claim.caregiver_reminders,
             notice_version_id=notice.notice_version_id,

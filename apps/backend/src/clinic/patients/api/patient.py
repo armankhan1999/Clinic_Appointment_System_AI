@@ -142,6 +142,7 @@ class ClaimOut:
     person_id: UUID | None
     person_name: str | None
     time_zone: str
+    objected: bool  # to a caregiver: a caregiver objected already, so the desk decides it
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ def claim_out(claim: OpenClaim) -> ClaimOut:
         claim.person_id,
         claim.person_name,
         claim.time_zone,
+        claim.objected,
     )
 
 

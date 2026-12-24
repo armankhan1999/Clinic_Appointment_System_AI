@@ -160,7 +160,8 @@
         "cancelled": "Your request is cancelled.",
         "problems": {
           "dispute_window_ended": "The time to object has ended. Please call the hospital.",
-          "claim_closed": "This request has already ended."
+          "claim_closed": "This request has already ended.",
+          "claim_under_review": "The front desk is checking this request, so it can't be cancelled now. Please call the hospital."
         }
       },
       "problems": {
