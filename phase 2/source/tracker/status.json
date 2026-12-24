@@ -4893,8 +4893,8 @@
   "E02-S04-T03": {
    "status": "doing",
    "date": "24 Dec 2026",
-   "commit": "da931ca",
-   "note": "verify-identity, decide, export on the exports queue, rights_update notice; test_rights_decisions 4 passed. Left: patients.edits into staff_compliance in api/app.py; delivery needs P8-S05"
+   "commit": "a528d38",
+   "note": "Built: verify (only the requester's sign-in, links as at logging), decide, export of sent messages, rights_update; patients.edits wired. Left: delivery through the P8-S05 link and OTP viewer"
   },
   "P2-S07-T06": {
    "status": "done",
@@ -4937,6 +4937,36 @@
    "date": "24 Dec 2026",
    "commit": "28bc8e2",
    "note": "Security review fixes: board break scoped by reach (404 outside), ASCII room max 20 with no dot, room in the queue.transfer audit; test_queue_override.py passed on set g (priority test hit a DB timeout this run)"
+  },
+  "E02-S04-T04": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "95f2b44",
+   "note": "lib/api/rights.ts (staff) and features/rights (patient); server-clock deadlines; Vitest for the clock and the decide mutation"
+  },
+  "E02-S04-T05": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "cc22961",
+   "note": "Staff desk /compliance/rights (95f2b44) and patient /rights (cc22961); waiting for the live check"
+  },
+  "E02-S04-T06": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "a528d38",
+   "note": "Six review findings fixed with tests (freshness, stale link, third-party chats, unsent notices, holder choice, late link). Export link checks wait for P8-S05"
+  },
+  "E02-S04-T07": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "24216df",
+   "note": "docs/api/staff-api.md and patient-api.md"
+  },
+  "E02-S04-T08": {
+   "status": "deferred",
+   "date": "24 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
   }
  },
  "log": [
@@ -9455,6 +9485,60 @@
    "status": "review",
    "commit": "97d0d1c",
    "note": "Browser pass 24 Dec: front desk sees the finance-only note on Refunds; the list and approval need a finance E2E account"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T03"
+   ],
+   "status": "doing",
+   "commit": "a528d38",
+   "note": "Built: verify (only the requester's sign-in, links as at logging), decide, export of sent messages, rights_update; patients.edits wired. Left: delivery through the P8-S05 link and OTP viewer"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T04"
+   ],
+   "status": "done",
+   "commit": "95f2b44",
+   "note": "lib/api/rights.ts (staff) and features/rights (patient); server-clock deadlines; Vitest for the clock and the decide mutation"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T05"
+   ],
+   "status": "review",
+   "commit": "cc22961",
+   "note": "Staff desk /compliance/rights (95f2b44) and patient /rights (cc22961); waiting for the live check"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T06"
+   ],
+   "status": "doing",
+   "commit": "a528d38",
+   "note": "Six review findings fixed with tests (freshness, stale link, third-party chats, unsent notices, holder choice, late link). Export link checks wait for P8-S05"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T07"
+   ],
+   "status": "done",
+   "commit": "24216df",
+   "note": "docs/api/staff-api.md and patient-api.md"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T08"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
   }
  ]
 }
