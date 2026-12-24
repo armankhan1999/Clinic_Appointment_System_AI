@@ -58,5 +58,5 @@ file_sha256 = "3a9afe795f632d3fec78e2d09615cdf6bc6e3d5f4cbb650e56850fb89177d9b9"
 content_sha256 = "e8d1ff96a44b80a29a644ddafe5dcd498620663cfe00a176c39078dc0b0932ff"
 author = "Claude"
 date = 2026-12-23
-eval_run = "pending"
+eval_run = "eval-20261224T005221Z"
 summary = "Offers the earliest free times when the patient says any time suits them (eval HI-03); gated by the core and hindi suites"

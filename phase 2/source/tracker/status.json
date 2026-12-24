@@ -4099,10 +4099,10 @@
    "note": "The rollout service sits behind POST /api/ops/v1/ai/rollouts, which waits for the operator API (P3-S08-T03)."
   },
   "P6-S06-T03": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
    "commit": "794c3d1",
-   "note": "HI-03 fix: booking prompt v002 offers the earliest times when any time suits (794c3d1); eval rerun pending: DB tests pending (Supabase overloaded 24 Dec)"
+   "note": "HI-03 rerun passed 1/1 with booking v002 (eval-20261224T005221Z, gemini-3.5-flash-lite, p95 12.6 s); only HI-03 was rerun"
   },
   "P6-S02-T05": {
    "status": "done",
@@ -9261,6 +9261,15 @@
    "status": "done",
    "commit": "2598053",
    "note": "WhatsApp notice before any personal question; I agree on the number's holder (D-93) via register_verified_phone; survey separate, off by default; Outbound reads holder consent"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P6-S06-T03"
+   ],
+   "status": "done",
+   "commit": "794c3d1",
+   "note": "HI-03 rerun passed 1/1 with booking v002 (eval-20261224T005221Z, gemini-3.5-flash-lite, p95 12.6 s); only HI-03 was rerun"
   }
  ]
 }
