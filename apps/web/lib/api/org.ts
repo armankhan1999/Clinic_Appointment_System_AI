@@ -248,6 +248,8 @@ export const doctorProfileSchema = z.object({
   bio: z.string().nullable(),
   bio_status: z.enum(["draft", "pending_approval", "approved"]),
   bio_ai_assisted: z.boolean(),
+  /** An edit removed the AI-assisted label since the last publish (security review): the publisher checks it. */
+  bio_ai_unmarked_at: z.string().nullable(),
   version: z.number().int(),
 });
 export type DoctorProfile = z.infer<typeof doctorProfileSchema>;

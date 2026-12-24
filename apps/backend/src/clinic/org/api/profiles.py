@@ -93,6 +93,8 @@ class ProfileOut:
     bio: str | None
     bio_status: str
     bio_ai_assisted: bool
+    # When an edit removed the AI-assisted label since the last publish; the publisher checks it.
+    bio_ai_unmarked_at: dt.datetime | None
     version: int
 
 

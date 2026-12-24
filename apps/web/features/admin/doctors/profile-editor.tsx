@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, LoaderCircle, Save, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { BadgeCheck, LoaderCircle, Save, Send, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -142,6 +142,12 @@ function BioField({ profile, editable, error }: { profile: DoctorProfile; editab
             </Button>
           </div>
         </div>
+      ) : null}
+      {profile.bio_ai_unmarked_at ? (
+        <p className="text-body-sm text-muted-foreground" role="note">
+          AI label removed {formatLongDate(profile.bio_ai_unmarked_at.slice(0, 10))}, since the last publish. The publisher checks that a person
+          wrote this bio.
+        </p>
       ) : null}
       {profile.bio_ai_assisted ? (
         <div className="space-y-1">
@@ -343,6 +349,13 @@ function Approval({ profile, etag, publisher }: { profile: DoctorProfile; etag: 
           </Pill>
         ) : null}
       </p>
+      {profile.bio_ai_unmarked_at && profile.status !== "published" ? (
+        <p className="flex items-start gap-2 text-body-sm font-medium" role="note">
+          <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+          AI label removed since the last publish ({formatLongDate(profile.bio_ai_unmarked_at.slice(0, 10))}). Publish only if a person wrote
+          this bio; patients then see it without the AI-assisted label.
+        </p>
+      ) : null}
       {profile.registration_checked && profile.registration_check_register ? (
         <p className="text-body-sm text-muted-foreground">
           Checked on {profile.registration_check_register}

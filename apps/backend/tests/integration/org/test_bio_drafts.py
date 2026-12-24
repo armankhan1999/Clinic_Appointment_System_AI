@@ -185,3 +185,40 @@ async def test_a_draft_marks_only_a_bio_saved_after_it_and_removing_the_mark_is_
         editor, chain.rao, rewritten.version, {"bio": json.loads(GOOD)["en"]}, ORIGIN
     )
     assert again.bio_ai_assisted is True
+
+
+async def test_a_draft_pasted_with_the_label_removed_is_refused_and_a_removal_is_shown_to_the_publisher(
+    session_factory: Factory,
+) -> None:
+    """Security review (AI disclosure): the bio is set before the label is removed, so an AI draft saved in
+    the same edit that removes the label is 409 and nothing changes; a removal in its own edit is recorded
+    and shown to the publisher until they publish."""
+    chain = await build_chain(session_factory, patients=0)
+    editor = principal(await staff(session_factory, "boss"), {"doctors.read", "doctors.manage"})
+    approver = principal(await staff(session_factory, "second"), {"doctors.read", "profile.publish"})
+    model = Model(AiTaskResult("ok", GOOD, model="flash-lite"))
+    profiles = DoctorProfiles(session_factory, KeptAudit(), lambda: NOW, tasks=model)
+    drafted = json.loads(GOOD)["en"]
+
+    view = await profiles.read(editor, chain.rao, ORIGIN)
+    await profiles.draft_bio(editor, chain.rao, ORIGIN)
+    with pytest.raises(Conflict) as refused:
+        await profiles.change(
+            editor, chain.rao, view.version, {"bio": drafted, "bio_ai_assisted": False}, ORIGIN
+        )
+    assert refused.value.extensions["reason"] == "ai_label_with_new_bio"
+    unchanged = await profiles.read(editor, chain.rao, ORIGIN)
+    assert (unchanged.version, unchanged.bio, unchanged.bio_ai_unmarked_at) == (view.version, view.bio, None)
+
+    saved = await profiles.change(editor, chain.rao, view.version, {"bio": drafted}, ORIGIN)
+    assert (saved.bio_ai_assisted, saved.bio_ai_unmarked_at) == (True, None)
+    removed = await profiles.change(editor, chain.rao, saved.version, {"bio_ai_assisted": False}, ORIGIN)
+    assert (removed.bio_ai_assisted, removed.bio_ai_unmarked_at) == (False, NOW)
+    seen = await profiles.read(approver, chain.rao, ORIGIN)
+    assert seen.bio_ai_unmarked_at == NOW, "the publisher sees the removal before approving"
+    published = await profiles.publish(approver, chain.rao, removed.version, ORIGIN)
+    assert (published.status, published.bio_ai_assisted, published.bio_ai_unmarked_at) == (
+        "published",
+        False,
+        None,
+    )

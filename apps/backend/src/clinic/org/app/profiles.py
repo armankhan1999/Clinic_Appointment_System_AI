@@ -13,6 +13,11 @@ edits the text into the profile like any other field; a changed, non-empty bio s
 is marked AI-assisted in that edit, so the mark goes through the profile version and the second person's
 publish, who approves the bio (approver and time stored). Clearing the bio keeps the mark; only an explicit
 edit with `bio_ai_assisted` false removes it, audited like any edit. Patient pages show only an approved bio.
+
+The mark cannot be dropped in the edit that brings a new text after a draft (security review, 24 Dec 2026):
+the bio is set first, so a pasted draft is marked, and `bio_ai_assisted` false with a changed bio while a
+draft is recorded is 409 `ai_label_with_new_bio`. A removal in its own edit is recorded (revision 0051) and
+shown to the publisher as "AI label removed since the last publish" until they publish.
 """
 
 from collections.abc import Callable, Mapping
@@ -67,6 +72,10 @@ BIO_TASK: Final = AiTask(
     grounding=bio_grounded,
 )
 DRAFT_UNAVAILABLE: Final = "Draft not available, try again."
+AI_LABEL_WITH_NEW_BIO: Final = (
+    "A new bio written after an AI draft keeps the AI-assisted label. Save the bio first, then remove the "
+    "label in a separate edit if a person wrote it."
+)
 LANGUAGE_NAMES: Final = {
     "en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam",
     "mr": "Marathi", "bn": "Bengali", "gu": "Gujarati", "pa": "Punjabi", "or": "Odia", "ur": "Urdu",
@@ -186,6 +195,7 @@ class ProfileView:
     bio: str | None
     bio_status: str
     bio_ai_assisted: bool
+    bio_ai_unmarked_at: datetime | None  # the AI label was removed since the last publish
     version: int
 
 
@@ -235,10 +245,14 @@ class DoctorProfiles:
                         setattr(
                             doctor, name, value.strip() if isinstance(value, str) and value.strip() else None
                         )
-                if changes.get("bio_ai_assisted") is False:
-                    _unmark_bio(doctor)
                 if "bio" in changes:
                     _set_bio(doctor, changes["bio"])
+                if changes.get("bio_ai_assisted") is False:
+                    if doctor.bio != before["bio"] and doctor.bio_draft_issued_at is not None:
+                        raise Conflict(AI_LABEL_WITH_NEW_BIO, reason="ai_label_with_new_bio")
+                    if doctor.bio_ai_assisted or doctor.bio_draft_issued_at is not None:
+                        _unmark_bio(doctor)
+                        doctor.bio_ai_unmarked_at = self._clock()
                 if doctor.specialty is None:
                     raise ValidationProblem(
                         "The specialty is required.",
@@ -303,6 +317,7 @@ class DoctorProfiles:
                 doctor.bio_status = "approved"
                 doctor.bio_approved_by = principal.user_id
                 doctor.bio_approved_at = now
+            doctor.bio_ai_unmarked_at = None  # the publisher saw the removal and approved it
             doctor.version += 1
             await session.flush()
             self._announce(uow, doctor, now)
@@ -626,5 +641,6 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         bio=doctor.bio,
         bio_status=doctor.bio_status,
         bio_ai_assisted=doctor.bio_ai_assisted,
+        bio_ai_unmarked_at=doctor.bio_ai_unmarked_at,
         version=doctor.version,
     )
