@@ -4675,10 +4675,10 @@
    "note": "Needs P5-S07-T01's S3 Object Lock bucket (deferred 15 Dec) and the platform.audit_anchors table, which no revision creates yet (data LLD 3.2)"
   },
   "E02-S02-T03": {
-   "status": "blocked",
+   "status": "todo",
    "date": "24 Dec 2026",
    "commit": "",
-   "note": "Gap: no story links a WhatsApp contact to a patient or account holder (conversation.patient_id is never set), and consent_records needs one; needs a registration step decided first"
+   "note": "Unblocked 24 Dec: consent subject is the account holder of the WhatsApp number (D-93)"
   },
   "E19-S08-T03": {
    "status": "done",
@@ -4745,6 +4745,18 @@
    "date": "24 Dec 2026",
    "commit": "7697595",
    "note": "Pause and resume rows in docs/api/staff-api.md; override and transfer rows follow with E13-S03-T02"
+  },
+  "E02-S02-T04": {
+   "status": "done",
+   "date": "24 Dec 2026",
+   "commit": "bb34e2a",
+   "note": "AC5-AC7 pass in test_consent_desk.py on set h (3 passed); notice via purpose privacy_notice (rev 0048)"
+  },
+  "E02-S04-T02": {
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "bb34e2a",
+   "note": "Service, staff API, timers and RightsDeadline done; test_rights_intake.py 3 passed on set h. Left: patient route, chat keyword, worker timer wiring"
   }
  },
  "log": [
@@ -8895,6 +8907,33 @@
    "status": "done",
    "commit": "6c2e9e4",
    "note": "patient-api.md and staff-api.md describe the dispute window, cancel, dispute and the desk review"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S02-T04"
+   ],
+   "status": "done",
+   "commit": "bb34e2a",
+   "note": "AC5-AC7 pass in test_consent_desk.py on set h (3 passed); notice via purpose privacy_notice (rev 0048)"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T02"
+   ],
+   "status": "doing",
+   "commit": "bb34e2a",
+   "note": "Service, staff API, timers and RightsDeadline done; test_rights_intake.py 3 passed on set h. Left: patient route, chat keyword, worker timer wiring"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S02-T03"
+   ],
+   "status": "todo",
+   "commit": "",
+   "note": "Unblocked 24 Dec: consent subject is the account holder of the WhatsApp number (D-93)"
   }
  ]
 }
