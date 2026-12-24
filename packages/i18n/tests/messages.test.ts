@@ -34,13 +34,27 @@ describe.each(LOCALES)("the %s catalogue", (locale) => {
   });
 });
 
+/**
+ * The part of a Hindi text that must be in Devanagari: the product name and `{placeholder}` tokens, which the code
+ * fills with names, dates and references, are set aside (the owner's decision, 24 Dec 2026).
+ */
+function translatable(text: string): string {
+  return text.replace("SlotSense AI", "").replace(/\{\w+\}/g, "");
+}
+
 // P8-S01-AC4: all text changes, so nothing may be left in English.
 it("has every Hindi text in Devanagari", () => {
   for (const [key, text] of texts(messagesFor("hi"))) {
-    const rest = text.replace("SlotSense AI", "");
+    const rest = translatable(text);
     expect(rest, key).toMatch(/\p{Script=Devanagari}/u);
     expect(rest, key).not.toMatch(/[A-Za-z]/);
   }
+});
+
+it("sets aside placeholders only: a Latin word outside braces still counts as English", () => {
+  expect(translatable("{name} की {when} को विज़िट है")).not.toMatch(/[A-Za-z]/);
+  expect(translatable("{name} की visit है")).toMatch(/[A-Za-z]/);
+  expect(translatable("{name } की विज़िट है"), "not a placeholder").toMatch(/[A-Za-z]/);
 });
 
 describe("problemMessage", () => {
