@@ -4675,10 +4675,10 @@
    "note": "Needs P5-S07-T01's S3 Object Lock bucket (deferred 15 Dec) and the platform.audit_anchors table, which no revision creates yet (data LLD 3.2)"
   },
   "E02-S02-T03": {
-   "status": "todo",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "",
-   "note": "Unblocked 24 Dec: consent subject is the account holder of the WhatsApp number (D-93)"
+   "commit": "2598053",
+   "note": "WhatsApp notice before any personal question; I agree on the number's holder (D-93) via register_verified_phone; survey separate, off by default; Outbound reads holder consent"
   },
   "E19-S08-T03": {
    "status": "done",
@@ -4753,10 +4753,10 @@
    "note": "AC5-AC7 pass in test_consent_desk.py on set h (3 passed); notice via purpose privacy_notice (rev 0048)"
   },
   "E02-S04-T02": {
-   "status": "doing",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "bb34e2a",
-   "note": "Service, staff API, timers and RightsDeadline done; test_rights_intake.py 3 passed on set h. Left: patient route, chat keyword, worker timer wiring"
+   "commit": "2598053",
+   "note": "Staff, patient app and chat intake, 90-day clock, 20/60/80-day mails from the worker; test_rights_intake 3 and test_consent_capture 4 passed on set h"
   },
   "E19-S10-T01": {
    "status": "done",
@@ -9243,6 +9243,24 @@
    "status": "review",
    "commit": "d978c40",
    "note": "Revision 0050 narrows the gateway role to the 6 webhook columns (grant matrix 2828430); rerun test_tenant_policies.py and test_payment_webhook.py after the dev migration: set l was left unfinished by a timed-out run"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S04-T02"
+   ],
+   "status": "done",
+   "commit": "2598053",
+   "note": "Staff, patient app and chat intake, 90-day clock, 20/60/80-day mails from the worker; test_rights_intake 3 and test_consent_capture 4 passed on set h"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S02-T03"
+   ],
+   "status": "done",
+   "commit": "2598053",
+   "note": "WhatsApp notice before any personal question; I agree on the number's holder (D-93) via register_verified_phone; survey separate, off by default; Outbound reads holder consent"
   }
  ]
 }
