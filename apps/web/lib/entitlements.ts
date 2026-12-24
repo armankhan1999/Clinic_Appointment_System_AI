@@ -8,6 +8,7 @@ export const FEATURES = {
   departments: "F1.departments",
   queue: "F13",
   payments: "F19",
+  insurance: "F20",
 } as const;
 
 /** True when the hospital's plan includes `feature` and nobody switched it off, as the session lists it. */

@@ -27,6 +27,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  ShieldPlus,
   Stethoscope,
   Undo2,
   UserCog,
@@ -86,6 +87,13 @@ const DAILY: NavItem[] = [
     anyOf: ["reconciliation.manage"],
     feature: FEATURES.payments,
   },
+  {
+    href: "/insurance",
+    label: "Cashless insurance",
+    icon: ShieldPlus,
+    anyOf: ["insurance.manage"],
+    feature: FEATURES.insurance,
+  },
   { href: "/knowledge/documents", label: "Knowledge documents", icon: BookOpen, anyOf: ["knowledge.read"] },
 ];
 
@@ -104,6 +112,13 @@ const ADMIN: NavItem[] = [
     icon: ReceiptIndianRupee,
     anyOf: ["payments.gateways.manage", "payments.rules.read"],
     feature: FEATURES.payments,
+  },
+  {
+    href: "/settings/insurance",
+    label: "Insurance settings",
+    icon: ShieldPlus,
+    anyOf: ["payers.read"],
+    feature: FEATURES.insurance,
   },
   { href: "/settings/general", label: "Assistant settings", icon: Bot, anyOf: ["assistant.settings.manage"] },
   { href: "/settings/answers", label: "Approved answers", icon: ClipboardCheck, anyOf: ["answers.manage"] },
