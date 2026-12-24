@@ -286,6 +286,39 @@
       "hpr": "HPR ID",
       "gone": "This doctor's page isn't available",
       "goneHint": "The doctor may no longer see patients here. You can choose another doctor."
+    },
+    "rights": {
+      "title": "Your data rights",
+      "intro": "Ask for a copy of the personal data this hospital holds, a correction, or its erasure. The hospital answers within 90 days.",
+      "ask": "Make a request",
+      "kind": "What do you want?",
+      "kinds": {
+        "access": "A copy of my data",
+        "correction": "Correct my details",
+        "erasure": "Erase my data",
+        "grievance": "Make a complaint",
+        "nomination": "Name someone to act for me",
+        "withdrawal": "Withdraw my consent"
+      },
+      "about": "About whom?",
+      "me": "Me",
+      "send": "Send request",
+      "sending": "Sending",
+      "sent": "Request sent.",
+      "yours": "Your requests",
+      "none": "You have no requests yet.",
+      "reference": "Reference",
+      "due": "Answer due",
+      "statuses": {
+        "awaiting_verification": "Checking who asked",
+        "verified": "With the data protection officer",
+        "in_progress": "Being prepared",
+        "approved": "Approved",
+        "completed": "Completed",
+        "rejected": "Refused, with the reason sent to you",
+        "closed": "Closed"
+      },
+      "signOut": "Sign out"
     }
   }
 }
