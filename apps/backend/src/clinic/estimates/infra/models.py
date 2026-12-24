@@ -201,6 +201,7 @@ class InsuranceCase(MutableRow, Base):
             name="status",
         ),
         CheckConstraint("approved_amount_paise >= 0 AND patient_share_paise >= 0", name="amounts"),
+        CheckConstraint("octet_length(checklist_doc::text) <= 65536", name="checklist_doc"),
         CheckConstraint(
             "enc_key_version >= 1 AND (enc_key_version IS NOT NULL OR "
             "num_nonnulls(policy_number_ct, member_id_ct) = 0)",
@@ -234,6 +235,10 @@ class InsuranceCase(MutableRow, Base):
     estimate_id: Mapped[uuid.UUID | None]
     approved_amount_paise: Mapped[int | None] = mapped_column(BigInteger)
     patient_share_paise: Mapped[int | None] = mapped_column(BigInteger)
+    # The payer's checklist as it was when the case opened (revision 0054, E20-S09-AC1).
+    checklist_doc: Mapped[dict[str, Any]] = mapped_column(
+        server_default=text("'{\"schema_version\": 1}'::jsonb")
+    )
 
 
 class InsuranceCaseEvent(AppendOnlyRow, Base):
