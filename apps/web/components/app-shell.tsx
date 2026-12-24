@@ -11,6 +11,7 @@ import {
   ClipboardCheck,
   CreditCard,
   FileSearch,
+  FileText,
   Inbox,
   KeyRound,
   Languages,
@@ -108,6 +109,7 @@ const ADMIN: NavItem[] = [
   { href: "/settings/answers", label: "Approved answers", icon: ClipboardCheck, anyOf: ["answers.manage"] },
   { href: "/settings/translations", label: "Assistant texts", icon: Languages, anyOf: ["tenant.texts.read"] },
   { href: "/settings/ai", label: "AI switch and usage", icon: Power, anyOf: ["assistant.settings.manage", "assistant.usage.read"] },
+  { href: "/compliance/rights", label: "Data rights requests", icon: FileText, anyOf: ["rights_requests.manage"] },
   {
     href: "/settings/privacy",
     label: "Privacy settings",
