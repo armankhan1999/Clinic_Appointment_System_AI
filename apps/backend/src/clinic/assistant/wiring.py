@@ -25,6 +25,7 @@ from clinic.assistant.app.drafts import ReplyDrafts
 from clinic.assistant.app.gate import TenantAiGate
 from clinic.assistant.app.metering import AiUsageMeter
 from clinic.assistant.app.phrase_cases import SettingsChanged
+from clinic.assistant.app.privacy import ChatPrivacy
 from clinic.assistant.app.tasks import GuardedAiTasks
 from clinic.assistant.app.translation import draft_translation
 from clinic.assistant.app.turns import TURN_BUDGET_S, TurnRunner
@@ -47,7 +48,9 @@ from clinic.assistant.prompts.routing import RoutingTable, load_routing
 from clinic.assistant.tools.knowledge import SEARCH_KNOWLEDGE
 from clinic.assistant.tools.org import GET_FEE, LIST_DOCTORS, ListedDoctors, VisitFees
 from clinic.channels.app.outbound import Outbound
+from clinic.compliance.app.rights import RightsRequests
 from clinic.compliance.infra.audit_log import SqlAuditWriter
+from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import AppRoleSettings
 from clinic.db.models import ClinicSettings
 from clinic.knowledge.app.answers import AnswerApprovals
@@ -55,6 +58,7 @@ from clinic.knowledge.app.documents import Documents
 from clinic.knowledge.app.retrieval import KnowledgeSearch
 from clinic.org.app.directory import Directory, listed_doctor, patient_roster
 from clinic.org.app.fee_master import FeeMaster
+from clinic.patients.app.registry import Registry
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.app.texts import Catalogue, Drafter, FixedTexts
 from clinic.platform.infra.entitlements import SqlEntitlementStore
@@ -262,9 +266,10 @@ def chat_assistant(
         fees=VisitFees(sessions, fee_master, clinic_settings),
         directory=ListedDoctors(directory),
     )
+    audit = StatelessAuditWriter()
     turns = TurnRunner(
         crypto,
-        StatelessAuditWriter(),
+        audit,
         outbound,
         clinic_settings,
         models,
@@ -283,6 +288,9 @@ def chat_assistant(
             },
         ),
         cohorts=PromptCohorts(settings.db_platform_schema, registry.specs),
+        privacy=ChatPrivacy(
+            crypto, SqlConsents(), RightsRequests(sessions, audit, clock=clock), audit, Registry()
+        ),
     )
     # The turns' settings cache is dropped on tenant.settings_changed, so the next message reads the change.
     changed = SettingsChanged(crypto, (clinic_settings,))

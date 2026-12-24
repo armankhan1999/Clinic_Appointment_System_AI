@@ -7,6 +7,8 @@ In order, for `message.received` (FIFO per conversation, so turns of one chat ne
    state of the chat (staff own it, AI off): the approved emergency reply with the branch's casualty number
    and a staff alert (E10-S02-AC1). No model call.
 3. Staff own the chat, or the assistant is off in the hospital's settings: nothing more; staff answer.
+   Before that, a data request is logged with the compliance service, and on WhatsApp the privacy notice
+   waits for 'I agree' before the assistant may ask anything (ChatPrivacy; E02-S04, E02-S02, D-93).
 4. The chat graph within 25 s (E10-S02-T07): guards, deterministic taps or the model with tools.
 5. The reply through the channel's reply path, model usage to the ledger, a staff ticket when the turn asks
    for one, `agent.turn_completed`. Any failure gives Phase 1's fallback text and a ticket.
@@ -31,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from clinic.agent.tools import AgentServices, ToolRegistry
 from clinic.assistant.app.locale import chat_default, reply_instruction, reply_language
+from clinic.assistant.app.privacy import ChatPrivacy, Handled
 from clinic.assistant.domain.settings import section_of
 from clinic.assistant.graph.nodes import (
     ROUTE_NAMES,
@@ -92,6 +95,7 @@ class TurnRunner:
         route_prompts: Mapping[Route, Prompt] | None = None,
         prompt_ids: PromptVersionIds | None = None,
         cohorts: PromptCohorts | None = None,
+        privacy: ChatPrivacy | None = None,
     ) -> None:
         self._crypto = crypto
         self._audit = audit
@@ -112,6 +116,9 @@ class TurnRunner:
         self._prompt_ids = prompt_ids
         # The version of each prompt the tenant's rollout cohort runs (P6-S05-T02); else the shipped ones.
         self._cohorts = cohorts
+        # Data requests and WhatsApp consent before the assistant (E02-S04-AC1, E02-S02-AC1); off in tests
+        # that drive the graph alone.
+        self._privacy = privacy
 
     def subscription(self) -> Subscription:
         return Subscription("assistant.turn", AGENT_TURNS, (MESSAGE_RECEIVED,), self.__call__)
@@ -148,16 +155,30 @@ class TurnRunner:
                 return
             settings_row = await session.scalar(select(ClinicSettings))
             assistant = section_of(settings_row.settings_doc if settings_row else {})
+            default = chat_default(view.default_language, assistant.languages)
+            if self._privacy is not None:
+                asked = reply_language(
+                    conversation.locale, text, enabled=assistant.languages, default=default
+                )
+                lang = asked.locale.split("-")[0]
+                handled = await self._privacy.data_request(uow, conversation, text, action, lang, view.tz)
+                if handled is not None:
+                    await self._handled(uow, run_id, conversation, handled, now)
+                    return
             if not conversation.ai_active or not assistant.enabled:
                 owner = "staff_owned" if not conversation.ai_active else "assistant_off"
                 await self._finish(uow, run_id, conversation.id, "completed", owner, started=now)
                 return
-            default = chat_default(view.default_language, assistant.languages)
             choice = reply_language(conversation.locale, text, enabled=assistant.languages, default=default)
             if conversation.locale != choice.locale:
                 conversation.locale = choice.locale
             language = choice.locale.split("-")[0]
             texts = await served_texts(session, language)
+            if self._privacy is not None:
+                gated = await self._privacy.consent_gate(uow, conversation, action, language, texts)
+                if gated is not None:
+                    await self._handled(uow, run_id, conversation, gated, now)
+                    return
             # Written in a language the hospital does not offer: say which it does (E10-S06-AC4).
             offer = languages_offer(choice.offer, language, texts) if choice.offer else None
             await self._turn(
@@ -269,6 +290,13 @@ class TurnRunner:
             tokens=(sum(r.usage.tokens_in for r in turn.usage), sum(r.usage.tokens_out for r in turn.usage)),
             prompt_version_id=pick.version_id or await self._prompt_id(uow, pick.prompt),
         )
+
+    async def _handled(
+        self, uow: UnitOfWork, run_id: uuid.UUID, conversation: Conversation, handled: Handled, now: datetime
+    ) -> None:
+        for say in handled.replies:
+            await self._reply(uow, conversation, say.text, say.buttons)
+        await self._finish(uow, run_id, conversation.id, "completed", handled.outcome, started=now)
 
     async def _prompt_id(self, uow: UnitOfWork, prompt: Prompt) -> uuid.UUID | None:
         if self._prompt_ids is None:

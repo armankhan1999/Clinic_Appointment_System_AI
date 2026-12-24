@@ -109,3 +109,10 @@ class ConsentChecker(Protocol):
     ) -> ConsentState | None:
         """The newest ledger row's action for the person and purpose, or None when the ledger has none."""
         ...
+
+    async def holder_consent_state(
+        self, session: AsyncSession, account_holder_id: UUID, purpose: ConsentPurpose
+    ) -> ConsentState | None:
+        """The same for an account holder's own rows: the consent a number's holder gave in a chat before any
+        person was known (D-93)."""
+        ...

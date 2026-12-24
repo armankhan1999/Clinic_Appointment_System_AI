@@ -6,7 +6,7 @@ import uuid
 from typing import TypeIs, get_args
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.compliance.infra.models import ConsentRecord, NoticeVersion
@@ -69,17 +69,33 @@ class SqlConsents:
     async def consent_state(
         self, session: AsyncSession, patient_id: UUID, purpose: ConsentPurpose
     ) -> ConsentState | None:
-        newest = await session.scalar(
-            select(ConsentRecord.action)
-            .where(ConsentRecord.patient_id == patient_id, ConsentRecord.purpose == purpose)
-            .order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())
-            .limit(1)
+        return await _newest(session, ConsentRecord.patient_id == patient_id, purpose)
+
+    async def holder_consent_state(
+        self, session: AsyncSession, account_holder_id: UUID, purpose: ConsentPurpose
+    ) -> ConsentState | None:
+        """Only the holder's own rows (no person on them): a family member's consent is that person's."""
+        return await _newest(
+            session,
+            (ConsentRecord.account_holder_id == account_holder_id) & ConsentRecord.patient_id.is_(None),
+            purpose,
         )
-        if newest == "given":
-            return "given"
-        if newest == "withdrawn":
-            return "withdrawn"
-        return None
+
+
+async def _newest(
+    session: AsyncSession, subject: ColumnElement[bool], purpose: ConsentPurpose
+) -> ConsentState | None:
+    newest = await session.scalar(
+        select(ConsentRecord.action)
+        .where(subject, ConsentRecord.purpose == purpose)
+        .order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())
+        .limit(1)
+    )
+    if newest == "given":
+        return "given"
+    if newest == "withdrawn":
+        return "withdrawn"
+    return None
 
 
 def _is_kind(value: str) -> TypeIs[NoticeKind]:

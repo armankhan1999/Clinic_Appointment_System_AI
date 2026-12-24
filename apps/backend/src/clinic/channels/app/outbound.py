@@ -5,8 +5,9 @@
 `notifications` row with its `messages` row:
 
 1. Tenant and channel: the channel switched on for the branch (E03-S10-AC1) and an active channel account.
-2. Consent (P4-S07-AC2): a message about booking and reminders is refused once the person withdrew that
-   consent; a waitlist offer, survey, journey step or marketing message needs a consent given. Marketing never
+2. Consent (P4-S07-AC2, E02-S02-AC2): a message about booking and reminders is refused once the person or the
+   recipient holder withdrew that consent; a waitlist offer, survey, journey step or marketing message needs
+   a consent given by either, and none withdrawn. Marketing never
    goes to anyone under 18, judged on the send's day (E03-S04-AC4). Skip reason `consent_withdrawn` or
    `minor_marketing`.
 3. Opt-out (E03-S06-AC6): a channel the person opted out of is skipped, except for an urgent alert.
@@ -363,15 +364,19 @@ class Outbound:
         purpose = CONSENT_FOR[notice.purpose]
         if purpose is None:
             return None
-        if notice.patient_id is None:
-            return "consent_withdrawn" if purpose in OPT_IN_PURPOSES else None
-        state = await self._consents.consent_state(uow.session, notice.patient_id, purpose)
-        if state == "withdrawn" or (purpose in OPT_IN_PURPOSES and state != "given"):
+        # The person's own answer and the recipient holder's own (a WhatsApp 'I agree', D-93): a withdrawal of
+        # either stops the message, and an opt-in purpose needs one of them given (E02-S02-AC2).
+        states = [await self._consents.holder_consent_state(uow.session, notice.account_holder_id, purpose)]
+        if notice.patient_id is not None:
+            states.append(await self._consents.consent_state(uow.session, notice.patient_id, purpose))
+        if "withdrawn" in states or (purpose in OPT_IN_PURPOSES and "given" not in states):
             return "consent_withdrawn"
         if notice.purpose == "marketing":
-            born = await uow.session.scalar(
-                select(Patient.date_of_birth).where(Patient.id == notice.patient_id)
-            )
+            born = None
+            if notice.patient_id is not None:
+                born = await uow.session.scalar(
+                    select(Patient.date_of_birth).where(Patient.id == notice.patient_id)
+                )
             return marketing_refusal("marketing", consented=True, born=born, today=now.date())
         return None
 
