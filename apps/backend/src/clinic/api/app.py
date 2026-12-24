@@ -63,6 +63,8 @@ from clinic.patients.api.deps import PatientsServices
 from clinic.patients.app.chain_record import PersonRecord
 from clinic.patients.app.change_requests import ChangeRequests
 from clinic.patients.app.children_report import ChildrenConsents
+from clinic.patients.app.claim_review import ClaimReview
+from clinic.patients.app.claim_window import ClaimCompletion, ClaimNotices
 from clinic.patients.app.claims import ProfileClaims
 from clinic.patients.app.family import FamilyLinks
 from clinic.patients.app.family_edits import FamilyEdits
@@ -246,6 +248,10 @@ def create_app(
         audit=audit,
         secret=secret,
     )
+    claim_notices = ClaimNotices(
+        Outbound(crypto, SqlConsents(), ClinicSettingsService(session_factory), clock=clock)
+    )
+    claim_completion = ClaimCompletion(SqlConsents(), audit, crypto, claim_notices)
     patients = PatientsServices(
         family=FamilyLinks(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
         edits=FamilyEdits(session_factory, audit, codes=patient_sessions, crypto=crypto),
@@ -260,7 +266,17 @@ def create_app(
         directory=PersonDirectory(session_factory, crypto, audit),
         record=PersonRecord(session_factory, audit),
         children_consents=ChildrenConsents(session_factory),
-        claims=ProfileClaims(session_factory, SqlConsents(), audit, codes=patient_sessions, crypto=crypto),
+        claims=ProfileClaims(
+            session_factory,
+            SqlConsents(),
+            audit,
+            codes=patient_sessions,
+            crypto=crypto,
+            completion=claim_completion,
+            notices=claim_notices,
+            window=timedelta(hours=settings.profile_claim_dispute_hours),
+        ),
+        claim_review=ClaimReview(session_factory, audit, Cursors(secret, "profile-claims"), claim_completion),
     )
     clinic_settings = ClinicSettingsService(session_factory)
     payments = payment_services(

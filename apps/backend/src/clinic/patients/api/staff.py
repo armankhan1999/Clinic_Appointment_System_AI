@@ -27,6 +27,7 @@ from clinic.patients.api.schemas import (
     member_out,
 )
 from clinic.patients.app.change_requests import ChangeItem
+from clinic.patients.app.claim_review import ClaimItem
 from clinic.patients.app.family import DeskConsent
 from clinic.patients.app.family_edits import MemberEdit
 from clinic.patients.app.family_settings import FamilySettingsView
@@ -355,6 +356,95 @@ async def reject_change(
     )
     response.headers["ETag"] = etag(item.version)
     return _change_out(item)
+
+
+class ClaimReviewQuery(CursorQuery):
+    status: Literal["waiting"] = "waiting"  # disputed claims and refused ones not yet reviewed
+
+
+@dataclass(frozen=True)
+class ClaimReviewOut:
+    claim_id: UUID
+    kind: Literal["dispute", "refused"]
+    status: str
+    person_id: UUID | None
+    person_name: str | None
+    claimant_last4: str | None
+    disputed_by_last4: str | None
+    created_at: datetime
+    completes_at: datetime | None
+    disputed_at: datetime | None
+
+
+def _claim_out(item: ClaimItem) -> ClaimReviewOut:
+    return ClaimReviewOut(
+        item.claim_id,
+        item.kind,
+        item.status,
+        item.person_id,
+        item.person_name,
+        item.claimant_last4,
+        item.disputed_by_last4,
+        item.created_at,
+        item.completes_at,
+        item.disputed_at,
+    )
+
+
+@dataclass(frozen=True)
+class ClaimReviewPage:
+    items: list[ClaimReviewOut]
+    next_cursor: str | None
+    etags: dict[str, str]  # per claim id: the If-Match of its uphold or reject
+
+
+@router.get("/profile-claims", openapi_extra=rate_class("R"))
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_profile_claims(
+    query: Annotated[ClaimReviewQuery, Query()], principal: Staff, patients: Patients
+) -> ClaimReviewPage:
+    """The front desk's claim review: disputed claims and claims refused after three mismatches (D-92)."""
+    page = await patients.claim_review.waiting(principal, limit=query.limit, cursor=query.cursor)
+    return ClaimReviewPage(
+        [_claim_out(item) for item in page.items],
+        page.next_cursor,
+        {str(item.claim_id): etag(item.version) for item in page.items},
+    )
+
+
+@router.post("/profile-claims/{claim_id}/uphold", openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
+async def uphold_profile_claim(
+    claim_id: Identifier,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> ClaimReviewOut:
+    """The dispute fails and the claim completes now, unless the record changed meanwhile."""
+    item = await patients.claim_review.uphold(principal, claim_id, version, client_of(request))
+    response.headers["ETag"] = etag(item.version)
+    return _claim_out(item)
+
+
+@router.post("/profile-claims/{claim_id}/reject", openapi_extra=rate_class("M"))
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
+async def reject_profile_claim(
+    claim_id: Identifier,
+    body: RejectBody,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: Staff,
+    patients: Patients,
+) -> ClaimReviewOut:
+    """A disputed claim ends and the caregivers keep everything; a refused claim is marked reviewed."""
+    item = await patients.claim_review.reject(
+        principal, claim_id, version, client_of(request), reason=body.reason
+    )
+    response.headers["ETag"] = etag(item.version)
+    return _claim_out(item)
 
 
 class FamilySettingsPatch(PatchBody):

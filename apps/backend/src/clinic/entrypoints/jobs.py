@@ -5,8 +5,9 @@ them, so both read this one list; a feature adds its own jobs here.
 builds it with its own lease (TIMER_LEASE_SECONDS) and also runs `timers.run`. The scheduler only starts the
 runs, so JOBS carries the default lease.
 
-The payments jobs (`clinic.payments.jobs`) need the payments services, which the worker connects before it
-consumes; the scheduler only starts their runs, so JOBS carries an unconnected copy.
+The payments jobs (`clinic.payments.jobs`) need the payments services, and the profile-claim job
+(`clinic.patients.claim_jobs`) its completion, which the worker connects before it consumes; the scheduler
+only starts their runs, so JOBS carries unconnected copies.
 """
 
 from collections.abc import Mapping
@@ -25,6 +26,7 @@ from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
 from clinic.org.app.claims_recheck import recheck_published
 from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
 from clinic.patients.app.majority import flag_new_adults
+from clinic.patients.claim_jobs import ClaimJobs
 from clinic.payments.jobs import PaymentJobs
 from clinic.services.notifications import queue_due
 from clinic.shared.jobs import Daily, Every, Job, OnPlatform, jobs, purge_runs
@@ -38,8 +40,9 @@ TIMER_WORK: Final[Mapping[str, TimerWork]] = {
 }
 
 
-def release_jobs(timers: Timers, payments: PaymentJobs) -> tuple[Job, ...]:
-    """This release's jobs, with `timers.fire_due` from `timers` and the payments jobs from `payments`."""
+def release_jobs(timers: Timers, payments: PaymentJobs, claims: ClaimJobs) -> tuple[Job, ...]:
+    """This release's jobs, with `timers.fire_due` from `timers`, the payments jobs from `payments` and the
+    profile-claim job from `claims`."""
     return jobs(
         # Retries of clinic notices, and any whose message was lost (P4-S01-T05). They concern appointments
         # that are already booked, so a suspended tenant keeps them (D-72).
@@ -51,6 +54,8 @@ def release_jobs(timers: Timers, payments: PaymentJobs) -> tuple[Job, ...]:
         Job(CLAIMS_RECHECK_JOB, Daily(time(1, 40)), "patient_facing", recheck_published),
         # Persons consented for as children who have turned 18 (E06-S07-AC3).
         Job(MAJORITY_JOB, Daily(time(1, 30)), "compliance", flag_new_adults),
+        # Profile claims whose dispute window ended with no dispute (E06-S06, D-92).
+        *claims.jobs,
         # At night in the tenant's zone, when the clinics are quiet; ten minutes apart, so they do not
         # compete.
         Job("outbox.purge", Daily(time(2, 0)), "compliance", purge_outbox, role="maintenance"),
@@ -69,4 +74,4 @@ def release_jobs(timers: Timers, payments: PaymentJobs) -> tuple[Job, ...]:
     )
 
 
-JOBS: Final[tuple[Job, ...]] = release_jobs(Timers(TIMER_WORK), PaymentJobs())
+JOBS: Final[tuple[Job, ...]] = release_jobs(Timers(TIMER_WORK), PaymentJobs(), ClaimJobs())

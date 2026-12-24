@@ -10,7 +10,8 @@ whose `/readyz` also reports the relay and the last successful poll of each queu
 jobs (`clinic.entrypoints.jobs`) have theirs too, the one-off timers theirs (`timers.run`, with the lease of
 TIMER_LEASE_SECONDS), and so do clinic notices when TELEGRAM_BOT_TOKEN is set
 (`clinic.entrypoints.notices`); without it they wait for a worker that has it. The payments jobs get their
-services here too (`clinic.payments.wiring`), with the channels' outbound sender. The worker refuses to start
+services here too (`clinic.payments.wiring`), with the channels' outbound sender, and so does the
+profile-claim job its completion (`clinic.patients.claim_jobs`). The worker refuses to start
 for a queue without a handler: configured and silently not consumed, it would look healthy. A worker that
 consumes inbox-messaging also runs the inbox pump (P4-S04-T04), which announces stored webhooks.
 
@@ -37,6 +38,7 @@ from clinic.assistant.wiring import chat_assistant
 from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
 from clinic.compliance.infra.audit_log import SqlAuditWriter
+from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import DbTarget, WorkerSettings
 from clinic.db.session import make_session_factory
 from clinic.entrypoints.jobs import TIMER_WORK, release_jobs
@@ -52,6 +54,8 @@ from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.patients.app.claim_window import ClaimCompletion, ClaimNotices
+from clinic.patients.claim_jobs import ClaimJobs
 from clinic.payments.app.processing import PaymentProcessor
 from clinic.payments.jobs import PaymentJobs
 from clinic.payments.wiring import payment_services
@@ -84,9 +88,11 @@ def release_subscriptions(
     router: DbRouter,
     closers: list[Callable[[], Coroutine[Any, Any, None]]] | None = None,
     payments: PaymentJobs | None = None,
+    claims: ClaimJobs | None = None,
 ) -> tuple[Subscription, ...]:
     """The handlers of this release, over the databases of `router`. Clients to close at the end go to
-    `closers`; `payments`, the payments jobs of this worker, are connected to their services."""
+    `closers`; `payments`, the payments jobs of this worker, are connected to their services, and `claims`,
+    its profile-claim job, to the claim completion."""
     crypto = build_crypto(settings, router, settings.db_platform_schema)
     inbound = InboundProcessor(crypto)
     sessions = make_session_factory(router.engine_for(POOLED_ROUTE))
@@ -117,6 +123,10 @@ def release_subscriptions(
                 mail=mail_sender(settings),
             )
         )
+    if claims is not None:
+        # Its audit rows hash before and after states with a random key, as the payments jobs' do.
+        audit = SqlAuditWriter(secrets.token_bytes(32))
+        claims.connect(ClaimCompletion(SqlConsents(), audit, crypto, ClaimNotices(channels.outbound)))
     return subscriptions(
         Subscription(
             "channels.inbox", INBOX_QUEUE, (WEBHOOK_RECEIVED,), InboxHandler(crypto, inbound.processors())
@@ -251,10 +261,12 @@ def main(
     notices = ClinicNotices() if defaults and settings.telegram_bot_token is not None else None
     timers = None
     payments = None
+    claims = None
     if items is None:
         timers = Timers(TIMER_WORK, lease=timedelta(seconds=settings.timer_lease_seconds))
         payments = PaymentJobs()
-        items = release_jobs(timers, payments)
+        claims = ClaimJobs()
+        items = release_jobs(timers, payments, claims)
     # Every handler but this release's own, which need the database; those run as the app role.
     known = subscriptions(
         *(handlers or ()),
@@ -291,7 +303,7 @@ def main(
     router = DbRouter.from_settings(settings, DbTarget.app(settings))
     closers: list[Callable[[], Coroutine[Any, Any, None]]] = []
     handlers = (
-        subscriptions(*release_subscriptions(settings, router, closers, payments), *known)
+        subscriptions(*release_subscriptions(settings, router, closers, payments, claims), *known)
         if defaults
         else known
     )

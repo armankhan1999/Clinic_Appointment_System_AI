@@ -145,6 +145,22 @@
       "keep": "Keep",
       "removed": "Removed from your family:",
       "visitAhead": "{name} has a visit with {doctor} on {when}. Cancel that visit first, or remove them after it.",
+      "claims": {
+        "title": "Requests to take over a profile",
+        "caregiverPending": "Someone using another number asked to take over {name}'s profile. It moves to their number on {until} unless you object.",
+        "caregiverDisputed": "You objected to the request for {name}'s profile. The front desk will decide and tell you.",
+        "claimantPending": "Your request to take over your profile is waiting until {until}. The family who added you can object until then.",
+        "claimantDisputed": "Your family objected to your request. The front desk will decide and tell you.",
+        "dispute": "Object to this request",
+        "cancel": "Cancel my request",
+        "working": "Please wait",
+        "disputed": "Your objection is recorded. The front desk will review the request.",
+        "cancelled": "Your request is cancelled.",
+        "problems": {
+          "dispute_window_ended": "The time to object has ended. Please call the hospital.",
+          "claim_closed": "This request has already ended."
+        }
+      },
       "problems": {
         "required": "Fill this in.",
         "invalid_name": "Enter the full name, 2 to 100 letters, without numbers.",
@@ -178,7 +194,7 @@
       "caregiverReminders": "Let them keep getting my appointment reminders",
       "submit": "Take over my profile",
       "working": "Please wait",
-      "done": "Done. Your profile is now on your own number. Sign in with it to book.",
+      "done": "Your request is in. Your profile moves to your own number on {until}, unless the family who added you objects before then. We've told them. Sign in with your number to follow or cancel it.",
       "signIn": "Sign in",
       "noConsentText": "This can't be done online yet. Ask at the front desk.",
       "problems": {
@@ -189,7 +205,8 @@
         "CLAIM_AGE_RESTRICTED": "Only a person aged 18 or over can take over their own profile.",
         "claim_not_matched": "Those details don't match our records. Check your name and date of birth and try again.",
         "claim_refused": "We couldn't confirm these details. Please visit the front desk with an ID.",
-        "own_profile_exists": "This number already has its own profile. The front desk can join the two."
+        "own_profile_exists": "This number already has its own profile. The front desk can join the two.",
+        "claim_pending": "A request for this profile or from this number is already waiting. Sign in to see it, or call the hospital."
       }
     },
     "book": {

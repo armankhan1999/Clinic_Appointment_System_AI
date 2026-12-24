@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, LoaderCircle, MessageSquareText, Search, ShieldAlert, UserPlus, Users } from "lucide-react";
+import { CalendarClock, LoaderCircle, MessageSquareText, Search, ShieldAlert, UserCheck, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -142,10 +142,16 @@ export function FamilyPanel() {
         description="Find a family by the mobile number they book with."
         actions={
           can(session.data, "patients.identity.decide") ? (
-            <Link href="/patients/change-requests" className={buttonVariants({ variant: "outline" })}>
-              <CalendarClock aria-hidden />
-              Date-of-birth changes to check
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/patients/change-requests" className={buttonVariants({ variant: "outline" })}>
+                <CalendarClock aria-hidden />
+                Date-of-birth changes to check
+              </Link>
+              <Link href="/patients/profile-claims" className={buttonVariants({ variant: "outline" })}>
+                <UserCheck aria-hidden />
+                Profile claims to review
+              </Link>
+            </div>
           ) : null
         }
       />

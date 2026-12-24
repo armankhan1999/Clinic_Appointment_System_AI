@@ -115,7 +115,7 @@ S.append(story(
     [
         ("a dependant aged 18 or over",
          "they start a claim from their own number and pass an OTP plus full name and date of birth that match",
-         "they become the account holder of their own person, the caregiver's link ends with status `revoked` (reason `claimed` in the audit entry), and both are notified"),
+         "the claim is pending for the dispute window (a setting, default 48 hours; user decision 24 Dec 2026) and the claimant and every current caregiver are notified at once; during the window the caregiver's links stay as they are, the claimant does not see the record, the claimant can cancel the claim, and a caregiver can dispute it, which creates a front-desk review item and keeps the claim pending until staff uphold or reject it (the decision is audited); with no dispute, when the window ends the claimant becomes the account holder of their own person, the caregiver's link ends with status `revoked` (reason `claimed` in the audit entry), the caregiver's waiting change requests close, and both are notified"),
         ("name or date of birth do not match the person record", "the claim is attempted",
          "it is refused after 3 attempts with no hint of which field failed, and a front-desk review item is created"),
         ("a dependant under 18", "they try to claim",
@@ -123,7 +123,7 @@ S.append(story(
         ("a claim completes",
          "the former caregiver views the family list",
          "the claimed person no longer appears for new bookings, existing future bookings stay valid, and history is visible to the caregiver only if the claimant grants it"),
-        ("a claim completes or is refused", "the audit log is read", audit("family.profile_claimed")),
+        ("a claim is opened, disputed, cancelled, decided, completes or is refused", "the audit log is read", audit("family.profile_claimed", "and each step of the window writes its own entry the same way (`family.profile_claim_opened`, `family.profile_claim_disputed`, `family.profile_claim_cancelled`, `family.profile_claim_decided`)")),
     ],
 ))
 

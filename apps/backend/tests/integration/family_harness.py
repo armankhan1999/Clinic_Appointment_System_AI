@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from clinic.api.app import create_app
 from clinic.config import Settings
+from clinic.shared.crypto import Crypto
 from clinic.shared.tenancy import TENANT_1_ID
 
 from .api_harness import add_staff, ready
@@ -66,6 +67,8 @@ class Clinic:
     tenants: AsyncEngine
     notices: dict[str, str]
     app: FastAPI
+    # The app's own keys, for work a test runs outside a request (a job) on the rows the app sealed.
+    crypto: Crypto
     keys: int = 0
 
     def key(self) -> dict[str, str]:
@@ -146,11 +149,12 @@ async def open_clinic(
                 },
             )
     sender = RecordingSender()
+    crypto = local_crypto()
     app = create_app(
         settings.model_copy(update={"env": "test", "db_platform_schema": settings.db_test_platform_schema}),
         readiness=ready,
         session_factory=session_factory,
-        crypto=local_crypto(),
+        crypto=crypto,
         otp_sender=sender,
     )
     transport = httpx.ASGITransport(app=app)
@@ -161,4 +165,4 @@ async def open_clinic(
     ):
         desk.headers["User-Agent"] = admin.headers["User-Agent"] = "pytest-desk"
         phone.headers["User-Agent"] = "pytest-phone"
-        yield Clinic(desk, admin, phone, sender, settings, migrator_engine, notices, app)
+        yield Clinic(desk, admin, phone, sender, settings, migrator_engine, notices, app, crypto)

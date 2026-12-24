@@ -38,6 +38,7 @@ type Purpose = Literal[
     "alert",
     "marketing",
     "family_update",  # the desk approved or rejected the holder's family change request (E06-S08-AC3)
+    "profile_claim",  # a claim of a person was made, disputed, decided, cancelled or completed (E06-S06)
 ]
 type SendChannel = Literal["whatsapp", "telegram", "sms", "email"]
 type SkipReason = Literal[
@@ -69,6 +70,7 @@ PURPOSES: Final[tuple[Purpose, ...]] = (
     "alert",
     "marketing",
     "family_update",
+    "profile_claim",
 )
 FALLBACK_ORDER: Final[tuple[SendChannel, ...]] = ("whatsapp", "telegram", "sms", "email")
 CONVERSATION_PURPOSES: Final = frozenset({"reply", "staff_reply"})
@@ -95,6 +97,7 @@ STORED_PURPOSE: Final[Mapping[Purpose, str]] = {
     "alert": "notification",
     "marketing": "other",
     "family_update": "notification",
+    "profile_claim": "notification",
 }
 # Revision 0016's `notifications.kind` values for the sends that are notices, not conversation replies.
 NOTICE_KIND: Final[Mapping[Purpose, str]] = {
@@ -112,6 +115,7 @@ NOTICE_KIND: Final[Mapping[Purpose, str]] = {
     "alert": "staff_alert",
     "marketing": "staff_alert",
     "family_update": "family_update",  # revision 0043
+    "profile_claim": "profile_claim",  # revision 0046
 }
 CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "reply": None,
@@ -131,6 +135,8 @@ CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "marketing": "marketing",
     # The outcome of a change the holder asked for: like a booking notice, only a withdrawal stops it.
     "family_update": "booking_and_reminders",
+    # Who may take over a person's record is a security notice: no consent choice stops it (D-92).
+    "profile_claim": None,
 }
 
 _PLACEHOLDER: Final = re.compile(r"\{\{\s*([0-9]{1,2})\s*\}\}")

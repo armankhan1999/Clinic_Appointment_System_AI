@@ -7,6 +7,7 @@ import type { Metadata } from "next";
 import { NOTICE_FRAME } from "@/components/notice";
 import { ReadFailed } from "@/components/read-failed";
 import { AddMemberForm } from "@/features/family/add-member-form";
+import { ClaimsPanel, claimsSchema } from "@/features/family/claims-panel";
 import { birthDate, familySchema, relationshipLabel } from "@/features/family/family";
 import { FamilyList } from "@/features/family/family-list";
 import { SignOutButton } from "@/features/sign-in/sign-out-button";
@@ -25,8 +26,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function FamilyPage() {
   const { locale, messages } = await hospitalContext();
   const texts = messages.patient.family;
-  const read = await readSignedIn(`/family?locale=${locale}`, familySchema, locale, "/family");
+  const [read, claims] = await Promise.all([
+    readSignedIn(`/family?locale=${locale}`, familySchema, locale, "/family"),
+    readSignedIn("/family/claims", claimsSchema, locale, "/family"),
+  ]);
   if (read.state === "failed") return <ReadFailed messages={messages} code={read.code} reference={read.reference} />;
+  if (claims.state === "failed") return <ReadFailed messages={messages} code={claims.code} reference={claims.reference} />;
 
   const family = read.data;
   const hasSelf = family.members.some((member) => member.relationship === "self");
@@ -42,6 +47,8 @@ export default async function FamilyPage() {
         </div>
         <SignOutButton locale={locale} label={texts.signOut} failed={messages.problems.UNKNOWN} />
       </div>
+
+      <ClaimsPanel locale={locale} texts={texts.claims} problems={messages.problems} claims={claims.data.claims} />
 
       <FamilyList
         locale={locale}

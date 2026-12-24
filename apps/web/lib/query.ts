@@ -31,6 +31,8 @@ export const queryKeys = {
   familySettings: ["family-settings"] as const,
   changeRequests: (cursor: string | null) => ["patient-change-requests", cursor] as const,
   changeRequestsAll: ["patient-change-requests"] as const,
+  profileClaims: (cursor: string | null) => ["profile-claims", cursor] as const,
+  profileClaimsAll: ["profile-claims"] as const,
   staff: ["staff"] as const,
   roles: ["roles"] as const,
   mySessions: ["my-sessions"] as const,

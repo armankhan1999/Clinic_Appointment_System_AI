@@ -25,7 +25,8 @@ const startedSchema = z.object({
   consent_text: z.object({ notice_version_id: z.string(), body_text: z.string() }).nullable(),
 });
 type Started = z.infer<typeof startedSchema>;
-const claimedSchema = z.object({ person_id: z.string() });
+/** POST /family/claims/{id}/verify: the claim opened, waiting out its dispute window (D-92). */
+const openedSchema = z.object({ claim_id: z.string(), completes_at: z.string(), time_zone: z.string() });
 
 const CODE = /^\d{6}$/;
 
@@ -46,7 +47,7 @@ export function ClaimForm({ locale, texts, problems, today }: ClaimFormProps) {
   const [keep, setKeep] = useState({ share_history: false, caregiver_reminders: false });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ field: Field | null; message: string } | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   const ids = {
     phone: useId(),
@@ -109,7 +110,7 @@ export function ClaimForm({ locale, texts, problems, today }: ClaimFormProps) {
     setBusy(true);
     setProblem(null);
     try {
-      await patientApi.apiRequest(`/family/claims/${started.challenge.challenge_id}/verify`, claimedSchema, {
+      const opened = await patientApi.apiRequest(`/family/claims/${started.challenge.challenge_id}/verify`, openedSchema, {
         method: "POST",
         body: {
           phone: tenDigits(phone),
@@ -122,7 +123,11 @@ export function ClaimForm({ locale, texts, problems, today }: ClaimFormProps) {
         csrf: false,
         redirectOn401: false,
       });
-      setDone(true);
+      setDone(
+        new Intl.DateTimeFormat(`${locale}-IN`, { dateStyle: "medium", timeStyle: "short", timeZone: opened.time_zone }).format(
+          new Date(opened.completes_at),
+        ),
+      );
     } catch (error) {
       show(error);
     } finally {
@@ -139,10 +144,10 @@ export function ClaimForm({ locale, texts, problems, today }: ClaimFormProps) {
   const invalid = (field: Field) => (problem?.field === field ? true : undefined);
   const describedBy = (field: Field) => (problem?.field === field ? ids.problem : undefined);
 
-  if (done) {
+  if (done !== null) {
     return (
       <div role="status" className="space-y-4">
-        <p className="font-medium">{texts.done}</p>
+        <p className="font-medium">{texts.done.replace("{until}", done)}</p>
         <Link href={localePath(locale, "/login")} className={submit}>
           {texts.signIn}
         </Link>

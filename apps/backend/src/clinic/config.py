@@ -462,6 +462,8 @@ class Settings(MailSettings):
     staff_app_origin: Annotated[str | None, BeforeValidator(_blank_is_unset)] = None
     # A change that takes somebody's access away needs a sign-in with a code this many seconds ago or less.
     step_up_max_age_seconds: int = Field(default=300, ge=60, le=3600)
+    # How long a matching profile claim waits for a caregiver's dispute before it moves the person (D-92).
+    profile_claim_dispute_hours: int = Field(default=48, ge=1, le=336)
 
     @field_validator("staff_app_origin")
     @classmethod

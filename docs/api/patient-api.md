@@ -147,10 +147,11 @@ DELETE ends the link (`204`, again `204`); the person's hospital record stays. `
 `time_zone`); reason `self_link` for the holder's own link. Another number's person or link is `404` and
 audited as `security.idor_attempt`. Ending a link closes that holder's waiting date-of-birth requests.
 
-## `POST /family/claims` and `POST /family/claims/{claim_id}/verify`
+## Profile claims: `/family/claims`
 
-No session: the claim's own code is the proof. Rate class O (E06-S06). An adult whose parent added them takes
-over their own record from their own number.
+Starting and verifying need no session: the claim's own code is the proof. Rate class O (E06-S06). An adult
+whose parent added them takes over their own record from their own number, after a dispute window in which the
+family can object (D-92; setting `PROFILE_CLAIM_DISPUTE_HOURS`, default 48).
 
 `POST /family/claims?locale=` with `{ phone, channel? }` sends a code of purpose `profile_claim` to that number
 and answers `201 { challenge: { challenge_id, expires_in_seconds, channel, destination_last4 }, consent_text }`.
@@ -159,13 +160,21 @@ body_text }`, or `null` before the hospital publishes one). The answer is the sa
 matches. `challenge_id` is the claim id.
 
 `POST /family/claims/{claim_id}/verify` with `{ phone, code, full_name, date_of_birth, notice_version_id,
-share_history?, caregiver_reminders? }` answers `200 { person_id }`. The name is compared with case, spacing and
+share_history?, caregiver_reminders? }` answers `200 { claim_id, role: "claimant", status: "pending",
+completes_at, person_id: null, person_name: null, time_zone }`. The name is compared with case, spacing and
 compatibility forms folded, and the date of birth exactly. Both must match exactly one person on another holder's
-family who is nobody's own record yet. In one transaction, the claimant's number gets a `self` link, with the
-claimant's own consent to the published `consent_text` and an identity verification `name_dob_match`. Every
-caregiver link ends `revoked` with `can_book` false; it keeps `can_view_history` and `receives_reminders` only if
-the claimant set `share_history` or `caregiver_reminders` (both default `false`). Future bookings stay as they
-are. Audited `family.profile_claimed` with reason `claimed`.
+family who is nobody's own record yet. Nothing about the person moves yet: the claim waits until `completes_at`,
+and in the same transaction a `profile_claim` notice (urgent, so quiet hours never hold it) goes to the claimant
+and to every current caregiver. Audited `family.profile_claim_opened`.
+
+When the window ends with no dispute, the job `profile_claims.complete_due` (every 5 minutes) completes the
+claim after checking again that the person, the claimant's number and its record group have not changed (a
+change cancels the claim). In one transaction, the claimant's number gets a `self` link, with the claimant's own
+consent to the `consent_text` they agreed to (or a consent review, if the hospital published a newer one
+meanwhile) and an identity verification `name_dob_match`. Every caregiver link ends `revoked` with `can_book`
+false; it keeps `can_view_history` and `receives_reminders` only if the claimant set `share_history` or
+`caregiver_reminders` (both default `false`). The caregivers' waiting date-of-birth requests close. Future
+bookings stay as they are. Both sides are told. Audited `family.profile_claimed` with reason `claimed`.
 
 Refusals:
 
@@ -175,7 +184,21 @@ Refusals:
 | `422 VALIDATION_ERROR`, error `claim_not_matched` (pointer `""`) | no single person matches. It never says which detail failed. The attempt is undone, so the same code can be tried again, and it is counted in the audit log |
 | `422 VALIDATION_ERROR`, error `claim_refused` | the third mismatch: the code is used up and the claimant is sent to the front desk |
 | `409 CONFLICT`, reason `own_profile_exists` | the number already has its own profile (the desk merges them, E07) |
+| `409 CONFLICT`, reason `claim_pending` | the number, or the person, already has an open claim |
 | `400 OTP_INVALID` / `OTP_EXPIRED` | wrong code, or a code that is used, old, or sent to another number; a replay of a completed claim gets `OTP_EXPIRED` |
 
-Not yet: a front-desk review item for a refused claim. It needs a review queue that works without a
-conversation, so for now the desk sees the refusal in the audit log as `CLAIM_REFUSED`.
+A refused claim leaves a review item for the front desk (`GET /api/v1/profile-claims`, staff API), with the
+number's last four digits and no person.
+
+With the OTP session (rate class P):
+
+- `GET /family/claims` answers `{ claims: [...] }`: the open claims (`pending` or `disputed`) this number made,
+  with `role: "claimant"` and no person, and those on persons of its family, with `role: "caregiver"`,
+  `person_id` and `person_name`. Each has `claim_id`, `status`, `completes_at` and the hospital's `time_zone`.
+- `POST /family/claims/{claim_id}/cancel` answers `204`: the claimant withdraws the claim and the caregivers are
+  told. Repeating it answers `204` again. Another number's claim is `404`; a claim that already ended is
+  `409 CONFLICT`, reason `claim_closed`. Audited `family.profile_claim_cancelled`.
+- `POST /family/claims/{claim_id}/dispute` answers the claim with `status: "disputed"`: a caregiver of the
+  person objects, and the claim waits for the front desk to uphold or reject it. Repeating it answers the same.
+  The caller needs an active link to the person, else `404`; after `completes_at` it is `409 CONFLICT`, reason
+  `dispute_window_ended`, and a claim that ended is `claim_closed`. Audited `family.profile_claim_disputed`.

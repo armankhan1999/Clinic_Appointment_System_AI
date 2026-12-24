@@ -1629,7 +1629,7 @@
             {
               "given": "a dependant aged 18 or over",
               "when": "they start a claim from their own number and pass an OTP plus full name and date of birth that match",
-              "then": "they become the account holder of their own person, the caregiver's link ends with status `revoked` (reason `claimed` in the audit entry), and both are notified"
+              "then": "the claim is pending for the dispute window (a setting, default 48 hours; user decision 24 Dec 2026) and the claimant and every current caregiver are notified at once; during the window the caregiver's links stay as they are, the claimant does not see the record, the claimant can cancel the claim, and a caregiver can dispute it, which creates a front-desk review item and keeps the claim pending until staff uphold or reject it (the decision is audited); with no dispute, when the window ends the claimant becomes the account holder of their own person, the caregiver's link ends with status `revoked` (reason `claimed` in the audit entry), the caregiver's waiting change requests close, and both are notified"
             },
             {
               "given": "name or date of birth do not match the person record",
@@ -1647,9 +1647,9 @@
               "then": "the claimed person no longer appears for new bookings, existing future bookings stay valid, and history is visible to the caregiver only if the claimant grants it"
             },
             {
-              "given": "a claim completes or is refused",
+              "given": "a claim is opened, disputed, cancelled, decided, completes or is refused",
               "when": "the audit log is read",
-              "then": "the audit entry `family.profile_claimed` records actor, tenant, entity, before and after hashes, request ID, IP and user agent, and contains no full phone number, OTP, token or clinical text"
+              "then": "the audit entry `family.profile_claimed` records actor, tenant, entity, before and after hashes, request ID, IP and user agent, and each step of the window writes its own entry the same way (`family.profile_claim_opened`, `family.profile_claim_disputed`, `family.profile_claim_cancelled`, `family.profile_claim_decided`), and contains no full phone number, OTP, token or clinical text"
             }
           ]
         },

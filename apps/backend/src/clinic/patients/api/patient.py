@@ -2,6 +2,7 @@
 class P."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
 
@@ -32,7 +33,7 @@ from clinic.patients.api.schemas import (
     family_out,
     member_out,
 )
-from clinic.patients.app.claims import ClaimRequest
+from clinic.patients.app.claims import ClaimRequest, OpenClaim, Role
 from clinic.patients.app.family_edits import MemberEdit
 from clinic.patients.domain.family import NAME_MAX
 from clinic.platform.api.patient import Tenant
@@ -130,8 +131,34 @@ class ClaimVerifyBody(RequestBody):
 
 
 @dataclass(frozen=True)
-class ClaimedOut:
-    person_id: UUID
+class ClaimOut:
+    """An open claim. Its person is named to a caregiver only: the claimant gets nothing of the record until
+    the dispute window ends (D-92)."""
+
+    claim_id: UUID
+    role: Role
+    status: str
+    completes_at: datetime
+    person_id: UUID | None
+    person_name: str | None
+    time_zone: str
+
+
+@dataclass(frozen=True)
+class ClaimsOut:
+    claims: list[ClaimOut]
+
+
+def claim_out(claim: OpenClaim) -> ClaimOut:
+    return ClaimOut(
+        claim.claim_id,
+        claim.role,
+        claim.status,
+        claim.completes_at,
+        claim.person_id,
+        claim.person_name,
+        claim.time_zone,
+    )
 
 
 @dataclass(frozen=True)
@@ -161,14 +188,21 @@ async def start_claim(
     return ClaimStartedOut(challenge_out(sent), text)
 
 
+@router.get("/family/claims", openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="none", rate_limit="P")
+async def list_claims(principal: PatientSession, patients: Patients) -> ClaimsOut:
+    """The open claims this number made, and those on persons of its family."""
+    return ClaimsOut([claim_out(claim) for claim in await patients.claims.mine(principal.account_holder_id)])
+
+
 @router.post("/family/claims/{claim_id}/verify", openapi_extra=rate_class("O"))
 @endpoint(auth="public", entitlement=None, idempotency="none", rate_limit="O")
 async def verify_claim(
     claim_id: Identifier, body: ClaimVerifyBody, request: Request, tenant: Tenant, patients: Patients
-) -> ClaimedOut:
-    """The code, then the exact full name and date of birth; a replay finds the code used up (OTP_EXPIRED),
-    so the claim happens once without an Idempotency-Key."""
-    claimed = await patients.claims.verify(
+) -> ClaimOut:
+    """The code, then the exact full name and date of birth; a match opens the claim for the dispute window.
+    A replay finds the code used up (OTP_EXPIRED), so the claim opens once without an Idempotency-Key."""
+    opened = await patients.claims.verify(
         ClaimRequest(
             claim_id,
             body.code,
@@ -181,4 +215,23 @@ async def verify_claim(
         ),
         client_of(request),
     )
-    return ClaimedOut(claimed.person_id)
+    return claim_out(opened)
+
+
+@router.post("/family/claims/{claim_id}/cancel", status_code=204, openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="state", rate_limit="P")
+async def cancel_claim(
+    claim_id: Identifier, request: Request, principal: PatientSession, patients: Patients
+) -> Response:
+    """The claimant withdraws their open claim; the caregivers keep everything."""
+    await patients.claims.cancel(principal.account_holder_id, claim_id, client_of(request))
+    return Response(status_code=204)
+
+
+@router.post("/family/claims/{claim_id}/dispute", openapi_extra=rate_class("P"))
+@endpoint(auth="patient", entitlement=None, idempotency="state", rate_limit="P")
+async def dispute_claim(
+    claim_id: Identifier, request: Request, principal: PatientSession, patients: Patients
+) -> ClaimOut:
+    """A caregiver of the person stops the claim until the front desk decides."""
+    return claim_out(await patients.claims.dispute(principal.account_holder_id, claim_id, client_of(request)))
