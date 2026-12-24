@@ -62,8 +62,12 @@ async def test_call_next_start_and_skips_follow_the_rules_and_stay_in_scope(sess
             )
             for person, start in ((first, ten), (second, ten + timedelta(minutes=15)))
         ]  # fmt: skip
-        consultant = StaffUser(display_name="Dr Rao", role="doctor", doctor_id=chain.rao)
-        resident = StaffUser(display_name="Dr Mehta", role="doctor", doctor_id=chain.mehta)
+        consultant = StaffUser(
+            username="dr.rao", display_name="Dr Rao", role="receptionist", doctor_id=chain.rao
+        )
+        resident = StaffUser(
+            username="dr.mehta", display_name="Dr Mehta", role="receptionist", doctor_id=chain.mehta
+        )
         session.add_all([*visits, consultant, resident])
         await session.flush()
         await session.execute(update(Doctor).where(Doctor.id == chain.mehta).values(roster_role="resident"))

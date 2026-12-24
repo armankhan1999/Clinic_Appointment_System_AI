@@ -29,7 +29,7 @@ from clinic.identity.infra.scoping import within
 from clinic.org.infra.models import DoctorBranch, DoctorDepartment
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.domain.settings import QUEUE
-from clinic.scheduling.app.queue import KINDS, TokenView, token_view
+from clinic.scheduling.app.queue import KINDS, TokenView, paused_until, token_view
 from clinic.scheduling.domain.queue import Waiting, next_up
 from clinic.scheduling.infra.models import DoctorDelay, QueueEvent, QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService
@@ -167,7 +167,14 @@ class DoctorDesk:
             since = next((i for i, kind in enumerate(called) if kind == "walk_in"), len(called))
             chosen = next_up(
                 [
-                    Waiting(token.id, KINDS[token.kind], token.sequence_no, token.arrived_opd_at, booked)
+                    Waiting(
+                        token.id,
+                        KINDS[token.kind],
+                        token.sequence_no,
+                        token.arrived_opd_at,
+                        booked,
+                        token.prioritised_at,
+                    )
                     for token, booked in rows
                 ],
                 ratio=branch.interleave_ratio,
@@ -285,18 +292,7 @@ class DoctorDesk:
     async def _paused(
         self, session: AsyncSession, doctor_id: UUID, branch_id: UUID, day: date, now: datetime
     ) -> bool:
-        breaks = (
-            await session.execute(
-                select(DoctorDelay.announced_at, DoctorDelay.delay_minutes).where(
-                    DoctorDelay.doctor_id == doctor_id,
-                    DoctorDelay.branch_id == branch_id,
-                    DoctorDelay.service_date == day,
-                    DoctorDelay.reason_code == "break",
-                    DoctorDelay.cleared_at.is_(None),
-                )
-            )
-        ).all()
-        return any(at + timedelta(minutes=minutes) > now for at, minutes in breaks)
+        return await paused_until(session, doctor_id, branch_id, day, now) is not None
 
     async def pause(
         self,

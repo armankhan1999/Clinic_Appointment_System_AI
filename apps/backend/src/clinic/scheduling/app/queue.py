@@ -11,7 +11,7 @@ Each check-in writes `queue.check_in` with ids and hashes only, never a name or 
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
@@ -29,7 +29,7 @@ from clinic.patients.app.chain_record import reaches_group, record_group_for, re
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.domain.settings import QUEUE
 from clinic.scheduling.domain.queue import TokenKind, Waiting, call_order
-from clinic.scheduling.infra.models import QueueEvent, QueueToken
+from clinic.scheduling.infra.models import DoctorDelay, QueueEvent, QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService, ClinicSettingsView
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
 from clinic.shared.errors import Conflict, NotFound, ProblemError
@@ -67,6 +67,8 @@ class TokenView:
     service_date: date
     arrived_opd_at: datetime
     version: int
+    priority_reason: str | None = None  # set by the desk's priority override (E13-S03)
+    room: str | None = None  # named by a transfer
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,9 +87,29 @@ class QueueBoard:
     waiting: list[QueueEntry]
     with_doctor: list[QueueEntry]
     recall: list[QueueEntry]
+    paused_until: datetime | None = None  # the doctor's break: no Call next until then (E13-S03-AC3)
 
 
 BOARD_STATES: Final = ("waiting", "called", "in_consultation", "skipped")
+
+
+async def paused_until(
+    session: AsyncSession, doctor_id: UUID, branch_id: UUID, day: date, now: datetime
+) -> datetime | None:
+    """When the doctor's running break at the branch ends, or None when the queue is not paused."""
+    breaks = (
+        await session.execute(
+            select(DoctorDelay.announced_at, DoctorDelay.delay_minutes).where(
+                DoctorDelay.doctor_id == doctor_id,
+                DoctorDelay.branch_id == branch_id,
+                DoctorDelay.service_date == day,
+                DoctorDelay.reason_code == "break",
+                DoctorDelay.cleared_at.is_(None),
+            )
+        )
+    ).all()
+    ends = [at + timedelta(minutes=minutes) for at, minutes in breaks]
+    return max((end for end in ends if end > now), default=None)
 
 
 def token_view(token: QueueToken) -> TokenView:
@@ -102,6 +124,8 @@ def token_view(token: QueueToken) -> TokenView:
         token.service_date,
         token.arrived_opd_at,
         token.version,
+        token.priority_reason,
+        token.room,
     )
 
 
@@ -129,7 +153,7 @@ async def issue_token(
             & (QueueToken.doctor_id == doctor_id)
             & (QueueToken.branch_id == branch_id)
             & (QueueToken.service_date == day)
-            & (QueueToken.kind == "walk_in")
+            & QueueToken.appointment_id.is_(None)  # a walk-in the desk moved up is still that walk-in
             & QueueToken.status.in_(OPEN)
         )
     existing = await session.scalar(select(QueueToken).where(same))
@@ -327,8 +351,10 @@ class OpdQueue:
         reach = principal.access.authorize(Permission.QUEUE_READ)
         await self._entitlements.require(QUEUE)
         branch = await self._settings.get(branch_id)
-        day = self._clock().astimezone(branch.tz).date()
+        now = self._clock()
+        day = now.astimezone(branch.tz).date()
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            paused = await paused_until(uow.session, doctor_id, branch_id, day, now)
             rows = (
                 await uow.session.execute(
                     select(QueueToken, Appointment.start_time, Patient.full_name)
@@ -360,7 +386,14 @@ class OpdQueue:
         by_id = {row[0].id: row for row in rows}
         order = call_order(
             [
-                Waiting(token.id, KINDS[token.kind], token.sequence_no, token.arrived_opd_at, booked)
+                Waiting(
+                    token.id,
+                    KINDS[token.kind],
+                    token.sequence_no,
+                    token.arrived_opd_at,
+                    booked,
+                    token.prioritised_at,
+                )
                 for token, booked, _ in rows
                 if token.status == "waiting"
             ],
@@ -381,6 +414,7 @@ class OpdQueue:
             waiting=entries([item.token_id for item in order]),
             with_doctor=entries(having("called", "in_consultation")),
             recall=entries(having("skipped")),
+            paused_until=paused,
         )
 
     def _audit_check_in(self, session: AsyncSession, token: TokenView, client: Client) -> None:

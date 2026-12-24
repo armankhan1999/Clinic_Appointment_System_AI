@@ -475,14 +475,15 @@ c token_label | text | N | | for example {{OPD12-034}}
 c sequence_no | integer | N | | position in the doctor's session sequence
 c kind | text | N | | {{appointment}}, {{walk_in}}, {{priority}}
 c priority_reason | text | Y | | {{elderly}}, {{disability}}, {{pregnancy}}, {{emergency_referral}}
-c status | text | N | 'waiting' | {{waiting}}, {{called}}, {{in_consultation}}, {{completed}}, {{skipped}}, {{no_show}}, {{transferred}}, {{cancelled}}
+c status | text | N | 'waiting' | {{waiting}}, {{called}}, {{in_consultation}}, {{completed}}, {{skipped}}, {{no_show}}, {{transferred}}, {{cancelled}}; {{transferred}} is unused since D-95: a transfer moves the token's own row
 c arrived_opd_at | timestamptz | N | |
 c called_at | timestamptz | Y | |
 c pre_assessment_at | timestamptz | Y | | a start by a resident or junior doctor; does not stop the KPI 22 clock
 c consultant_started_at | timestamptz | Y | | set once; a later tap does not overwrite it
 c consultant_started_source | text | Y | | {{doctor_tap}}, {{his}}, {{correction}}
 c completed_at | timestamptz | Y | |
-c transferred_from_id | uuid | Y | | keeps the token number and the original {{arrived_opd_at}}
+c prioritised_at | timestamptz | Y | | when the front desk moved the token up (revision 0053); priority tokens are called in this order (E13-S03-AC1)
+c transferred_from_id | uuid | Y | | unused since D-95: a transfer changes the token's doctor, department, room and sequence number in place and keeps its label, {{arrived_opd_at}} and booking (E13-S03-AC2), so the unique label and booking keys stay one row each
 c room | text | Y | |
 c started_by_role | text | Y | | {{consultant}}, {{resident}}, {{junior_doctor}}: the [[doctors]] {{roster_role}} of whoever started; a non-consultant start fills {{pre_assessment_at}} only (E13-S02-AC2)
 c eta_low_min | smallint | Y | | ETA range in minutes from now at the last computation (E13-S07-AC1: 25th to 75th percentile)

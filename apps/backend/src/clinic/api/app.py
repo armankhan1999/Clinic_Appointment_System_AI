@@ -185,6 +185,7 @@ def _scheduling(
     session_factory: async_sessionmaker[AsyncSession],
     clock: Callable[[], datetime],
     payments: PaymentHolds,
+    outbound: Outbound,
 ) -> SchedulingServices:
     audit = SqlAuditWriter(settings.auth_secret.get_secret_value().encode())
     fees = FeeMaster(last_visit=last_completed_visit)
@@ -197,6 +198,7 @@ def _scheduling(
         entitlements=entitlements,
         clock=clock,
         payments=payments,
+        outbound=outbound,
     )
 
 
@@ -292,7 +294,11 @@ def create_app(
         clock=clock,
     )
     scheduling = _scheduling(
-        settings, session_factory, clock, PaymentHolds(payments.runner, audit, payments.intents)
+        settings,
+        session_factory,
+        clock,
+        PaymentHolds(payments.runner, audit, payments.intents),
+        Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
     )
     directory = Directory(
         session_factory,
