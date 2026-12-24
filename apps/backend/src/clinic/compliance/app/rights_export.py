@@ -228,7 +228,9 @@ async def _messages(
     uow: UnitOfWork, keys: TenantKeys, row: RightsRequest
 ) -> tuple[list[dict[str, Any]], bool]:
     """The request's account holder's chats, about the named person when there is one; never another
-    holder's chat about them. A request with no holder (never verified, so never exported) gets none."""
+    holder's chat about them. Only what was said: inbound messages and outbound ones that were sent, never a
+    notice refused at send (one written for a holder still linked, say). A request with no holder (never
+    verified, so never exported) gets none."""
     if row.account_holder_id is None:
         return [], False
     chats: list[ColumnElement[bool]] = [Conversation.account_holder_id == row.account_holder_id]
@@ -238,7 +240,7 @@ async def _messages(
         await uow.session.execute(
             select(Message, Conversation.channel)
             .join(Conversation, Conversation.id == Message.conversation_id)
-            .where(*chats)
+            .where(*chats, or_(Message.direction == "inbound", Message.sent_at.is_not(None)))
             .order_by(Message.created_at, Message.id)
             .limit(MAX_MESSAGES + 1)
         )

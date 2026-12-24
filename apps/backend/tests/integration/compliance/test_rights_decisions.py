@@ -424,10 +424,18 @@ async def test_a_family_link_ended_after_intake_stops_the_check_the_approval_and
 
 
 async def chat_about(
-    sessions: Factory, crypto: Crypto, holder_id: uuid.UUID, person_id: uuid.UUID, said: str
+    sessions: Factory,
+    crypto: Crypto,
+    holder_id: uuid.UUID,
+    person_id: uuid.UUID,
+    said: str,
+    *,
+    unsent: str | None = None,
+    sent: str | None = None,
 ) -> None:
-    """A WhatsApp chat of `holder_id` about `person_id`, with one message from them."""
-    account, conversation, message = uuid.uuid7(), uuid.uuid7(), uuid.uuid7()
+    """A WhatsApp chat of `holder_id` about `person_id`, with one message from them, and optionally a notice
+    refused at send (`unsent`, link ended) and one that went out (`sent`)."""
+    account, conversation = uuid.uuid7(), uuid.uuid7()
     async with UnitOfWork(sessions, current_tenant()) as uow:
         await in_test_schema(uow)
         await uow.session.execute(
@@ -445,20 +453,29 @@ async def chat_about(
             ),
             {"id": conversation, "account": account, "holder": holder_id, "person": person_id},
         )
-        sealed = (await crypto.keys(uow.context)).seal(BODY, message, json.dumps({"text": said}))
-        uow.session.add(
-            Message(
-                id=message,
-                conversation_id=conversation,
-                direction="inbound",
-                sender_kind="patient",
-                kind="text",
-                body_ct=sealed.ciphertext,
-                enc_key_version=sealed.key_version,
-                status="received",
-                body_purge_after=datetime.now(UTC) + timedelta(days=30),
+        keys = await crypto.keys(uow.context)
+        messages = ((said, True, "received"), (unsent, False, "failed"), (sent, False, "sent"))
+        for text_, inbound, status in messages:
+            if text_ is None:
+                continue
+            message = uuid.uuid7()
+            sealed = keys.seal(BODY, message, json.dumps({"text": text_}))
+            uow.session.add(
+                Message(
+                    id=message,
+                    conversation_id=conversation,
+                    direction="inbound" if inbound else "outbound",
+                    sender_kind="patient" if inbound else "system",
+                    kind="text",
+                    purpose=None if inbound else "notification",
+                    body_ct=sealed.ciphertext,
+                    enc_key_version=sealed.key_version,
+                    status=status,
+                    error_code="link_ended" if status == "failed" else None,
+                    sent_at=datetime.now(UTC) if status == "sent" else None,
+                    body_purge_after=datetime.now(UTC) + timedelta(days=30),
+                )
             )
-        )
 
 
 async def test_ac4_an_export_holds_the_requesters_chats_about_the_person_and_no_other_holders(
@@ -479,7 +496,15 @@ async def test_ac4_an_export_holds_the_requesters_chats_about_the_person_and_no_
             {"holder": holder_b, "person": person_id},
         )
     crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
-    await chat_about(session_factory, crypto, holder_a, person_id, "A: please move Dad's visit")
+    await chat_about(
+        session_factory,
+        crypto,
+        holder_a,
+        person_id,
+        "A: please move Dad's visit",
+        unsent="Written for the new holder, never sent",
+        sent="Your visit moved to 11:00.",
+    )
     await chat_about(session_factory, crypto, holder_b, person_id, "B: my own number changed")
     asked = await desk.rights.log_by_holder(
         holder_a, "access", "web", person_id, ORIGIN, signed_in_with_otp=True
@@ -495,4 +520,58 @@ async def test_ac4_an_export_holds_the_requesters_chats_about_the_person_and_no_
 
     key = ObjectKey(current_tenant().tenant_id, OBJECT_CONTEXT, job_id)
     content = json.loads(await LocalObjectStore(tmp_path).get(key, max_bytes=1_000_000))
-    assert [m["text"] for m in content["messages"]] == ["A: please move Dad's visit"]
+    assert sorted(m["text"] for m in content["messages"]) == [
+        "A: please move Dad's visit",
+        "Your visit moved to 11:00.",
+    ]  # never B's chat, nor a notice refused at send
+
+
+async def test_ac2_only_the_requesters_own_sign_in_verifies_when_several_holders_are_linked(
+    session_factory: Factory,
+) -> None:
+    """Security review: another family member's sign-in is not the requester's."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    person_id, holder_a = await person(session_factory, None, "parent")
+    _, holder_b = await person(session_factory, None)
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text(
+                "insert into family_links (account_holder_id, patient_id, relationship) "
+                "values (:holder, :person, 'child')"
+            ),
+            {"holder": holder_b, "person": person_id},
+        )
+    by_a = await desk.rights.log_by_holder(
+        holder_a, "access", "web", person_id, ORIGIN, signed_in_with_otp=False
+    )
+    at_desk = await desk.rights.log_by_staff(dpo, "access", "desk", person_id, ORIGIN)
+    await signed_in(session_factory, holder_b)
+
+    with pytest.raises(Conflict) as not_a:
+        await desk.decisions.verify_identity(dpo, by_a.id, by_a.version, ORIGIN)
+    assert not_a.value.extensions["reason"] == "not_signed_in"
+    with pytest.raises(Conflict) as other:
+        await desk.decisions.verify_identity(dpo, by_a.id, by_a.version, ORIGIN, account_holder_id=holder_b)
+    assert other.value.extensions["reason"] == "other_holder"
+    with pytest.raises(Conflict) as unnamed:
+        await desk.decisions.verify_identity(dpo, at_desk.id, at_desk.version, ORIGIN)
+    assert unnamed.value.extensions["reason"] == "holder_not_named"
+    with pytest.raises(Conflict) as named_a:
+        await desk.decisions.verify_identity(
+            dpo, at_desk.id, at_desk.version, ORIGIN, account_holder_id=holder_a
+        )
+    assert named_a.value.extensions["reason"] == "not_signed_in"
+    with pytest.raises(ValidationProblem):
+        await desk.decisions.verify_identity(
+            dpo, at_desk.id, at_desk.version, ORIGIN, account_holder_id=uuid.uuid7()
+        )
+
+    await signed_in(session_factory, holder_a)
+    verified = await desk.decisions.verify_identity(dpo, by_a.id, by_a.version, ORIGIN)
+    assert verified.account_holder_id == holder_a
+    named = await desk.decisions.verify_identity(
+        dpo, at_desk.id, at_desk.version, ORIGIN, account_holder_id=holder_a
+    )
+    assert (named.status, named.account_holder_id) == ("verified", holder_a)

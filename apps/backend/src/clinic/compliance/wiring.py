@@ -33,7 +33,7 @@ def staff_compliance(
     audit: AuditWriter,
     mail: MailSender,
     notifier: Notifier,
-    identity: IdentityCorrector | None = None,
+    identity: IdentityCorrector,
 ) -> ComplianceServices:
     """`identity` is the patients context's desk correction, which an approved correction request uses."""
     step_up = timedelta(seconds=settings.step_up_max_age_seconds)

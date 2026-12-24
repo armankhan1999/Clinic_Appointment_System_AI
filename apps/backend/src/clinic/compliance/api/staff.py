@@ -461,6 +461,12 @@ class CorrectionIn(RequestBody):
     date_of_birth: IsoDate | None = None
 
 
+class VerifyIdentityIn(RequestBody):
+    """`account_holder_id`: who made a desk request about a person with several linked holders."""
+
+    account_holder_id: UUID | None = None
+
+
 class RightsDecisionIn(RequestBody):
     decision: Decision
     reason: PlainText | None = Field(default=None, max_length=REASON_MAX)
@@ -471,13 +477,16 @@ class RightsDecisionIn(RequestBody):
 @endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
 async def verify_rights_identity(
     request_id: UUID,
+    body: VerifyIdentityIn,
     version: ExpectedVersion,
     request: Request,
     response: Response,
     principal: RightsManager,
     compliance: Compliance,
 ) -> RightsOut:
-    view = await compliance.decisions.verify_identity(principal, request_id, version, origin_of(request))
+    view = await compliance.decisions.verify_identity(
+        principal, request_id, version, origin_of(request), account_holder_id=body.account_holder_id
+    )
     response.headers["ETag"] = etag(view.version)
     return rights_out(view)
 

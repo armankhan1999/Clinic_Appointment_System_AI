@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from clinic.channels.app.channel_accounts import CREDENTIALS
 from clinic.channels.app.conversations import BODY, open_conversation
 from clinic.channels.app.delivery import Deliveries
-from clinic.channels.app.outbound import Outbound
+from clinic.channels.app.outbound import VARIABLES, Outbound
 from clinic.channels.app.ports import Delivery, SendingAccount
 from clinic.channels.infra.models import ChannelAccount, ChannelOptOut, Message, MessageTemplate
 from clinic.compliance.infra.consents import SqlConsents
@@ -132,9 +132,13 @@ class World:
                 )
             )
             await uow.session.flush()
+            notification_id = uuid.uuid7()
+            variables = keys.seal(VARIABLES, notification_id, "{}")
             uow.session.add(
                 Notification(
-                    id=uuid.uuid7(),
+                    id=notification_id,
+                    variables_ct=variables.ciphertext,
+                    enc_key_version=variables.key_version,
                     patient_id=self.patient,
                     account_holder_id=self.holder,
                     kind=kind,
@@ -377,6 +381,16 @@ async def test_a_family_notice_goes_out_only_while_the_holder_is_still_linked(
     await w.deliver(ended)  # the holder has no active link to the person
     assert w.sender.sent == []
     assert await w.state(ended) == ("failed", "link_ended", "skipped", "link_ended")
+    async with session_factory() as session, session.begin():  # no unsent text is kept
+        await _tenant(session)
+        kept = (
+            await session.execute(
+                select(Message.body_ct, Message.body_purged_at, Notification.variables_ct)
+                .join(Notification, Notification.message_id == Message.id)
+                .where(Message.id == ended)
+            )
+        ).one()
+    assert (kept.body_ct, kept.body_purged_at is not None, kept.variables_ct) == (None, True, None)
 
     async with session_factory() as session, session.begin():
         await _tenant(session)

@@ -99,7 +99,7 @@ class Deliveries:
         if notice is not None:
             refusal = await self._outbound.send_refusal(uow, notice, conversation.channel)
             if refusal is not None:
-                await self._refused(uow, message, notice, refusal)
+                await self._refused(uow, message, notice, refusal, now)
                 return
         keys = await self._crypto.keys(uow.context)
         try:
@@ -146,14 +146,22 @@ class Deliveries:
             )
             await self._outbound.fall_back(uow, message_id)
 
-    async def _refused(self, uow: UnitOfWork, message: Message, notice: Notification, reason: str) -> None:
-        """Nothing is sent: the message ends as failed with the reason, the notice as skipped."""
+    async def _refused(
+        self, uow: UnitOfWork, message: Message, notice: Notification, reason: str, now: datetime
+    ) -> None:
+        """Nothing is sent: the message ends as failed with the reason, the notice as skipped. A notice whose
+        holder lost the link to the person keeps no text: it was written for whoever may still act for them,
+        so its body and variables are purged now, in place, as retention would (data LLD 5.1 RC-COMM). A
+        skipped notice is never retried or fallen back, so nothing reads them again."""
+        purged = {"body_ct": None, "body_purged_at": now} if reason == "link_ended" else {}
         await uow.session.execute(
             update(Message)
             .where(Message.id == message.id, Message.created_at == message.created_at)
-            .values(status="failed", error_code=reason)
+            .values(status="failed", error_code=reason, **purged)
         )
         notice.status, notice.last_error = "skipped", reason
+        if purged:
+            notice.variables_ct = None
         log.info("notice_refused_at_send", message_id=str(message.id), reason=reason)
 
     async def _failed(

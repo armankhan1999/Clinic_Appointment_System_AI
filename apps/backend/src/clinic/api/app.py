@@ -314,6 +314,7 @@ def create_app(
         audit,
         sender,
         Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
+        patients.edits,
     )
     patient_app = create_patient_app(
         sites,

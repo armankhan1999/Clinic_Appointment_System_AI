@@ -3,8 +3,10 @@
 
 Identity (AC2). A request from the patient app starts verified: its session signed in with a one-time code
 (P8-S03). A desk, email or chat request is verified when the DPO records it, and only after the requester has
-signed in to the patient app with a code since the request was logged: the request's account holder, or, for a
-request about a person with no holder named, a holder linked to that person. "Since" is the row's own
+signed in to the patient app with a code since the request was logged. The requester is the request's account
+holder. A desk request about a person may name none: then it is the person's only linked holder, or the one
+the DPO names among several, and with several linked and none named the check is refused (`holder_not_named`)
+rather than any one of them counting. Only that holder's sign-in counts. "Since" is the row's own
 `created_at`, which the database stamps, never `received_at`, which the desk may set into the past: a
 back-dated request must not let an older sign-in count. The holder who matched is recorded on the request and
 in the event note. Nothing is shared or changed before; a decision on an unverified request is refused.
@@ -80,6 +82,13 @@ NOT_SIGNED_IN: Final = (
     "Ask them to sign in, then record the check."
 )
 NOT_VERIFIED: Final = "Verify the requester's identity before deciding."
+HOLDER_NOT_NAMED: Final = (
+    "Several family accounts are linked to this person. Choose the one who made the request, then record the "
+    "check."
+)
+NO_HOLDER: Final = "No family account is linked to this person, so no sign-in can prove who asked."
+OTHER_HOLDER: Final = "This request names another account holder."
+NOT_LINKED: Final = "This account is not linked to the person."
 LINK_ENDED: Final = (
     "The requester is no longer linked to this person in their family account, so they cannot act for them. "
     "Reject the request, or log a new one from someone who can."
@@ -122,7 +131,7 @@ class RightsDecisions:
         sessions: SessionSource,
         audit: AuditWriter,
         notifier: Notifier,
-        identity: IdentityCorrector | None,
+        identity: IdentityCorrector,
         *,
         step_up_max_age: timedelta,
         clock: Callable[[], datetime] = utc_now,
@@ -135,8 +144,16 @@ class RightsDecisions:
         self._clock = clock
 
     async def verify_identity(
-        self, principal: StaffPrincipal, request_id: UUID, expected_version: int, origin: Origin
+        self,
+        principal: StaffPrincipal,
+        request_id: UUID,
+        expected_version: int,
+        origin: Origin,
+        *,
+        account_holder_id: UUID | None = None,
     ) -> RightsView:
+        """`account_holder_id`: the holder the DPO names as the requester, for a desk request about a person
+        that names none."""
         principal.access.authorize(Permission.RIGHTS_REQUESTS_MANAGE, HOSPITAL)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             row = await _locked(uow.session, request_id)
@@ -146,10 +163,10 @@ class RightsDecisions:
                 raise Conflict(NOT_AWAITING, reason="not_awaiting_verification")
             if await link_ended(uow.session, row):
                 raise Conflict(LINK_ENDED, reason="link_ended")
-            holder_id = await _signed_in_holder(uow.session, row)
-            if holder_id is None:
+            holder_id = await _requester(uow.session, row, account_holder_id)
+            if not await _signed_in_since(uow.session, holder_id, row.created_at):
                 raise Conflict(NOT_SIGNED_IN, reason="not_signed_in")
-            row.account_holder_id = row.account_holder_id or holder_id
+            row.account_holder_id = holder_id
             row.status, row.verified_at = "verified", self._clock()
             row.version += 1
             note = f"patient_otp_sign_in holder:{holder_id}"
@@ -190,8 +207,6 @@ class RightsDecisions:
                 raise Conflict(LINK_ENDED, reason="link_ended")
             person_id = row.patient_id
         if decision == "approved" and correction is not None and person_id is not None:
-            if self._identity is None:
-                raise RuntimeError("the identity correction is not connected")
             # The desk's service, in its own transaction: a failure there leaves the request undecided.
             change = MemberEdit(full_name=correction.full_name, date_of_birth=correction.date_of_birth)
             await self._identity.correct_person(
@@ -362,24 +377,44 @@ async def link_ended(session: AsyncSession, row: RightsRequest) -> bool:
     return not await linked(session, row.account_holder_id, row.patient_id)
 
 
-async def _signed_in_holder(session: AsyncSession, row: RightsRequest) -> UUID | None:
-    """A holder entitled to the request who signed in with a code (P8-S03) after it was logged. The row's
-    `created_at` is stamped by the database; `received_at` may be back-dated by the desk."""
+async def _requester(session: AsyncSession, row: RightsRequest, named: UUID | None) -> UUID:
+    """The one holder whose sign-in can prove the request: the request's own, else the person's only linked
+    holder, else the linked holder the DPO named. Never "any linked holder"."""
     if row.account_holder_id is not None:
-        holders = PatientSession.account_holder_id == row.account_holder_id
-    elif row.patient_id is not None:
-        linked = select(FamilyLink.account_holder_id).where(
-            FamilyLink.patient_id == row.patient_id, FamilyLink.status == "active"
+        if named is not None and named != row.account_holder_id:
+            raise Conflict(OTHER_HOLDER, reason="other_holder")
+        return row.account_holder_id
+    if row.patient_id is None:
+        raise Conflict(NOT_SIGNED_IN, reason="not_signed_in")
+    holders = select(FamilyLink.account_holder_id).where(
+        FamilyLink.patient_id == row.patient_id, FamilyLink.status == "active"
+    )
+    if named is not None:
+        if await session.scalar(holders.where(FamilyLink.account_holder_id == named).limit(1)) is None:
+            problem = FieldProblem("/account_holder_id", "not_linked", NOT_LINKED)
+            raise ValidationProblem("Check the requester.", [problem])
+        return named
+    found = (await session.scalars(holders.limit(2))).all()
+    if not found:
+        raise Conflict(NO_HOLDER, reason="no_linked_holder")
+    if len(found) > 1:
+        raise Conflict(HOLDER_NOT_NAMED, reason="holder_not_named")
+    return found[0]
+
+
+async def _signed_in_since(session: AsyncSession, holder_id: UUID, logged_at: datetime) -> bool:
+    """Whether the holder signed in with a code (P8-S03) after the request was logged. `logged_at` is the
+    row's `created_at`, stamped by the database; `received_at` may be back-dated by the desk."""
+    found = await session.scalar(
+        select(PatientSession.id)
+        .where(
+            PatientSession.account_holder_id == holder_id,
+            PatientSession.created_at >= logged_at,
+            PatientSession.verified_by.like("otp_%"),
         )
-        holders = PatientSession.account_holder_id.in_(linked)
-    else:
-        return None
-    return await session.scalar(
-        select(PatientSession.account_holder_id)
-        .where(holders, PatientSession.created_at >= row.created_at, PatientSession.verified_by.like("otp_%"))
-        .order_by(PatientSession.created_at)
         .limit(1)
     )
+    return found is not None
 
 
 async def _dpo(session: AsyncSession) -> PrivacyContact | None:
