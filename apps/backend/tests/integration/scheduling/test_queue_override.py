@@ -59,6 +59,8 @@ async def test_a_break_stops_call_next_until_resumed_and_is_audited(session_fact
         await desk.call_next(nurse, chain.rao, chain.whitefield, CLIENT, key=tap())
     board = await queue.board(nurse, chain.whitefield, chain.rao)
     assert board.paused_until == NOW + timedelta(minutes=20), "the board shows the break"
+    with pytest.raises(NotFound):  # another branch's desk learns nothing of the break
+        await queue.board(front_desk(uuid.uuid7(), chain.koramangala), chain.whitefield, chain.rao)
 
     outside = staff(uuid.uuid7(), chain.koramangala)
     with pytest.raises(NotFound):
@@ -216,7 +218,8 @@ async def test_a_transfer_keeps_the_label_and_arrival_and_tells_the_patient_once
         kept = await session.get_one(QueueToken, token.token_id)
     assert notices == 1, "one message to the patient, none on the retry"
     assert (kept.sequence_no, kept.transferred_from_id) == (1, None)
-    assert [entry.action for entry in audit.entries].count("queue.transfer") == 1
+    [moved_entry] = [entry for entry in audit.entries if entry.action == "queue.transfer"]
+    assert (moved_entry.args["room"], moved_entry.args["to_doctor_id"]) == ("14", str(chain.iyer))
 
     await desk.call_next(clerk, chain.iyer, chain.whitefield, CLIENT, key=tap())
     with pytest.raises(Conflict) as called:

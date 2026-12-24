@@ -347,13 +347,21 @@ class OpdQueue:
             return view, new
 
     async def board(self, principal: StaffPrincipal, branch_id: UUID, doctor_id: UUID) -> QueueBoard:
-        """Today's open tokens of one doctor at one branch: waiting in call order, with the doctor, recall."""
+        """Today's open tokens of one doctor at one branch: waiting in call order, with the doctor, recall,
+        and the doctor's running break. A doctor outside the caller's branches and departments is 404, so
+        their break is not told either (security review)."""
         reach = principal.access.authorize(Permission.QUEUE_READ)
         await self._entitlements.require(QUEUE)
         branch = await self._settings.get(branch_id)
         now = self._clock()
         day = now.astimezone(branch.tz).date()
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            department_id = await uow.session.scalar(
+                select(DoctorDepartment.department_id).where(
+                    DoctorDepartment.doctor_id == doctor_id, DoctorDepartment.is_primary
+                )
+            )
+            principal.access.authorize(Permission.QUEUE_READ, Place(branch_id, department_id))
             paused = await paused_until(uow.session, doctor_id, branch_id, day, now)
             rows = (
                 await uow.session.execute(

@@ -4,12 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, Search, Ticket, UserCheck } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { EmptyState, ErrorState, InlineError, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, InlineError, LoadingState, NotInPlanState } from "@/components/states";
 import { useToast } from "@/components/toaster";
 import { findPatientsByPhone, getDaySchedule, getDoctors } from "@/lib/api/endpoints";
 import { arriveAppointment, getQueue, issueWalkInToken, type QueueToken } from "@/lib/api/queue";
 import type { Appointment, Doctor, PatientRef } from "@/lib/api/schemas";
 import { useClinicToday } from "@/lib/clinic-today";
+import { FEATURES, hasFeature } from "@/lib/entitlements";
 import { can } from "@/lib/permissions";
 import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
 import { useSession } from "@/lib/session";
@@ -271,13 +272,26 @@ export function CheckInPage() {
   const canRead = can(session.data, "queue.read");
   const canOperate = can(session.data, "queue.operate");
   const movers = can(session.data, "queue.prioritise") ? { doctors: doctors.data?.items ?? [] } : null;
+  const header = (
+    <header className="space-y-1">
+      <h1 className="text-heading-lg font-semibold">OPD check-in</h1>
+      <p className="text-body-sm text-muted-foreground">Check patients in at the desk. Each visit gets one token, however often it is checked in.</p>
+    </header>
+  );
+
+  // Before any queue request: the plan decides (E05-S06-AC1), and the API refuses the queue calls too.
+  if (session.data && !hasFeature(session.data, FEATURES.queue)) {
+    return (
+      <div className="space-y-6">
+        {header}
+        <NotInPlanState feature="OPD queue" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="text-heading-lg font-semibold">OPD check-in</h1>
-        <p className="text-body-sm text-muted-foreground">Check patients in at the desk. Each visit gets one token, however often it is checked in.</p>
-      </header>
+      {header}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${ids}-branch`}>Branch</Label>

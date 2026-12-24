@@ -224,6 +224,7 @@ class QueueMoves:
                 {
                     "from_doctor_id": None if from_doctor is None else str(from_doctor),
                     "to_doctor_id": str(doctor_id),
+                    "room": room,
                     "notice": told,
                 },
             )

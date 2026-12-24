@@ -21,8 +21,9 @@ import { useTokenMoves, type TokenMove } from "./use-token-moves";
  */
 
 const SELECT = "h-11 w-full rounded-md border bg-background px-3 text-body-sm";
-const ROOM = /^\w[\w ./-]*$/;
-const ROOM_MAX = 40;
+// The API's rule: ASCII letters, digits, spaces, '/' and '-', no dot, so the patient's message shows no link.
+const ROOM = /^[A-Za-z0-9][A-Za-z0-9 /-]*$/;
+const ROOM_MAX = 20;
 
 export const REASON_LABEL: Record<PriorityReason, string> = {
   elderly: "Elderly",
@@ -124,7 +125,7 @@ function TransferForm({
             onChange={(e) => setRoom(e.target.value)}
           />
           <p id={`${ids}-room-hint`} className="text-caption text-muted-foreground">
-            For example 14 or OPD-2. Letters, digits, spaces, dots, slashes and hyphens.
+            For example 14 or OPD-2. Up to {ROOM_MAX} letters, digits, spaces, slashes and hyphens.
           </p>
         </div>
       </div>
