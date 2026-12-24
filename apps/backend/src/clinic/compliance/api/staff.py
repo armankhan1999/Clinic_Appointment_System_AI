@@ -9,12 +9,14 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import Field
 
+from clinic.compliance.app.desk_consents import ConsentPage, ConsentView, DeskConsent
 from clinic.compliance.app.notices import NoticeView
 from clinic.compliance.app.privacy_contacts import Contact, ContactsView
 from clinic.compliance.app.retention_policies import PoliciesView, PolicyChange
+from clinic.compliance.app.rights import RightsKind, RightsPage, RightsView, StaffChannel
 from clinic.compliance.domain.privacy import ContactRole, RetentionAction, has_invisible
 from clinic.compliance.wiring import ComplianceServices
 from clinic.identity.api.deps import requires
@@ -25,9 +27,9 @@ from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import PlainText, RequestBody
+from clinic.shared.api.schemas import Instant, PageQuery, PlainText, RequestBody
 from clinic.shared.errors import FieldProblem, ValidationProblem
-from clinic.shared.ports import NoticeKind
+from clinic.shared.ports import ConsentPurpose, NoticeKind
 
 router = APIRouter(tags=["compliance"], route_class=StrictRoute)
 
@@ -35,6 +37,10 @@ NoticeManager = Annotated[StaffPrincipal, requires(Permission.CONSENT_NOTICES_MA
 RetentionManager = Annotated[StaffPrincipal, requires(Permission.RETENTION_MANAGE)]
 ContactsManager = Annotated[StaffPrincipal, requires(Permission.PRIVACY_CONTACTS_MANAGE)]
 Staff = Annotated[StaffPrincipal, requires(Permission.TENANT_READ)]
+ConsentRecorder = Annotated[StaffPrincipal, requires(Permission.CONSENTS_RECORD)]
+ConsentReader = Annotated[StaffPrincipal, requires(Permission.CONSENTS_READ)]
+RightsLogger = Annotated[StaffPrincipal, requires(Permission.RIGHTS_REQUESTS_CREATE)]
+RightsManager = Annotated[StaffPrincipal, requires(Permission.RIGHTS_REQUESTS_MANAGE)]
 
 
 def compliance_services(request: Request) -> ComplianceServices:
@@ -253,3 +259,182 @@ async def put_contacts(
     view = await compliance.contacts.update(principal, _contacts(body), version, origin_of(request))
     response.headers["ETag"] = etag(view.version)
     return contacts_out(view)
+
+
+class DeskConsentIn(RequestBody):
+    purpose: ConsentPurpose
+    notice_version_id: UUID  # the published version the staff member read out
+    channel: Literal["desk", "voice"] = "desk"
+
+
+class ConsentOut(RequestBody):
+    id: UUID
+    purpose: str
+    action: str
+    notice_version_id: UUID
+    locale: str
+    channel: str
+    actor_kind: str
+    actor_id: UUID | None
+    on_behalf_of_minor: bool
+    recorded_at: datetime
+
+
+class ConsentsOut(RequestBody):
+    items: list[ConsentOut]
+    page: int
+    page_size: int
+    total: int
+
+
+class ConsentQuery(PageQuery):
+    person_id: UUID
+
+
+def consent_out(view: ConsentView) -> ConsentOut:
+    return ConsentOut(
+        id=view.id,
+        purpose=view.purpose,
+        action=view.action,
+        notice_version_id=view.notice_version_id,
+        locale=view.locale,
+        channel=view.channel,
+        actor_kind=view.actor_kind,
+        actor_id=view.actor_id,
+        on_behalf_of_minor=view.on_behalf_of_minor,
+        recorded_at=view.recorded_at,
+    )
+
+
+def consents_out(page: ConsentPage) -> ConsentsOut:
+    return ConsentsOut(
+        items=[consent_out(view) for view in page.items],
+        page=page.page,
+        page_size=page.page_size,
+        total=page.total,
+    )
+
+
+@router.post("/persons/{person_id}/consents", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="M")
+async def record_desk_consent(
+    person_id: UUID, body: DeskConsentIn, request: Request, principal: ConsentRecorder, compliance: Compliance
+) -> ConsentOut:
+    view = await compliance.desk_consents.record(
+        principal,
+        person_id,
+        DeskConsent(body.purpose, body.notice_version_id, body.channel),
+        origin_of(request),
+    )
+    return consent_out(view)
+
+
+@router.get("/consents")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_consents(
+    principal: ConsentReader, compliance: Compliance, query: Annotated[ConsentQuery, Query()]
+) -> ConsentsOut:
+    page = await compliance.desk_consents.ledger(
+        principal, query.person_id, page=query.page, page_size=query.page_size
+    )
+    return consents_out(page)
+
+
+class RightsIn(RequestBody):
+    kind: RightsKind
+    channel: StaffChannel
+    person_id: UUID | None = None
+    received_at: Instant | None = None  # when it arrived, if earlier than now: the clock runs from then
+
+
+class RightsEventOut(RequestBody):
+    event: str
+    actor: str
+    note: str | None
+    created_at: datetime
+
+
+class RightsOut(RequestBody):
+    id: UUID
+    reference: str
+    kind: str
+    channel: str
+    status: str
+    person_id: UUID | None
+    received_at: datetime
+    due_at: datetime
+    target_at: datetime
+    escalation_level: int
+    events: list[RightsEventOut]
+
+
+class RightsListOut(RequestBody):
+    items: list[RightsOut]
+    page: int
+    page_size: int
+    total: int
+
+
+class RightsQuery(PageQuery):
+    open_only: bool = False
+
+
+def rights_out(view: RightsView) -> RightsOut:
+    return RightsOut(
+        id=view.id,
+        reference=view.reference,
+        kind=view.kind,
+        channel=view.channel,
+        status=view.status,
+        person_id=view.patient_id,
+        received_at=view.received_at,
+        due_at=view.due_at,
+        target_at=view.target_at,
+        escalation_level=view.escalation_level,
+        events=[
+            RightsEventOut(event=e.event, actor=e.actor, note=e.note, created_at=e.created_at)
+            for e in view.events
+        ],
+    )
+
+
+def rights_list_out(page: RightsPage) -> RightsListOut:
+    return RightsListOut(
+        items=[rights_out(view) for view in page.items],
+        page=page.page,
+        page_size=page.page_size,
+        total=page.total,
+    )
+
+
+@router.post("/rights-requests", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="W")
+async def log_rights_request(
+    body: RightsIn, request: Request, response: Response, principal: RightsLogger, compliance: Compliance
+) -> RightsOut:
+    view = await compliance.rights.log_by_staff(
+        principal, body.kind, body.channel, body.person_id, origin_of(request), received_at=body.received_at
+    )
+    response.headers["ETag"] = etag(view.version)
+    return rights_out(view)
+
+
+@router.get("/rights-requests")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_rights_requests(
+    principal: RightsManager, compliance: Compliance, query: Annotated[RightsQuery, Query()]
+) -> RightsListOut:
+    page = await compliance.rights.list(
+        principal, page=query.page, page_size=query.page_size, open_only=query.open_only
+    )
+    return rights_list_out(page)
+
+
+@router.get("/rights-requests/{request_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def get_rights_request(
+    request_id: UUID, response: Response, principal: RightsManager, compliance: Compliance
+) -> RightsOut:
+    view = await compliance.rights.get(principal, request_id)
+    response.headers["ETag"] = etag(view.version)
+    return rights_out(view)

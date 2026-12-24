@@ -340,6 +340,13 @@ PHASE2_ENDPOINTS = {
     "PUT /api/v1/retention-policies",
     "GET /api/v1/privacy-contacts",
     "PUT /api/v1/privacy-contacts",
+    # E02-S02-T04: consent recorded at the desk, and a person's consent ledger
+    "POST /api/v1/persons/{person_id}/consents",
+    "GET /api/v1/consents",
+    # E02-S04-T02: rights requests with their 90-day clock
+    "POST /api/v1/rights-requests",
+    "GET /api/v1/rights-requests",
+    "GET /api/v1/rights-requests/{request_id}",
     # E19: gateway accounts, payment rules, payment requests, the counter QR and refunds
     "GET /api/v1/payment-gateways",
     "POST /api/v1/payment-gateways/razorpay/connect",

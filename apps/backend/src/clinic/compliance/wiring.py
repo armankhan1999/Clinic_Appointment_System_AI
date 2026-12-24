@@ -3,10 +3,13 @@
 from dataclasses import dataclass
 from datetime import timedelta
 
+from clinic.compliance.app.desk_consents import DeskConsents, Notifier
 from clinic.compliance.app.notices import Notices
 from clinic.compliance.app.privacy_contacts import PrivacyContacts
 from clinic.compliance.app.privacy_mail import PrivacyMail
 from clinic.compliance.app.retention_policies import RetentionPolicies
+from clinic.compliance.app.rights import RightsRequests
+from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import Settings
 from clinic.shared.db.unit_of_work import SessionSource
 from clinic.shared.mail import MailSender
@@ -18,10 +21,12 @@ class ComplianceServices:
     notices: Notices
     retention: RetentionPolicies
     contacts: PrivacyContacts
+    desk_consents: DeskConsents
+    rights: RightsRequests
 
 
 def staff_compliance(
-    settings: Settings, sessions: SessionSource, audit: AuditWriter, mail: MailSender
+    settings: Settings, sessions: SessionSource, audit: AuditWriter, mail: MailSender, notifier: Notifier
 ) -> ComplianceServices:
     step_up = timedelta(seconds=settings.step_up_max_age_seconds)
     mail_notice = PrivacyMail(mail)
@@ -31,4 +36,6 @@ def staff_compliance(
             sessions, audit, mail_notice, settings.db_platform_schema, step_up_max_age=step_up
         ),
         contacts=PrivacyContacts(sessions, audit, mail_notice, step_up_max_age=step_up),
+        desk_consents=DeskConsents(sessions, SqlConsents(), audit, notifier),
+        rights=RightsRequests(sessions, audit),
     )

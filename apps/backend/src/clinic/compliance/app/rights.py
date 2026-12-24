@@ -1,0 +1,292 @@
+"""Data rights requests: intake, the 90-day clock and its reminders (E02-S04-T02; E02-S04-AC1 to AC3 and AC7;
+backend LLD 7.3 compliance, data LLD 3.15).
+
+A request is logged with its kind, channel and received time; the clock runs from the received time: the
+answer is due in 90 days (DPDP Rules) and the hospital's own target is 30 days (Proposed). Whoever logs it
+gets the reference number to give the person: the patient app and the chat show it to them directly.
+
+A request stays `awaiting_verification`, and nothing is shared or changed, until the requester has passed an
+OTP check (P8-S03). A request made in the patient app comes from a session that signed in with an OTP, so it
+starts `verified`; desk, email and chat requests are verified later (E02-S04-T03).
+
+Three timers are set with the request, in its transaction: at 20 days the DPO is reminded, at 60 and 80 days
+the DPO and the chain admins are alerted. A timer finds a closed request and does nothing. The mail goes out
+from the timer's transaction, so a retried timer can mail twice; a reminder twice beats a deadline missed.
+"""
+
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Final, Literal
+from uuid import UUID, uuid7
+
+import structlog
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from clinic.compliance.app.privacy_mail import PrivacyMail
+from clinic.compliance.infra.models import RightsRequest, RightsRequestEvent
+from clinic.db.models import Patient
+from clinic.identity.app.access import HOSPITAL, StaffPrincipal
+from clinic.identity.domain.permissions import Permission
+from clinic.patients.app.chain_record import reaches_group
+from clinic.patients.contracts import linked
+from clinic.services.availability import utc_now
+from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
+from clinic.shared.errors import NotFound
+from clinic.shared.origin import Origin
+from clinic.shared.ports import AuditEntry, AuditWriter
+from clinic.shared.tenancy import current_tenant
+from clinic.shared.timers import Timer, set_timer
+
+log = structlog.get_logger(__name__)
+
+type RightsKind = Literal["access", "correction", "erasure", "grievance", "nomination", "withdrawal"]
+type StaffChannel = Literal["desk", "email", "phone", "post"]
+type PatientChannel = Literal["web", "whatsapp", "telegram"]
+
+DUE: Final = timedelta(days=90)
+TARGET: Final = timedelta(days=30)  # the hospital's internal target (E02-S04-AC3, Proposed)
+TIMER_KIND: Final = "rights_request_deadline"  # revision 0004
+CLOSED: Final = frozenset({"completed", "closed", "rejected"})
+LOGGED: Final = "rights_request.logged"
+REMINDED: Final = "rights_request.reminded"
+REFERENCE_ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base 32: no I, L, O or U
+REFERENCE_LENGTH: Final = 10
+MAX_EVENTS: Final = 200
+
+
+@dataclass(frozen=True, slots=True)
+class Reminder:
+    day: int
+    level: int
+    chain_admins: bool
+
+
+REMINDERS: Final = (Reminder(20, 1, False), Reminder(60, 2, True), Reminder(80, 3, True))
+
+
+@dataclass(frozen=True, slots=True)
+class RightsEventView:
+    event: str
+    actor: str
+    note: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RightsView:
+    id: UUID
+    reference: str
+    kind: str
+    channel: str
+    status: str
+    patient_id: UUID | None
+    account_holder_id: UUID | None
+    received_at: datetime
+    due_at: datetime
+    target_at: datetime
+    escalation_level: int
+    version: int
+    events: tuple[RightsEventView, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RightsPage:
+    items: tuple[RightsView, ...]
+    page: int
+    page_size: int
+    total: int
+
+
+def new_reference() -> str:
+    return "RR-" + "".join(secrets.choice(REFERENCE_ALPHABET) for _ in range(REFERENCE_LENGTH))
+
+
+def _view(row: RightsRequest, events: tuple[RightsEventView, ...] = ()) -> RightsView:
+    return RightsView(
+        row.id, row.reference, row.kind, row.channel, row.status, row.patient_id, row.account_holder_id,
+        row.received_at, row.due_at, row.target_at, row.escalation_level, row.version, events,
+    )  # fmt: skip
+
+
+class RightsRequests:
+    def __init__(
+        self, sessions: SessionSource, audit: AuditWriter, *, clock: Callable[[], datetime] = utc_now
+    ) -> None:
+        self._sessions = sessions
+        self._audit = audit
+        self._clock = clock
+
+    async def log_by_staff(
+        self,
+        principal: StaffPrincipal,
+        kind: RightsKind,
+        channel: StaffChannel,
+        person_id: UUID | None,
+        origin: Origin,
+        *,
+        received_at: datetime | None = None,
+    ) -> RightsView:
+        """A request received at the desk, by email, phone or post. `received_at` is when it arrived, never
+        later than now: the clock runs from then."""
+        reach = principal.access.authorize(Permission.RIGHTS_REQUESTS_CREATE)
+        now = self._clock()
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            if person_id is not None:
+                person = await _person(uow.session, person_id)
+                if not await reaches_group(
+                    uow.session, reach, person.record_group, Permission.RIGHTS_REQUESTS_CREATE
+                ):
+                    raise NotFound()
+            row = await self._open(
+                uow, kind, channel, person_id, None, min(received_at or now, now), principal.user_id
+            )
+            self._audit_logged(uow.session, row, origin)
+            return _view(row)
+
+    async def log_by_holder(
+        self,
+        holder_id: UUID,
+        kind: RightsKind,
+        channel: PatientChannel,
+        person_id: UUID | None,
+        origin: Origin,
+        *,
+        signed_in_with_otp: bool,
+    ) -> RightsView:
+        """A request from the account holder, about themselves or a person they are linked to."""
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            if person_id is not None and not await linked(uow.session, holder_id, person_id):
+                raise NotFound()
+            row = await self._open(uow, kind, channel, person_id, holder_id, self._clock(), None)
+            if signed_in_with_otp:
+                row.status, row.verified_at = "verified", row.received_at
+                uow.session.add(_event(row.id, "verified", "patient_otp_session"))
+            self._audit_logged(uow.session, row, origin)
+            return _view(row)
+
+    async def list(
+        self, principal: StaffPrincipal, *, page: int, page_size: int, open_only: bool = False
+    ) -> RightsPage:
+        principal.access.authorize(Permission.RIGHTS_REQUESTS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            where = [RightsRequest.status.not_in(CLOSED)] if open_only else []
+            total = await uow.session.scalar(select(func.count()).select_from(RightsRequest).where(*where))
+            rows = await uow.session.scalars(
+                select(RightsRequest)
+                .where(*where)
+                .order_by(RightsRequest.due_at, RightsRequest.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            return RightsPage(tuple(_view(row) for row in rows), page, page_size, total or 0)
+
+    async def get(self, principal: StaffPrincipal, request_id: UUID) -> RightsView:
+        principal.access.authorize(Permission.RIGHTS_REQUESTS_MANAGE, HOSPITAL)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            row = await uow.session.get(RightsRequest, request_id)
+            if row is None:  # another tenant's id is hidden by row-level security
+                raise NotFound()
+            events = await uow.session.scalars(
+                select(RightsRequestEvent)
+                .where(RightsRequestEvent.rights_request_id == request_id)
+                .order_by(RightsRequestEvent.created_at, RightsRequestEvent.id)
+                .limit(MAX_EVENTS)
+            )
+            return _view(row, tuple(RightsEventView(e.event, e.actor, e.note, e.created_at) for e in events))
+
+    async def _open(
+        self,
+        uow: UnitOfWork,
+        kind: RightsKind,
+        channel: str,
+        person_id: UUID | None,
+        holder_id: UUID | None,
+        received_at: datetime,
+        staff_id: UUID | None,
+    ) -> RightsRequest:
+        row = RightsRequest(
+            id=uuid7(),
+            reference=new_reference(),
+            kind=kind,
+            patient_id=person_id,
+            account_holder_id=holder_id,
+            channel=channel,
+            received_at=received_at,
+            due_at=received_at + DUE,
+            target_at=received_at + TARGET,
+            status="awaiting_verification",
+            created_by=staff_id,
+        )
+        uow.session.add(row)
+        uow.session.add(_event(row.id, "logged", "staff" if staff_id else "account_holder"))
+        await uow.session.flush()
+        for reminder in REMINDERS:
+            await set_timer(
+                uow,
+                kind=TIMER_KIND,
+                subject_type="rights_request",
+                subject_id=row.id,
+                due_at=received_at + timedelta(days=reminder.day),
+                key=f"rights_request:{row.id}:{reminder.day}",
+            )
+        log.info(LOGGED, kind=kind, channel=channel)
+        return row
+
+    def _audit_logged(self, session: AsyncSession, row: RightsRequest, origin: Origin) -> None:
+        self._audit.write(
+            session,
+            AuditEntry(
+                LOGGED,
+                "rights_requests",
+                str(row.id),
+                patient_id=row.patient_id,
+                args={"kind": row.kind, "channel": row.channel, "status": row.status},
+                ip=origin.ip,
+                user_agent=origin.user_agent,
+            ),
+        )
+
+
+class RightsDeadline:
+    """The `rights_request_deadline` timer's work: remind the DPO at 20 days, alert the DPO and the chain
+    admins at 60 and 80 (E02-S04-AC3)."""
+
+    def __init__(self, mail: PrivacyMail, audit: AuditWriter) -> None:
+        self._mail = mail
+        self._audit = audit
+
+    async def __call__(self, timer: Timer, uow: UnitOfWork) -> None:
+        row = await uow.session.get(RightsRequest, timer.subject_id, with_for_update=True)
+        if row is None or row.status in CLOSED:
+            return
+        day = round((timer.due_at - row.received_at) / timedelta(days=1))
+        reminder = next((r for r in REMINDERS if r.day == day), None)
+        if reminder is None or row.escalation_level >= reminder.level:
+            return
+        row.escalation_level = reminder.level
+        uow.session.add(_event(row.id, f"reminded_day_{day}", "system"))
+        self._audit.write(
+            uow.session,
+            AuditEntry(REMINDED, "rights_requests", str(row.id), args={"day": day, "level": reminder.level}),
+        )
+        notice = await self._mail.deadline(
+            uow, row.reference, day, row.due_at, chain_admins=reminder.chain_admins
+        )
+        await self._mail.send(notice)
+        log.warning(REMINDED, day=day, level=reminder.level, recipients=len(notice.recipients))
+
+
+def _event(request_id: UUID, event: str, actor: str) -> RightsRequestEvent:
+    return RightsRequestEvent(id=uuid7(), rights_request_id=request_id, event=event, actor=actor)
+
+
+async def _person(session: AsyncSession, person_id: UUID) -> Patient:
+    person = await session.scalar(
+        select(Patient).where(Patient.id == person_id, Patient.deleted_at.is_(None))
+    )
+    if person is None:
+        raise NotFound()
+    return person

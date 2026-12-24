@@ -351,7 +351,13 @@ def create_app(
     app.state.patients = patients
     app.state.channels = channels
     app.state.assistant = assistant
-    app.state.compliance = staff_compliance(settings, session_factory, audit, sender)
+    app.state.compliance = staff_compliance(
+        settings,
+        session_factory,
+        audit,
+        sender,
+        Outbound(crypto, SqlConsents(), clinic_settings, clock=clock),
+    )
     app.state.payments = payments
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)

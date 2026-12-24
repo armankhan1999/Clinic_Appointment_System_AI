@@ -110,7 +110,7 @@
 <tr><td class="id">GET</td><td><code>/consent-notices</code></td><td>Notice versions per language</td><td>DPO</td><td>all</td><td></td><td>R</td></tr>
 <tr><td class="id">POST</td><td><code>/consent-notices</code></td><td>New notice version as a draft</td><td>DPO</td><td>all</td><td>Key</td><td>W</td></tr>
 <tr><td class="id">POST</td><td><code>/consent-notices/{notice_id}/publish</code></td><td>Publish; re-auth</td><td>DPO</td><td>all</td><td>State</td><td>M</td></tr>
-<tr><td class="id">POST</td><td><code>/persons/{person_id}/consents</code></td><td>Record consent captured at the desk: purpose, notice version, language, channel</td><td>FD, REG</td><td>all</td><td>Key</td><td>M</td></tr>
+<tr><td class="id">POST</td><td><code>/persons/{person_id}/consents</code></td><td>Record consent captured at the desk: purpose, the notice version read out (published now; its kind follows the purpose and the person's age, its language is the consent's), channel <code>desk</code> or <code>voice</code>; actor <code>staff_verbal</code>, or <code>guardian</code> under 18; the person is sent the notice (purpose <code>privacy_notice</code>, revision 0048)</td><td>FD, REG</td><td>all</td><td>Key</td><td>M</td></tr>
 <tr><td class="id">POST</td><td><code>/consents/{consent_id}/withdraw</code></td><td>Record a withdrawal made in person</td><td>FD, REG, DPO</td><td>all</td><td>State</td><td>M</td></tr>
 <tr><td class="id">GET</td><td><code>/rights-requests</code></td><td>Requests with 90-day timers</td><td>DPO</td><td>all</td><td></td><td>R</td></tr>
 <tr><td class="id">POST</td><td><code>/rights-requests</code></td><td>Log a request received offline</td><td>DPO, FD</td><td>all</td><td>Key</td><td>W</td></tr>
