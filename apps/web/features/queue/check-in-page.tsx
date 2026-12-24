@@ -8,7 +8,7 @@ import { EmptyState, ErrorState, InlineError, LoadingState } from "@/components/
 import { useToast } from "@/components/toaster";
 import { findPatientsByPhone, getDaySchedule, getDoctors } from "@/lib/api/endpoints";
 import { arriveAppointment, getQueue, issueWalkInToken, type QueueToken } from "@/lib/api/queue";
-import type { Appointment, PatientRef } from "@/lib/api/schemas";
+import type { Appointment, Doctor, PatientRef } from "@/lib/api/schemas";
 import { useClinicToday } from "@/lib/clinic-today";
 import { can } from "@/lib/permissions";
 import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
@@ -19,6 +19,7 @@ import { Input } from "@slotsense/ui/input";
 import { Label } from "@slotsense/ui/label";
 
 import { DoctorQueue } from "./doctor-queue";
+import { TokenMoves, TokenNotes } from "./token-moves";
 
 const SELECT = "h-11 w-full rounded-md border bg-background px-3 text-body-sm";
 
@@ -227,7 +228,7 @@ function WalkInForm({ branchId, doctorId, onIssued }: { branchId: string; doctor
   );
 }
 
-function WaitingList({ branchId, doctorId }: { branchId: string; doctorId: string }) {
+function WaitingList({ branchId, doctorId, movers }: { branchId: string; doctorId: string; movers: { doctors: Doctor[] } | null }) {
   const queue = useQuery({
     queryKey: queryKeys.queue(branchId, doctorId),
     queryFn: ({ signal }) => getQueue(branchId, doctorId, signal),
@@ -239,14 +240,18 @@ function WaitingList({ branchId, doctorId }: { branchId: string; doctorId: strin
   return (
     <ol className="space-y-2" aria-label="Waiting, in call order">
       {queue.data.items.map((entry) => (
-        <li key={entry.token.token_id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-          <div>
-            <p className="font-medium">
-              {entry.position}. {entry.token.label}
-            </p>
-            <p className="text-body-sm text-muted-foreground">{entry.patient_name ?? "Name not shown"}</p>
+        <li key={entry.token.token_id} className="space-y-3 rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="font-medium">
+                {entry.position}. {entry.token.label}
+              </p>
+              <p className="text-body-sm text-muted-foreground">{entry.patient_name ?? "Name not shown"}</p>
+              <TokenNotes token={entry.token} />
+            </div>
+            <span className="text-body-sm text-muted-foreground">{entry.token.kind === "walk_in" ? "Walk-in" : entry.token.kind === "priority" ? "Priority" : "Booked"}</span>
           </div>
-          <span className="text-body-sm text-muted-foreground">{entry.token.kind === "walk_in" ? "Walk-in" : entry.token.kind === "priority" ? "Priority" : "Booked"}</span>
+          {movers ? <TokenMoves entry={entry} branchId={branchId} doctorId={doctorId} doctors={movers.doctors} /> : null}
         </li>
       ))}
     </ol>
@@ -265,6 +270,7 @@ export function CheckInPage() {
   const canArrive = can(session.data, "appointments.arrive");
   const canRead = can(session.data, "queue.read");
   const canOperate = can(session.data, "queue.operate");
+  const movers = can(session.data, "queue.prioritise") ? { doctors: doctors.data?.items ?? [] } : null;
 
   return (
     <div className="space-y-6">
@@ -313,14 +319,14 @@ export function CheckInPage() {
               <h2 id={`${ids}-desk`} className="text-heading-sm font-semibold">
                 Doctor&apos;s queue
               </h2>
-              <DoctorQueue key={`${branch}:${doctorId}`} branchId={branch} doctorId={doctorId} />
+              <DoctorQueue key={`${branch}:${doctorId}`} branchId={branch} doctorId={doctorId} movers={movers} />
             </section>
           ) : canRead ? (
             <section className="space-y-3" aria-labelledby={`${ids}-waiting`}>
               <h2 id={`${ids}-waiting`} className="text-heading-sm font-semibold">
                 Waiting
               </h2>
-              <WaitingList branchId={branch} doctorId={doctorId} />
+              <WaitingList branchId={branch} doctorId={doctorId} movers={movers} />
             </section>
           ) : null}
         </div>

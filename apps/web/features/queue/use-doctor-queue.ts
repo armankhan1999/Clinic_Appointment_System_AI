@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { isOutcomeUnknown } from "@slotsense/api-client/errors";
-import { callNextToken, getQueue, setTokenStatus, startConsultation, type DeskAction } from "@/lib/api/queue";
+import { callNextToken, getQueue, pauseQueue, resumeQueue, setTokenStatus, startConsultation, type DeskAction } from "@/lib/api/queue";
 import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
 
 /*
@@ -12,12 +12,17 @@ import { LIVE_REFRESH_MS, queryKeys } from "@/lib/query";
  * changes until the server answers: there is no optimistic update. Each intent (call next, or one action on one
  * token) keeps its Idempotency-Key until a definite answer, so Retry after a dropped connection sends the same
  * request again and the server answers with the first result instead of calling a second patient. The board
- * refreshes every 30 s and after every answer; the queue event stream is not served yet.
+ * refreshes every 30 s and after every answer; the queue event stream is not served yet. Pause and resume
+ * (E13-S03-AC3) are intents too: a retried pause keeps its key, and a repeated resume changes nothing.
  */
 
-export type DeskIntent = { kind: "call_next" } | { kind: "start" | DeskAction; tokenId: string };
+export type DeskIntent =
+  | { kind: "call_next" }
+  | { kind: "resume" }
+  | { kind: "pause"; minutes: number }
+  | { kind: "start" | DeskAction; tokenId: string };
 
-const intentId = (intent: DeskIntent) => (intent.kind === "call_next" ? intent.kind : `${intent.kind}:${intent.tokenId}`);
+const intentId = (intent: DeskIntent) => ("tokenId" in intent ? `${intent.kind}:${intent.tokenId}` : intent.kind);
 
 /** Mount once per branch and doctor (key the component by both), so a key never moves to another queue. */
 export function useDoctorQueue(branchId: string, doctorId: string) {
@@ -30,15 +35,24 @@ export function useDoctorQueue(branchId: string, doctorId: string) {
     refetchInterval: LIVE_REFRESH_MS,
   });
   const act = useMutation({
-    mutationFn: (intent: DeskIntent) => {
+    mutationFn: (intent: DeskIntent): Promise<unknown> => {
       const id = intentId(intent);
       const key = keys.current.get(id) ?? crypto.randomUUID();
       keys.current.set(id, key);
-      if (intent.kind === "call_next") return callNextToken(doctorId, branchId, key);
-      if (intent.kind === "start") return startConsultation(intent.tokenId, key);
-      return setTokenStatus(intent.tokenId, intent.kind, key);
+      switch (intent.kind) {
+        case "call_next":
+          return callNextToken(doctorId, branchId, key);
+        case "pause":
+          return pauseQueue(doctorId, branchId, intent.minutes, key);
+        case "resume":
+          return resumeQueue(doctorId, branchId);
+        case "start":
+          return startConsultation(intent.tokenId, key);
+        default:
+          return setTokenStatus(intent.tokenId, intent.kind, key);
+      }
     },
-    onSuccess: (_token, intent) => {
+    onSuccess: (_answer, intent) => {
       keys.current.delete(intentId(intent));
       setUnsaved(null);
     },

@@ -39,6 +39,7 @@ export type PermissionCode =
   | "privacy_contacts.manage"
   | "profile.publish"
   | "queue.operate"
+  | "queue.prioritise"
   | "queue.read"
   | "reconciliation.manage"
   | "refunds.approve"
