@@ -7,7 +7,9 @@ column, which contract 0027 drops (E06-S01-T08 then removes the plaintext half).
 
 Without a wrapping key (LOCAL_KMS_KEY unset) no field can be sealed: the index is off, Phase 1 keeps its
 plaintext lookups, and the process says so once at start. A record never drops its plaintext number unless
-the sealed copy is on it: `kept` refuses a row that would hold neither.
+the sealed copy is on it: `kept` refuses a row that would hold neither. That refusal would tell that another
+record group holds the number, so with the index off a tenant of several record groups registers nobody by
+number (`refuse_unsealed`), whoever holds it.
 """
 
 from collections.abc import Collection
@@ -19,6 +21,7 @@ from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Patient
+from clinic.patients.app.chain_record import several_record_groups
 from clinic.patients.app.family import PERSON_PHONE
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.tenancy import current_tenant
@@ -26,6 +29,7 @@ from clinic.shared.tenancy import current_tenant
 log = structlog.get_logger(__name__)
 
 _DOMAIN: Final = "phone"
+NOT_STORED: Final = "This number cannot be registered here right now. Please try again later."
 
 
 class PhoneNotStored(Exception):  # noqa: N818  # names the refusal, as the shared errors do
@@ -37,6 +41,11 @@ class PhoneIndex:
         self._crypto = crypto if crypto is not None and crypto.configured else None
         if self._crypto is None:
             log.warning("phone_index_off", reason="no wrapping key: Phase 1 lookups stay on plaintext")
+
+    @property
+    def sealing(self) -> bool:
+        """Whether numbers can be sealed: a key service is configured."""
+        return self._crypto is not None
 
     async def keys(self) -> TenantKeys | None:
         """The tenant's keys, or None while the index is off."""
@@ -52,6 +61,15 @@ class PhoneIndex:
         if keys is not None:
             found = or_(found, Patient.phone_bidx.in_(keys.blind_index_candidates(_DOMAIN, e164)))
         return found if groups is None else and_(found, Patient.record_group.in_(groups))
+
+    @staticmethod
+    async def refuse_unsealed(session: AsyncSession, keys: TenantKeys | None) -> None:
+        """Raises PhoneNotStored, for any number, when the index is off and the tenant has several record
+        groups: otherwise a number another group holds in plain text would be refused and a fresh one taken,
+        and the answer would tell them apart (security review, deferred finding b)."""
+        if keys is None and await several_record_groups(session):
+            log.warning("phone_not_stored", reason="no key service for several record groups")
+            raise PhoneNotStored(NOT_STORED)
 
     @staticmethod
     async def plaintext_free(session: AsyncSession, e164: str, other_than: UUID | None = None) -> bool:
@@ -93,7 +111,7 @@ class PhoneIndex:
         neither in plain text nor sealed: a number another record holds in plain text, with the index off."""
         if not PhoneIndex.seal(keys, patient, e164) and patient.phone is None:
             log.warning("phone_not_stored", reason="neither plaintext nor a sealed copy")
-            raise PhoneNotStored("This number cannot be registered here right now. Please try again later.")
+            raise PhoneNotStored(NOT_STORED)
 
     @staticmethod
     def shown(keys: TenantKeys | None, patient: Patient) -> str | None:

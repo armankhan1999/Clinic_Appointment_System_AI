@@ -19,15 +19,16 @@ from clinic.identity.app.staff_auth import Client, staff_context
 from clinic.patients.api.staff import PersonQuery
 from clinic.patients.app.chain_record import CROSS_BRANCH_VIEWED, PersonRecord, group_of_slot
 from clinic.patients.app.children_report import ChildrenConsents
-from clinic.patients.app.phone_index import PhoneIndex
+from clinic.patients.app.phone_index import PhoneIndex, PhoneNotStored
 from clinic.patients.app.registry import PersonDirectory, Registry
 from clinic.services.availability import AvailabilityService
 from clinic.services.booking import BookingService
 from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.services.patients import PatientService
 from clinic.services.staff_ops import NewPatient, OperationRefusedError, StaffOpsService
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
-from clinic.shared.errors import Forbidden, NotFound
+from clinic.shared.errors import Forbidden, NotFound, ValidationProblem
 from clinic.shared.origin import Origin
 from clinic.shared.tenancy import current_tenant, tenant_scope
 
@@ -456,3 +457,77 @@ async def test_the_children_consent_report_is_counts_for_the_dpo_alone(hospitals
         ("booking_and_reminders", hospitals.ids["koramangala"], 1, 0),
         ("survey", hospitals.ids["koramangala"], 0, 1),
     ]
+
+
+async def test_without_a_key_service_several_record_groups_register_nobody_by_number(
+    hospitals: Hospitals,
+) -> None:
+    """Deferred finding (b): with no key service a number another record group holds in plain text could be
+    kept neither way. Walk-ins and bot registrations are refused alike whether or not another group holds
+    the number, and the record groups cannot be separated again without a key service."""
+    north, doctor, ids = hospitals.world.north, uuid.uuid7(), hospitals.ids
+    taken, fresh = fictional_phone(), fictional_phone()
+    await hospitals.run(north, "update branches set legal_entity_code = 'kor_llp' where code = 'koramangala'")
+    await hospitals.run(
+        north, "insert into doctors (id, name, specialty) values (:id, 'Dr. Rao', 'Ortho')", id=doctor
+    )
+    await hospitals.run(
+        north, "insert into doctor_branches (doctor_id, branch_id) values (:doctor, :white)",
+        doctor=doctor, white=ids["whitefield"],
+    )  # fmt: skip
+    await hospitals.run(
+        north,
+        "insert into doctor_schedules (doctor_id, weekday, start_time, end_time, branch_id) "
+        "values (:doctor, 0, '09:00', '13:00', :white)",
+        doctor=doctor,
+        white=ids["whitefield"],
+    )
+    await hospitals.run(north, "insert into tenant_counters (counter, prefix) values ('appointment', 'NTH')")
+    await hospitals.run(  # Koramangala's patient, in its own record group
+        north,
+        "insert into patients (id, phone, full_name, consent_at, consent_source, registered_via, "
+        "record_group) values (:id, :phone, 'Asha Rao', now(), 'staff_verbal', 'staff', 'kor_llp')",
+        id=uuid.uuid7(),
+        phone=taken,
+    )
+    settings, now = ClinicSettingsService(hospitals.factory), datetime(2031, 1, 5, tzinfo=UTC)
+    ops = StaffOpsService(
+        hospitals.factory, settings, BookingService(hospitals.factory, settings, clock=lambda: now),
+        AvailabilityService(hospitals.factory, settings, clock=lambda: now), clock=lambda: now,
+    )  # fmt: skip
+    bot = PatientService(hospitals.factory)
+    desk = await hospitals.principal("front_desk_executive", "whitefield")
+    monday = datetime(2031, 1, 6, 4, 30, tzinfo=UTC)
+    walk_ins, registrations = [], []
+    with tenant_scope(staff_context(north, desk.user_id)):
+        for number, telegram in ((taken, 7_000_001), (fresh, 7_000_002)):
+            with pytest.raises(OperationRefusedError) as walk_in:
+                await ops.book(
+                    desk, doctor_id=doctor, start=monday, patient_id=None,
+                    new_patient=NewPatient("Kamla Rao", number, verbal_consent=True),
+                )  # fmt: skip
+            walk_ins.append((walk_in.value.code, str(walk_in.value)))
+            with pytest.raises(PhoneNotStored) as registration:
+                await bot.register_from_telegram(
+                    telegram_user_id=telegram, phone=number, full_name="Kamla Rao", consented_at=now
+                )
+            registrations.append(str(registration.value))
+    assert walk_ins[0] == walk_ins[1]
+    assert registrations[0] == registrations[1]
+    assert await hospitals.run(north, "select id from patients where full_name = 'Kamla Rao'") == []
+
+    await hospitals.entitle(north, "F1.chain", None)  # the record-group setting is a chain's (F1.chain)
+    chain = await hospitals.principal("chain_admin")
+    origin = Origin("203.0.113.9", "pytest")
+    with tenant_scope(staff_context(north, chain.user_id)):
+        shared = await hospitals.service(key_service=False).update_tenant(
+            chain, 1, {"share_patient_record_across_branches": True}, origin
+        )
+        with pytest.raises(ValidationProblem) as separate:
+            await hospitals.service(key_service=False).update_tenant(
+                chain, shared.version, {"share_patient_record_across_branches": False}, origin
+            )
+        await hospitals.service().update_tenant(
+            chain, shared.version, {"share_patient_record_across_branches": False}, origin
+        )
+    assert [problem["code"] for problem in separate.value.extensions["errors"]] == ["key_service_required"]

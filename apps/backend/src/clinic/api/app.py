@@ -172,7 +172,9 @@ def _services(
         ),
         admin=AdminService(session_factory, clinic_settings, auth, people.store, clock=clock, phones=phones),
         login_limiter=RateLimiter(max_messages=LOGIN_ATTEMPTS_PER_MINUTE),
-        tenant_settings=TenantSettings(session_factory, clinic_settings, entitlements, SqlQueuedMessages()),
+        tenant_settings=TenantSettings(
+            session_factory, clinic_settings, entitlements, SqlQueuedMessages(), key_service=phones.sealing
+        ),
         branches=Branches(session_factory, clinic_settings, entitlements, clock=clock),
         departments=Departments(session_factory, clinic_settings, entitlements, platform_schema),
     )

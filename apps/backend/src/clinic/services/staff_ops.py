@@ -548,6 +548,10 @@ class StaffOpsService:
                 ResultCode.SLOT_UNAVAILABLE, "That time is not a free slot for this doctor."
             ) from None
         keys = await self._phones.keys()
+        try:  # before any record is read, so the answer is the same whoever holds the number
+            await PhoneIndex.refuse_unsealed(session, keys)
+        except PhoneNotStored as refused:
+            raise OperationRefusedError(ResultCode.ERROR, str(refused)) from None
         # Only this record group's records count (E01-S07-AC5): another legal entity's patient with the
         # number is neither found nor revealed by a refusal.
         if await session.scalar(select(Patient.id).where(PhoneIndex.matches(keys, phone, (group,)))):

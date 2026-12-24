@@ -100,12 +100,14 @@ class TenantSettings:
         entitlements: Entitlements,
         queued: QueuedMessages,
         *,
+        key_service: bool,
         security_log: Callable[..., Any] | None = None,
     ) -> None:
         self._sessions = sessions
         self._cache = cache
         self._entitlements = entitlements
         self._queued = queued
+        self._key_service = key_service  # numbers can be sealed with their blind index
         self._security_log = security_log or log.warning
 
     # --- the port for other contexts ---
@@ -168,6 +170,7 @@ class TenantSettings:
             if not changed:
                 return _tenant_page(row)
             _check_tenant(after)
+            self._check_record_groups(before, after)
             await _check_central_queue(uow.session, changes)
             await self._check_plan(changes, after)
             overriding = await _branches_overriding(uow.session)
@@ -191,6 +194,16 @@ class TenantSettings:
             page = _tenant_page(row)
         self._cache.invalidate(ctx.tenant_id)
         return page
+
+    def _check_record_groups(self, before: Mapping[str, object], after: Mapping[str, object]) -> None:
+        """Separate records per legal entity need sealed numbers: without them a registration could not
+        keep a number another group holds, and its refusal would tell that the number is there."""
+        separating = before[SHARE_RECORD_ACROSS_BRANCHES] and not after[SHARE_RECORD_ACROSS_BRANCHES]
+        if separating and not self._key_service:
+            message = "Separate patient records per legal entity need the key service. Set it up first."
+            raise ValidationProblem(
+                message, [FieldProblem(f"/{SHARE_RECORD_ACROSS_BRANCHES}", "key_service_required", message)]
+            )
 
     async def branch(self, principal: StaffPrincipal, branch_id: UUID, origin: Origin) -> SettingsPage:
         principal.access.authorize(Permission.SETTINGS_READ)

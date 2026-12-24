@@ -18,7 +18,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import ColumnElement, Text, func, or_, select
+from sqlalchemy import ColumnElement, Text, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Appointment, ClinicSettings, Doctor, DoctorSchedule, Patient
@@ -96,6 +96,17 @@ async def branch_groups(session: AsyncSession) -> dict[UUID, str]:
     """Every branch of the tenant with its record group."""
     group = getattr(func, _schema(session)).record_group_for(Branch.id, type_=Text())
     return {row.id: row.group for row in await session.execute(select(Branch.id, group.label("group")))}
+
+
+async def several_record_groups(session: AsyncSession) -> bool:
+    """Whether the tenant's patients fall into more than one record group: its branches' groups with the
+    default one (Phase 1 rosters and the bot register there), or a record kept in another group from before
+    the hospital turned sharing on."""
+    groups = set((await branch_groups(session)).values()) | {DEFAULT_RECORD_GROUP}
+    if len(groups) > 1:
+        return True
+    elsewhere = await session.scalar(select(exists().where(Patient.record_group.not_in(groups))))
+    return bool(elsewhere)
 
 
 async def reached_groups(session: AsyncSession, reach: Reach) -> set[str] | None:

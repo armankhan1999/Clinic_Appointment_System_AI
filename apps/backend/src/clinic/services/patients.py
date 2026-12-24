@@ -175,6 +175,9 @@ class PatientService:
             )
             if mine is not None:
                 return RegistrationResult(RegistrationOutcome.ALREADY_REGISTERED, _view(mine, phone))
+            # Before the number is looked up: without a key service, a tenant of several record groups
+            # registers nobody, so the answer says nothing of another group's record (raises PhoneNotStored).
+            await PhoneIndex.refuse_unsealed(session, keys)
             owner = await session.scalar(
                 select(Patient)
                 .where(PhoneIndex.matches(keys, phone, BOT_GROUPS), Patient.deleted_at.is_(None))

@@ -87,9 +87,13 @@ class Hospitals:
         """What a newly started process sees: nothing cached yet."""
         return Entitlements(SqlEntitlementStore(self.factory, self.world.settings.db_test_platform_schema))
 
-    def service(self) -> TenantSettings:
+    def service(self, *, key_service: bool = True) -> TenantSettings:
         return TenantSettings(
-            self.factory, ClinicSettingsService(self.factory), self.entitlements(), SqlQueuedMessages()
+            self.factory,
+            ClinicSettingsService(self.factory),
+            self.entitlements(),
+            SqlQueuedMessages(),
+            key_service=key_service,
         )
 
     def branches(self, security_log: Callable[..., Any] | None = None) -> Branches:
