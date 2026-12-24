@@ -317,6 +317,38 @@ async def test_models_match_the_migrated_schema(settings: Settings, migrator_eng
     assert differences == []
 
 
+async def test_every_definer_function_searches_pg_temp_last(
+    settings: Settings, migrator_engine: AsyncEngine
+) -> None:
+    """A SECURITY DEFINER function runs with its owner's rights, so its search_path must end with pg_temp:
+    without it the caller's temporary schema is searched first and can shadow a table or operator (PostgreSQL
+    manual, CREATE FUNCTION, "Writing SECURITY DEFINER Functions Safely"). The setting is read by name, since
+    a function can carry others (lock_timeout) after it."""
+    async with migrator_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select p.proname, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace "
+                "where n.nspname = :schema and p.prosecdef"
+            ),
+            {"schema": settings.db_test_schema},
+        )
+        paths = {
+            name: [
+                setting.removeprefix("search_path=")
+                for setting in config or []
+                if setting.startswith("search_path=")
+            ]
+            for name, config in rows
+        }
+    assert {"ensure_partitions", "create_tenant_partitions", "prune_checkpoints"} <= set(paths)
+    wrong = {
+        name: path
+        for name, path in paths.items()
+        if len(path) != 1 or [part.strip() for part in path[0].split(",")][-1] != "pg_temp"
+    }
+    assert wrong == {}
+
+
 async def test_reference_is_available_right_after_flush(session_factory: Factory) -> None:
     async with session_factory() as session:
         doctor = await make_doctor(session)
