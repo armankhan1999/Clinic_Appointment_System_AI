@@ -25,6 +25,8 @@ from clinic.compliance.app.audit_chain import seal as seal_audit_chain
 from clinic.compliance.app.audit_chain import sweep as sweep_audit_chain
 from clinic.compliance.app.rights import TIMER_KIND as RIGHTS_DEADLINE
 from clinic.compliance.timers import RightsTimer
+from clinic.estimates.app.clock import IrdaiTimer
+from clinic.estimates.domain.insurance import DISCHARGE_TIMER, PREAUTH_TIMER
 from clinic.org.app.claims_recheck import JOB_NAME as CLAIMS_RECHECK_JOB
 from clinic.org.app.claims_recheck import recheck_published
 from clinic.patients.app.majority import JOB_NAME as MAJORITY_JOB
@@ -37,16 +39,19 @@ from clinic.shared.messaging.purge import purge_consumed, purge_outbox
 from clinic.shared.timers import Timers, TimerWork, purge_ended
 
 
-def timer_work(rights: RightsTimer) -> Mapping[str, TimerWork]:
-    """The work of each kind of one-off timer (revision 0004's kinds); a feature adds its own."""
+def timer_work(rights: RightsTimer, irdai: IrdaiTimer) -> Mapping[str, TimerWork]:
+    """The work of each kind of one-off timer (revision 0004's kinds); a feature adds its own. The IRDAI
+    clocks' timers (`clinic.estimates.app.clock`) mail the TPA desk, so the worker connects its copy too."""
     return {
         "handoff_sla": HandoffSla(),
         "emergency_escalation": EmergencyEscalation(),
         RIGHTS_DEADLINE: rights,
+        PREAUTH_TIMER: irdai,
+        DISCHARGE_TIMER: irdai,
     }
 
 
-TIMER_WORK: Final[Mapping[str, TimerWork]] = timer_work(RightsTimer())
+TIMER_WORK: Final[Mapping[str, TimerWork]] = timer_work(RightsTimer(), IrdaiTimer())
 
 
 def release_jobs(timers: Timers, payments: PaymentJobs, claims: ClaimJobs) -> tuple[Job, ...]:

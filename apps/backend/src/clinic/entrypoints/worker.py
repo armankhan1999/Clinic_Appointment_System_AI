@@ -58,6 +58,7 @@ from clinic.entrypoints.notices import ClinicNotices, telegram_notices
 from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
+from clinic.estimates.app.clock import IrdaiAlerts, IrdaiTimer
 from clinic.patients.app.claim_window import ClaimCompletion, ClaimNotices
 from clinic.patients.claim_jobs import ClaimJobs
 from clinic.payments.app.processing import PaymentProcessor
@@ -293,7 +294,10 @@ def main(
     rights = None
     if items is None:
         rights = RightsTimer()
-        timers = Timers(timer_work(rights), lease=timedelta(seconds=settings.timer_lease_seconds))
+        irdai = IrdaiTimer()
+        # Its audit rows carry no before or after state, so the hash key is never used.
+        irdai.connect(IrdaiAlerts(mail_sender(settings), SqlAuditWriter(secrets.token_bytes(32))))
+        timers = Timers(timer_work(rights, irdai), lease=timedelta(seconds=settings.timer_lease_seconds))
         payments = PaymentJobs()
         claims = ClaimJobs()
         items = release_jobs(timers, payments, claims)

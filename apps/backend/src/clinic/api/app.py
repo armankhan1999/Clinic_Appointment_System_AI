@@ -40,6 +40,8 @@ from clinic.compliance.infra.consents import SqlConsents
 from clinic.compliance.wiring import staff_compliance
 from clinic.config import DbTarget, Settings, get_settings
 from clinic.db.session import make_engine, make_session_factory
+from clinic.estimates.api import staff as estimates_staff
+from clinic.estimates.wiring import estimate_services
 from clinic.identity.api import staff as routes_auth
 from clinic.identity.api import staff_accounts, staff_members
 from clinic.identity.app.patient_ports import NotConnectedOtpSender, OtpSender
@@ -370,6 +372,7 @@ def create_app(
     app.state.assistant = assistant
     app.state.compliance = compliance
     app.state.payments = payments
+    app.state.estimates = estimate_services(settings, session_factory, crypto, audit, secret, clock=clock)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -397,6 +400,7 @@ def create_app(
     app.include_router(assistant_staff.router, prefix="/api/v1")
     app.include_router(compliance_staff.router, prefix="/api/v1")
     app.include_router(payments_staff.router, prefix="/api/v1")
+    app.include_router(estimates_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
 
     @app.middleware("http")

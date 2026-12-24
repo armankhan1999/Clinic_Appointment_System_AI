@@ -100,13 +100,13 @@ follow_untyped_imports = true
 module = ["clinic.payments.infra.qr"]
 disallow_untyped_calls = false
 
-# ReportLab 5.2.0 (D-90) ships no type marker either; only the receipt adapter calls it.
+# ReportLab 5.2.0 (D-90) ships no type marker either; only the receipt and case timeline adapters call it.
 [[tool.mypy.overrides]]
 module = ["reportlab", "reportlab.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-module = ["clinic.payments.infra.receipt_pdf"]
+module = ["clinic.payments.infra.receipt_pdf", "clinic.estimates.infra.timeline_pdf"]
 disallow_untyped_calls = false
 
 # Module boundaries (backend LLD 6.2; `uv run lint-imports`). The Google SDK is imported only by the model

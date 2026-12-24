@@ -376,6 +376,17 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/reconciliation/runs/{run_id}/items",
     "GET /api/v1/reconciliation/runs/{run_id}/items.csv",
     "POST /api/v1/reconciliation/items/{item_id}/resolve",
+    # E20-S09, E20-S06: payers, estimate validity and cashless cases with their IRDAI clocks
+    "GET /api/v1/payers",
+    "POST /api/v1/payers",
+    "PATCH /api/v1/payers/{payer_id}",
+    "GET /api/v1/insurance-settings",
+    "PUT /api/v1/insurance-settings",
+    "GET /api/v1/insurance-cases",
+    "POST /api/v1/insurance-cases",
+    "GET /api/v1/insurance-cases/{case_id}",
+    "POST /api/v1/insurance-cases/{case_id}/events",
+    "GET /api/v1/insurance-cases/{case_id}/timeline.pdf",
 }
 
 
