@@ -13,7 +13,9 @@ from sqlalchemy import func, select, text
 
 from clinic.analytics.infra.models import ExportJob
 from clinic.care.infra.models import Document
+from clinic.channels.app.conversations import BODY
 from clinic.channels.app.outbound import Notice, Sent
+from clinic.channels.infra.models import Message
 from clinic.compliance.app.rights import RightsRequests
 from clinic.compliance.app.rights_decisions import Correction, RightsDecisions
 from clinic.compliance.app.rights_export import OBJECT_CONTEXT, RightsExport
@@ -85,17 +87,44 @@ class Desk:
         )
 
 
-async def signed_in(sessions: Factory, holder_id: uuid.UUID) -> None:
+async def signed_in(sessions: Factory, holder_id: uuid.UUID, ago: timedelta = timedelta(0)) -> None:
     """A patient app session opened with a one-time code (P8-S03), as PatientSessions.sign_in makes it."""
     async with UnitOfWork(sessions, current_tenant()) as uow:
         await in_test_schema(uow)
         await uow.session.execute(
             text(
-                "insert into patient_sessions (account_holder_id, token_hash, verified_by, expires_at) "
-                "values (:holder, :hash, 'otp_whatsapp', now() + interval '30 minutes')"
+                "insert into patient_sessions (account_holder_id, token_hash, verified_by, expires_at, "
+                "created_at) values (:holder, :hash, 'otp_whatsapp', now() + interval '30 minutes', "
+                "now() - cast(:ago as interval))"
             ),
-            {"holder": holder_id, "hash": secrets.token_bytes(32)},
+            {"holder": holder_id, "hash": secrets.token_bytes(32), "ago": ago},
         )
+
+
+async def end_link(sessions: Factory, holder_id: uuid.UUID, person_id: uuid.UUID) -> None:
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text(
+                "update family_links set status = 'revoked', revoked_at = now() "
+                "where account_holder_id = :holder and patient_id = :person"
+            ),
+            {"holder": holder_id, "person": person_id},
+        )
+
+
+def export_envelope(request_id: uuid.UUID, job_id: uuid.UUID) -> Envelope:
+    return Envelope(
+        event_id=uuid.uuid7(),
+        type=RIGHTS_EXPORT_REQUESTED.type,
+        version=1,
+        tenant_id=current_tenant().tenant_id,
+        occurred_at=datetime.now(UTC),
+        aggregate_type="rights_request",
+        aggregate_id=request_id,
+        traceparent=None,
+        payload={"rights_request_id": str(request_id), "export_job_id": str(job_id)},
+    )
 
 
 async def save_dpo_contact(sessions: Factory) -> None:
@@ -318,3 +347,152 @@ async def test_ac6_a_refusal_sends_the_reason_and_the_grievance_route_and_closes
     with pytest.raises(Conflict) as again:
         await desk.decisions.decide(dpo, asked.id, "approved", refused.version, ORIGIN)
     assert again.value.extensions["reason"] == "already_decided"
+
+
+async def test_ac2_a_back_dated_request_does_not_count_a_sign_in_from_before_it_was_logged(
+    session_factory: Factory,
+) -> None:
+    """Security review: `received_at` is the desk's to set, so the check runs from the row's stamped time."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    person_id, holder_id = await person(session_factory, None)
+    await signed_in(session_factory, holder_id, ago=timedelta(days=2))
+    logged = await desk.rights.log_by_staff(
+        dpo, "access", "desk", person_id, ORIGIN, received_at=datetime.now(UTC) - timedelta(days=3)
+    )
+
+    with pytest.raises(Conflict) as unproven:
+        await desk.decisions.verify_identity(dpo, logged.id, logged.version, ORIGIN)
+    assert unproven.value.extensions["reason"] == "not_signed_in"
+
+    await signed_in(session_factory, holder_id)
+    verified = await desk.decisions.verify_identity(dpo, logged.id, logged.version, ORIGIN)
+    assert (verified.status, verified.account_holder_id) == ("verified", holder_id)
+    assert desk.audit.entries[-1].args["account_holder_id"] == str(holder_id)  # the DPO sees who matched
+
+
+async def test_a_family_link_ended_after_intake_stops_the_check_the_approval_and_the_export(
+    session_factory: Factory, tmp_path: Path
+) -> None:
+    """Security review: the holder's link to the person is read again under the request's lock."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    await save_dpo_contact(session_factory)
+    person_id, holder_id = await person(session_factory, None, "parent")
+    exported = await desk.rights.log_by_holder(
+        holder_id, "access", "web", person_id, ORIGIN, signed_in_with_otp=True
+    )
+    queued = await desk.decisions.decide(dpo, exported.id, "approved", exported.version, ORIGIN)
+    asked = await desk.rights.log_by_holder(
+        holder_id, "access", "web", person_id, ORIGIN, signed_in_with_otp=True
+    )
+    pending = await desk.rights.log_by_holder(
+        holder_id, "correction", "web", person_id, ORIGIN, signed_in_with_otp=False
+    )
+    await signed_in(session_factory, holder_id)
+    await end_link(session_factory, holder_id, person_id)
+
+    with pytest.raises(Conflict) as unlinked:
+        await desk.decisions.verify_identity(dpo, pending.id, pending.version, ORIGIN)
+    assert unlinked.value.extensions["reason"] == "link_ended"
+    with pytest.raises(Conflict) as refused:
+        await desk.decisions.decide(dpo, asked.id, "approved", asked.version, ORIGIN)
+    assert refused.value.extensions["reason"] == "link_ended"
+    row = await request_row(session_factory, asked.id)
+    assert (row.status, row.export_id) == ("verified", None)
+
+    job_id = (await request_row(session_factory, exported.id)).export_id
+    assert job_id is not None
+    assert queued.status == "in_progress"
+    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await RightsExport(crypto, LocalObjectStore(tmp_path), desk.audit).build(
+            export_envelope(exported.id, job_id), uow
+        )
+    async with session_factory() as session:
+        job = await session.get(ExportJob, job_id)
+        assert job is not None
+        assert (job.status, job.document_id) == ("failed", None)
+    assert desk.audit.entries[-1].action == "rights_request.export_refused"
+
+    closed = await desk.decisions.decide(
+        dpo, asked.id, "rejected", asked.version, ORIGIN, reason="The requester no longer acts for them."
+    )
+    assert closed.status == "rejected"
+    assert desk.notices.sent == []  # the reason is not sent to a former holder
+    assert desk.audit.entries[-1].args["link_ended"] is True
+
+
+async def chat_about(
+    sessions: Factory, crypto: Crypto, holder_id: uuid.UUID, person_id: uuid.UUID, said: str
+) -> None:
+    """A WhatsApp chat of `holder_id` about `person_id`, with one message from them."""
+    account, conversation, message = uuid.uuid7(), uuid.uuid7(), uuid.uuid7()
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text(
+                "insert into channel_accounts (id, channel, provider, external_account_id) "
+                "values (:id, 'whatsapp', 'meta_whatsapp_cloud', cast(cast(:id as uuid) as text))"
+            ),
+            {"id": account},
+        )
+        await uow.session.execute(
+            text(
+                "insert into conversations (id, channel_account_id, channel, external_thread_key_ct, "
+                "external_thread_key_bidx, enc_key_version, bidx_key_version, account_holder_id, patient_id) "
+                "values (:id, :account, 'whatsapp', 'sealed', sha256(uuid_send(:id)), 1, 1, :holder, :person)"
+            ),
+            {"id": conversation, "account": account, "holder": holder_id, "person": person_id},
+        )
+        sealed = (await crypto.keys(uow.context)).seal(BODY, message, json.dumps({"text": said}))
+        uow.session.add(
+            Message(
+                id=message,
+                conversation_id=conversation,
+                direction="inbound",
+                sender_kind="patient",
+                kind="text",
+                body_ct=sealed.ciphertext,
+                enc_key_version=sealed.key_version,
+                status="received",
+                body_purge_after=datetime.now(UTC) + timedelta(days=30),
+            )
+        )
+
+
+async def test_ac4_an_export_holds_the_requesters_chats_about_the_person_and_no_other_holders(
+    session_factory: Factory, tmp_path: Path
+) -> None:
+    """Security review: another family member's chat about the same person is their personal data too."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    person_id, holder_a = await person(session_factory, None, "parent")
+    _, holder_b = await person(session_factory, None)
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text(
+                "insert into family_links (account_holder_id, patient_id, relationship) "
+                "values (:holder, :person, 'child')"
+            ),
+            {"holder": holder_b, "person": person_id},
+        )
+    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+    await chat_about(session_factory, crypto, holder_a, person_id, "A: please move Dad's visit")
+    await chat_about(session_factory, crypto, holder_b, person_id, "B: my own number changed")
+    asked = await desk.rights.log_by_holder(
+        holder_a, "access", "web", person_id, ORIGIN, signed_in_with_otp=True
+    )
+    await desk.decisions.decide(dpo, asked.id, "approved", asked.version, ORIGIN)
+    job_id = (await request_row(session_factory, asked.id)).export_id
+    assert job_id is not None
+
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await RightsExport(crypto, LocalObjectStore(tmp_path), desk.audit).build(
+            export_envelope(asked.id, job_id), uow
+        )
+
+    key = ObjectKey(current_tenant().tenant_id, OBJECT_CONTEXT, job_id)
+    content = json.loads(await LocalObjectStore(tmp_path).get(key, max_bytes=1_000_000))
+    assert [m["text"] for m in content["messages"]] == ["A: please move Dad's visit"]

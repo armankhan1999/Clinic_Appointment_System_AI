@@ -7,6 +7,14 @@ subject, writes one JSON file under the tenant's prefix of the object store, ind
 holder who asked with the person they registered as themselves: their profile, appointments, chat messages
 and consent ledger rows. Row-level security keeps every read to this tenant.
 
+The messages are the requester's own chats: the request's account holder's, and only those about the person
+when the request names one. Chats other holders (family, caregivers) had about the same person also carry
+those holders' own personal data, so they are not in the file (security review; E02-S04-AC4 names
+"messages" without requiring third parties' chats).
+
+If the holder's family link to the named person ended after the approval, the file is not made: the job
+fails, and the request's history and the audit say why (`link_ended`).
+
 A repeat finds the job no longer `queued` and does nothing. The object is written under the job's own key
 before the row points at it, so a run that fails after the write leaves nothing a later run cannot replace.
 The person gets the file only through the link and OTP viewer (P8-S05); no URL is made here.
@@ -27,6 +35,7 @@ from clinic.care.infra.models import Document
 from clinic.channels.app.conversations import BODY
 from clinic.channels.infra.models import Conversation, Message
 from clinic.compliance.app.rights import _event
+from clinic.compliance.app.rights_decisions import link_ended
 from clinic.compliance.infra.models import ConsentRecord, RightsRequest
 from clinic.db.models import Appointment, Doctor, Organisation, Patient
 from clinic.patients.app.family import HOLDER_PHONE, PERSON_PHONE
@@ -46,6 +55,7 @@ OBJECT_CONTEXT: Final = "rights-exports"
 CONTENT_TYPE: Final = "application/json"
 MAX_MESSAGES: Final = 20_000  # far above one person's chats; a larger history is cut and says so
 READY: Final = "rights_request.export_ready"
+REFUSED: Final = "rights_request.export_refused"
 
 
 class RightsExport:
@@ -60,9 +70,27 @@ class RightsExport:
     async def build(self, envelope: Envelope, uow: UnitOfWork) -> None:
         session = uow.session
         job = await session.get(ExportJob, UUID(str(envelope.payload["export_job_id"])), with_for_update=True)
-        row = await session.get(RightsRequest, UUID(str(envelope.payload["rights_request_id"])))
+        row = await session.get(
+            RightsRequest, UUID(str(envelope.payload["rights_request_id"])), with_for_update=True
+        )
         if job is None or row is None or job.status != "queued" or row.export_id != job.id:
             log.info("rights_export_skipped", reason="not_queued")
+            return
+        if await link_ended(session, row):
+            job.status = "failed"
+            job.version += 1
+            session.add(_event(row.id, "export_refused", "system", "link_ended"))
+            self._audit.write(
+                session,
+                AuditEntry(
+                    REFUSED,
+                    "rights_requests",
+                    str(row.id),
+                    patient_id=row.patient_id,
+                    args={"export_job_id": str(job.id), "reason": "link_ended"},
+                ),
+            )
+            log.warning(REFUSED, reason="link_ended")
             return
         keys = await self._crypto.keys(uow.context)
         document = await self._content(uow, keys, row)
@@ -111,7 +139,7 @@ class RightsExport:
         )
         appointments = await _appointments(uow, person_ids)
         consents = await _consents(uow, person_ids, holder.id if holder is not None else None)
-        messages, cut = await _messages(uow, keys, person_ids, holder.id if holder is not None else None)
+        messages, cut = await _messages(uow, keys, row)
         organisation = await session.scalar(select(Organisation))
         return {
             "about": "The personal data this hospital holds about you, as asked for in your request.",
@@ -197,18 +225,20 @@ async def _consents(
 
 
 async def _messages(
-    uow: UnitOfWork, keys: TenantKeys, person_ids: Sequence[UUID], holder_id: UUID | None
+    uow: UnitOfWork, keys: TenantKeys, row: RightsRequest
 ) -> tuple[list[dict[str, Any]], bool]:
-    chats: list[ColumnElement[bool]] = [Conversation.patient_id.in_(person_ids)] if person_ids else []
-    if holder_id is not None:
-        chats.append(Conversation.account_holder_id == holder_id)
-    if not chats:
+    """The request's account holder's chats, about the named person when there is one; never another
+    holder's chat about them. A request with no holder (never verified, so never exported) gets none."""
+    if row.account_holder_id is None:
         return [], False
+    chats: list[ColumnElement[bool]] = [Conversation.account_holder_id == row.account_holder_id]
+    if row.patient_id is not None:
+        chats.append(Conversation.patient_id == row.patient_id)
     rows = (
         await uow.session.execute(
             select(Message, Conversation.channel)
             .join(Conversation, Conversation.id == Message.conversation_id)
-            .where(or_(*chats))
+            .where(*chats)
             .order_by(Message.created_at, Message.id)
             .limit(MAX_MESSAGES + 1)
         )

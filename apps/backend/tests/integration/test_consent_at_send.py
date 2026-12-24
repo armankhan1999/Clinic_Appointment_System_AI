@@ -13,6 +13,7 @@ from datetime import UTC, datetime, time, timedelta
 from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
+import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -362,16 +363,17 @@ async def test_an_urgent_alert_still_falls_back_to_a_channel_the_person_opted_ou
     assert await w.fallbacks_of(failed) == [fallback]
 
 
+@pytest.mark.parametrize("purpose", ["family_update", "rights_update"])
 async def test_a_family_notice_goes_out_only_while_the_holder_is_still_linked(
-    session_factory: async_sessionmaker[AsyncSession],
+    session_factory: async_sessionmaker[AsyncSession], purpose: str
 ) -> None:
-    """Security review: a family_update notice held over quiet hours checks the family link at send."""
+    """Security review: a family_update notice held over quiet hours checks the family link at send, and so
+    does a rights decision about a person (E02-S04-AC6), whose reason may be about them."""
     w = await world(session_factory)
     await w.consent("given")
     ended = await w.notice(
-        "telegram", kind="family_update", reason="family_update", urgency="normal", chain=["telegram"],
-        status="queued",
-    )  # fmt: skip
+        "telegram", kind=purpose, reason=purpose, urgency="normal", chain=["telegram"], status="queued"
+    )
     await w.deliver(ended)  # the holder has no active link to the person
     assert w.sender.sent == []
     assert await w.state(ended) == ("failed", "link_ended", "skipped", "link_ended")

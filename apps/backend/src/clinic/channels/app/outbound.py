@@ -69,6 +69,9 @@ from clinic.shared.ports import ConsentChecker, ConsentPurpose
 
 log = structlog.get_logger(__name__)
 
+# Notices about a person that only a holder still linked to them may get, checked again at send.
+LINKED_PURPOSES: Final = frozenset({"family_update", "rights_update"})
+
 VARIABLES: Final = Field("notifications", "variables_ct")
 HOLDER_PHONE: Final = Field("account_holders", "phone_ct")
 HOLDER_WA_ID: Final = Field("account_holders", "whatsapp_wa_id_ct")
@@ -275,7 +278,7 @@ class Outbound:
         if row.account_holder_id is None:
             return "no_channel"
         if (
-            _purpose_of(row) == "family_update"
+            _purpose_of(row) in LINKED_PURPOSES
             and row.patient_id is not None
             and not await linked(uow.session, row.account_holder_id, row.patient_id)
         ):

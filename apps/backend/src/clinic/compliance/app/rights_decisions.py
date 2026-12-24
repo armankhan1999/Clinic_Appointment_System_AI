@@ -3,9 +3,16 @@
 
 Identity (AC2). A request from the patient app starts verified: its session signed in with a one-time code
 (P8-S03). A desk, email or chat request is verified when the DPO records it, and only after the requester has
-signed in to the patient app with a code since the request arrived: the request's account holder, or, for a
-request about a person with no holder named, a holder linked to that person. Nothing is shared or changed
-before; a decision on an unverified request is refused.
+signed in to the patient app with a code since the request was logged: the request's account holder, or, for a
+request about a person with no holder named, a holder linked to that person. "Since" is the row's own
+`created_at`, which the database stamps, never `received_at`, which the desk may set into the past: a
+back-dated request must not let an older sign-in count. The holder who matched is recorded on the request and
+in the event note. Nothing is shared or changed before; a decision on an unverified request is refused.
+
+The family link. A request names a person and the holder who asked for them. If that link has ended since the
+request arrived, the holder may no longer act for the person: the identity check and an approval are refused
+(`link_ended`), the export is not built, and a rejection closes the request without telling the former holder
+the reason, which may be about the person.
 
 Decisions (re-authentication within the step-up window, against the version read; the person deciding has
 `rights_requests.manage`):
@@ -46,6 +53,7 @@ from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.models import PatientSession
 from clinic.patients.app.family_edits import MemberEdit
+from clinic.patients.contracts import linked
 from clinic.patients.infra.models import FamilyLink
 from clinic.payments.app.common import require_fresh_sign_in
 from clinic.services.availability import utc_now
@@ -72,6 +80,10 @@ NOT_SIGNED_IN: Final = (
     "Ask them to sign in, then record the check."
 )
 NOT_VERIFIED: Final = "Verify the requester's identity before deciding."
+LINK_ENDED: Final = (
+    "The requester is no longer linked to this person in their family account, so they cannot act for them. "
+    "Reject the request, or log a new one from someone who can."
+)
 DECIDED_ALREADY: Final = "This request has already been decided."
 NO_DPO: Final = "Save the DPO contact in the privacy settings first: a refusal must name it."
 STEP_UP: Final = "Please sign in again to decide this request."
@@ -132,13 +144,16 @@ class RightsDecisions:
                 raise PreconditionFailed(CHANGED_MEANWHILE)
             if row.status != "awaiting_verification":
                 raise Conflict(NOT_AWAITING, reason="not_awaiting_verification")
+            if await link_ended(uow.session, row):
+                raise Conflict(LINK_ENDED, reason="link_ended")
             holder_id = await _signed_in_holder(uow.session, row)
             if holder_id is None:
                 raise Conflict(NOT_SIGNED_IN, reason="not_signed_in")
             row.account_holder_id = row.account_holder_id or holder_id
             row.status, row.verified_at = "verified", self._clock()
             row.version += 1
-            uow.session.add(_event(row.id, "verified", f"staff:{principal.user_id}", "patient_otp_sign_in"))
+            note = f"patient_otp_sign_in holder:{holder_id}"
+            uow.session.add(_event(row.id, "verified", f"staff:{principal.user_id}", note))
             await uow.session.flush()
             self._audit.write(
                 uow.session,
@@ -147,7 +162,7 @@ class RightsDecisions:
                     "rights_requests",
                     str(row.id),
                     patient_id=row.patient_id,
-                    args={"method": "patient_otp_sign_in"},
+                    args={"method": "patient_otp_sign_in", "account_holder_id": str(holder_id)},
                     ip=origin.ip,
                     user_agent=origin.user_agent,
                 ),
@@ -171,6 +186,8 @@ class RightsDecisions:
             await require_fresh_sign_in(uow, principal, self._step_up_max_age, STEP_UP)
             row = await _locked(uow.session, request_id)
             reason = _checked(row, decision, expected_version, reason, correction)
+            if decision == "approved" and await link_ended(uow.session, row):
+                raise Conflict(LINK_ENDED, reason="link_ended")
             person_id = row.patient_id
         if decision == "approved" and correction is not None and person_id is not None:
             if self._identity is None:
@@ -184,6 +201,9 @@ class RightsDecisions:
             session = uow.session
             row = await _locked(session, request_id)
             reason = _checked(row, decision, expected_version, reason, correction)
+            ended = await link_ended(session, row)
+            if decision == "approved" and ended:
+                raise Conflict(LINK_ENDED, reason="link_ended")
             dpo = await _dpo(session) if decision == "rejected" else None
             if decision == "rejected" and dpo is None:
                 raise Conflict(NO_DPO, reason="dpo_contact_missing")
@@ -211,12 +231,15 @@ class RightsDecisions:
                         "status": row.status,
                         "reason_given": reason is not None,
                         "corrected": correction is not None and decision == "approved",
+                        "link_ended": ended,
                     },
                     ip=origin.ip,
                     user_agent=origin.user_agent,
                 ),
             )
-            if decision == "rejected" and dpo is not None and reason is not None:
+            if decision == "rejected" and ended:
+                log.warning("rights_rejection_not_sent", reason="link_ended")
+            elif decision == "rejected" and dpo is not None and reason is not None:
                 await self._tell_rejection(uow, row, reason, dpo)
             log.info(DECIDED, kind=row.kind, decision=decision, status=row.status)
             return _view(row)
@@ -331,8 +354,17 @@ async def _locked(session: AsyncSession, request_id: UUID) -> RightsRequest:
     return row
 
 
+async def link_ended(session: AsyncSession, row: RightsRequest) -> bool:
+    """Whether the request's holder has lost the family link to the person it names (read under the row's
+    lock): the holder may no longer act for them. A request about the holder's own data names no person."""
+    if row.account_holder_id is None or row.patient_id is None:
+        return False
+    return not await linked(session, row.account_holder_id, row.patient_id)
+
+
 async def _signed_in_holder(session: AsyncSession, row: RightsRequest) -> UUID | None:
-    """A holder entitled to the request who signed in with a code (P8-S03) at or after its arrival."""
+    """A holder entitled to the request who signed in with a code (P8-S03) after it was logged. The row's
+    `created_at` is stamped by the database; `received_at` may be back-dated by the desk."""
     if row.account_holder_id is not None:
         holders = PatientSession.account_holder_id == row.account_holder_id
     elif row.patient_id is not None:
@@ -344,9 +376,7 @@ async def _signed_in_holder(session: AsyncSession, row: RightsRequest) -> UUID |
         return None
     return await session.scalar(
         select(PatientSession.account_holder_id)
-        .where(
-            holders, PatientSession.created_at >= row.received_at, PatientSession.verified_by.like("otp_%")
-        )
+        .where(holders, PatientSession.created_at >= row.created_at, PatientSession.verified_by.like("otp_%"))
         .order_by(PatientSession.created_at)
         .limit(1)
     )
