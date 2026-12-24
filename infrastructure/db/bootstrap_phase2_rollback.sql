@@ -22,9 +22,9 @@ declare
   r text;
 begin
   foreach r in array array['clinic_gateway', 'clinic_agent_state', 'clinic_analytics_ro',
-                           'clinic_platform_ops', 'clinic_maintenance',
+                           'clinic_platform_ops', 'clinic_ops_signin', 'clinic_maintenance',
                            'clinic_test_gateway', 'clinic_test_agent_state', 'clinic_test_analytics_ro',
-                           'clinic_test_platform_ops', 'clinic_test_maintenance'] loop
+                           'clinic_test_platform_ops', 'clinic_test_ops_signin', 'clinic_test_maintenance'] loop
     if exists (select 1 from pg_roles where rolname = r) then
       execute format('revoke usage on schema clinic, clinic_test from %I', r);
       execute format('drop role %I', r);

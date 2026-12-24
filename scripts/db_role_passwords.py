@@ -27,11 +27,13 @@ ROLES = {
     "clinic_agent_state": "DB_AGENT_STATE_PASSWORD",
     "clinic_analytics_ro": "DB_ANALYTICS_RO_PASSWORD",
     "clinic_platform_ops": "DB_PLATFORM_OPS_PASSWORD",
+    "clinic_ops_signin": "DB_OPS_SIGNIN_PASSWORD",
     "clinic_maintenance": "DB_MAINTENANCE_PASSWORD",
     "clinic_test_gateway": "DB_TEST_GATEWAY_PASSWORD",
     "clinic_test_agent_state": "DB_TEST_AGENT_STATE_PASSWORD",
     "clinic_test_analytics_ro": "DB_TEST_ANALYTICS_RO_PASSWORD",
     "clinic_test_platform_ops": "DB_TEST_PLATFORM_OPS_PASSWORD",
+    "clinic_test_ops_signin": "DB_TEST_OPS_SIGNIN_PASSWORD",
     "clinic_test_maintenance": "DB_TEST_MAINTENANCE_PASSWORD",
 }
 ITERATIONS = 4096

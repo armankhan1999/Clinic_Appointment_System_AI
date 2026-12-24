@@ -13,15 +13,17 @@ create extension if not exists vector with schema extensions;
 grant usage on schema extensions to clinic_migrator, clinic_app, clinic_test_app;
 
 -- Runtime roles, none able to create roles or databases or bypass RLS; each test twin has the same rights
--- on the _test schemas only.
+-- on the _test schemas only. clinic_ops_signin is the operator sign-in pool (decision D-71): the only role that
+-- may run the operator sign-in functions of platform revision p013, which read a password hash and open a
+-- session; clinic_platform_ops, which decides two-person requests, can do neither.
 do $$
 declare
   r text;
 begin
   foreach r in array array['clinic_gateway', 'clinic_agent_state', 'clinic_analytics_ro',
-                           'clinic_platform_ops', 'clinic_maintenance',
+                           'clinic_platform_ops', 'clinic_ops_signin', 'clinic_maintenance',
                            'clinic_test_gateway', 'clinic_test_agent_state', 'clinic_test_analytics_ro',
-                           'clinic_test_platform_ops', 'clinic_test_maintenance'] loop
+                           'clinic_test_platform_ops', 'clinic_test_ops_signin', 'clinic_test_maintenance'] loop
     if not exists (select 1 from pg_roles where rolname = r) then
       execute format('create role %I login nosuperuser nocreatedb nocreaterole nobypassrls noinherit', r);
     end if;
@@ -36,9 +38,10 @@ create schema if not exists platform_test;
 
 revoke all on schema platform, platform_test from public;
 grant usage, create on schema platform, platform_test to clinic_migrator;
-grant usage on schema platform to clinic_app, clinic_gateway, clinic_platform_ops, clinic_maintenance;
+grant usage on schema platform
+  to clinic_app, clinic_gateway, clinic_platform_ops, clinic_ops_signin, clinic_maintenance;
 grant usage on schema platform_test
-  to clinic_test_app, clinic_test_gateway, clinic_test_platform_ops, clinic_test_maintenance;
+  to clinic_test_app, clinic_test_gateway, clinic_test_platform_ops, clinic_test_ops_signin, clinic_test_maintenance;
 
 -- Tenant data. clinic_platform_ops never reads it. clinic_analytics_ro reads analytics only: its policies
 -- call clinic.current_tenant_id() by identity, which needs EXECUTE (revision 0007) and no USAGE.
@@ -73,6 +76,8 @@ alter role clinic_agent_state set statement_timeout = '5s';
 alter role clinic_analytics_ro set default_transaction_read_only = on;
 alter role clinic_analytics_ro set statement_timeout = '30s';
 alter role clinic_platform_ops set statement_timeout = '10s';
+alter role clinic_ops_signin set statement_timeout = '5s';
+alter role clinic_ops_signin set idle_in_transaction_session_timeout = '5s';
 alter role clinic_maintenance set statement_timeout = '60s';
 alter role clinic_test_gateway set statement_timeout = '2s';
 alter role clinic_test_gateway set idle_in_transaction_session_timeout = '5s';
@@ -80,6 +85,8 @@ alter role clinic_test_agent_state set statement_timeout = '5s';
 alter role clinic_test_analytics_ro set default_transaction_read_only = on;
 alter role clinic_test_analytics_ro set statement_timeout = '30s';
 alter role clinic_test_platform_ops set statement_timeout = '10s';
+alter role clinic_test_ops_signin set statement_timeout = '5s';
+alter role clinic_test_ops_signin set idle_in_transaction_session_timeout = '5s';
 alter role clinic_test_maintenance set statement_timeout = '60s';
 
 -- No SQL text from our roles in Supabase's EU-stored logs (P1-S08-AC4, data LLD 5.8).
@@ -87,9 +94,11 @@ alter role clinic_gateway set log_statement = 'none';
 alter role clinic_agent_state set log_statement = 'none';
 alter role clinic_analytics_ro set log_statement = 'none';
 alter role clinic_platform_ops set log_statement = 'none';
+alter role clinic_ops_signin set log_statement = 'none';
 alter role clinic_maintenance set log_statement = 'none';
 alter role clinic_test_gateway set log_statement = 'none';
 alter role clinic_test_agent_state set log_statement = 'none';
 alter role clinic_test_analytics_ro set log_statement = 'none';
 alter role clinic_test_platform_ops set log_statement = 'none';
+alter role clinic_test_ops_signin set log_statement = 'none';
 alter role clinic_test_maintenance set log_statement = 'none';
