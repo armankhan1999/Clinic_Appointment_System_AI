@@ -548,6 +548,9 @@ async def test_ac2_only_the_requesters_own_sign_in_verifies_when_several_holders
     )
     at_desk = await desk.rights.log_by_staff(dpo, "access", "desk", person_id, ORIGIN)
     await signed_in(session_factory, holder_b)
+    shown = await desk.rights.get(dpo, at_desk.id)  # the DPO picks among these
+    assert {h.account_holder_id for h in shown.linked_holders} == {holder_a, holder_b}
+    assert [r.reference for r in await desk.rights.list_for_holder(holder_b)] == []  # B sees not A's
 
     with pytest.raises(Conflict) as not_a:
         await desk.decisions.verify_identity(dpo, by_a.id, by_a.version, ORIGIN)
@@ -575,3 +578,34 @@ async def test_ac2_only_the_requesters_own_sign_in_verifies_when_several_holders
         dpo, at_desk.id, at_desk.version, ORIGIN, account_holder_id=holder_a
     )
     assert (named.status, named.account_holder_id) == ("verified", holder_a)
+
+
+async def test_ac2_a_holder_linked_after_the_request_was_logged_cannot_verify_it(
+    session_factory: Factory,
+) -> None:
+    """Security review: someone who joined the family afterwards is not who asked."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    person_id, original = await person(session_factory, None, "parent")
+    await end_link(session_factory, original, person_id)
+    logged = await desk.rights.log_by_staff(dpo, "access", "desk", person_id, ORIGIN)
+    _, newcomer = await person(session_factory, None)
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text(
+                "insert into family_links (account_holder_id, patient_id, relationship) "
+                "values (:holder, :person, 'child')"
+            ),
+            {"holder": newcomer, "person": person_id},
+        )
+    await signed_in(session_factory, newcomer)
+
+    assert (await desk.rights.get(dpo, logged.id)).linked_holders == ()
+    with pytest.raises(Conflict) as refused:
+        await desk.decisions.verify_identity(dpo, logged.id, logged.version, ORIGIN)
+    assert refused.value.extensions["reason"] == "no_linked_holder"
+    with pytest.raises(ValidationProblem):
+        await desk.decisions.verify_identity(
+            dpo, logged.id, logged.version, ORIGIN, account_holder_id=newcomer
+        )

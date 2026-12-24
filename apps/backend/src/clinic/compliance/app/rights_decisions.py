@@ -6,7 +6,9 @@ Identity (AC2). A request from the patient app starts verified: its session sign
 signed in to the patient app with a code since the request was logged. The requester is the request's account
 holder. A desk request about a person may name none: then it is the person's only linked holder, or the one
 the DPO names among several, and with several linked and none named the check is refused (`holder_not_named`)
-rather than any one of them counting. Only that holder's sign-in counts. "Since" is the row's own
+rather than any one of them counting. A holder counts only if their link existed when the request was logged
+and is still active, so someone who joined the family afterwards cannot verify it. Only that holder's sign-in
+counts, and the request then shows who it was (`account_holder_id`). "Since" is the row's own
 `created_at`, which the database stamps, never `received_at`, which the desk may set into the past: a
 back-dated request must not let an older sign-in count. The holder who matched is recorded on the request and
 in the event note. Nothing is shared or changed before; a decision on an unverified request is refused.
@@ -42,7 +44,7 @@ from typing import Final, Literal, Protocol
 from uuid import UUID, uuid7
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.analytics.infra.models import ExportJob
@@ -379,16 +381,15 @@ async def link_ended(session: AsyncSession, row: RightsRequest) -> bool:
 
 async def _requester(session: AsyncSession, row: RightsRequest, named: UUID | None) -> UUID:
     """The one holder whose sign-in can prove the request: the request's own, else the person's only linked
-    holder, else the linked holder the DPO named. Never "any linked holder"."""
+    holder, else the linked holder the DPO named. Never "any linked holder", and never one linked after the
+    request was logged (the row's database-stamped `created_at`)."""
     if row.account_holder_id is not None:
         if named is not None and named != row.account_holder_id:
             raise Conflict(OTHER_HOLDER, reason="other_holder")
         return row.account_holder_id
     if row.patient_id is None:
         raise Conflict(NOT_SIGNED_IN, reason="not_signed_in")
-    holders = select(FamilyLink.account_holder_id).where(
-        FamilyLink.patient_id == row.patient_id, FamilyLink.status == "active"
-    )
+    holders = select(FamilyLink.account_holder_id).where(*linked_when_logged(row))
     if named is not None:
         if await session.scalar(holders.where(FamilyLink.account_holder_id == named).limit(1)) is None:
             problem = FieldProblem("/account_holder_id", "not_linked", NOT_LINKED)
@@ -400,6 +401,15 @@ async def _requester(session: AsyncSession, row: RightsRequest, named: UUID | No
     if len(found) > 1:
         raise Conflict(HOLDER_NOT_NAMED, reason="holder_not_named")
     return found[0]
+
+
+def linked_when_logged(row: RightsRequest) -> tuple[ColumnElement[bool], ...]:
+    """Links to the request's person that existed when it was logged and are still active."""
+    return (
+        FamilyLink.patient_id == row.patient_id,
+        FamilyLink.status == "active",
+        FamilyLink.created_at <= row.created_at,
+    )
 
 
 async def _signed_in_since(session: AsyncSession, holder_id: UUID, logged_at: datetime) -> bool:

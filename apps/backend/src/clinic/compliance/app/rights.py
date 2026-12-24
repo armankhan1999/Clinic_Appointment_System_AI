@@ -20,7 +20,7 @@ from the timer's transaction, so a retried timer can mail twice; a reminder twic
 
 import secrets
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID, uuid7
@@ -36,6 +36,7 @@ from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.patients.app.chain_record import reaches_group
 from clinic.patients.contracts import linked
+from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.services.availability import utc_now
 from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
@@ -61,6 +62,7 @@ REMINDED: Final = "rights_request.reminded"
 REFERENCE_ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base 32: no I, L, O or U
 REFERENCE_LENGTH: Final = 10
 MAX_EVENTS: Final = 200
+HOLDER_LIST_MAX: Final = 50
 SCOPE: Final = "POST /rights-requests"  # with the actor in front, so two people's keys never meet
 
 
@@ -83,6 +85,15 @@ class RightsEventView:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkedHolder:
+    """A family account linked to the request's person, for the DPO to name the requester among several."""
+
+    account_holder_id: UUID
+    name: str | None
+    relationship: str
+
+
+@dataclass(frozen=True, slots=True)
 class RightsView:
     id: UUID
     reference: str
@@ -98,6 +109,7 @@ class RightsView:
     version: int
     events: tuple[RightsEventView, ...] = ()
     replayed: bool = False
+    linked_holders: tuple[LinkedHolder, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +118,7 @@ class RightsPage:
     page: int
     page_size: int
     total: int
+    server_time: datetime
 
 
 def new_reference() -> str:
@@ -220,7 +233,19 @@ class RightsRequests:
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
-            return RightsPage(tuple(_view(row) for row in rows), page, page_size, total or 0)
+            items = tuple(_view(row) for row in rows)
+            return RightsPage(items, page, page_size, total or 0, self._clock())
+
+    async def list_for_holder(self, holder_id: UUID) -> tuple[RightsView, ...]:
+        """The holder's own requests, newest first, for the patient app's status page (E02-S04-AC1)."""
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            rows = await uow.session.scalars(
+                select(RightsRequest)
+                .where(RightsRequest.account_holder_id == holder_id)
+                .order_by(RightsRequest.received_at.desc(), RightsRequest.id)
+                .limit(HOLDER_LIST_MAX)
+            )
+            return tuple(_view(row) for row in rows)
 
     async def get(self, principal: StaffPrincipal, request_id: UUID) -> RightsView:
         principal.access.authorize(Permission.RIGHTS_REQUESTS_MANAGE, HOSPITAL)
@@ -234,7 +259,9 @@ class RightsRequests:
                 .order_by(RightsRequestEvent.created_at, RightsRequestEvent.id)
                 .limit(MAX_EVENTS)
             )
-            return _view(row, tuple(RightsEventView(e.event, e.actor, e.note, e.created_at) for e in events))
+            history = tuple(RightsEventView(e.event, e.actor, e.note, e.created_at) for e in events)
+            holders = await _linked_holders(uow.session, row) if row.account_holder_id is None else ()
+            return replace(_view(row, history), linked_holders=holders)
 
     async def _open(
         self,
@@ -318,6 +345,23 @@ class RightsDeadline:
         )
         await self._mail.send(notice)
         log.warning(REMINDED, day=day, level=reminder.level, recipients=len(notice.recipients))
+
+
+async def _linked_holders(session: AsyncSession, row: RightsRequest) -> tuple[LinkedHolder, ...]:
+    if row.patient_id is None:
+        return ()
+    found = await session.execute(
+        select(FamilyLink.account_holder_id, AccountHolder.display_name, FamilyLink.relationship)
+        .join(AccountHolder, AccountHolder.id == FamilyLink.account_holder_id)
+        .where(
+            FamilyLink.patient_id == row.patient_id,
+            FamilyLink.status == "active",
+            FamilyLink.created_at <= row.created_at,  # only who was family when the request was logged
+        )
+        .order_by(FamilyLink.created_at, FamilyLink.id)
+        .limit(HOLDER_LIST_MAX)
+    )
+    return tuple(LinkedHolder(holder, name, relationship) for holder, name, relationship in found)
 
 
 def _event(request_id: UUID, event: str, actor: str, note: str | None = None) -> RightsRequestEvent:

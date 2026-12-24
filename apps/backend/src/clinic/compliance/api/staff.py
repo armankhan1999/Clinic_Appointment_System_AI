@@ -356,6 +356,12 @@ class RightsEventOut(RequestBody):
     created_at: datetime
 
 
+class LinkedHolderOut(RequestBody):
+    account_holder_id: UUID
+    name: str | None
+    relationship: str
+
+
 class RightsOut(RequestBody):
     id: UUID
     reference: str
@@ -363,11 +369,14 @@ class RightsOut(RequestBody):
     channel: str
     status: str
     person_id: UUID | None
+    account_holder_id: UUID | None  # the requester: set at intake, or by the identity check
     received_at: datetime
     due_at: datetime
     target_at: datetime
     escalation_level: int
     events: list[RightsEventOut]
+    # In the single read, when no requester is set yet: who may be named in verify-identity.
+    linked_holders: list[LinkedHolderOut]
 
 
 class RightsListOut(RequestBody):
@@ -375,6 +384,7 @@ class RightsListOut(RequestBody):
     page: int
     page_size: int
     total: int
+    server_time: datetime  # the deadlines count down on the server's clock, not the device's
 
 
 class RightsQuery(PageQuery):
@@ -389,6 +399,7 @@ def rights_out(view: RightsView) -> RightsOut:
         channel=view.channel,
         status=view.status,
         person_id=view.patient_id,
+        account_holder_id=view.account_holder_id,
         received_at=view.received_at,
         due_at=view.due_at,
         target_at=view.target_at,
@@ -396,6 +407,10 @@ def rights_out(view: RightsView) -> RightsOut:
         events=[
             RightsEventOut(event=e.event, actor=e.actor, note=e.note, created_at=e.created_at)
             for e in view.events
+        ],
+        linked_holders=[
+            LinkedHolderOut(account_holder_id=h.account_holder_id, name=h.name, relationship=h.relationship)
+            for h in view.linked_holders
         ],
     )
 
@@ -406,6 +421,7 @@ def rights_list_out(page: RightsPage) -> RightsListOut:
         page=page.page,
         page_size=page.page_size,
         total=page.total,
+        server_time=page.server_time,
     )
 
 
