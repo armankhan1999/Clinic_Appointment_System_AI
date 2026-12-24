@@ -265,7 +265,8 @@ class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD
     """The tenant does not have a plan feature (P2-S07-AC1); says nothing about other plans or tenants.
 
     `confirmed` is False when an outage decided it: the hospital may well be paying for the feature, so the
-    detail does not claim otherwise.
+    detail does not claim otherwise. The body carries it, so a screen shows "Not in your plan" only for the
+    plan's own answer and keeps its retry for an outage (E05-S06-AC1).
     """
 
     code = "FEATURE_NOT_IN_PLAN"
@@ -281,5 +282,5 @@ class FeatureNotInPlan(ProblemError):  # noqa: N818  # name fixed by backend LLD
                 f"We can't confirm right now that your hospital's plan includes {name or 'this feature'}. "
                 "Please try again in a few minutes."
             )
-        super().__init__(detail, feature=feature)
+        super().__init__(detail, feature=feature, confirmed=confirmed)
         self.feature = feature

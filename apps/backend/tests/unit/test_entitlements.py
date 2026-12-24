@@ -193,6 +193,7 @@ async def test_ac1_the_api_answers_403_problem_json_with_the_code_and_the_featur
         "request_id": "req-voice-0001",
         "retryable": False,
         "feature": VOICE,
+        "confirmed": True,
     }
     assert (answered.status_code, answered.json()) == (200, {"answered": True})
 
@@ -515,6 +516,7 @@ async def test_ac5_after_10_minutes_paid_features_close_and_every_plan_features_
         "We can't confirm right now that your hospital's plan includes AI voice receptionist. "
         "Please try again in a few minutes."
     )
+    assert caught.value.extensions["confirmed"] is False  # the screen keeps its retry (E05-S06-AC1)
     assert await allowed(entitlements, FAMILY, TENANT_B)
     assert await limit(entitlements, tenant_id=TENANT_B) == 1  # what every plan allows, not B's 25
     [event] = logs.events("entitlements_refresh_failed")

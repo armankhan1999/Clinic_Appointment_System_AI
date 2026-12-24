@@ -7,7 +7,8 @@ import { useState, type FormEvent } from "react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PageHeader } from "@/components/page-header";
-import { EmptyState, ErrorState, InlineError, LoadingState, RefetchNotice } from "@/components/states";
+import { EmptyState, ErrorState, InlineError, LoadingState, NotInPlanState, RefetchNotice } from "@/components/states";
+import { FEATURES, hasFeature } from "@/lib/entitlements";
 import { Pill } from "@/components/status";
 import { useToast } from "@/components/toaster";
 import {
@@ -45,7 +46,6 @@ import { Input } from "@slotsense/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@slotsense/ui/tabs";
 
-const DEPARTMENTS_FEATURE = "F1.departments";
 const EVERY_BRANCH = "all";
 
 /** The open go-live items behind a refused activation (E01-S02-AC2); the server's message says how many. Other
@@ -362,7 +362,7 @@ function DepartmentRow({ department, branches, manages }: { department: Departme
 function DepartmentsSection({ session }: { session: Session }) {
   const queryClient = useQueryClient();
   const notify = useToast();
-  const inPlan = session.entitlements.includes(DEPARTMENTS_FEATURE);
+  const inPlan = hasFeature(session, FEATURES.departments);
   const manages = can(session, "departments.manage");
   const catalogue = useQuery({ queryKey: queryKeys.orgDepartments, queryFn: ({ signal }) => getDepartments(signal), enabled: inPlan });
   const review = useQuery({ queryKey: queryKeys.orgMappingReview, queryFn: ({ signal }) => getMappingReview(signal), enabled: inPlan });
@@ -391,11 +391,7 @@ function DepartmentsSection({ session }: { session: Session }) {
 
   if (!inPlan) {
     return (
-      <EmptyState
-        icon={Stethoscope}
-        title="Departments come with the Hospital plan"
-        description="On this plan each doctor keeps a single specialty label. Ask SlotSense AI support to change the plan."
-      />
+      <NotInPlanState message="Departments aren't included in your hospital's plan: each doctor keeps a single specialty label." />
     );
   }
   if (catalogue.isPending) return <LoadingState label="Loading departments" rows={4} />;

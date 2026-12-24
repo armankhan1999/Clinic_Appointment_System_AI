@@ -1,13 +1,15 @@
 "use client";
 
-import { CircleAlert, CircleHelp, Inbox, LockKeyhole, RefreshCw, type LucideIcon } from "lucide-react";
+import { CircleAlert, CircleHelp, Inbox, LockKeyhole, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { Button } from "@slotsense/ui/button";
 import { Skeleton } from "@slotsense/ui/skeleton";
 import { isOutcomeUnknown, toApiError } from "@slotsense/api-client/errors";
 import { cn } from "@slotsense/ui/utils";
+
+import { isNotInPlan } from "@/lib/entitlements";
 
 export function RequestReference({ requestId }: { requestId: string | null | undefined }) {
   if (!requestId) return null;
@@ -110,10 +112,14 @@ export function EmptyState({
   );
 }
 
-/** Full-section error with a retry, a plain-language message and the request id. 403 gets its own wording. */
+/**
+ * Full-section error with a retry, a plain-language message and the request id. 403 gets its own wording, and a
+ * feature outside the plan gets "Not in your plan" with no retry, since retrying cannot change the plan.
+ */
 export function ErrorState({ error, onRetry, what }: { error: unknown; onRetry?: () => void; what: string }) {
   const apiError = toApiError(error);
   if (apiError.code === "FORBIDDEN") return <ForbiddenState requestId={apiError.requestId} />;
+  if (isNotInPlan(error)) return <NotInPlanState message={apiError.message} requestId={apiError.requestId} />;
   return (
     <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border border-l-4 border-l-destructive bg-card p-5">
       <div className="flex items-start gap-3">
@@ -189,5 +195,55 @@ export function ForbiddenState({ requestId, message }: { requestId?: string | nu
         <Link href="/">Go to today&apos;s schedule</Link>
       </Button>
     </div>
+  );
+}
+
+// Until in-app support tickets exist (E05-S11), the upgrade request goes to SlotSense AI support's own page.
+const UPGRADE_URL = process.env.NEXT_PUBLIC_UPGRADE_REQUEST_URL;
+
+/**
+ * A feature outside the hospital's plan (E05-S06-AC1): it names the feature and offers an upgrade request to
+ * SlotSense AI support. `feature` is the name staff know; `message` is the API's own sentence, which names it.
+ */
+export function NotInPlanState({
+  feature,
+  message,
+  requestId,
+}: {
+  feature?: string;
+  message?: string;
+  requestId?: string | null;
+}) {
+  const titleId = useId();
+  const description = message ?? `${feature ?? "This feature"} isn't included in your hospital's plan.`;
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-input/40 bg-card p-5"
+    >
+      <div className="flex items-start gap-3">
+        <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-soft-foreground">
+          <Sparkles className="size-5" />
+        </span>
+        <div className="space-y-1">
+          <h2 id={titleId} className="text-title font-semibold">
+            Not in your plan
+          </h2>
+          <p className="max-w-prose text-muted-foreground">{description}</p>
+          {UPGRADE_URL ? null : (
+            <p className="max-w-prose text-muted-foreground">To add it, ask SlotSense AI support to upgrade your plan.</p>
+          )}
+          <RequestReference requestId={requestId} />
+        </div>
+      </div>
+      {UPGRADE_URL ? (
+        <Button variant="outline" asChild>
+          <a href={UPGRADE_URL} target="_blank" rel="noopener noreferrer">
+            Request an upgrade
+            <span className="sr-only"> (opens SlotSense AI support in a new tab)</span>
+          </a>
+        </Button>
+      ) : null}
+    </section>
   );
 }

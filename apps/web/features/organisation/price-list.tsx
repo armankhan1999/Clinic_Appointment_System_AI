@@ -5,6 +5,7 @@ import { IndianRupee, LoaderCircle, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { EmptyState, ErrorState, InlineError, LoadingState, RefetchNotice } from "@/components/states";
+import { FEATURES, hasFeature } from "@/lib/entitlements";
 import { Pill } from "@/components/status";
 import { useToast } from "@/components/toaster";
 import { getDoctors } from "@/lib/api/endpoints";
@@ -31,7 +32,6 @@ import { Input } from "@slotsense/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
 
 const ANY = "any";
-const DEPARTMENTS_FEATURE = "F1.departments";
 
 type Names = { branch: (id: string | null) => string; department: (id: string | null) => string | null; doctor: (id: string | null) => string | null };
 
@@ -185,7 +185,7 @@ export function PriceList({ session }: { session: Session }) {
   const [editing, setEditing] = useState<string | null>(null);
   const fees = useQuery({ queryKey: queryKeys.feeItems, queryFn: ({ signal }) => getFeeItems(signal) });
   const doctors = useQuery({ queryKey: queryKeys.doctors("all"), queryFn: ({ signal }) => getDoctors({}, signal) });
-  const inPlan = session.entitlements.includes(DEPARTMENTS_FEATURE);
+  const inPlan = hasFeature(session, FEATURES.departments);
   const departments = useQuery({ queryKey: queryKeys.orgDepartments, queryFn: ({ signal }) => getDepartments(signal), enabled: inPlan });
   const manages = can(session, "fees.manage");
 

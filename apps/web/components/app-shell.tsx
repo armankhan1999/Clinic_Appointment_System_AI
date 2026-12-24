@@ -45,23 +45,46 @@ import { logout } from "@/lib/api/endpoints";
 import { switchHospital } from "@/lib/api/identity";
 import { isApiError } from "@slotsense/api-client/errors";
 import type { Session } from "@/lib/api/schemas";
+import { FEATURES, hasFeature } from "@/lib/entitlements";
 import { can, type PermissionCode } from "@/lib/permissions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@slotsense/ui/select";
 import { cn } from "@slotsense/ui/utils";
 
-/** `anyOf`: the permissions that open the page; the server checks every request again (P3-S05-AC5). */
-type NavItem = { href: string; label: string; icon: LucideIcon; anyOf?: PermissionCode[] };
+/**
+ * `anyOf`: the permissions that open the page; `feature`: the plan switch it needs. An item outside the plan is
+ * hidden (P2-S07-AC1), and the page itself, opened by its address, says "Not in your plan" (E05-S06-AC1). The
+ * server checks every request again (P3-S05-AC5).
+ */
+type NavItem = { href: string; label: string; icon: LucideIcon; anyOf?: PermissionCode[]; feature?: string };
 
 const DAILY: NavItem[] = [
   { href: "/", label: "Today", icon: CalendarDays, anyOf: ["appointments.read"] },
   { href: "/book", label: "Book appointment", icon: CalendarPlus, anyOf: ["appointments.book"] },
-  { href: "/queue", label: "OPD check-in", icon: ListOrdered, anyOf: ["appointments.arrive", "queue.read"] },
+  {
+    href: "/queue",
+    label: "OPD check-in",
+    icon: ListOrdered,
+    anyOf: ["appointments.arrive", "queue.read"],
+    feature: FEATURES.queue,
+  },
   { href: "/patients", label: "Patients and families", icon: UsersRound, anyOf: ["patients.search"] },
   { href: "/inbox", label: "Inbox", icon: Inbox, anyOf: ["conversations.read"] },
-  { href: "/payments", label: "Payments", icon: CreditCard, anyOf: ["payments.read"] },
-  { href: "/payments/counter", label: "Counter", icon: QrCode, anyOf: ["payments.counter"] },
-  { href: "/payments/refunds", label: "Refunds", icon: Undo2, anyOf: ["refunds.read", "refunds.request"] },
-  { href: "/payments/reconciliation", label: "Reconciliation", icon: FileSearch, anyOf: ["reconciliation.manage"] },
+  { href: "/payments", label: "Payments", icon: CreditCard, anyOf: ["payments.read"], feature: FEATURES.payments },
+  { href: "/payments/counter", label: "Counter", icon: QrCode, anyOf: ["payments.counter"], feature: FEATURES.payments },
+  {
+    href: "/payments/refunds",
+    label: "Refunds",
+    icon: Undo2,
+    anyOf: ["refunds.read", "refunds.request"],
+    feature: FEATURES.payments,
+  },
+  {
+    href: "/payments/reconciliation",
+    label: "Reconciliation",
+    icon: FileSearch,
+    anyOf: ["reconciliation.manage"],
+    feature: FEATURES.payments,
+  },
   { href: "/knowledge/documents", label: "Knowledge documents", icon: BookOpen, anyOf: ["knowledge.read"] },
 ];
 
@@ -79,6 +102,7 @@ const ADMIN: NavItem[] = [
     label: "Payment settings",
     icon: ReceiptIndianRupee,
     anyOf: ["payments.gateways.manage", "payments.rules.read"],
+    feature: FEATURES.payments,
   },
   { href: "/settings/general", label: "Assistant settings", icon: Bot, anyOf: ["assistant.settings.manage"] },
   { href: "/settings/answers", label: "Approved answers", icon: ClipboardCheck, anyOf: ["answers.manage"] },
@@ -141,7 +165,10 @@ function NavLinks({ session, onNavigate }: { session: Session; onNavigate?: () =
     );
   };
 
-  const allowed = (items: NavItem[]) => items.filter((item) => !item.anyOf || can(session, ...item.anyOf));
+  const allowed = (items: NavItem[]) =>
+    items.filter(
+      (item) => (!item.anyOf || can(session, ...item.anyOf)) && (!item.feature || hasFeature(session, item.feature)),
+    );
   const sections = [
     { id: "daily", title: "Daily work", items: allowed(DAILY) },
     { id: "admin", title: "Clinic admin", items: allowed(ADMIN) },
