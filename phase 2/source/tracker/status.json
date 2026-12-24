@@ -1621,10 +1621,10 @@
    "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S05-T01": {
-   "status": "done",
-   "date": "20 Dec 2026",
-   "commit": "2577ad5",
-   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
+   "status": "doing",
+   "date": "24 Dec 2026",
+   "commit": "aa8d05c",
+   "note": "Reopened 24 Dec: 2577ad5 made the tables only; batched hold-skipping deletion functions with the 365-day floor go in revision 0055"
   },
   "E02-S06-T01": {
    "status": "done",
@@ -1904,9 +1904,9 @@
   },
   "P8-S01-T09": {
    "status": "doing",
-   "date": "20 Dec 2026",
-   "commit": "21756be",
-   "note": "60 Playwright specs cover AC1, AC2, AC4, AC5 (automated part) and the JS budget; field LCP and real devices not covered yet."
+   "date": "24 Dec 2026",
+   "commit": "90ef75b",
+   "note": "Hindi Devanagari test sets aside {placeholder} tokens per the owner (24 Dec); a Latin word outside braces still fails (commit body cites P8-S01-T03 by mistake); field LCP and real devices not covered yet"
   },
   "E01-S04-T01": {
    "status": "done",
@@ -4275,8 +4275,8 @@
   "E06-S06-T04": {
    "status": "review",
    "date": "24 Dec 2026",
-   "commit": "a8f2675",
-   "note": "Claims panel and desk review screen; lint and tsc clean; epic browser pass pending"
+   "commit": "ad7e9a8",
+   "note": "/claim added to PAGES (proxy served the missing page); pages.test passes; ranchi.localhost:3400 /en/claim and /hi/claim answer 200; epic browser pass pending"
   },
   "E06-S06-T05": {
    "status": "done",
@@ -4735,10 +4735,10 @@
    "note": "Doctor view on /queue, 44 px targets, Not saved and Retry; Pause waits for E13-S03-T03, staff Hindi for LLD 12.14, Playwright and axe run pending"
   },
   "E13-S03-T03": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "716e7d4",
-   "note": "Pause and resume with key replay; GET /queue now carries paused_until; ETA shift waits for E13-S07; test_queue_override.py passed on set g"
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
   },
   "E13-S03-T07": {
    "status": "done",
@@ -4915,28 +4915,28 @@
    "note": "Only the Not in your plan state (AC1); feature switches, GSTIN and branding screens not built"
   },
   "E13-S03-T02": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "716e7d4",
-   "note": "Priority override (prioritised_at, rev 0053) and in-place transfer per D-95: waiting only, same doctor and doctor not in today 409, branch lock, one queue_update notice, key replay, 403/404; test_queue_override.py passed on set g"
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
   },
   "E13-S03-T04": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "28bc8e2",
-   "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
   },
   "E13-S03-T05": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "28bc8e2",
-   "note": "Move up, Transfer, Pause and Resume on /queue, Not in your plan without F13; unit tests 5 passed, lint and tsc clean; live pass blocked: dev DB lacks tenant revision 0053, GET /queue 500"
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
   },
   "E13-S03-T06": {
-   "status": "review",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "28bc8e2",
-   "note": "Security review fixes: board break scoped by reach (404 outside), ASCII room max 20 with no dot, room in the queue.transfer audit; test_queue_override.py passed on set g (priority test hit a DB timeout this run)"
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
   },
   "E02-S04-T04": {
    "status": "done",
@@ -4967,6 +4967,18 @@
    "date": "24 Dec 2026",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E13-S03-T08": {
+   "status": "review",
+   "date": "24 Dec 2026",
+   "commit": "00202e0",
+   "note": "AC1-AC5 in test_queue_override.py; queue-moves.spec.ts adds the keyboard-only move up, focus return and an axe scan (0 serious or critical); NVDA/TalkBack manual pass not recorded yet"
+  },
+  "P3-S08-T03": {
+   "status": "blocked",
+   "date": "24 Dec 2026",
+   "commit": "e84db34",
+   "note": "Owner step: create clinic_ops_signin and its test twin (bootstrap_phase2.sql) and set DB_OPS_SIGNIN, DB_TEST_OPS_SIGNIN, DB_PLATFORM_OPS and DB_TEST_PLATFORM_OPS passwords; p013 waits, as the test conftest migrates to head"
   }
  },
  "log": [
@@ -9539,6 +9551,64 @@
    "status": "deferred",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S05-T01"
+   ],
+   "status": "doing",
+   "commit": "aa8d05c",
+   "note": "Reopened 24 Dec: 2577ad5 made the tables only; batched hold-skipping deletion functions with the 365-day floor go in revision 0055"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T02",
+    "E13-S03-T03",
+    "E13-S03-T04",
+    "E13-S03-T05",
+    "E13-S03-T06"
+   ],
+   "status": "done",
+   "commit": "00202e0",
+   "note": "Browser pass 8/8 (desktop, tablet) on the restarted API: Move up by keyboard, transfer to room 14 (audit names the room, notice none), pause 409 QUEUE_PAUSED then resume, branch admin 403; focus and label-in-name fixes"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E13-S03-T08"
+   ],
+   "status": "review",
+   "commit": "00202e0",
+   "note": "AC1-AC5 in test_queue_override.py; queue-moves.spec.ts adds the keyboard-only move up, focus return and an axe scan (0 serious or critical); NVDA/TalkBack manual pass not recorded yet"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P3-S08-T03"
+   ],
+   "status": "blocked",
+   "commit": "e84db34",
+   "note": "Owner step: create clinic_ops_signin and its test twin (bootstrap_phase2.sql) and set DB_OPS_SIGNIN, DB_TEST_OPS_SIGNIN, DB_PLATFORM_OPS and DB_TEST_PLATFORM_OPS passwords; p013 waits, as the test conftest migrates to head"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E06-S06-T04"
+   ],
+   "status": "review",
+   "commit": "ad7e9a8",
+   "note": "/claim added to PAGES (proxy served the missing page); pages.test passes; ranchi.localhost:3400 /en/claim and /hi/claim answer 200; epic browser pass pending"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "P8-S01-T09"
+   ],
+   "status": "doing",
+   "commit": "90ef75b",
+   "note": "Hindi Devanagari test sets aside {placeholder} tokens per the owner (24 Dec); a Latin word outside braces still fails (commit body cites P8-S01-T03 by mistake); field LCP and real devices not covered yet"
   }
  ]
 }
