@@ -3,17 +3,24 @@
     uv run python -m tests.e2e_support.cleanup --patient <uuid> --doctor <uuid> --staff e2e_tmp_name
 
 A patient goes with its appointments (and their reminders and notifications), handoff tickets and
-emergency alerts; a doctor with its weekly hours and leave days (refused while it has appointments); a
-staff account with its sessions. The audit log is append-only and keeps its rows. Ids that no longer
-exist are reported under "missing", so clean-up can run twice. Prints {"deleted": {...}, "missing": [...]}.
+emergency alerts; a doctor with its weekly hours, leave days and breaks (refused while it has appointments or
+OPD tokens); a staff account with its sessions. The audit log is append-only and keeps its rows. Ids that no
+longer exist are reported under "missing", so clean-up can run twice.
+
+A patient with OPD tokens is retired instead: a token's history (queue_events) is append-only and a token's
+label counts the branch's tokens of the day, so the tokens stay, cancelled, and the patient is deleted the
+way the app deletes one (deleted_at set, phone and Telegram cleared), which frees the fictional number.
+Walk-in tokens only: a token of a booked visit is refused.
+Prints {"deleted": {...}, "retired": [...], "missing": [...]}.
 """
 
 import argparse
 import sys
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.db.models import (
@@ -28,6 +35,7 @@ from clinic.db.models import (
     Reminder,
     StaffUser,
 )
+from clinic.scheduling.infra.models import DoctorDelay, QueueToken
 from clinic.shared.db import tenant_session
 from tests.e2e_support.common import MARKER, STAFF_MARKER, Fixture, FixtureError, run
 
@@ -40,20 +48,43 @@ def is_e2e_patient(patient: Patient) -> bool:
     )
 
 
-async def _delete_patient(session: AsyncSession, patient_id: UUID) -> bool:
+# Statuses of a token still in a queue; clean-up cancels them (ck_queue_tokens_status).
+_OPEN_TOKEN = ("waiting", "called", "in_consultation", "skipped")
+
+
+async def _delete_patient(session: AsyncSession, patient_id: UUID) -> str | None:
+    """Deleted, retired (the patient has OPD tokens), or None when the patient is gone already."""
     patient = await session.get(Patient, patient_id, with_for_update=True)
-    if patient is None:
-        return False
+    if patient is None or patient.deleted_at is not None:
+        return None
     if not is_e2e_patient(patient):
         raise FixtureError(f"patient {patient_id} is not an E2E patient")
+    tokens = QueueToken.patient_id == patient_id
+    has_tokens = bool(await session.scalar(select(func.count()).where(tokens)))
+    if has_tokens and await session.scalar(
+        select(func.count()).where(tokens, QueueToken.appointment_id.is_not(None))
+    ):
+        raise FixtureError(f"patient {patient_id} has a token of a booked visit; only walk-ins are handled")
     appointments = select(Appointment.id).where(Appointment.patient_id == patient_id)
     await session.execute(delete(Reminder).where(Reminder.appointment_id.in_(appointments)))
     await session.execute(delete(Notification).where(Notification.patient_id == patient_id))
     await session.execute(delete(Appointment).where(Appointment.patient_id == patient_id))
     await session.execute(delete(HandoffTicket).where(HandoffTicket.patient_id == patient_id))
     await session.execute(delete(EmergencyAlert).where(EmergencyAlert.patient_id == patient_id))
-    await session.execute(delete(Patient).where(Patient.id == patient_id))
-    return True
+    if not has_tokens:
+        await session.execute(delete(Patient).where(Patient.id == patient_id))
+        return "deleted"
+    await session.execute(
+        update(QueueToken)
+        .where(tokens, QueueToken.status.in_(_OPEN_TOKEN))
+        .values(status="cancelled", version=QueueToken.version + 1)
+    )
+    # Deleted as the app deletes a patient: ck_patients_deleted_anonymised wants no phone or Telegram.
+    patient.deleted_at = datetime.now(UTC)
+    patient.phone = patient.phone_ct = patient.phone_bidx = patient.phone_last4 = None
+    patient.enc_key_version = patient.bidx_key_version = None
+    await session.flush()
+    return "retired"
 
 
 async def _delete_doctor(session: AsyncSession, doctor_id: UUID) -> bool:
@@ -64,6 +95,9 @@ async def _delete_doctor(session: AsyncSession, doctor_id: UUID) -> bool:
         raise FixtureError(f"doctor {doctor_id} is not an E2E doctor")
     if await session.scalar(select(func.count()).where(Appointment.doctor_id == doctor_id)):
         raise FixtureError(f"doctor {doctor_id} has appointments; delete those patients first")
+    if await session.scalar(select(func.count()).where(QueueToken.doctor_id == doctor_id)):
+        raise FixtureError(f"doctor {doctor_id} has OPD tokens, which stay with the queue's history")
+    await session.execute(delete(DoctorDelay).where(DoctorDelay.doctor_id == doctor_id))
     await session.execute(delete(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id))
     await session.execute(delete(DoctorLeave).where(DoctorLeave.doctor_id == doctor_id))
     await session.execute(delete(Doctor).where(Doctor.id == doctor_id))
@@ -83,10 +117,12 @@ async def _delete_staff(session: AsyncSession, username: str) -> bool:
 def fixture(args: argparse.Namespace) -> Fixture:
     async def clean(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, Any]:
         deleted: dict[str, list[str]] = {"patients": [], "doctors": [], "staff": []}
+        retired: list[str] = []
         missing: list[str] = []
         async with tenant_session(session_factory) as session:
             for patient_id in args.patient:
-                (deleted["patients"] if await _delete_patient(session, patient_id) else missing).append(
+                outcome = await _delete_patient(session, patient_id)
+                {"deleted": deleted["patients"], "retired": retired, None: missing}[outcome].append(
                     str(patient_id)
                 )
             for doctor_id in args.doctor:
@@ -95,7 +131,7 @@ def fixture(args: argparse.Namespace) -> Fixture:
                 )
             for username in args.staff:
                 (deleted["staff"] if await _delete_staff(session, username) else missing).append(username)
-        return {"deleted": deleted, "missing": missing}
+        return {"deleted": deleted, "retired": retired, "missing": missing}
 
     return clean
 

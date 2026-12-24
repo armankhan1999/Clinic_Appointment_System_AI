@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRightLeft, ChevronsUp, LoaderCircle, RotateCcw } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { InlineError } from "@/components/states";
 import { useToast } from "@/components/toaster";
@@ -18,6 +18,8 @@ import { useTokenMoves, type TokenMove } from "./use-token-moves";
  * Move up and Transfer on one waiting token (E13-S03-T05). Move up takes one of the listed reasons; the token is
  * called next. Transfer names another doctor at the branch and a room; the token keeps its label and the patient
  * gets one message naming the room. Nothing changes on screen until the server answers. Targets are 44 px (h-11).
+ * Keyboard users keep their place (E13-S03-AC6): an opened form takes focus on its first field, and closing it gives
+ * focus back to the button that opened it.
  */
 
 const SELECT = "h-11 w-full rounded-md border bg-background px-3 text-body-sm";
@@ -44,16 +46,18 @@ export function TokenNotes({ token }: { token: QueueToken }) {
 
 function MoveUpForm({ token, pending, onMove, onClose }: { token: QueueToken; pending: boolean; onMove: (move: TokenMove) => void; onClose: () => void }) {
   const ids = useId();
+  const first = useRef<HTMLSelectElement>(null);
+  useEffect(() => first.current?.focus(), []);
   const [reason, setReason] = useState<PriorityReason | "">(token.priority_reason ?? "");
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (reason) onMove({ kind: "prioritise", reason });
   };
   return (
-    <form onSubmit={submit} className="space-y-3" aria-label={`Move ${token.label} up`}>
+    <form onSubmit={submit} className="space-y-3" aria-label={`Move up ${token.label}`}>
       <div className="space-y-1.5">
         <Label htmlFor={`${ids}-reason`}>Reason</Label>
-        <select id={`${ids}-reason`} className={SELECT} required value={reason} onChange={(e) => setReason(e.target.value as PriorityReason | "")}>
+        <select ref={first} id={`${ids}-reason`} className={SELECT} required value={reason} onChange={(e) => setReason(e.target.value as PriorityReason | "")}>
           <option value="">Choose a reason</option>
           {PRIORITY_REASONS.map((each) => (
             <option key={each} value={each}>
@@ -89,6 +93,8 @@ function TransferForm({
   onClose: () => void;
 }) {
   const ids = useId();
+  const first = useRef<HTMLSelectElement>(null);
+  useEffect(() => first.current?.focus(), []);
   const [doctorId, setDoctorId] = useState("");
   const [room, setRoom] = useState("");
   const trimmed = room.trim();
@@ -103,7 +109,7 @@ function TransferForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${ids}-doctor`}>To doctor</Label>
-          <select id={`${ids}-doctor`} className={SELECT} required value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
+          <select ref={first} id={`${ids}-doctor`} className={SELECT} required value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
             <option value="">Choose a doctor</option>
             {others.map((each) => (
               <option key={each.id} value={each.id}>
@@ -147,6 +153,14 @@ export function TokenMoves({ entry, branchId, doctorId, doctors }: { entry: Queu
   const { token } = entry;
   const notify = useToast();
   const [open, setOpen] = useState<"prioritise" | "transfer" | null>(null);
+  const moveUpButton = useRef<HTMLButtonElement>(null);
+  const transferButton = useRef<HTMLButtonElement>(null);
+  const lastOpened = useRef<"prioritise" | "transfer" | null>(null);
+  useEffect(() => {
+    if (open !== null) lastOpened.current = open;
+    else if (lastOpened.current === "prioritise") moveUpButton.current?.focus();
+    else if (lastOpened.current === "transfer") transferButton.current?.focus();
+  }, [open]);
   const move = useTokenMoves(branchId, doctorId, token.token_id);
   const doctorName = (id: string) => doctors.find((each) => each.id === id)?.name ?? "the doctor";
   const send = (next: TokenMove) =>
@@ -167,11 +181,11 @@ export function TokenMoves({ entry, branchId, doctorId, doctors }: { entry: Queu
     <div className="space-y-3">
       {open === null ? (
         <div className="flex flex-wrap gap-2">
-          <Button className="h-11 min-w-11" variant="outline" aria-label={`Move ${token.label} up`} onClick={() => setOpen("prioritise")}>
+          <Button ref={moveUpButton} className="h-11 min-w-11" variant="outline" aria-label={`Move up ${token.label}`} onClick={() => setOpen("prioritise")}>
             <ChevronsUp aria-hidden className="size-4" />
             Move up
           </Button>
-          <Button className="h-11 min-w-11" variant="outline" aria-label={`Transfer ${token.label}`} onClick={() => setOpen("transfer")}>
+          <Button ref={transferButton} className="h-11 min-w-11" variant="outline" aria-label={`Transfer ${token.label}`} onClick={() => setOpen("transfer")}>
             <ArrowRightLeft aria-hidden className="size-4" />
             Transfer
           </Button>

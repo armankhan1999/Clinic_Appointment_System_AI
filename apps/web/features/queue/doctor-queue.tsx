@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleHelp, Coffee, LoaderCircle, Megaphone, Play, RotateCcw } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { EmptyState, ErrorState, InlineError, LoadingState } from "@/components/states";
 import { PAUSE_MINUTES, type QueueEntry } from "@/lib/api/queue";
@@ -40,6 +40,8 @@ const DEFAULT_BREAK_MINUTES = 15;
 
 function PauseForm({ pending, onPause, onClose }: { pending: boolean; onPause: (minutes: number) => void; onClose: () => void }) {
   const ids = useId();
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => field.current?.focus(), []);
   const [minutes, setMinutes] = useState(String(DEFAULT_BREAK_MINUTES));
   const value = Number(minutes);
   const valid = Number.isInteger(value) && value >= PAUSE_MINUTES.min && value <= PAUSE_MINUTES.max;
@@ -52,6 +54,7 @@ function PauseForm({ pending, onPause, onClose }: { pending: boolean; onPause: (
       <div className="space-y-1.5">
         <Label htmlFor={`${ids}-minutes`}>Break length in minutes</Label>
         <Input
+          ref={field}
           id={`${ids}-minutes`}
           className="h-11 w-32"
           type="number"
@@ -135,6 +138,11 @@ export function DoctorQueue({ branchId, doctorId, movers = null }: Props) {
   const ids = useId();
   const { board, act, unsaved, retry } = useDoctorQueue(branchId, doctorId);
   const [pausing, setPausing] = useState(false);
+  const pauseButton = useRef<HTMLButtonElement>(null);
+  const cancelPause = () => {
+    setPausing(false);
+    requestAnimationFrame(() => pauseButton.current?.focus()); // back to the button once it is shown again
+  };
   const run = (intent: DeskIntent) => act.mutate(intent, { onSuccess: () => setPausing(false) });
   const busy = act.isPending;
   const failed = act.isError && !isOutcomeUnknown(act.error) ? act.error : null;
@@ -186,9 +194,9 @@ export function DoctorQueue({ branchId, doctorId, movers = null }: Props) {
           Call next
         </Button>
         {pausedUntil ? null : pausing ? (
-          <PauseForm pending={busy} onPause={(minutes) => run({ kind: "pause", minutes })} onClose={() => setPausing(false)} />
+          <PauseForm pending={busy} onPause={(minutes) => run({ kind: "pause", minutes })} onClose={cancelPause} />
         ) : (
-          <Button className="h-11 w-full" variant="outline" disabled={busy} onClick={() => setPausing(true)}>
+          <Button ref={pauseButton} className="h-11 w-full" variant="outline" disabled={busy} onClick={() => setPausing(true)}>
             <Coffee aria-hidden className="size-4" />
             Pause for a break
           </Button>

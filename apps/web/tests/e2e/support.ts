@@ -201,8 +201,18 @@ const attentionFixture = z.object({
   ticket_id: z.string(),
   appointment: fixtureAppointment,
 });
+const queueFixture = z.object({
+  branch_id: z.string(),
+  from_doctor: fixtureDoctor,
+  to_doctor: fixtureDoctor,
+  break_doctor: fixtureDoctor,
+  patients: z.array(fixturePatient),
+  tokens: z.array(z.object({ id: z.string(), label: z.string(), patient_id: z.string() })),
+});
+export type QueueFixture = z.infer<typeof queueFixture>;
 const cleanupResult = z.object({
   deleted: z.object({ patients: z.array(z.string()), doctors: z.array(z.string()), staff: z.array(z.string()) }),
+  retired: z.array(z.string()),
   missing: z.array(z.string()),
 });
 
@@ -216,7 +226,18 @@ export function createAttentionItems() {
   return backendFixture("attention_fixture", [], attentionFixture);
 }
 
-/** Deletes rows these specs created (patients with their appointments, doctors, staff accounts). */
+/**
+ * `count` new synthetic patients with walk-in tokens waiting for the first doctor in session today, the next such
+ * doctor to transfer to, and a new synthetic doctor for a break; see queue_fixture.py.
+ */
+export function createQueueTokens(count = 2) {
+  return backendFixture("queue_fixture", ["--count", String(count)], queueFixture);
+}
+
+/**
+ * Deletes rows these specs created (patients with their appointments, doctors, staff accounts). A patient with OPD
+ * tokens is retired instead (tokens cancelled, the patient deleted as the app does); see cleanup.py.
+ */
 export function cleanUp(rows: { patients?: string[]; doctors?: string[]; staff?: string[] }) {
   const args = [
     ...(rows.patients ?? []).flatMap((id) => ["--patient", id]),
