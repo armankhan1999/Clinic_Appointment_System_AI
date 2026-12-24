@@ -162,6 +162,7 @@ def test_every_event_is_routed_to_queues_of_the_queue_table() -> None:
         ("emergency.detected", 1): ("events",),
         ("agent.turn_completed", 1): ("events",),
         ("payment.captured", 1): ("events-ordered", "render"),
+        ("rights_request.export_requested", 1): ("exports",),
     }
     for queues, problem in (((), "queue"), (("Events",), "queue"), (("events", "events"), "twice")):
         with pytest.raises(ValueError, match=problem):

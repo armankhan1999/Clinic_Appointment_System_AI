@@ -40,6 +40,7 @@ type Purpose = Literal[
     "family_update",  # the desk approved or rejected the holder's family change request (E06-S08-AC3)
     "profile_claim",  # a claim of a person was made, disputed, decided, cancelled or completed (E06-S06)
     "privacy_notice",  # the notice a person agreed to at the desk (E02-S02-AC5)
+    "rights_update",  # the decision on a data rights request, with the grievance route (E02-S04-AC6)
 ]
 type SendChannel = Literal["whatsapp", "telegram", "sms", "email"]
 type SkipReason = Literal[
@@ -73,6 +74,7 @@ PURPOSES: Final[tuple[Purpose, ...]] = (
     "family_update",
     "profile_claim",
     "privacy_notice",
+    "rights_update",
 )
 FALLBACK_ORDER: Final[tuple[SendChannel, ...]] = ("whatsapp", "telegram", "sms", "email")
 CONVERSATION_PURPOSES: Final = frozenset({"reply", "staff_reply"})
@@ -101,6 +103,7 @@ STORED_PURPOSE: Final[Mapping[Purpose, str]] = {
     "family_update": "notification",
     "profile_claim": "notification",
     "privacy_notice": "notification",
+    "rights_update": "notification",
 }
 # Revision 0016's `notifications.kind` values for the sends that are notices, not conversation replies.
 NOTICE_KIND: Final[Mapping[Purpose, str]] = {
@@ -120,6 +123,7 @@ NOTICE_KIND: Final[Mapping[Purpose, str]] = {
     "family_update": "family_update",  # revision 0043
     "profile_claim": "profile_claim",  # revision 0046
     "privacy_notice": "privacy_notice",  # revision 0048
+    "rights_update": "rights_update",  # revision 0052
 }
 CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "reply": None,
@@ -143,6 +147,8 @@ CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     "profile_claim": None,
     # The notice of what the person just agreed to: part of recording that consent, not a use of it.
     "privacy_notice": None,
+    # The answer to a request under the DPDP Act the person made: owed to them whatever they consented to.
+    "rights_update": None,
 }
 # Notices that tell a holder about a change to who controls a record, which they must be able to object to:
 # no channel opt-out stops them (D-92; security review of the claim window).

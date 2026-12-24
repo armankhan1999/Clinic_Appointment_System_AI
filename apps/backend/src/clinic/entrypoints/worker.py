@@ -39,6 +39,7 @@ from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
 from clinic.compliance.app.privacy_mail import PrivacyMail
 from clinic.compliance.app.rights import RightsDeadline
+from clinic.compliance.app.rights_export import RightsExport
 from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.compliance.infra.consents import SqlConsents
 from clinic.compliance.timers import RightsTimer
@@ -84,7 +85,15 @@ log = structlog.get_logger(__name__)
 INBOX_QUEUE: Final = "inbox-messaging"
 PAYMENTS_INBOX_QUEUE: Final = "inbox-payments"
 # The queues `release_subscriptions` reads, known before any database engine is made.
-RELEASE_QUEUES: Final = (INBOX_QUEUE, PAYMENTS_INBOX_QUEUE, "notifications", AGENT_TURNS, "events", "render")
+RELEASE_QUEUES: Final = (
+    INBOX_QUEUE,
+    PAYMENTS_INBOX_QUEUE,
+    "notifications",
+    AGENT_TURNS,
+    "events",
+    "render",
+    "exports",
+)
 
 
 def release_subscriptions(
@@ -156,6 +165,10 @@ def release_subscriptions(
         # PDF receipts of captured payments (E19-S06); they write no before or after state either.
         Receipts(
             LocalObjectStore.from_settings(settings), SqlAuditWriter(secrets.token_bytes(32))
+        ).subscription(),
+        # The export file of an approved access request (E02-S04-AC4); no before or after state either.
+        RightsExport(
+            crypto, LocalObjectStore.from_settings(settings), SqlAuditWriter(secrets.token_bytes(32))
         ).subscription(),
     )
 

@@ -9,6 +9,7 @@ from clinic.compliance.app.privacy_contacts import PrivacyContacts
 from clinic.compliance.app.privacy_mail import PrivacyMail
 from clinic.compliance.app.retention_policies import RetentionPolicies
 from clinic.compliance.app.rights import RightsRequests
+from clinic.compliance.app.rights_decisions import IdentityCorrector, RightsDecisions
 from clinic.compliance.infra.consents import SqlConsents
 from clinic.config import Settings
 from clinic.shared.db.unit_of_work import SessionSource
@@ -23,11 +24,18 @@ class ComplianceServices:
     contacts: PrivacyContacts
     desk_consents: DeskConsents
     rights: RightsRequests
+    decisions: RightsDecisions
 
 
 def staff_compliance(
-    settings: Settings, sessions: SessionSource, audit: AuditWriter, mail: MailSender, notifier: Notifier
+    settings: Settings,
+    sessions: SessionSource,
+    audit: AuditWriter,
+    mail: MailSender,
+    notifier: Notifier,
+    identity: IdentityCorrector | None = None,
 ) -> ComplianceServices:
+    """`identity` is the patients context's desk correction, which an approved correction request uses."""
     step_up = timedelta(seconds=settings.step_up_max_age_seconds)
     mail_notice = PrivacyMail(mail)
     return ComplianceServices(
@@ -38,4 +46,5 @@ def staff_compliance(
         contacts=PrivacyContacts(sessions, audit, mail_notice, step_up_max_age=step_up),
         desk_consents=DeskConsents(sessions, SqlConsents(), audit, notifier),
         rights=RightsRequests(sessions, audit),
+        decisions=RightsDecisions(sessions, audit, notifier, identity, step_up_max_age=step_up),
     )

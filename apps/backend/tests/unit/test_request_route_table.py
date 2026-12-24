@@ -347,6 +347,8 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/rights-requests",
     "GET /api/v1/rights-requests",
     "GET /api/v1/rights-requests/{request_id}",
+    "POST /api/v1/rights-requests/{request_id}/verify-identity",
+    "POST /api/v1/rights-requests/{request_id}/decide",
     # E19: gateway accounts, payment rules, payment requests, the counter QR and refunds
     "GET /api/v1/payment-gateways",
     "POST /api/v1/payment-gateways/razorpay/connect",

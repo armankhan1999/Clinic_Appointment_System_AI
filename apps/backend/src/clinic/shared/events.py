@@ -316,6 +316,16 @@ PAYMENT_CAPTURED: Final = EventSchema(
     fifo_key="payment_id",
 )
 
+# An approved access request's export is to be made (E02-S04-AC4): `compliance.rights_export` builds the file
+# on `exports` from the request and its export job, both re-read in the tenant's unit of work.
+RIGHTS_EXPORT_REQUESTED: Final = EventSchema(
+    type="rights_request.export_requested",
+    version=1,
+    aggregate_type="rights_request",
+    fields={"rights_request_id": "id", "export_job_id": "id"},
+    queues=("exports",),
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -340,6 +350,7 @@ EVENTS: Final = registry(
     EMERGENCY_DETECTED,
     AGENT_TURN_COMPLETED,
     PAYMENT_CAPTURED,
+    RIGHTS_EXPORT_REQUESTED,
 )
 
 

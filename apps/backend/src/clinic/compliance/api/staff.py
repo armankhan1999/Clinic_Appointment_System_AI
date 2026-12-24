@@ -17,6 +17,7 @@ from clinic.compliance.app.notices import NoticeView
 from clinic.compliance.app.privacy_contacts import Contact, ContactsView
 from clinic.compliance.app.retention_policies import PoliciesView, PolicyChange
 from clinic.compliance.app.rights import RightsKind, RightsPage, RightsView, StaffChannel
+from clinic.compliance.app.rights_decisions import REASON_MAX, Correction, Decision
 from clinic.compliance.domain.privacy import ContactRole, RetentionAction, has_invisible
 from clinic.compliance.wiring import ComplianceServices
 from clinic.identity.api.deps import requires
@@ -28,7 +29,7 @@ from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Instant, PageQuery, PlainText, RequestBody
+from clinic.shared.api.schemas import Instant, IsoDate, PageQuery, PlainText, RequestBody
 from clinic.shared.errors import FieldProblem, ValidationProblem
 from clinic.shared.ports import ConsentPurpose, NoticeKind
 
@@ -450,5 +451,61 @@ async def get_rights_request(
     request_id: UUID, response: Response, principal: RightsManager, compliance: Compliance
 ) -> RightsOut:
     view = await compliance.rights.get(principal, request_id)
+    response.headers["ETag"] = etag(view.version)
+    return rights_out(view)
+
+
+class CorrectionIn(RequestBody):
+    person_version: int = Field(ge=1, le=2_147_483_647)  # an integer column
+    full_name: PlainText | None = Field(default=None, max_length=200)
+    date_of_birth: IsoDate | None = None
+
+
+class RightsDecisionIn(RequestBody):
+    decision: Decision
+    reason: PlainText | None = Field(default=None, max_length=REASON_MAX)
+    correction: CorrectionIn | None = None
+
+
+@router.post("/rights-requests/{request_id}/verify-identity")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="W")
+async def verify_rights_identity(
+    request_id: UUID,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: RightsManager,
+    compliance: Compliance,
+) -> RightsOut:
+    view = await compliance.decisions.verify_identity(principal, request_id, version, origin_of(request))
+    response.headers["ETag"] = etag(view.version)
+    return rights_out(view)
+
+
+@router.post("/rights-requests/{request_id}/decide")
+@endpoint(auth="staff", entitlement=None, idempotency="state", rate_limit="M")
+async def decide_rights_request(
+    request_id: UUID,
+    body: RightsDecisionIn,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: RightsManager,
+    compliance: Compliance,
+) -> RightsOut:
+    correction = (
+        Correction(body.correction.person_version, body.correction.full_name, body.correction.date_of_birth)
+        if body.correction is not None
+        else None
+    )
+    view = await compliance.decisions.decide(
+        principal,
+        request_id,
+        body.decision,
+        version,
+        origin_of(request),
+        reason=body.reason,
+        correction=correction,
+    )
     response.headers["ETag"] = etag(view.version)
     return rights_out(view)
