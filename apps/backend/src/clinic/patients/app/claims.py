@@ -13,6 +13,11 @@ A match does not move the person yet (user decision 24 Dec 2026): it opens a `pe
 window (`claim_window`), tells the claimant and every current caregiver at once, and uses the code up. During
 the window the claimant can cancel it and a caregiver can dispute it, which sends it to the front desk's
 claim review (`claim_review`). One open claim per person and per claimant.
+
+The answer must not tell a stranger that a record exists (security review of the window): the claimant's own
+open claim is refused before anything is matched; a match on a person another number already claims uses the
+code up, commits an audit entry, holds that claim for the desk and answers as the third mismatch does. A
+claimant whose earlier claim on the person was disputed or rejected opens a claim only the desk can decide.
 """
 
 from dataclasses import dataclass
@@ -22,7 +27,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -33,12 +38,14 @@ from clinic.identity.domain.patient_otp import OtpChannel
 from clinic.identity.infra.models import OtpChallenge
 from clinic.patients.app.claim_window import (
     CLAIMED,
+    CONTESTED,
     DISPUTED,
     OPEN,
     OPENED,
     ClaimCompletion,
     ClaimNotices,
     caregivers_of,
+    subject_index,
     tenant_zone,
 )
 from clinic.patients.app.registry import Registry
@@ -75,7 +82,6 @@ OWN_PROFILE: Final = "This number already has its own profile. The front desk ca
 CONSENT_CHANGED: Final = "The consent text has changed. Read it again and confirm."
 HOLDER_BLOCKED: Final = "This number cannot claim a profile here. Please call the hospital."
 YOUR_CLAIM_WAITING: Final = "Your earlier claim is still waiting. Cancel it first or wait until it ends."
-CLAIM_WAITING: Final = "This profile already has a claim waiting. Please call the hospital."
 CLAIM_ENDED: Final = "This claim has already ended."
 WINDOW_ENDED: Final = "The time to dispute this claim has ended. Please call the hospital."
 
@@ -192,7 +198,10 @@ class ProfileClaims:
                     elif earlier >= MAX_MISMATCHES:
                         refusal = _problem(REFUSED, "claim_refused")  # commits the code as used
                     else:
-                        return await self._open(uow, keys, claim, notice, client)
+                        opened = await self._open(uow, keys, claim, notice, client)
+                        if isinstance(opened, OpenClaim):
+                            return opened
+                        refusal = opened  # contested: the code is used up and the audit entry commits
             except _Mismatch:
                 refusal = await self._count_mismatch(uow, keys, claim, destination, client, earlier + 1)
         raise refusal
@@ -271,7 +280,7 @@ class ProfileClaims:
             if person is None:
                 raise NotFound()
             zone = await tenant_zone(uow)
-            if claim.status == "disputed":
+            if claim.status in ("disputed", "held"):  # the desk decides it already
                 return _open_claim(claim, "caregiver", person, zone)
             if claim.status != "pending" or claim.completes_at is None:
                 raise Conflict(CLAIM_ENDED, reason="claim_closed")
@@ -303,7 +312,7 @@ class ProfileClaims:
 
     async def _open(
         self, uow: UnitOfWork, keys: TenantKeys, claim: ClaimRequest, notice: Notice, client: Client
-    ) -> OpenClaim:
+    ) -> OpenClaim | ProblemError:
         session = uow.session
         holder = await Registry().register_verified_phone(session, keys, claim.e164)
         # Locked as a family change locks it, so a block landing now waits and is seen.
@@ -325,28 +334,42 @@ class ProfileClaims:
         )
         if own is not None:
             raise Conflict(OWN_PROFILE, reason="own_profile_exists")
+        # The claimant's own claim, before any record is read: this answer says nothing about the person.
+        mine = await session.scalar(
+            select(ProfileClaim.id).where(
+                ProfileClaim.claimant_id == holder.holder_id, ProfileClaim.status.in_(OPEN)
+            )
+        )
+        if mine is not None:
+            raise Conflict(YOUR_CLAIM_WAITING, reason="claim_pending")
         person = await self._match(uow, holder.holder_id, claimant.record_group, claim)
         if person is None:
             raise _Mismatch
-        waiting = await session.scalar(
-            select(ProfileClaim.claimant_id).where(
-                ProfileClaim.status.in_(OPEN),
-                (ProfileClaim.claimant_id == holder.holder_id) | (ProfileClaim.patient_id == person.id),
+        rival = await self._rival(uow, person.id)
+        if rival is not None:
+            return await self._contested(uow, rival, holder.holder_id, client)
+        earlier = await session.scalar(
+            select(ProfileClaim.id)
+            .where(
+                ProfileClaim.claimant_id == holder.holder_id,
+                ProfileClaim.patient_id == person.id,
+                or_(ProfileClaim.status == "rejected", ProfileClaim.disputed_at.is_not(None)),
             )
+            .limit(1)
         )
-        if waiting is not None:
-            raise Conflict(
-                YOUR_CLAIM_WAITING if waiting == holder.holder_id else CLAIM_WAITING, reason="claim_pending"
-            )
         now = await self._now(uow)
         opened = ProfileClaim(
             id=claim.claim_id,
             patient_id=person.id,
             claimant_id=holder.holder_id,
+            # A claim the family objected to before never completes by itself again (security review).
+            status="pending" if earlier is None else "held",
+            hold_reason=None if earlier is None else "earlier_dispute",
             share_history=claim.share_history,
             caregiver_reminders=claim.caregiver_reminders,
             notice_version_id=notice.notice_version_id,
             completes_at=now + self._window,
+            subject_bidx=subject_index(keys, person),
         )
         try:
             async with session.begin_nested():
@@ -354,7 +377,10 @@ class ProfileClaims:
                 await session.flush()
         except IntegrityError:
             # Another claim of this person or by this number committed meanwhile (ux_profile_claims_open_*).
-            raise Conflict(CLAIM_WAITING, reason="claim_pending") from None
+            rival = await self._rival(uow, person.id)
+            if rival is None:
+                raise Conflict(YOUR_CLAIM_WAITING, reason="claim_pending") from None
+            return await self._contested(uow, rival, holder.holder_id, client)
         caregivers = await caregivers_of(uow, person.id)
         self._audit.write(
             session,
@@ -363,8 +389,9 @@ class ProfileClaims:
                 "profile_claim",
                 str(opened.id),
                 patient_id=person.id,
-                after={"status": "pending", "account_holder_id": str(holder.holder_id)},
+                after={"status": opened.status, "account_holder_id": str(holder.holder_id)},
                 args={
+                    "hold_reason": opened.hold_reason,
                     "caregiver_links": [str(link.id) for link in caregivers],
                     "window_hours": int(self._window.total_seconds() // 3600),
                     "share_history": claim.share_history,
@@ -375,11 +402,49 @@ class ProfileClaims:
             ),
         )
         await session.flush()
-        await self._notices.tell(
-            uow, opened, person, "pending", [link.account_holder_id for link in caregivers]
+        queued = await self._notices.tell(
+            uow,
+            opened,
+            person,
+            "pending" if opened.hold_reason is None else "held",
+            [link.account_holder_id for link in caregivers],
         )
-        log.info("profile_claim_opened", caregiver_links=len(caregivers))
+        opened.caregiver_notice = "queued" if queued else "none"
+        log.info("profile_claim_opened", caregiver_links=len(caregivers), caregiver_notices=queued)
         return _open_claim(opened, "claimant", None, await tenant_zone(uow))
+
+    async def _rival(self, uow: UnitOfWork, person_id: UUID) -> ProfileClaim | None:
+        """Another number's open claim on the person, locked."""
+        rival: ProfileClaim | None = await uow.session.scalar(
+            select(ProfileClaim)
+            .where(ProfileClaim.patient_id == person_id, ProfileClaim.status.in_(OPEN))
+            .with_for_update()
+        )
+        return rival
+
+    async def _contested(
+        self, uow: UnitOfWork, rival: ProfileClaim, contender: UUID, client: Client
+    ) -> ProblemError:
+        """A second number matched a person already claimed: no claim opens, the code is used up, the
+        earlier claim waits for the desk, and the answer is the third mismatch's, which names no record."""
+        now = await self._now(uow)
+        if rival.status == "pending":
+            await self._completion.hold(uow, rival, now, "contested", args={"contender": str(contender)})
+        self._audit.write(
+            uow.session,
+            AuditEntry(
+                CONTESTED,
+                "profile_claim",
+                str(rival.id),
+                patient_id=rival.patient_id,
+                result="CLAIM_REFUSED",
+                args={"contender": str(contender), "claim_status": rival.status},
+                ip=client.ip,
+                user_agent=client.user_agent,
+            ),
+        )
+        log.warning("profile_claim_contested")
+        return _problem(REFUSED, "claim_refused")
 
     async def _match(
         self, uow: UnitOfWork, claimant: UUID, group: str, claim: ClaimRequest

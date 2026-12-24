@@ -44,6 +44,7 @@ from clinic.channels.domain.outbound import (
     CONVERSATION_PURPOSES,
     FALLBACK_ORDER,
     NOTICE_KIND,
+    SECURITY_PURPOSES,
     STORED_PURPOSE,
     Purpose,
     QuietHours,
@@ -285,7 +286,7 @@ class Outbound:
             urgent=row.urgency == "urgent",
         )
         refusal = await self._consent_refusal(uow, notice, self._clock())
-        if refusal is not None or (notice.urgent and notice.purpose == "alert"):
+        if refusal is not None or _passes_opt_outs(notice):
             return refusal
         opted_out = await uow.session.scalar(
             select(ChannelOptOut.id).where(
@@ -392,11 +393,11 @@ class Outbound:
                 )
             )
         )
-        emergency = notice.urgent and notice.purpose == "alert"
+        overrides = _passes_opt_outs(notice)
         reachable = [
             channel
             for channel in contacts
-            if switches.get(CHANNEL_SETTING[channel], False) and (emergency or channel not in opted_out)
+            if switches.get(CHANNEL_SETTING[channel], False) and (overrides or channel not in opted_out)
         ]
         accounts = await _active_accounts(uow, notice.branch_id)
         routes = [
@@ -595,6 +596,12 @@ def _purpose_of(row: Notification) -> Purpose:
         if row.reason == purpose and kind == row.kind:
             return purpose
     raise LookupError("the notification names no purpose")
+
+
+def _passes_opt_outs(notice: Notice) -> bool:
+    """A genuinely urgent alert, or a security notice (SECURITY_PURPOSES), goes out on an opted-out
+    channel."""
+    return (notice.urgent and notice.purpose == "alert") or notice.purpose in SECURITY_PURPOSES
 
 
 def _outcome_of(row: Notification) -> Outcome:

@@ -151,6 +151,8 @@
         "caregiverDisputed": "You objected to the request for {name}'s profile. The front desk will decide and tell you.",
         "claimantPending": "Your request to take over your profile is waiting until {until}. The family who added you can object until then.",
         "claimantDisputed": "Your family objected to your request. The front desk will decide and tell you.",
+        "caregiverHeld": "Someone using another number asked to take over {name}'s profile. The front desk will check it with you before anything changes.",
+        "claimantHeld": "Your request to take over your profile needs a check by the front desk. They will contact you.",
         "dispute": "Object to this request",
         "cancel": "Cancel my request",
         "working": "Please wait",

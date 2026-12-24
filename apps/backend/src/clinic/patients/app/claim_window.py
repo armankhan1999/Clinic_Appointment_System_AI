@@ -2,13 +2,18 @@
 
 A matching claim is `pending` until `completes_at`: the caregiver's links stay as they are and the claimant
 gets nothing of the record. The claimant and every current caregiver are told at once (purpose
-`profile_claim`, urgent, so quiet hours never eat into the window). A caregiver's dispute keeps the claim
-`disputed` until the front desk upholds or rejects it (`claim_review`); the claimant can cancel it.
+`profile_claim`, urgent, so quiet hours never eat into the window, and a security notice, so no channel
+opt-out stops it). A caregiver's dispute keeps the claim `disputed` until the front desk upholds or rejects it
+(`claim_review`); the claimant can cancel it. A claim is `held` for the desk instead when no caregiver's
+notice was taken by a channel by the end of the window (a window nobody heard of gives no right to object),
+when the claimant's earlier claim on the person was disputed or rejected, or when another number claimed the
+person meanwhile (revision 0049).
 
 `ClaimCompletion.complete` moves the person, for the job `profile_claims.complete_due` at the end of the
 window and for the desk's uphold. It re-reads everything at that moment (checklist 4): a person erased,
-merged, moved to another record group or with an owner of their own by now, or a claimant blocked or with a
-profile of their own, cancels the claim instead. Otherwise, in one transaction: the claimant's holder gets
+merged, moved to another record group or with an owner of their own by now, a name or birth date edited
+since the claim matched them (a keyed hash is kept on the claim), or a claimant blocked or with a profile of
+their own, cancels the claim instead. Otherwise, in one transaction: the claimant's holder gets
 a `self` link to the person; each caregiver link ends `revoked` with `can_book` false, keeping
 `can_view_history` and `receives_reminders` only as the claimant chose (a revoked link with `can_book` false
 is one a claim ended, and `reminder_recipients` reads it so); a `name_dob_match` identity verification is
@@ -27,17 +32,18 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import exists, select
 
 from clinic.channels.app.outbound import Notice, Outbound
 from clinic.channels.domain.errors import TemplateRenderFailed
-from clinic.db.models import ClinicSettings, Patient
+from clinic.db.models import ClinicSettings, Notification, Patient
 from clinic.identity.app.staff_auth import Client
 from clinic.patients.app.chain_record import DEFAULT_TIMEZONE
 from clinic.patients.app.family import mirror_holder_contacts
 from clinic.patients.app.family_edits import close_pending
+from clinic.patients.domain.family import name_key
 from clinic.patients.infra.models import AccountHolder, FamilyLink, IdentityVerification, ProfileClaim
-from clinic.shared.crypto import Crypto
+from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.ports import AuditEntry, AuditWriter, ConsentChecker, ConsentGiven
 
@@ -49,14 +55,31 @@ OPENED: Final = "family.profile_claim_opened"
 DISPUTED: Final = "family.profile_claim_disputed"
 CANCELLED: Final = "family.profile_claim_cancelled"
 DECIDED: Final = "family.profile_claim_decided"
-OPEN: Final = ("pending", "disputed")
+HELD: Final = "family.profile_claim_held"
+CONTESTED: Final = "family.profile_claim_contested"
+OPEN: Final = ("pending", "disputed", "held")
+# A caregiver's notice counts as heard once a channel took it and reported no failure. WhatsApp also reports
+# delivered and read; Telegram, SMS and email report no receipt, so sent is as far as they go.
+TAKEN: Final = ("sent", "delivered", "read")
 # Claims completed per tenant and run; the next run, minutes later, takes the rest.
 BATCH: Final = 100
 CLAIM_CLOSED: Final = "The person took over their own profile, so the request was closed."
 UNTIL_FORMAT: Final = "%d %b %Y, %H:%M"
 
-type Stage = Literal["pending", "disputed", "completed", "cancelled", "rejected"]
+type Stage = Literal["pending", "disputed", "held", "completed", "cancelled", "rejected"]
 type Ended = Literal["completed", "cancelled"]
+type HoldReason = Literal["caregivers_not_told", "earlier_dispute", "contested"]
+
+
+def subject_of(full_name: str, date_of_birth: object) -> str:
+    """What a claim's keyed hash covers: the folded name and the ISO birth date."""
+    return f"{name_key(full_name)}|{date_of_birth}"
+
+
+def subject_index(keys: TenantKeys, person: Patient) -> bytes | None:
+    if person.full_name is None or person.date_of_birth is None:
+        return None
+    return keys.blind_index("claim_subject", subject_of(person.full_name, person.date_of_birth)).value
 
 
 async def tenant_zone(uow: UnitOfWork) -> ZoneInfo:
@@ -81,9 +104,11 @@ class ClaimNotices:
 
     async def tell(
         self, uow: UnitOfWork, claim: ProfileClaim, person: Patient, stage: Stage, caregivers: Iterable[UUID]
-    ) -> None:
+    ) -> int:
+        """The number of caregivers whose notice was queued (not skipped)."""
+        queued = 0
         if self._outbound is None or person.full_name is None or claim.completes_at is None:
-            return
+            return queued
         until = claim.completes_at.astimezone(await tenant_zone(uow)).strftime(UNTIL_FORMAT)
         for holder in dict.fromkeys((claim.claimant_id, *caregivers)):
             try:
@@ -95,14 +120,17 @@ class ClaimNotices:
                             account_holder_id=holder,
                             values={"person_name": person.full_name, "stage": stage, "until": until},
                             patient_id=person.id,
-                            urgent=stage == "pending",
+                            urgent=stage in ("pending", "held"),
                             idempotency_key=f"profile_claim:{claim.id}:{stage}:{holder}",
                         ),
                     )
             except TemplateRenderFailed:
                 log.warning("profile_claim_not_rendered", claim_id=str(claim.id), stage=stage)
                 continue
+            if holder != claim.claimant_id and sent.outcome != "skipped":
+                queued += 1
             log.info("profile_claim_notice", stage=stage, outcome=sent.outcome, skip_reason=sent.skip_reason)
+        return queued
 
 
 class ClaimCompletion:
@@ -117,7 +145,7 @@ class ClaimCompletion:
     async def complete_due(self, uow: UnitOfWork, now: datetime) -> int:
         """The job: every pending claim whose window has ended, each as one change. A claim a dispute or a
         cancel holds right now is skipped, and that change finds it no longer pending only if this run
-        committed first."""
+        committed first. A claim no caregiver heard of is held for the desk instead of completed."""
         due = (
             await uow.session.scalars(
                 select(ProfileClaim)
@@ -128,7 +156,10 @@ class ClaimCompletion:
             )
         ).all()
         for claim in due:
-            await self.complete(uow, claim, now)
+            if await self._caregiver_heard(uow, claim):
+                await self.complete(uow, claim, now)
+            else:
+                await self.hold(uow, claim, now, "caregivers_not_told")
         if due:
             log.info("profile_claims_completed", job=JOB_NAME, count=len(due))
         return len(due)
@@ -226,6 +257,39 @@ class ClaimCompletion:
         log.info("profile_claimed", caregiver_links=len(caregivers), consent_recorded=consent_id is not None)
         return "completed"
 
+    async def hold(
+        self,
+        uow: UnitOfWork,
+        claim: ProfileClaim,
+        now: datetime,
+        reason: HoldReason,
+        *,
+        args: dict[str, str] | None = None,
+    ) -> None:
+        """Only the front desk can now uphold or reject the open claim; the claimant and caregivers are
+        told."""
+        if claim.patient_id is None:
+            raise ValueError("a refused claim has no person to hold")
+        person = await uow.session.get(Patient, claim.patient_id)
+        if person is None:
+            raise LookupError("a claim's person is kept by its foreign key")
+        claim.status, claim.hold_reason, claim.version = "held", reason, claim.version + 1
+        self._audit.write(
+            uow.session,
+            AuditEntry(
+                HELD,
+                "profile_claim",
+                str(claim.id),
+                patient_id=person.id,
+                after={"status": "held"},
+                args={"reason": reason, **(args or {})},
+            ),
+        )
+        await uow.session.flush()
+        caregivers = await caregivers_of(uow, person.id)
+        await self._notices.tell(uow, claim, person, "held", [link.account_holder_id for link in caregivers])
+        log.warning("profile_claim_held", reason=reason, at=now.isoformat())
+
     async def close(
         self,
         uow: UnitOfWork,
@@ -287,6 +351,16 @@ class ClaimCompletion:
             return "holder_blocked"
         if person.record_group != claimant.record_group:
             return "record_group_changed"
+        keys = await self._crypto.keys(uow.context)
+        if claim.subject_bidx is not None and (
+            person.full_name is None
+            or person.date_of_birth is None
+            or claim.subject_bidx
+            not in keys.blind_index_candidates(
+                "claim_subject", subject_of(person.full_name, person.date_of_birth)
+            )
+        ):
+            return "details_changed"
         owned = await uow.session.scalar(
             select(FamilyLink.id).where(
                 FamilyLink.relationship == "self",
@@ -295,6 +369,25 @@ class ClaimCompletion:
             )
         )
         return "own_profile_exists" if owned is not None else None
+
+    async def _caregiver_heard(self, uow: UnitOfWork, claim: ProfileClaim) -> bool:
+        """Whether a channel took a caregiver's notice of the claim, a fallback's included; recorded on it."""
+        if claim.caregiver_notice == "delivered":
+            return True
+        heard = await uow.session.scalar(
+            select(
+                exists().where(
+                    Notification.kind == "profile_claim",
+                    Notification.patient_id == claim.patient_id,
+                    Notification.account_holder_id != claim.claimant_id,
+                    Notification.created_at >= claim.created_at,
+                    Notification.status.in_(TAKEN),
+                )
+            )
+        )
+        if heard:
+            claim.caregiver_notice = "delivered"
+        return bool(heard)
 
     async def _consent(
         self, uow: UnitOfWork, claim: ProfileClaim, person: Patient, now: datetime

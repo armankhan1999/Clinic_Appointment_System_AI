@@ -17,7 +17,8 @@ import { languageOf } from "@/lib/text";
 const claimSchema = z.object({
   claim_id: z.string(),
   role: z.enum(["claimant", "caregiver"]),
-  status: z.enum(["pending", "disputed"]),
+  /** `held`: only the front desk can decide it now (D-92, security review). */
+  status: z.enum(["pending", "disputed", "held"]),
   completes_at: z.string(),
   person_id: z.string().nullable(),
   person_name: z.string().nullable(),
@@ -86,9 +87,9 @@ export function ClaimsPanel({ locale, texts, problems, claims }: ClaimsPanelProp
           }).format(new Date(claim.completes_at));
           const name = claim.person_name ?? "";
           const text = {
-            caregiver: claim.status === "pending" ? texts.caregiverPending : texts.caregiverDisputed,
-            claimant: claim.status === "pending" ? texts.claimantPending : texts.claimantDisputed,
-          }[claim.role];
+            caregiver: { pending: texts.caregiverPending, disputed: texts.caregiverDisputed, held: texts.caregiverHeld },
+            claimant: { pending: texts.claimantPending, disputed: texts.claimantDisputed, held: texts.claimantHeld },
+          }[claim.role][claim.status];
           const parts = text.replace("{until}", until).split("{name}");
           const canAct = claim.role === "claimant" || claim.status === "pending";
           return (

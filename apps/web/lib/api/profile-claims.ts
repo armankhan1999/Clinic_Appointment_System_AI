@@ -4,14 +4,15 @@ import { apiRequest, apiRequestWithEtag } from "./staff-client";
 
 /*
  * The front desk's review of profile claims (E06-S06, D-92; backend LLD 7.3 /profile-claims): claims a caregiver
- * disputed during the dispute window, and claims refused after three mismatched attempts.
+ * disputed during the dispute window, claims held for the desk, and claims refused after three mismatched attempts.
  */
 
 export const claimReviewSchema = z.object({
   claim_id: z.string(),
-  /** `dispute`: a caregiver objected; `refused`: three wrong attempts, no person was matched. */
-  kind: z.enum(["dispute", "refused"]),
-  status: z.enum(["disputed", "refused", "completed", "cancelled", "rejected"]),
+  /** `dispute`: a caregiver objected; `held`: only the desk may decide it (see `hold_reason`); `refused`: three
+   * wrong attempts, no person was matched. */
+  kind: z.enum(["dispute", "held", "refused"]),
+  status: z.enum(["disputed", "held", "refused", "completed", "cancelled", "rejected"]),
   person_id: z.string().nullable(),
   person_name: z.string().nullable(),
   claimant_last4: z.string().nullable(),
@@ -19,6 +20,7 @@ export const claimReviewSchema = z.object({
   created_at: z.string(),
   completes_at: z.string().nullable(),
   disputed_at: z.string().nullable(),
+  hold_reason: z.enum(["caregivers_not_told", "earlier_dispute", "contested"]).nullable(),
 });
 export type ClaimReview = z.infer<typeof claimReviewSchema>;
 

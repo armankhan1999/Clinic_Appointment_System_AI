@@ -365,7 +365,7 @@ class ClaimReviewQuery(CursorQuery):
 @dataclass(frozen=True)
 class ClaimReviewOut:
     claim_id: UUID
-    kind: Literal["dispute", "refused"]
+    kind: Literal["dispute", "held", "refused"]
     status: str
     person_id: UUID | None
     person_name: str | None
@@ -374,6 +374,8 @@ class ClaimReviewOut:
     created_at: datetime
     completes_at: datetime | None
     disputed_at: datetime | None
+    # Why a held claim waits for the desk: caregivers_not_told, earlier_dispute or contested.
+    hold_reason: str | None
 
 
 def _claim_out(item: ClaimItem) -> ClaimReviewOut:
@@ -388,6 +390,7 @@ def _claim_out(item: ClaimItem) -> ClaimReviewOut:
         item.created_at,
         item.completes_at,
         item.disputed_at,
+        item.hold_reason,
     )
 
 

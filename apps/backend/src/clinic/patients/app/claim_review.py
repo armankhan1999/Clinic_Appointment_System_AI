@@ -1,7 +1,9 @@
 """The front desk's review of profile claims (E06-S06-AC1, AC2; D-92; backend LLD 7.3 GET /profile-claims,
 POST .../uphold and .../reject).
 
-Two kinds of item wait here: a claim a caregiver disputed during its window, and a claim refused after three
+Three kinds of item wait here: a claim a caregiver disputed during its window; a claim held for the desk
+(revision 0049: no caregiver heard of it by the end of the window, the claimant's earlier claim on the person
+was disputed or rejected, or another number claimed the person meanwhile); and a claim refused after three
 mismatches (it has no person; the desk follows up with the number that tried). A Registration desk or
 Front-desk executive decides against the claim version they read (If-Match). Upholding a dispute completes
 the claim at once, with the same re-checks as the end of the window (`ClaimCompletion`); rejecting it ends the
@@ -18,7 +20,8 @@ from uuid import UUID
 
 import structlog
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from clinic.db.models import Patient
 from clinic.identity.app.access import Reach, StaffPrincipal
@@ -35,12 +38,13 @@ from clinic.shared.tenancy import current_tenant
 
 log = structlog.get_logger(__name__)
 
-type Kind = Literal["dispute", "refused"]
+type Kind = Literal["dispute", "held", "refused"]
+DECIDABLE: Final = ("disputed", "held")
 
 DECIDED_ALREADY: Final = "This claim was already decided."
 CHANGED_MEANWHILE: Final = "This claim was changed meanwhile. Please reload and try again."
 WAITING: Final = or_(
-    ProfileClaim.status == "disputed",
+    ProfileClaim.status.in_(DECIDABLE),
     (ProfileClaim.status == "refused") & ProfileClaim.reviewed_at.is_(None),
 )
 
@@ -57,6 +61,7 @@ class ClaimItem:
     created_at: datetime
     completes_at: datetime | None
     disputed_at: datetime | None
+    hold_reason: str | None
     version: int
 
 
@@ -74,15 +79,17 @@ class ClaimReview:
     ) -> CursorPage[ClaimItem]:
         """Oldest first, by id (the claim's UUIDv7 challenge id, so in the order the claims came)."""
         reach = principal.access.authorize(Permission.PATIENTS_IDENTITY_DECIDE)
-        claimant = aliased(AccountHolder)
-        disputer = aliased(AccountHolder)
+        # Subqueries, not aliases of one table: the tenant filter's criteria do not follow two aliases of
+        # account_holders into one statement.
+        claimant_group = _of_holder(AccountHolder.record_group, ProfileClaim.claimant_id)
         query = (
             select(
-                ProfileClaim, Patient.full_name, claimant.phone_last4, disputer.phone_last4.label("disputer")
+                ProfileClaim,
+                Patient.full_name,
+                _of_holder(AccountHolder.phone_last4, ProfileClaim.claimant_id).label("phone_last4"),
+                _of_holder(AccountHolder.phone_last4, ProfileClaim.disputed_by).label("disputer"),
             )
-            .join(claimant, claimant.id == ProfileClaim.claimant_id)
             .outerjoin(Patient, Patient.id == ProfileClaim.patient_id)
-            .outerjoin(disputer, disputer.id == ProfileClaim.disputed_by)
             .where(WAITING)
             .order_by(ProfileClaim.id)
             .limit(limit + 1)
@@ -92,7 +99,7 @@ class ClaimReview:
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             groups = await reached_groups(uow.session, reach)
             if groups is not None:
-                query = query.where(func.coalesce(Patient.record_group, claimant.record_group).in_(groups))
+                query = query.where(func.coalesce(Patient.record_group, claimant_group).in_(groups))
             rows = (await uow.session.execute(query)).all()
         items = [_item(row.ProfileClaim, row.full_name, row.phone_last4, row.disputer) for row in rows]
         return self._cursors.page(items, limit, [item.claim_id for item in items])
@@ -104,7 +111,7 @@ class ClaimReview:
         reach = principal.access.authorize(Permission.PATIENTS_IDENTITY_DECIDE)
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             claim = await self._locked(uow, reach, claim_id, expected_version)
-            if claim.status != "disputed":
+            if claim.status not in DECIDABLE:
                 raise Conflict(DECIDED_ALREADY, reason="already_decided")
             now = await _now(uow)
             claim.reviewed_by, claim.reviewed_at = principal.user_id, now
@@ -120,7 +127,7 @@ class ClaimReview:
         async with UnitOfWork(self._sessions, current_tenant()) as uow:
             claim = await self._locked(uow, reach, claim_id, expected_version)
             now = await _now(uow)
-            if claim.status == "disputed":
+            if claim.status in DECIDABLE:
                 claim.reviewed_by, claim.reviewed_at, claim.reason = principal.user_id, now, reason
                 await self._completion.close(
                     uow, claim, now, "rejected", "desk_rejected", staff_id=principal.user_id, client=client
@@ -191,10 +198,17 @@ class ClaimReview:
         return _item(claim, name, last4, disputer)
 
 
+def _of_holder[T](
+    column: InstrumentedAttribute[T],
+    holder_id: InstrumentedAttribute[UUID] | InstrumentedAttribute[UUID | None],
+) -> ScalarSelect[T]:
+    return select(column).where(AccountHolder.id == holder_id).scalar_subquery()
+
+
 def _item(claim: ProfileClaim, name: str | None, last4: str | None, disputer: str | None) -> ClaimItem:
     return ClaimItem(
         claim.id,
-        "refused" if claim.patient_id is None else "dispute",
+        "refused" if claim.patient_id is None else "dispute" if claim.hold_reason is None else "held",
         claim.status,
         claim.patient_id,
         name,
@@ -203,6 +217,7 @@ def _item(claim: ProfileClaim, name: str | None, last4: str | None, disputer: st
         claim.created_at,
         claim.completes_at,
         claim.disputed_at,
+        claim.hold_reason,
         claim.version,
     )
 

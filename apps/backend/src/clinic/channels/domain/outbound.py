@@ -144,6 +144,9 @@ CONSENT_FOR: Final[Mapping[Purpose, ConsentPurpose | None]] = {
     # The notice of what the person just agreed to: part of recording that consent, not a use of it.
     "privacy_notice": None,
 }
+# Notices that tell a holder about a change to who controls a record, which they must be able to object to:
+# no channel opt-out stops them (D-92; security review of the claim window).
+SECURITY_PURPOSES: Final[frozenset[Purpose]] = frozenset({"profile_claim"})
 
 _PLACEHOLDER: Final = re.compile(r"\{\{\s*([0-9]{1,2})\s*\}\}")
 

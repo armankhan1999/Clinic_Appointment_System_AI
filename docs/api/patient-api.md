@@ -168,8 +168,10 @@ and in the same transaction a `profile_claim` notice (urgent, so quiet hours nev
 and to every current caregiver. Audited `family.profile_claim_opened`.
 
 When the window ends with no dispute, the job `profile_claims.complete_due` (every 5 minutes) completes the
-claim after checking again that the person, the claimant's number and its record group have not changed (a
-change cancels the claim). In one transaction, the claimant's number gets a `self` link, with the claimant's own
+claim if a channel took at least one caregiver's notice (sent, delivered or read; a `profile_claim` notice
+passes channel opt-outs), else it holds the claim for the front desk (`status: "held"`). It first checks again
+that the person, the claimant's number, its record group and the person's name and date of birth (kept on the
+claim as a keyed hash) have not changed; a change cancels the claim. In one transaction, the claimant's number gets a `self` link, with the claimant's own
 consent to the `consent_text` they agreed to (or a consent review, if the hospital published a newer one
 meanwhile) and an identity verification `name_dob_match`. Every caregiver link ends `revoked` with `can_book`
 false; it keeps `can_view_history` and `receives_reminders` only if the claimant set `share_history` or
@@ -182,17 +184,18 @@ Refusals:
 |---|---|
 | `422 CLAIM_AGE_RESTRICTED` | the date of birth given is under 18 in the hospital's time zone; checked before anything is looked up |
 | `422 VALIDATION_ERROR`, error `claim_not_matched` (pointer `""`) | no single person matches. It never says which detail failed. The attempt is undone, so the same code can be tried again, and it is counted in the audit log |
-| `422 VALIDATION_ERROR`, error `claim_refused` | the third mismatch: the code is used up and the claimant is sent to the front desk |
+| `422 VALIDATION_ERROR`, error `claim_refused` | the third mismatch, or a match on a person another number already claims (that claim then waits for the desk): the code is used up and the claimant is sent to the front desk |
 | `409 CONFLICT`, reason `own_profile_exists` | the number already has its own profile (the desk merges them, E07) |
-| `409 CONFLICT`, reason `claim_pending` | the number, or the person, already has an open claim |
+| `409 CONFLICT`, reason `claim_pending` | the number already has an open claim; checked before anything is matched |
 | `400 OTP_INVALID` / `OTP_EXPIRED` | wrong code, or a code that is used, old, or sent to another number; a replay of a completed claim gets `OTP_EXPIRED` |
 
-A refused claim leaves a review item for the front desk (`GET /api/v1/profile-claims`, staff API), with the
+A claimant whose earlier claim on the person was disputed or rejected gets `status: "held"`: only the front
+desk can decide it. A refused claim leaves a review item for the front desk (`GET /api/v1/profile-claims`, staff API), with the
 number's last four digits and no person.
 
 With the OTP session (rate class P):
 
-- `GET /family/claims` answers `{ claims: [...] }`: the open claims (`pending` or `disputed`) this number made,
+- `GET /family/claims` answers `{ claims: [...] }`: the open claims (`pending`, `disputed` or `held`) this number made,
   with `role: "claimant"` and no person, and those on persons of its family, with `role: "caregiver"`,
   `person_id` and `person_name`. Each has `claim_id`, `status`, `completes_at` and the hospital's `time_zone`.
 - `POST /family/claims/{claim_id}/cancel` answers `204`: the claimant withdraws the claim and the caregivers are

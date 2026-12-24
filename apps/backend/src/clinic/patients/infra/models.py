@@ -435,8 +435,14 @@ class ProfileClaim(MutableRow, Base):
     __table_args__ = (
         *mutable_keys(),
         CheckConstraint(
-            "status IN ('pending', 'disputed', 'completed', 'cancelled', 'rejected', 'refused')",
+            "status IN ('pending', 'disputed', 'held', 'completed', 'cancelled', 'rejected', 'refused')",
             name="status",
+        ),
+        CheckConstraint("caregiver_notice IN ('none', 'queued', 'delivered')", name="caregiver_notice"),
+        CheckConstraint(
+            "(hold_reason IS NULL OR hold_reason IN ('caregivers_not_told', 'earlier_dispute', 'contested')) "
+            "AND (status <> 'held' OR hold_reason IS NOT NULL)",
+            name="hold",
         ),
         CheckConstraint(
             "(status = 'refused') = (patient_id IS NULL) AND (patient_id IS NULL) = (completes_at IS NULL)",
@@ -465,14 +471,14 @@ class ProfileClaim(MutableRow, Base):
             "tenant_id",
             "patient_id",
             unique=True,
-            postgresql_where=text("status IN ('pending', 'disputed')"),
+            postgresql_where=text("status IN ('pending', 'disputed', 'held')"),
         ),
         Index(
             "ux_profile_claims_open_claimant",
             "tenant_id",
             "claimant_id",
             unique=True,
-            postgresql_where=text("status IN ('pending', 'disputed')"),
+            postgresql_where=text("status IN ('pending', 'disputed', 'held')"),
         ),
         Index(
             "ix_profile_claims_due", "tenant_id", "completes_at", postgresql_where=text("status = 'pending'")
@@ -481,7 +487,9 @@ class ProfileClaim(MutableRow, Base):
             "ix_profile_claims_review",
             "tenant_id",
             "id",
-            postgresql_where=text("status = 'disputed' OR (status = 'refused' AND reviewed_at IS NULL)"),
+            postgresql_where=text(
+                "status IN ('disputed', 'held') OR (status = 'refused' AND reviewed_at IS NULL)"
+            ),
         ),
     )
 
@@ -498,6 +506,11 @@ class ProfileClaim(MutableRow, Base):
     reviewed_at: Mapped[datetime | None]
     reason: Mapped[str | None]
     closed_at: Mapped[datetime | None]
+    # Revision 0049: the keyed hash of the matched name and birth date, whether a caregiver heard of the
+    # claim, and why the desk must decide a claim nobody disputed.
+    subject_bidx: Mapped[bytes | None]
+    caregiver_notice: Mapped[str] = mapped_column(server_default=text("'none'"))
+    hold_reason: Mapped[str | None]
 
 
 class AbdmCounter(MutableRow, Base):

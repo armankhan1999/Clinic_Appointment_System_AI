@@ -21,7 +21,7 @@ import phonenumbers
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-type BlindIndexDomain = Literal["phone", "wa_id", "telegram_chat", "email"]
+type BlindIndexDomain = Literal["phone", "wa_id", "telegram_chat", "email", "claim_subject"]
 
 FORMAT_V1: Final = 0x01
 NONCE_BYTES: Final = 12
@@ -135,6 +135,11 @@ def normalise(domain: str, value: str) -> str:
             ):
                 raise ValueError("not an email address in its domain")
             return lowered
+        case "claim_subject":
+            # The caller's own spelling: a folded name and an ISO date (profile claims, revision 0049).
+            if not value or "\x00" in value:
+                raise ValueError("not a claim subject in its domain")
+            return value
         case _:
             raise ValueError("unknown blind index domain")
 

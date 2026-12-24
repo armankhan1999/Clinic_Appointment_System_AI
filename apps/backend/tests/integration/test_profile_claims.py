@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -68,6 +69,39 @@ async def review_queue(clinic: Clinic) -> dict[str, Any]:
     assert answer.status_code == 200, answer.text
     queue: dict[str, Any] = answer.json()
     return queue
+
+
+async def taken(clinic: Clinic) -> None:
+    """A channel took every claim notice. No channel is set up here, so each was skipped; a window nobody in
+    the family heard of never completes by itself."""
+    await clinic.rows(
+        "UPDATE notifications SET status = 'sent', sent_at = now() WHERE kind = 'profile_claim' RETURNING id"
+    )
+
+
+def answer_of(answer: httpx.Response) -> tuple[int, str]:
+    payload = answer.json()
+    errors = payload.get("errors") or [{"code": payload.get("code", answer.text)}]
+    return answer.status_code, str(errors[0]["code"])
+
+
+async def try_claim(
+    clinic: Clinic, phone: httpx.AsyncClient, number: str, name: str, born: str
+) -> tuple[str, dict[str, object], httpx.Response]:
+    """A new code to `number` and one attempt with these details: the claim id, the body and the answer."""
+    started = await outside(phone.post(CLAIMS, json={"phone": number}))
+    assert started.status_code == 201, started.text
+    claim = str(started.json()["challenge"]["challenge_id"])
+    body: dict[str, object] = {"phone": number, "code": clinic.sender.last_code()}
+    body |= {"notice_version_id": clinic.notices["consent_text"], "full_name": name, "date_of_birth": born}
+    return claim, body, await outside(phone.post(f"{CLAIMS}/{claim}/verify", json=body))
+
+
+async def claim_row(clinic: Clinic, claim: str) -> tuple[Any, ...]:
+    [row] = await clinic.rows(
+        "SELECT status, hold_reason, caregiver_notice FROM profile_claims WHERE id = :id", id=claim
+    )
+    return tuple(row)
 
 
 async def links_of(clinic: Clinic, person_id: object) -> list[tuple[Any, ...]]:
@@ -184,6 +218,7 @@ async def test_a_claim_waits_out_its_window_and_wrong_details_say_nothing(
     assert ends - datetime.now(ends.tzinfo) > timedelta(hours=47)
     assert await complete_due(clinic, session_factory, ends - timedelta(minutes=1)) == 0
     assert await links_of(clinic, rohan.id) == [("child", "active", True, True, False)]
+    await taken(clinic)
     assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 1
     assert await links_of(clinic, rohan.id) == [
         ("child", "revoked", False, True, False),
@@ -354,14 +389,13 @@ async def test_claim_attempts_take_turns_and_blocked_or_other_group_claims_fail(
             "UPDATE patients SET record_group = 'default' WHERE id = :id RETURNING id", id=kamla["person_id"]
         )
 
-        # The right details open the claim; a second claim of the same person waits for it to end.
+        # The right details open the claim.
         assert (await verify(claim, body))[0] == 200
-        second, other = await start(fictional_phone())
-        assert await verify(second, other) == (409, "CONFLICT")
 
     # The caregiver's waiting date-of-birth request stays open until the claim completes.
     [request] = await clinic.rows("SELECT status FROM patient_change_requests WHERE id = :id", id=waiting)
     assert request.status == "pending"
+    await taken(clinic)
     assert (
         await complete_due(clinic, session_factory, await window_end(clinic, claim) + timedelta(seconds=1))
         == 1
@@ -377,3 +411,138 @@ async def test_claim_attempts_take_turns_and_blocked_or_other_group_claims_fail(
         "WHERE action = 'family.profile_claimed' AND result = 'OK'"
     )
     assert f'"closed_change_requests": ["{waiting}"]' in claimed.args
+
+
+async def test_a_window_no_caregiver_heard_of_waits_for_the_desk(
+    clinic: Clinic, session_factory: Factory
+) -> None:
+    """Security review 1: every caregiver notice was skipped, so nobody could object in the window. The job
+    holds the claim for the desk instead of completing it; the desk can still uphold it."""
+    _, _, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    async with clinic.another_phone() as phone:
+        claim, _, opened = await try_claim(
+            clinic, phone, fictional_phone(), "Kamla Devi", kamla["date_of_birth"]
+        )
+    assert (opened.status_code, opened.json()["status"]) == (200, "pending")
+    assert await claim_row(clinic, claim) == ("pending", None, "none")
+
+    ends = await window_end(clinic, claim)
+    assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 1
+    assert await claim_row(clinic, claim) == ("held", "caregivers_not_told", "none")
+    assert await links_of(clinic, kamla["person_id"]) == [("parent", "active", True, True, False)]
+
+    desk = await login(clinic.desk, "desk")
+    queue = await review_queue(clinic)
+    [item] = queue["items"]
+    assert (item["claim_id"], item["kind"], item["hold_reason"]) == (claim, "held", "caregivers_not_told")
+    upheld = await outside(
+        clinic.desk.post(f"{REVIEW}/{claim}/uphold", headers={**desk, "If-Match": queue["etags"][claim]})
+    )
+    assert (upheld.status_code, upheld.json()["status"]) == (200, "completed")
+    assert ("parent", "revoked", False, False, False) in await links_of(clinic, kamla["person_id"])
+
+
+async def test_a_name_edited_during_the_window_cancels_the_claim(
+    clinic: Clinic, session_factory: Factory
+) -> None:
+    """Security review 2: the claim keeps a keyed hash of the name and birth date it matched; a desk edit of
+    either during the window cancels it at the end instead of moving the person."""
+    _, _, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    async with clinic.another_phone() as phone:
+        claim, _, opened = await try_claim(
+            clinic, phone, fictional_phone(), "Kamla Devi", kamla["date_of_birth"]
+        )
+    assert opened.status_code == 200, opened.text
+    [stored] = await clinic.rows("SELECT subject_bidx FROM profile_claims WHERE id = :id", id=claim)
+    assert stored.subject_bidx is not None
+    assert b"Kamla" not in bytes(stored.subject_bidx)
+    await taken(clinic)
+    await clinic.rows(
+        "UPDATE patients SET full_name = 'Kamla Devi Sharma' WHERE id = :id RETURNING id",
+        id=kamla["person_id"],
+    )
+
+    ends = await window_end(clinic, claim)
+    assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 1
+    assert (await claim_row(clinic, claim))[0] == "cancelled"
+    assert await links_of(clinic, kamla["person_id"]) == [("parent", "active", True, True, False)]
+    [cancelled] = await clinic.rows(
+        "SELECT args_json::text AS args FROM audit_log "
+        "WHERE action = 'family.profile_claim_cancelled' AND entity_id = :id",
+        id=claim,
+    )
+    assert '"reason": "details_changed"' in cancelled.args
+
+
+async def test_a_claim_answer_says_nothing_of_another_numbers_claim(
+    clinic: Clinic, session_factory: Factory
+) -> None:
+    """Security review 3: the claimant's own open claim is refused before anything is matched, and a match on
+    a person another number already claims answers like the third mismatch, uses the code up, commits its
+    audit entry and holds the first claim for the desk."""
+    _, _, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    first = fictional_phone()
+    async with clinic.another_phone() as phone:
+        claim, _, opened = await try_claim(clinic, phone, first, "Kamla Devi", kamla["date_of_birth"])
+        assert opened.status_code == 200, opened.text
+
+        # The same number again, with details that match nobody: its own claim answers, nothing is read.
+        again, _, answer = await try_claim(clinic, phone, first, "Nobody Known", kamla["date_of_birth"])
+        assert answer_of(answer) == (409, "CONFLICT")
+        [challenge] = await clinic.rows("SELECT consumed_at FROM otp_challenges WHERE id = :id", id=again)
+        assert challenge.consumed_at is None
+
+        # Another number with the right details: the generic refusal, and the code is used up.
+        second, body, answer = await try_claim(
+            clinic, phone, fictional_phone(), "Kamla Devi", kamla["date_of_birth"]
+        )
+        assert answer_of(answer) == (422, "claim_refused")
+        retry = await outside(phone.post(f"{CLAIMS}/{second}/verify", json=body))
+        assert answer_of(retry) == (400, "OTP_EXPIRED")
+
+    assert await claim_row(clinic, claim) == ("held", "contested", "none")
+    contested = await clinic.rows(
+        "SELECT result FROM audit_log WHERE action = 'family.profile_claim_contested' AND entity_id = :id",
+        id=claim,
+    )
+    assert [row.result for row in contested] == ["CLAIM_REFUSED"]
+    await taken(clinic)
+    ends = await window_end(clinic, claim)
+    assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 0
+
+
+async def test_a_claim_after_a_rejected_one_waits_for_the_desk(
+    clinic: Clinic, session_factory: Factory
+) -> None:
+    """Security review 4: once the family disputed a number's claim on a person and the desk rejected it, that
+    number's next claim on the person opens held and never completes by itself."""
+    csrf, _, members = await family_of_three(clinic, fictional_phone())
+    kamla = members["Kamla Devi"]
+    claimant = fictional_phone()
+    async with clinic.another_phone() as phone:
+        claim, _, opened = await try_claim(clinic, phone, claimant, "Kamla Devi", kamla["date_of_birth"])
+        assert opened.status_code == 200, opened.text
+        disputed = await outside(clinic.phone.post(f"{CLAIMS}/{claim}/dispute", headers=csrf))
+        assert disputed.status_code == 200, disputed.text
+        desk = await login(clinic.desk, "desk")
+        queue = await review_queue(clinic)
+        rejected = await outside(
+            clinic.desk.post(
+                f"{REVIEW}/{claim}/reject",
+                json={"reason": "The family did not agree."},
+                headers={**desk, "If-Match": queue["etags"][claim]},
+            )
+        )
+        assert rejected.status_code == 200, rejected.text
+
+        again, _, reopened = await try_claim(clinic, phone, claimant, "Kamla Devi", kamla["date_of_birth"])
+        assert (reopened.status_code, reopened.json()["status"]) == (200, "held")
+
+    assert (await claim_row(clinic, again))[:2] == ("held", "earlier_dispute")
+    await taken(clinic)
+    ends = await window_end(clinic, again)
+    assert await complete_due(clinic, session_factory, ends + timedelta(seconds=1)) == 0
+    assert await links_of(clinic, kamla["person_id"]) == [("parent", "active", True, True, False)]

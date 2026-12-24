@@ -18,6 +18,12 @@ import { Textarea } from "@slotsense/ui/textarea";
 
 const REASON_MAX = 300; // RejectBody in clinic/patients/api/staff.py
 
+const HELD_BECAUSE: Record<NonNullable<ClaimReview["hold_reason"]>, string> = {
+  caregivers_not_told: "No message about this claim reached the family, so they could not object.",
+  earlier_dispute: "The family objected to an earlier claim from this number.",
+  contested: "Another number also claimed this profile with the same name and date of birth.",
+};
+
 /**
  * Profile claims for the front desk (E06-S06, D-92; frontend LLD /patients/profile-claims): a claim a caregiver
  * objected to waits here until the desk upholds or rejects it, and a claim refused after three wrong attempts waits
@@ -42,7 +48,7 @@ export function ProfileClaims() {
       ) : page.isError ? (
         <ErrorState what="the claims to review" error={page.error} onRetry={() => page.refetch()} />
       ) : page.data.items.length === 0 ? (
-        <EmptyState icon={UserCheck} title="Nothing to review" description="Disputed and refused profile claims appear here." />
+        <EmptyState icon={UserCheck} title="Nothing to review" description="Disputed, held and refused profile claims appear here." />
       ) : (
         <div className="space-y-4">
           <ul className="space-y-3">
@@ -72,7 +78,8 @@ function ClaimRow({ item, etag }: { item: ClaimReview; etag: string | undefined 
   const queryClient = useQueryClient();
   const notify = useToast();
   const id = useId();
-  const disputed = item.kind === "dispute";
+  // A disputed or held claim is decided by Uphold or Reject; a refused one is only marked as reviewed.
+  const disputed = item.kind !== "refused";
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonProblem, setReasonProblem] = useState<string | null>(null);
@@ -85,6 +92,7 @@ function ClaimRow({ item, etag }: { item: ClaimReview; etag: string | undefined 
         rejected: `The claim on ${data.person_name ?? "the patient"} was rejected`,
         refused: "Marked as reviewed",
         disputed: "Saved",
+        held: "Saved",
       }[data.status];
       notify({ tone: "success", title });
       void queryClient.invalidateQueries({ queryKey: queryKeys.profileClaimsAll });
@@ -129,15 +137,17 @@ function ClaimRow({ item, etag }: { item: ClaimReview; etag: string | undefined 
         </div>
         <p className="flex items-center gap-1.5 text-body-sm font-medium">
           <ShieldAlert aria-hidden className="size-4" />
-          {disputed ? "The family objected" : "Refused after 3 wrong attempts"}
+          {item.kind === "dispute" ? "The family objected" : item.kind === "held" ? "Needs a check" : "Refused after 3 wrong attempts"}
         </p>
       </div>
       <p className="text-body-sm">
-        {disputed
+        {item.kind === "dispute"
           ? `The family on the number ending ${item.disputed_by_last4 ?? "(not recorded)"} objected${
               item.disputed_at ? ` ${formatUtcTimestamp(item.disputed_at)}` : ""
             }. Uphold moves the profile to the claimant's number now; Reject keeps it with the family.`
-          : "The name or date of birth did not match three times. Call the number or wait for the person to come in with an ID, then note what you did."}
+          : item.kind === "held"
+            ? `${item.hold_reason ? HELD_BECAUSE[item.hold_reason] : "This claim needs a check."} Talk to the family and check an ID: Uphold moves the profile to the claimant's number now; Reject keeps it with the family.`
+            : "The name or date of birth did not match three times. Call the number or wait for the person to come in with an ID, then note what you did."}
       </p>
       {rejecting ? (
         <Field data-invalid={reasonProblem ? true : undefined}>
