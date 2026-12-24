@@ -2,7 +2,8 @@
 one item per gap, retries a report that is down hourly six times and then leaves the day Not reconciled; a
 gap closes with an owner and a note, audited as `recon.resolve` (E19-S08-AC1 to AC4). A day left Not
 reconciled is mailed to the staff who manage the account's reconciliation, and to nobody else; a refused token
-refresh, to who may connect the account again (E19-S01-AC4)."""
+refresh, to who may connect the account again (E19-S01-AC4). A failed mail never undoes a token rotation the
+provider already made."""
 
 import os
 import uuid
@@ -18,6 +19,7 @@ from clinic.compliance.infra.audit_log import SqlAuditWriter
 from clinic.db.models import Appointment, AuditLog, StaffUser
 from clinic.identity.app.access import Access, RoleGrant
 from clinic.identity.infra.models import Membership, Role, RolePermission
+from clinic.payments.app.common import ACCESS_TOKEN, REFRESH_TOKEN, WEBHOOK_SECRET
 from clinic.payments.app.finance_notice import FinanceNotice
 from clinic.payments.app.gateway_accounts import GatewayAccounts, OauthStates
 from clinic.payments.app.ports import (
@@ -72,6 +74,21 @@ class RefusingGateway(Gateway):
     async def refresh(self, refresh_token: SecretStr) -> GatewayTokens:
         self._reach("refresh")
         raise GatewayCallFailed("invalid_grant", rejected=True)
+
+
+class HalfRefusingGateway(Gateway):
+    """Rotates the tokens of every account but the one whose refresh token the merchant revoked."""
+
+    async def refresh(self, refresh_token: SecretStr) -> GatewayTokens:
+        if refresh_token.get_secret_value() == "revoked-refresh":
+            self._reach("refresh")
+            raise GatewayCallFailed("invalid_grant", rejected=True)
+        return await super().refresh(refresh_token)
+
+
+class BrokenMail:
+    async def send(self, mail: Mail) -> None:
+        raise RuntimeError("the mail server failed mid-send")
 
 
 class Mailbox:
@@ -235,6 +252,62 @@ async def test_a_refused_token_refresh_marks_the_account_and_mails_who_can_conne
     assert [(mail.to, mail.subject) for mail in mailbox.mails] == [
         ("fin-hospital@hospital.example", "Payment gateway needs to be connected again")
     ]
+
+
+async def test_a_mail_that_fails_after_a_rotation_keeps_the_new_tokens(session_factory: Factory) -> None:
+    desk = await open_desk(session_factory)
+    await _finance_managers(session_factory, desk, "payments.gateways.manage")
+    desk.runner.gateway = HalfRefusingGateway()
+    other = uuid.uuid7()
+    keys = await desk.runner.crypto.keys(current_tenant())
+    access = keys.seal(ACCESS_TOKEN, other, "other-access")
+    async with session_factory() as session:
+        session.add(
+            PaymentGatewayAccount(
+                id=other,
+                provider="razorpay",
+                merchant_account_id="acc_other_test",
+                access_token_ct=access.ciphertext,
+                refresh_token_ct=keys.seal(REFRESH_TOKEN, other, "revoked-refresh").ciphertext,
+                webhook_secret_ct=keys.seal(WEBHOOK_SECRET, other, "other-secret").ciphertext,
+                enc_key_version=access.key_version,
+                access_expires_at=datetime.now(UTC) + timedelta(days=10),
+                status="active",
+            )
+        )
+        await session.commit()
+        before = await session.scalar(
+            select(PaymentGatewayAccount.refresh_token_ct).where(PaymentGatewayAccount.id == desk.account_id)
+        )
+    accounts = GatewayAccounts(
+        session_factory,
+        desk.runner,
+        _entitlements(),
+        SqlAuditWriter(AUDIT_KEY),
+        OauthStates(os.urandom(32)),
+        platform_schema="unused",
+        redirect_uri=None,
+        step_up_max_age=timedelta(minutes=5),
+        notice=FinanceNotice(BrokenMail()),
+    )
+
+    with pytest.raises(RuntimeError):
+        async with UnitOfWork(session_factory, current_tenant()) as job:
+            await accounts.refresh_due(job, datetime.now(UTC))
+
+    async with session_factory() as session:
+        active = await session.execute(
+            select(PaymentGatewayAccount.id, PaymentGatewayAccount.refresh_token_ct).where(
+                PaymentGatewayAccount.status == "active"
+            )
+        )
+        rows = {row.id: row.refresh_token_ct for row in active}
+        refused = await session.scalar(
+            select(PaymentGatewayAccount.status).where(PaymentGatewayAccount.id == other)
+        )
+    assert set(rows) == {desk.account_id}  # the rotated account is still active
+    assert rows[desk.account_id] != before  # and holds the provider's new refresh token
+    assert refused == "error"
 
 
 async def _finance_managers(sessions: Factory, desk: Desk, permission: str = "reconciliation.manage") -> None:

@@ -10,6 +10,7 @@ and the error lines `payments_reconciliation_not_reconciled` and `payments_gatew
 SlotSense operations are alerted on.
 """
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
@@ -29,6 +30,8 @@ from clinic.shared.mail import Mail, MailSender, MailUnavailableError
 log = structlog.get_logger(__name__)
 
 MAX_RECIPIENTS: Final = 50
+# One notice's mails together, so a slow mail server never holds a job run for long (each mail has 5 s).
+SEND_DEADLINE_S: Final = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,13 +75,19 @@ class FinanceNotice:
         )
 
     async def send(self, notice: PendingNotice) -> None:
+        """Every recipient's mail within SEND_DEADLINE_S; a mail that fails or is left out is logged, never
+        raised, because the notice follows a record that is already committed."""
         sent = 0
-        for to in notice.recipients:
-            try:
-                await self._mail.send(Mail(to=to, subject=notice.subject, text=notice.text))
-                sent += 1
-            except MailUnavailableError:
-                log.warning("payments_finance_notice_failed", subject=notice.subject)
+        try:
+            async with asyncio.timeout(SEND_DEADLINE_S):
+                for to in notice.recipients:
+                    try:
+                        await self._mail.send(Mail(to=to, subject=notice.subject, text=notice.text))
+                        sent += 1
+                    except MailUnavailableError:
+                        log.warning("payments_finance_notice_failed", subject=notice.subject)
+        except TimeoutError:
+            log.warning("payments_finance_notice_failed", subject=notice.subject, reason="deadline")
         total = len(notice.recipients)
         log.info("payments_finance_notice_mailed", subject=notice.subject, sent=sent, recipients=total)
 

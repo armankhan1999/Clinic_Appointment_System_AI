@@ -50,7 +50,7 @@ from clinic.payments.app.common import (
     actor_of,
     require_fresh_sign_in,
 )
-from clinic.payments.app.finance_notice import FinanceNotice
+from clinic.payments.app.finance_notice import FinanceNotice, PendingNotice
 from clinic.payments.app.ports import GatewayCallFailed, GatewayCapabilities, GatewayTokens
 from clinic.payments.domain.errors import GatewayNotConnected, PaymentUnavailable
 from clinic.payments.infra.models import Payment, PaymentGatewayAccount, PaymentIntent, Refund
@@ -260,7 +260,11 @@ class GatewayAccounts:
         return view
 
     async def refresh_due(self, uow: UnitOfWork, now: datetime) -> int:
-        """The daily `gateway_tokens.refresh` run of one tenant: how many accounts were refreshed."""
+        """The daily `gateway_tokens.refresh` run of one tenant: how many accounts were refreshed.
+
+        Each account's rotated tokens commit in their own transaction right after the provider's answer: the
+        provider has retired the old refresh token by then, so nothing later in the run may roll them back.
+        Notices are mailed only once every account is written."""
         rows = list(
             await uow.session.scalars(
                 select(PaymentGatewayAccount).where(
@@ -271,6 +275,7 @@ class GatewayAccounts:
             )
         )
         refreshed = 0
+        notices: list[PendingNotice] = []
         keys = await self._runner.crypto.keys(uow.context) if rows else None
         for row in rows:
             if keys is None or row.refresh_token_ct is None:
@@ -297,32 +302,37 @@ class GatewayAccounts:
                         .values(status="error", version=row.version + 1)
                         .returning(PaymentGatewayAccount.id)
                     )
-                    notice = None
                     if self._notice is not None and marked.first() is not None:
-                        notice = await self._notice.refresh_failed(own.session, row.branch_id)
+                        notices.append(await self._notice.refresh_failed(own.session, row.branch_id))
                 # The alarm on this event pages SlotSense operations; bookings take the hospital's fallback.
                 log.error("payments_gateway_refresh_failed", gateway_account_id=str(row.id))
-                if self._notice is not None and notice is not None:
-                    await self._notice.send(notice)
                 continue
-            changed = await uow.session.execute(
-                update(PaymentGatewayAccount)
-                .where(PaymentGatewayAccount.id == row.id, PaymentGatewayAccount.version == row.version)
-                .values(
-                    access_token_ct=keys.seal(
-                        ACCESS_TOKEN, row.id, tokens.access_token.get_secret_value()
-                    ).ciphertext,
-                    refresh_token_ct=keys.seal(
-                        REFRESH_TOKEN, row.id, tokens.refresh_token.get_secret_value()
-                    ).ciphertext,
-                    access_expires_at=tokens.access_expires_at,
-                    refresh_expires_at=tokens.refresh_expires_at,
-                    last_verified_at=now,
-                    version=row.version + 1,
+            async with uow.separate() as own:
+                changed = await own.session.execute(
+                    update(PaymentGatewayAccount)
+                    .where(PaymentGatewayAccount.id == row.id, PaymentGatewayAccount.version == row.version)
+                    .values(
+                        access_token_ct=keys.seal(
+                            ACCESS_TOKEN, row.id, tokens.access_token.get_secret_value()
+                        ).ciphertext,
+                        refresh_token_ct=keys.seal(
+                            REFRESH_TOKEN, row.id, tokens.refresh_token.get_secret_value()
+                        ).ciphertext,
+                        access_expires_at=tokens.access_expires_at,
+                        refresh_expires_at=tokens.refresh_expires_at,
+                        last_verified_at=now,
+                        version=row.version + 1,
+                    )
+                    .returning(PaymentGatewayAccount.id)
                 )
-                .returning(PaymentGatewayAccount.id)
-            )
-            refreshed += 1 if changed.first() else 0
+                stored = changed.first() is not None
+            if stored:
+                refreshed += 1
+            else:  # changed meanwhile (a disconnect or reconnect); these were the provider's only copy
+                log.error("payments_gateway_refresh_not_stored", gateway_account_id=str(row.id))
+        if self._notice is not None:
+            for notice in notices:
+                await self._notice.send(notice)
         return refreshed
 
     async def retire_webhook_secrets(self, uow: UnitOfWork, now: datetime) -> int:
