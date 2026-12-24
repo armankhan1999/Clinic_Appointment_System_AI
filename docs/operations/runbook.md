@@ -229,6 +229,10 @@ tenant schema for 30 days of handoff context (HLD RET-AI).
     from platform.plan_features pf join platform.plans p on p.id = pf.plan_id
    where p.code = 'hospital_chain' and p.status = 'active';
   ```
+- Patient app address of the dev hospital: `ranchi.localhost` (kind `patient_web`, status `active`, added on
+  24 Dec 2026 as `clinic_migrator`), so the patient app opens at `http://ranchi.localhost:3400/en`
+  (apps/patient/README.md). Remove it with
+  `delete from platform.tenant_domains where host = 'ranchi.localhost';`.
 
 ## Tests and evaluation
 
