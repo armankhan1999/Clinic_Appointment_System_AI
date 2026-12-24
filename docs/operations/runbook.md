@@ -214,6 +214,21 @@ tenant schema for 30 days of handoff context (HLD RET-AI).
 - Role settings (`log_statement`, timeouts) apply to new connections only: after changing them, restart the
   API and the bot so pooled connections are replaced.
 - Demo data: `uv run python scripts/seed.py --target dev` (idempotent; refuses `ENV=production`).
+- Plan of the dev hospital (tenant 1). Revision p009 gives it the Clinic plan; on 24 Dec 2026 the dev database
+  moved it to Hospital chain, so every Phase 2 screen can be tested (owner's choice). Until the operations
+  console changes plans, change it as `clinic_migrator` (the table owner) in one transaction. Rows are never
+  deleted (the `guard_tenant_entitlement` trigger refuses): the current plan rows end and the new plan's rows
+  start. Revert by running the same with `clinic` as the plan. Check that the counts match the plan's
+  `plan_features` before committing:
+
+  ```sql
+  update platform.tenant_entitlements set effective_to = now()
+   where tenant_id = '00000000-0000-7000-8000-000000000001' and source = 'plan' and effective_to is null;
+  insert into platform.tenant_entitlements (tenant_id, feature_id, source, enabled, limit_value)
+  select '00000000-0000-7000-8000-000000000001', pf.feature_id, 'plan', pf.enabled, pf.limit_value
+    from platform.plan_features pf join platform.plans p on p.id = pf.plan_id
+   where p.code = 'hospital_chain' and p.status = 'active';
+  ```
 
 ## Tests and evaluation
 
