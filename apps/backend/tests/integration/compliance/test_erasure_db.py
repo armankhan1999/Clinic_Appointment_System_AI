@@ -5,6 +5,7 @@ is left untouched, another tenant's ids reach nothing, and append-only rows chan
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from clinic.compliance.app.erasure_db import ERASED_NAME, RowsErased, Subject, erase_rows, identifiers_left
 from clinic.config import Settings
 from clinic.shared.db import DbRouter, UnitOfWork
-from clinic.shared.tenancy import TENANT_1_ID
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
 
 from ..test_identity_tables import add_tenant_b
 from ..test_outbox_relay import context
@@ -128,6 +129,53 @@ async def _seed(
     return {"person": person, "holder": holder, "chat": chat, "call": call}
 
 
+VISIT = (
+    "insert into appointments (tenant_id, patient_id, doctor_id, branch_id, start_time, end_time, source, "
+    "status, hold_expires_at, booked_by_account_holder_id) values (:t, :p, :d, :b, "
+    "now() + make_interval(days => :days), now() + make_interval(days => :days, mins => 15), 'staff', "
+    ":status, case when :status = 'pending_payment' then now() + interval '10 minutes' end, :booker) "
+    "returning id"
+)
+
+
+async def _visits(
+    conn: AsyncConnection,
+    tenant: uuid.UUID,
+    person: uuid.UUID,
+    plan: Sequence[tuple[str, int, uuid.UUID | None]],
+) -> list[uuid.UUID]:
+    """One visit per (status, days from now, booking holder), with a doctor of its own."""
+    doctor = await conn.scalar(
+        text(
+            "insert into doctors (tenant_id, name, specialty) values (:t, 'Dr. Erasure', 'GP') returning id"
+        ),
+        {"t": tenant},
+    )
+    made = []
+    for status, days, booker in plan:
+        made.append(
+            await conn.scalar(
+                text(VISIT),
+                {
+                    "t": tenant,
+                    "p": person,
+                    "d": doctor,
+                    "b": TENANT_1_MAIN_BRANCH_ID,
+                    "days": days,
+                    "status": status,
+                    "booker": booker,
+                },
+            )
+        )
+    return made
+
+
+async def _statuses(conn: AsyncConnection, ids: list[uuid.UUID]) -> list[str]:
+    rows = await conn.execute(text("select id, status from appointments where id = any(:ids)"), {"ids": ids})
+    found: dict[uuid.UUID, str] = {row.id: row.status for row in rows}
+    return [found[i] for i in ids]
+
+
 async def _erase(router: DbRouter, tenant: uuid.UUID, subject: Subject, staff: uuid.UUID) -> RowsErased:
     async with UnitOfWork(router, context(tenant)) as uow:
         return await erase_rows(uow.session, uuid.uuid7(), subject, staff, datetime.now(UTC))
@@ -135,7 +183,9 @@ async def _erase(router: DbRouter, tenant: uuid.UUID, subject: Subject, staff: u
 
 async def _left(router: DbRouter, tenant: uuid.UUID, subject: Subject, *, retained: bool) -> dict[str, int]:
     async with UnitOfWork(router, context(tenant)) as uow:
-        found = await identifiers_left(uow.session, subject, identity_retained=retained)
+        found = await identifiers_left(
+            uow.session, subject, identity_retained=retained, now=datetime.now(UTC)
+        )
     return {name: count for name, count in found.items() if count}
 
 
@@ -243,6 +293,29 @@ async def test_ac3_a_held_subject_is_left_untouched(
     assert after == before
 
 
+async def test_ac1_every_visit_still_holding_a_slot_is_cancelled(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    """Awaiting payment, awaiting the HIS, booked and pay at the counter: all four are live and all go; a past
+    visit stays as it was."""
+    schema = settings.db_test_schema
+    live = ["pending_payment", "pending_his", "booked", "booked_pay_at_counter"]
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500007", staff)
+        plan = [(status, 3 + n, None) for n, status in enumerate(live)] + [("booked", -3, None)]
+        visits = await _visits(conn, TENANT_1_ID, seeded["person"], plan)
+    subject = Subject(seeded["person"], None)
+    assert (await _left(maintenance, TENANT_1_ID, subject, retained=False))["future_visits"] == 4
+
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert erased.counts["appointments_cancelled"] == 4
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        assert await _statuses(conn, visits) == ["cancelled"] * 4 + ["booked"]
+
+
 async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
 ) -> None:
@@ -261,12 +334,15 @@ async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
             {"t": TENANT_1_ID, "holder": seeded["holder"], "person": other},
         )
         hold = await _hold(conn, TENANT_1_ID, other)
+        plan = [("booked", 3, seeded["holder"]), ("pending_payment", 4, None)]
+        by_holder, own = await _visits(conn, TENANT_1_ID, seeded["person"], plan)
     subject = Subject(seeded["person"], None)
 
     erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
 
     assert erased.held_by == ()  # A is not held; only what A shares with B is
-    assert erased.kept_for_holds == {"conversations": 1, "messages": 2, "family_links": 1}
+    assert erased.kept_for_holds == {"conversations": 1, "messages": 2, "family_links": 1, "appointments": 1}
+    assert erased.counts["appointments_cancelled"] == 1
     assert erased.counts.get("messages", 0) == 0
     assert erased.counts["person_identifiers"] == 2
     assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
@@ -276,7 +352,8 @@ async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
             {"c": seeded["chat"]},
         )
         still_held = await conn.scalar(text("select status from legal_holds where id = :id"), {"id": hold})
-    assert (kept, still_held) == (2, "active")
+        statuses = await _statuses(conn, [by_holder, own])
+    assert (kept, still_held, statuses) == (2, "active", ["booked", "cancelled"])
 
 
 async def test_append_only_rows_change_only_through_the_function_and_the_maintenance_role(

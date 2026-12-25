@@ -6,6 +6,8 @@ transaction, child rows first: rows that only serve the person are deleted, rows
 kept with their personal columns cleared, and evidence (audit, consent ledger, rights requests, legal holds,
 identity checks, merge decisions) is kept unchanged. Append-only rows go through revision 0058's
 `erase_append_only`. A consent still given gets a withdrawn row, the ledger's minimal proof that it ended.
+Every future visit still holding a slot (awaiting payment or the HIS, booked, pay at the counter) is
+cancelled, and `identifiers_left` checks that none remains.
 
 Retained by legal duty, never deleted here: clinical records (RC-CLIN: documents, prescriptions, reports,
 teleconsults, journeys), financial and claim records (RC-FIN: payments, estimates, insurance cases) and the
@@ -18,11 +20,11 @@ caches are other steps (E02-S07).
 
 The step refuses to touch a subject that an active legal hold covers (AC3): it returns the covering hold ids
 and changes nothing. A row of the subject's that also names another party a hold covers (a held holder's
-conversation with the subject, their family link) is left out of the cascade and counted in
-`kept_for_holds` for the certificate. It takes the tenant's hold lock shared first, so a hold being placed
-either is seen or waits for this transaction. It runs as the maintenance role under the tenant's context,
-so FORCE row-level security keeps every statement inside the tenant, whatever ids it is given (AC7).
-Rerunning it changes nothing more; `identifiers_left` is its verification.
+conversation with the subject, their family link, a visit they booked) is left out of the cascade and
+counted in `kept_for_holds` for the certificate. It takes the tenant's hold lock shared first, so a hold
+being placed either is seen or waits for this transaction. It runs as the maintenance role under the
+tenant's context, so FORCE row-level security keeps every statement inside the tenant, whatever ids it is
+given (AC7). Rerunning it changes nothing more; `identifiers_left` is its verification.
 """
 
 from collections.abc import Mapping, Sequence
@@ -72,6 +74,7 @@ from clinic.patients.infra.models import (
     ScanShareToken,
 )
 from clinic.payments.app.ending import end_open_intents
+from clinic.scheduling.infra.availability_repo import SLOT_HOLDING
 from clinic.scheduling.infra.models import NoShowScore, WaitlistEntry
 from clinic.shared.tenancy import current_tenant
 
@@ -282,8 +285,8 @@ async def erase_rows(
         delete(WaitlistEntry).where(scope.rows(WaitlistEntry)),
     )
     if p is not None:
-        await _cancel_future_visits(session, p, now, counts)
         booker_free = _not_in(Appointment.booked_by_account_holder_id, held.holders)
+        await _cancel_future_visits(session, p, now, counts, booker_free)
         await run(
             "appointments",
             update(Appointment)
@@ -460,7 +463,7 @@ async def erase_rows(
 
 
 async def identifiers_left(
-    session: AsyncSession, subject: Subject, *, identity_retained: bool
+    session: AsyncSession, subject: Subject, *, identity_retained: bool, now: datetime
 ) -> dict[str, int]:
     """Per table, the rows that still carry one of the subject's identifiers (the step's verification): every
     count is 0 after `erase_rows`, apart from what the retained records keep."""
@@ -542,6 +545,7 @@ async def identifiers_left(
             "appointments": select(Appointment.id).where(
                 Appointment.patient_id == p, Appointment.cancel_reason.is_not(None), *booker_free
             ),
+            "future_visits": select(Appointment.id).where(_future_visit(p, now), *booker_free),
             "no_show_scores": select(NoShowScore.id)
             .join(Appointment, Appointment.id == NoShowScore.appointment_id)
             .where(Appointment.patient_id == p, *booker_free),
@@ -615,6 +619,14 @@ async def _kept_for_holds(session: AsyncSession, scope: _Scope) -> dict[str, int
             scope.kept(ProfileClaim.patient_id, ProfileClaim.claimant_id)
         ),
     }
+    if (patient_id := scope.subject.patient_id) is not None and scope.held.holders:
+        by_held = Appointment.booked_by_account_holder_id.in_(list(scope.held.holders))
+        checks["appointments"] = select(Appointment.id).where(Appointment.patient_id == patient_id, by_held)
+        checks["no_show_scores"] = (
+            select(NoShowScore.id)
+            .join(Appointment, Appointment.id == NoShowScore.appointment_id)
+            .where(Appointment.patient_id == patient_id, by_held)
+        )
     kept: dict[str, int] = {}
     for name, rows in checks.items():
         if count := int(await session.scalar(select(func.count()).select_from(rows.subquery())) or 0):
@@ -651,17 +663,17 @@ async def _blind_indexes(session: AsyncSession, subject: Subject) -> list[bytes]
 
 
 async def _cancel_future_visits(
-    session: AsyncSession, patient_id: UUID, now: datetime, counts: dict[str, int]
+    session: AsyncSession,
+    patient_id: UUID,
+    now: datetime,
+    counts: dict[str, int],
+    booker_free: Sequence[ColumnElement[bool]],
 ) -> None:
+    """Every visit still holding a slot (awaiting payment or the HIS, booked, pay at the counter) is
+    cancelled, apart from one a held account holder booked: that one is kept with the hold."""
     upcoming = (
         await session.scalars(
-            select(Appointment)
-            .where(
-                Appointment.patient_id == patient_id,
-                Appointment.status == "booked",
-                Appointment.start_time > now,
-            )
-            .with_for_update()
+            select(Appointment).where(_future_visit(patient_id, now), *booker_free).with_for_update()
         )
     ).all()
     for appointment in upcoming:
@@ -671,6 +683,14 @@ async def _cancel_future_visits(
         await end_open_intents(session, appointment.id, actor="system")
     await session.flush()
     counts["appointments_cancelled"] = len(upcoming)
+
+
+def _future_visit(patient_id: UUID, now: datetime) -> ColumnElement[bool]:
+    return and_(
+        Appointment.patient_id == patient_id,
+        Appointment.status.in_(SLOT_HOLDING),
+        Appointment.start_time > now,
+    )
 
 
 async def _erase_append_only(
