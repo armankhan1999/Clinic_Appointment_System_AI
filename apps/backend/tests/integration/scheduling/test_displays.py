@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clinic.config import Settings
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
-from clinic.org.infra.models import BranchDepartment, DoctorBranch
+from clinic.org.infra.models import BranchDepartment, DoctorBranch, DoctorDepartment
 from clinic.scheduling.app.displays import CalledToken, Displays, device_token_hash
 from clinic.scheduling.app.queue_desk import DoctorDesk
 from clinic.scheduling.infra.display_lookup import SqlDisplayLookup
@@ -164,10 +164,12 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
     whole = await displays.paired_screen(entrance.device_token)
 
     async with session_factory() as session:
-        # Cardiology is sensitive at Whitefield; Dr Kumar's primary department is cardiology, Dr Rao's ortho.
+        # Cardiology is sensitive at Whitefield. Dr Kumar's primary department is cardiology, Dr Rao's ortho;
+        # Dr Mehta's primary is ortho and he also sits in cardiology.
         session.add(
             BranchDepartment(branch_id=chain.whitefield, department_id=chain.cardio, is_sensitive=True)
         )
+        session.add(DoctorDepartment(doctor_id=chain.mehta, department_id=chain.cardio, is_primary=False))
         wf = chain.whitefield
         session.add_all([
             token(first, wf, "OPD-001", 1, room="14", doctor_id=chain.rao),
@@ -175,6 +177,7 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
             token(third, wf, "OPD-003", 3, room="14", doctor_id=chain.kumar),
             token(first, wf, "OPD-005", 5, room="14", doctor_id=chain.rao, department_id=chain.cardio),
             token(second, wf, "OPD-006", 6, room="14"),
+            token(third, wf, "OPD-007", 7, room="14", doctor_id=chain.mehta, department_id=chain.ortho),
             token(fourth, wf, "OPD-004", 4, status="waiting", doctor_id=chain.rao),
         ])  # fmt: skip
         await session.execute(
@@ -186,7 +189,8 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
     assert set(CalledToken.__dataclass_fields__) == {"label", "room", "status", "called_at"}, "no names"
     feed = await displays.feed(screen)
     assert (feed.name, feed.rooms) == ("Hall A", ("14",))
-    # OPD-003: no department, doctor in cardiology; OPD-005: in cardiology; OPD-006: no department or doctor.
+    # OPD-003: no department, doctor in cardiology; OPD-005: in cardiology; OPD-006: no department or doctor;
+    # OPD-007: in ortho, but its doctor also sits in cardiology.
     assert [(each.label, each.room) for each in feed.called] == [("OPD-001", "14")], (
         "room 14, nothing sensitive"
     )

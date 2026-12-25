@@ -32,8 +32,9 @@ from typing import Final, Protocol
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from clinic.identity.app.access import Place, Reach, StaffPrincipal
@@ -387,18 +388,27 @@ def _department_of(token: type[QueueToken]) -> ColumnElement[UUID | None]:
         select(DoctorDepartment.department_id)
         .where(DoctorDepartment.doctor_id == token.doctor_id, DoctorDepartment.is_primary)
         .limit(1)
+        .correlate(token)
         .scalar_subquery()
     )
     return func.coalesce(token.department_id, primary)
 
 
 def _doctor_is_sensitive_here() -> ColumnElement[bool]:
-    """One of the token's doctor's departments is marked sensitive at the token's branch."""
-    return exists().where(
-        DoctorDepartment.doctor_id == QueueToken.doctor_id,
-        BranchDepartment.branch_id == QueueToken.branch_id,
-        BranchDepartment.department_id == DoctorDepartment.department_id,
-        BranchDepartment.is_sensitive.is_(True),
+    """One of the token's doctor's departments is marked sensitive at the token's branch. Its own alias of
+    branch_departments, correlated to the token only: the feed joins branch_departments for the token's
+    department, and an auto-correlated subquery would re-check that one row instead of every department."""
+    sensitive = aliased(BranchDepartment)
+    return (
+        select(DoctorDepartment.doctor_id)
+        .join(sensitive, sensitive.department_id == DoctorDepartment.department_id)
+        .where(
+            DoctorDepartment.doctor_id == QueueToken.doctor_id,
+            sensitive.branch_id == QueueToken.branch_id,
+            sensitive.is_sensitive.is_(True),
+        )
+        .correlate(QueueToken)
+        .exists()
     )
 
 
