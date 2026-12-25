@@ -89,6 +89,7 @@ from clinic.scheduling.api import staff as routes_scheduling
 from clinic.scheduling.api.deps import SchedulingServices, build_scheduling
 from clinic.scheduling.app.patient_booking import PatientBooking
 from clinic.scheduling.contracts import last_completed_visit
+from clinic.scheduling.infra.display_lookup import SqlDisplayLookup
 from clinic.services.admin import AdminService
 from clinic.services.availability import AvailabilityService, utc_now
 from clinic.services.booking import BookingService
@@ -202,6 +203,7 @@ def _scheduling(
         clock=clock,
         payments=payments,
         outbound=outbound,
+        display_lookup=SqlDisplayLookup(session_factory, settings.db_schema),
     )
 
 

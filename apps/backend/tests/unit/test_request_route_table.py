@@ -285,6 +285,10 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/display-devices/{device_id}/pair",
     "DELETE /api/v1/display-devices/{device_id}",
     "PUT /api/v1/doctors/{doctor_id}/branches/{branch_id}/room",
+    # E13-S04: the TV's own calls, with no staff session
+    "POST /api/v1/display-devices/{device_id}/pairing-codes",
+    "GET /api/v1/queue/display",
+    "GET /api/v1/queue/display/events",
     "POST /api/v1/doctors/{doctor_id}/registration-check",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",

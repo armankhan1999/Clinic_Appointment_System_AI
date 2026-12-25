@@ -1,27 +1,53 @@
-"""Waiting-hall screens for branch admins (E13-S04-AC1, AC4; backend LLD 7.3): create a screen for a branch
-and its rooms, list the screens, pair one with the code its TV shows, and revoke one. Plan feature F13."""
+"""Waiting-hall screens (E13-S04; backend LLD 7.3). Plan feature F13.
 
-from dataclasses import dataclass
+Branch admins create a screen for a branch and its rooms, list the screens, pair one with the code its TV
+shows, and revoke one. The TV itself has no session: it asks for a pairing code, which also sets its device
+token as an httpOnly cookie for the display paths only, then reads its feed and event stream with that
+cookie. No other route accepts the cookie, and these routes accept nothing else. Both TV calls are limited
+per address. A device that is unknown, not paired yet or revoked gets one and the same 401.
+"""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+import structlog
+from fastapi import APIRouter, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import Field, StringConstraints
 
+from clinic.agent.rate_limit import RateLimiter
+from clinic.api.deps import Api
 from clinic.identity.api.deps import requires
 from clinic.identity.api.patient import client_of
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.scheduling.api.deps import Scheduling
 from clinic.scheduling.api.queue import QUEUE_FEATURE
-from clinic.scheduling.app.displays import DisplayView
+from clinic.scheduling.app.displays import DisplayFeed, DisplayView
+from clinic.shared.api.client import client_key
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
 from clinic.shared.api.schemas import Identifier, PlainText, QueryParams, RequestBody, Room
+from clinic.shared.errors import RateLimited, Unauthenticated
+from clinic.shared.observability import new_request_id, request_id_var, safe_exception_fields
+from clinic.shared.tenancy import Actor, TenantContext, tenant_scope
+
+log = structlog.get_logger(__name__)
 
 router = APIRouter(tags=["queue"], route_class=StrictRoute)
+
+DEVICE_COOKIE: Final = "display_device"
+DEVICE_COOKIE_PATH: Final = "/api/v1/queue/display"  # the feed and its stream, nothing else
+DEVICE_COOKIE_DAYS: Final = 400  # the longest a browser keeps a cookie; revoking ends it sooner
+STREAM_S: Final = 300.0  # the browser reconnects with its cookie, so the token is proven again
+POLL_S: Final = 2.0  # a call reaches the screen within 5 s (E13-S04-AC2)
+PING_S: Final = 15.0
 
 Manager = Annotated[StaffPrincipal, requires(Permission.QUEUE_DISPLAYS_MANAGE)]  # branch admin
 
@@ -114,3 +140,135 @@ async def revoke_display(
 ) -> None:
     """The screen stops showing the queue at its next check (within 60 s)."""
     await scheduling.displays.revoke(principal, device_id, client_of(request))
+
+
+@dataclass(frozen=True)
+class PairingCodeOut:
+    code: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class CalledOut:
+    label: str
+    room: str | None
+    status: str
+    called_at: datetime | None
+
+
+@dataclass(frozen=True)
+class DisplayFeedOut:
+    name: str
+    rooms: list[str]
+    called: list[CalledOut]
+    server_time: datetime
+
+
+def feed_out(feed: DisplayFeed) -> DisplayFeedOut:
+    called = [CalledOut(each.label, each.room, each.status, each.called_at) for each in feed.called]
+    return DisplayFeedOut(feed.name, list(feed.rooms), called, feed.server_time)
+
+
+def _limit(limiter: RateLimiter, request: Request) -> None:
+    if limiter.check(client_key(request)) != "ok":
+        raise RateLimited("Too many requests from this screen. Please wait a minute.")
+
+
+def _screen_context(tenant_id: UUID, device_id: UUID) -> TenantContext:
+    return TenantContext(
+        tenant_id=tenant_id,
+        actor=Actor(kind="system", audit_id=f"display:{device_id}"),
+        source="display",
+        request_id=request_id_var.get() or new_request_id(),
+    )
+
+
+@router.post("/display-devices/{device_id}/pairing-codes", status_code=201)
+@endpoint(auth="public", entitlement=QUEUE_FEATURE, idempotency="state", rate_limit="A")
+async def request_pairing_code(
+    device_id: UUID, request: Request, response: Response, scheduling: Scheduling, api: Api
+) -> PairingCodeOut:
+    """For the TV at the screen's display URL: a 6-digit code to show, valid 10 minutes, replacing any earlier
+    one, and a new device token in an httpOnly cookie that works once the admin pairs the screen. A screen
+    already paired or revoked, or an unknown id, is 404."""
+    _limit(scheduling.screen_codes, request)
+    tenant_id = await scheduling.displays.waiting_screen(device_id)
+    with tenant_scope(_screen_context(tenant_id, device_id)):
+        issued = await scheduling.displays.issue_code(device_id)
+    response.set_cookie(
+        DEVICE_COOKIE,
+        issued.device_token,
+        max_age=DEVICE_COOKIE_DAYS * 24 * 3600,
+        httponly=True,
+        samesite="strict",
+        secure=api.settings.env == "production",
+        path=DEVICE_COOKIE_PATH,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return PairingCodeOut(issued.code, issued.expires_at)
+
+
+@router.get("/queue/display")
+@endpoint(auth="public", entitlement=QUEUE_FEATURE, idempotency="none", rate_limit="R")
+async def display_feed(request: Request, response: Response, scheduling: Scheduling) -> DisplayFeedOut:
+    """The latest calls for the screen's rooms (the whole branch when it has none): token labels, rooms and
+    states only. 401 until the admin pairs the screen, and again once it is revoked."""
+    _limit(scheduling.screen_reads, request)
+    screen = await scheduling.displays.paired_screen(request.cookies.get(DEVICE_COOKIE))
+    with tenant_scope(_screen_context(screen.tenant_id, screen.device_id)):
+        feed = await scheduling.displays.feed(screen)
+    response.headers["Cache-Control"] = "no-store"
+    return feed_out(feed)
+
+
+@router.get("/queue/display/events", response_class=StreamingResponse)
+@endpoint(auth="public", entitlement=QUEUE_FEATURE, idempotency="none", rate_limit="S", activity=False)
+async def display_events(request: Request, scheduling: Scheduling) -> StreamingResponse:
+    """`event: feed` with the feed whenever it changes, checked every 2 s against the device token, so a
+    revoked screen gets `event: unpaired` and the stream ends within seconds. The stream ends after 5
+    minutes and the browser reconnects with its cookie."""
+    _limit(scheduling.screen_reads, request)
+    screen = await scheduling.displays.paired_screen(request.cookies.get(DEVICE_COOKIE))
+    ctx = _screen_context(screen.tenant_id, screen.device_id)
+    with tenant_scope(ctx):
+        first = await scheduling.displays.feed(screen)
+
+    async def stream() -> AsyncIterator[str]:
+        yield "retry: 5000\n\n"
+        loop = asyncio.get_running_loop()
+        started = pinged = loop.time()
+        feed: DisplayFeed | None = first
+        seen: object = None
+        while loop.time() - started < STREAM_S and not await request.is_disconnected():
+            if feed is not None and (feed.name, feed.rooms, feed.called) != seen:
+                yield f"event: feed\ndata: {_json(feed)}\n\n"
+                seen, pinged = (feed.name, feed.rooms, feed.called), loop.time()
+            elif loop.time() - pinged >= PING_S:
+                yield ": ping\n\n"
+                pinged = loop.time()
+            await asyncio.sleep(POLL_S)
+            try:
+                with tenant_scope(ctx):
+                    feed = await scheduling.displays.feed(screen)
+            except Unauthenticated:
+                yield "event: unpaired\ndata: {}\n\n"
+                return
+            except Exception as exc:  # the browser reconnects; the page polls meanwhile
+                log.warning("display_stream_failed", **safe_exception_fields(exc))
+                return
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def _json(feed: DisplayFeed) -> str:
+    return json.dumps(asdict(feed_out(feed)), default=_iso, separators=(",", ":"))
+
+
+def _iso(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(f"not JSON: {type(value).__name__}")

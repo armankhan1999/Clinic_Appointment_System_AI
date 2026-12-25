@@ -16,7 +16,7 @@ from uuid import UUID
 from clinic.shared.errors import MissingTenantContext
 from clinic.shared.observability import bind_entry_point, bind_tenant, new_request_id, request_id_var
 
-type Source = Literal["staff", "patient", "operator", "channel", "webhook", "job", "voice"]
+type Source = Literal["staff", "patient", "operator", "channel", "webhook", "job", "voice", "display"]
 type ActorKind = Literal["staff", "patient", "channel_user", "operator", "system"]
 
 # Opaque ids only (UUIDs, a 64-character channel-user hash, a job name); bounds what reaches audit rows.

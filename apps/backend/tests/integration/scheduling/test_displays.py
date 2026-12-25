@@ -1,23 +1,32 @@
-"""Waiting-hall screen pairing against Postgres with row-level security on (E13-S04-AC1, AC4): the code works
+"""Waiting-hall screens against Postgres with row-level security on (E13-S04-AC1, AC2, AC4): the code works
 once and only for 10 minutes, a paired screen cannot be re-coded, revoking clears its token, only hashes are
-stored, another branch's admin gets 404 and the front desk 403."""
+stored, another branch's admin gets 404 and the front desk 403. The TV finds its tenant through the 0057
+lookups, reads only the calls of its rooms (labels, rooms and states, nothing of a sensitive department),
+and is refused the same way before pairing and after a revoke; Call next puts the doctor's room on the
+token."""
 
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from clinic.config import Settings
 from clinic.identity.app.access import Access, RoleGrant, SessionFacts, StaffPrincipal
-from clinic.scheduling.app.displays import Displays, device_token_hash
-from clinic.scheduling.infra.models import DisplayDevice
-from clinic.shared.errors import FeatureNotInPlan, Forbidden, NotFound, ValidationProblem
+from clinic.org.infra.models import BranchDepartment, DoctorBranch
+from clinic.scheduling.app.displays import CalledToken, Displays, device_token_hash
+from clinic.scheduling.app.queue_desk import DoctorDesk
+from clinic.scheduling.infra.display_lookup import SqlDisplayLookup
+from clinic.scheduling.infra.models import DisplayDevice, QueueToken
+from clinic.services.clinic_settings import ClinicSettingsService
+from clinic.shared.errors import FeatureNotInPlan, Forbidden, NotFound, Unauthenticated, ValidationProblem
 from clinic.shared.tenancy import current_tenant
 
 from .chain import build_chain, queue_plan
-from .test_doctor_desk import CLIENT, NOW, KeptAudit, tap
+from .test_doctor_desk import CLIENT, NOW, KeptAudit, staff, tap
 
 Factory = async_sessionmaker[AsyncSession]
 pytestmark = pytest.mark.usefixtures("seeded_platform")
@@ -46,7 +55,10 @@ async def test_a_screen_pairs_once_with_a_fresh_code_and_stops_when_revoked(sess
     chain = await build_chain(session_factory, patients=0)
     clock = [NOW]
     audit = KeptAudit()
-    displays = Displays(session_factory, audit, entitlements=queue_plan(), clock=lambda: clock[0])
+    settings = ClinicSettingsService(session_factory)
+    displays = Displays(
+        session_factory, audit, entitlements=queue_plan(), clock=lambda: clock[0], settings=settings
+    )
     ba = admin(chain.whitefield)
 
     key = tap()
@@ -81,7 +93,9 @@ async def test_a_screen_pairs_once_with_a_fresh_code_and_stops_when_revoked(sess
     desk = admin(chain.whitefield, frozenset({"queue.read", "queue.operate"}))
     with pytest.raises(Forbidden):
         await displays.pair(desk, screen.device_id, second.code, CLIENT)
-    off = Displays(session_factory, audit, entitlements=queue_plan(on=False), clock=lambda: clock[0])
+    off = Displays(
+        session_factory, audit, entitlements=queue_plan(on=False), clock=lambda: clock[0], settings=settings
+    )
     with pytest.raises(FeatureNotInPlan):
         await off.pair(ba, screen.device_id, second.code, CLIENT)
 
@@ -104,3 +118,88 @@ async def test_a_screen_pairs_once_with_a_fresh_code_and_stops_when_revoked(sess
     assert (row.status, row.device_token_hash) == ("revoked", None)
     assert [each.action for each in audit.entries] == ["display.create", "display.pair", "display.revoke"]
     assert audit.entries[0].args["rooms"] == ["14", "15"]
+
+
+DAY = NOW.astimezone(ZoneInfo("Asia/Kolkata")).date()
+
+
+def token(patient: uuid.UUID, branch: uuid.UUID, label: str, number: int, **columns: object) -> QueueToken:
+    called = columns.pop("status", "called") == "called"
+    return QueueToken(
+        branch_id=branch, patient_id=patient, service_date=DAY, token_label=label, sequence_no=number,
+        kind="walk_in", arrived_opd_at=NOW - timedelta(minutes=30), status="called" if called else "waiting",
+        called_at=NOW - timedelta(minutes=number) if called else None, **columns,
+    )  # fmt: skip
+
+
+async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_revoke(
+    session_factory: Factory, settings: Settings
+) -> None:
+    chain = await build_chain(session_factory, patients=4)
+    first, second, third, fourth = chain.patients
+    lookup = SqlDisplayLookup(session_factory, settings.db_test_schema)
+    displays = Displays(
+        session_factory, KeptAudit(), entitlements=queue_plan(), clock=lambda: NOW,
+        settings=ClinicSettingsService(session_factory), lookup=lookup,
+    )  # fmt: skip
+    ba = admin(chain.whitefield)
+    hall = await displays.create(ba, chain.whitefield, "Hall A", ["14"], CLIENT, key=tap())
+    branch = await displays.create(ba, chain.whitefield, "Entrance", [], CLIENT, key=tap())
+
+    assert await displays.waiting_screen(hall.device_id) == current_tenant().tenant_id
+    with pytest.raises(NotFound):
+        await displays.waiting_screen(uuid.uuid7())
+    issued = await displays.issue_code(hall.device_id)
+    for refused in (None, "", "x" * 101, "not-a-token", issued.device_token):  # unpaired: the same refusal
+        with pytest.raises(Unauthenticated):
+            await displays.paired_screen(refused)
+    await displays.pair(ba, hall.device_id, issued.code, CLIENT)
+    with pytest.raises(NotFound):  # a paired screen's id tells a stranger nothing
+        await displays.waiting_screen(hall.device_id)
+    screen = await displays.paired_screen(issued.device_token)
+    assert (screen.tenant_id, screen.device_id) == (current_tenant().tenant_id, hall.device_id)
+    entrance = await displays.issue_code(branch.device_id)
+    await displays.pair(ba, branch.device_id, entrance.code, CLIENT)
+    whole = await displays.paired_screen(entrance.device_token)
+
+    async with session_factory() as session:
+        session.add_all([
+            token(first, chain.whitefield, "OPD-001", 1, room="14"),
+            token(second, chain.whitefield, "OPD-002", 2, room="15"),
+            token(third, chain.whitefield, "OPD-003", 3, room="14", department_id=chain.ortho),
+            token(fourth, chain.whitefield, "OPD-004", 4, status="waiting", doctor_id=chain.rao),
+        ])  # fmt: skip
+        await session.execute(
+            update(BranchDepartment)
+            .where(
+                BranchDepartment.branch_id == chain.whitefield, BranchDepartment.department_id == chain.ortho
+            )
+            .values(is_sensitive=True)
+        )
+        await session.execute(
+            update(DoctorBranch)
+            .where(DoctorBranch.doctor_id == chain.rao, DoctorBranch.branch_id == chain.whitefield)
+            .values(room="14")
+        )
+        await session.commit()
+    assert set(CalledToken.__dataclass_fields__) == {"label", "room", "status", "called_at"}, "no names"
+    feed = await displays.feed(screen)
+    assert (feed.name, feed.rooms) == ("Hall A", ("14",))
+    assert [(each.label, each.room) for each in feed.called] == [("OPD-001", "14")], "room 14 only, not ortho"
+    assert [each.label for each in (await displays.feed(whole)).called] == ["OPD-001", "OPD-002"]
+
+    desk = DoctorDesk(
+        session_factory, ClinicSettingsService(session_factory), KeptAudit(), entitlements=queue_plan(),
+        clock=lambda: NOW,
+    )  # fmt: skip
+    called = await desk.call_next(staff(uuid.uuid7()), chain.rao, chain.whitefield, CLIENT, key=tap())
+    assert (called.label, called.room) == ("OPD-004", "14"), "Call next names the doctor's room"
+    assert [each.label for each in (await displays.feed(screen)).called] == ["OPD-004", "OPD-001"]
+    assert (await stored(session_factory, hall.device_id)).last_seen_at == NOW
+
+    await displays.revoke(ba, hall.device_id, CLIENT)
+    with pytest.raises(Unauthenticated):
+        await displays.paired_screen(issued.device_token)
+    with pytest.raises(Unauthenticated):  # a stream that holds the screen stops at its next read
+        await displays.feed(screen)
+    assert (await displays.feed(whole)).called, "the other screen keeps working"

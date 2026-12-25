@@ -11,6 +11,12 @@ can pair with it, and it lasts 10 minutes and one use.
 Only branch admins act (`queue.displays.manage`); a screen outside the caller's branches, or another tenant's,
 is 404. A wrong or expired code is 422 VALIDATION_ERROR. Audit `display.create`, `display.pair` and
 `display.revoke` with the screen, branch and rooms.
+
+The TV has no staff session: its tenant comes from the screen through `DisplayLookup` (revision 0057), and
+its feed holds token labels, rooms and states only, never a name, phone, UHID or department, and nothing of a
+department the branch marks sensitive (E13-S04-AC2). A screen with rooms shows the tokens called to those
+rooms; one without rooms shows the whole branch (D-96). Every read checks the token again, so a revoked
+screen gets nothing more. An unknown, unpaired or revoked device gets one and the same refusal.
 """
 
 import hashlib
@@ -19,24 +25,25 @@ import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Final, Protocol
 from uuid import UUID
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.identity.app.access import Place, Reach, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
-from clinic.org.infra.models import Branch
+from clinic.org.infra.models import Branch, BranchDepartment
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.domain.settings import QUEUE
-from clinic.scheduling.infra.models import DisplayDevice
+from clinic.scheduling.infra.models import DisplayDevice, QueueToken
+from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import FieldProblem, NotFound, ValidationProblem
+from clinic.shared.errors import FieldProblem, NotFound, Unauthenticated, ValidationProblem
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.tenancy import current_tenant
 
@@ -46,6 +53,12 @@ CODE_LIFETIME: Final = timedelta(minutes=10)
 CODE_DIGITS: Final = 6
 DISPLAY_PATH: Final = "/queue/display/{device_id}"  # the screen's page in the dashboard (frontend LLD 12.5)
 _CODE_LABEL: Final = b"display-pairing-code-v1\x00"
+
+FEED_SIZE: Final = 30  # the most recent calls a screen shows
+SEEN_EVERY: Final = timedelta(seconds=60)  # how often a screen's last_seen_at is written
+MAX_TOKEN_CHARS: Final = 100
+NOT_PAIRED: Final = "This screen is not paired. Show its code to a branch admin."
+SHOWN: Final = ("called", "in_consultation")
 
 CREATE: Final = "display.create"
 PAIR: Final = "display.pair"
@@ -72,6 +85,39 @@ class IssuedCode:
     code: str
     expires_at: datetime
     device_token: str
+
+
+@dataclass(frozen=True, slots=True)
+class Screen:
+    """A paired screen as its device token names it, before its tenant is entered."""
+
+    tenant_id: UUID
+    device_id: UUID
+    token_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class CalledToken:
+    label: str
+    room: str | None
+    status: str  # called or in_consultation
+    called_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayFeed:
+    name: str
+    rooms: tuple[str, ...]
+    called: tuple[CalledToken, ...]  # the latest call first
+    server_time: datetime
+
+
+class DisplayLookup(Protocol):
+    """The tenant and id of a screen, asked before there is a tenant (revision 0057)."""
+
+    async def pairing(self, device_id: UUID) -> tuple[UUID, UUID] | None: ...
+
+    async def paired(self, token_hash: bytes) -> tuple[UUID, UUID] | None: ...
 
 
 def device_token_hash(token: str) -> bytes:
@@ -104,11 +150,16 @@ class Displays:
         *,
         entitlements: Entitlements,
         clock: Callable[[], datetime],
+        settings: ClinicSettingsService,
+        lookup: DisplayLookup | None = None,
     ) -> None:
+        """Without `lookup` no TV finds its screen: every code request is 404 and every feed 401."""
         self._sessions = sessions
         self._audit = audit
         self._entitlements = entitlements
         self._clock = clock
+        self._settings = settings
+        self._lookup = lookup
 
     async def create(
         self,
@@ -171,6 +222,67 @@ class Displays:
                 )
             )
             return [_view(each) for each in rows]
+
+    async def waiting_screen(self, device_id: UUID) -> UUID:
+        """Before a tenant: the tenant of a screen waiting to be paired, or 404 for any other id."""
+        found = await self._lookup.pairing(device_id) if self._lookup is not None else None
+        if found is None:
+            raise NotFound("Screen not found.")
+        return found[0]
+
+    async def paired_screen(self, token: str | None) -> Screen:
+        """Before a tenant: the paired screen of this device token, or the one refusal (401) for none."""
+        if not token or len(token) > MAX_TOKEN_CHARS or self._lookup is None:
+            raise Unauthenticated(NOT_PAIRED)
+        token_hash = device_token_hash(token)
+        found = await self._lookup.paired(token_hash)
+        if found is None:
+            raise Unauthenticated(NOT_PAIRED)
+        return Screen(found[0], found[1], token_hash)
+
+    async def feed(self, screen: Screen) -> DisplayFeed:
+        """In the screen's tenant: the latest calls for its rooms, checked against its token again."""
+        await self._entitlements.require(QUEUE)
+        async with UnitOfWork(self._sessions, current_tenant()) as uow:
+            session = uow.session
+            device = await session.scalar(
+                select(DisplayDevice).where(
+                    DisplayDevice.id == screen.device_id,
+                    DisplayDevice.status == "active",
+                    DisplayDevice.device_token_hash == screen.token_hash,
+                )
+            )
+            if device is None:
+                raise Unauthenticated(NOT_PAIRED)
+            now = self._clock()
+            branch = await self._settings.get(device.branch_id)
+            query = (
+                select(QueueToken.token_label, QueueToken.room, QueueToken.status, QueueToken.called_at)
+                .outerjoin(
+                    BranchDepartment,
+                    and_(
+                        BranchDepartment.branch_id == QueueToken.branch_id,
+                        BranchDepartment.department_id == QueueToken.department_id,
+                    ),
+                )
+                .where(
+                    QueueToken.branch_id == device.branch_id,
+                    QueueToken.service_date == now.astimezone(branch.tz).date(),
+                    QueueToken.status.in_(SHOWN),
+                    BranchDepartment.is_sensitive.is_not(True),
+                )
+                .order_by(QueueToken.called_at.desc().nulls_last(), QueueToken.id)
+                .limit(FEED_SIZE)
+            )
+            if device.rooms:
+                query = query.where(QueueToken.room.in_(device.rooms))
+            if device.department_id is not None:
+                query = query.where(QueueToken.department_id == device.department_id)
+            called = tuple(CalledToken(*row) for row in await session.execute(query))
+            if device.last_seen_at is None or now - device.last_seen_at >= SEEN_EVERY:
+                device.last_seen_at = now
+                await session.flush()
+            return DisplayFeed(device.name, tuple(device.rooms), called, now)
 
     async def issue_code(self, device_id: UUID) -> IssuedCode:
         """For the TV, in the screen's tenant: a new code and a new inactive device token, replacing any

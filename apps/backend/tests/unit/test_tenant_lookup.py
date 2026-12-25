@@ -79,6 +79,7 @@ async def test_a_committed_call_runs_functions_only(query: Any) -> None:
         ("tenant_lookup", {
             "shared/db/__init__.py", "shared/db/lookup.py", "platform/infra/patient_site.py",
             "identity/infra/staff_sessions.py",  # the hospitals of a person who just proved who they are
+            "scheduling/infra/display_lookup.py",  # the screen behind a TV's id or device token (0057)
         }),
         ("platform_call", {
             "shared/db/__init__.py", "shared/db/lookup.py",
