@@ -1621,16 +1621,16 @@
    "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
   },
   "E02-S05-T01": {
-   "status": "doing",
+   "status": "done",
    "date": "24 Dec 2026",
-   "commit": "aa8d05c",
-   "note": "Reopened 24 Dec: 2577ad5 made the tables only; batched hold-skipping deletion functions with the 365-day floor go in revision 0055"
+   "commit": "0eee80d",
+   "note": "Revision 0055: retention_cutoff (floors 365 logs/clinical, 30 comms), retention_holds, retention_preview, retention_batch (5,000, hold lock shared, SKIP LOCKED); audit/recordings/clinical counted, not applied; set h tests"
   },
   "E02-S06-T01": {
-   "status": "done",
-   "date": "20 Dec 2026",
+   "status": "doing",
+   "date": "26 Dec 2026",
    "commit": "2577ad5",
-   "note": "Tables in revisions 0017 to 0023, merged to dev 20 Dec 2026; tested on the schema branch."
+   "note": "Reopened 25 Dec: 2577ad5 made erasure_jobs/steps only; the pseudonymising cascade function does not exist yet"
   },
   "E02-S09-T01": {
    "status": "done",
@@ -5057,6 +5057,36 @@
    "date": "24 Dec 2026",
    "commit": "",
    "note": "Backend AC covered by tests/integration/estimates (set l); axe and NVDA pass deferred to the release QA pass"
+  },
+  "E02-S05-T02": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "481a277",
+   "note": "retention.py (dry run, enable after 7-day dry run, retention.apply 02:50 per tenant, cursor resume), legal_holds.py, 7 routes; AC1-AC6 in test_retention.py (set h); AC6 not yet in P2-S10 suite"
+  },
+  "E02-S05-T03": {
+   "status": "deferred",
+   "date": "26 Dec 2026",
+   "commit": "481a277",
+   "note": "No DevOps per user: metric retention_runs_failed_total and job_runs failure emitted; CloudWatch alarm in terraform waits for infra work"
+  },
+  "E02-S05-T04": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "481a277",
+   "note": "Batch EXECUTE maintenance only (42501 tested); holds excluded in SQL and the hold lock closes the race; no context raises 42501; floors in the function; audit counts only"
+  },
+  "E02-S05-T06": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "481a277",
+   "note": "test_retention_functions.py + test_retention.py on set h: dry run deletes nothing, batches and report, holds per id, 365 floor, cut-short run resumed with exact counts, tenant B untouched"
+  },
+  "E02-S05-T05": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "82fb8d8",
+   "note": "Runbook: retention runs and legal holds; staff-api: dry run, enable, runs, holds; LLD sources: release_reason, job 02:50 tenant-local, enable/disable and runs routes"
   }
  },
  "log": [
@@ -9756,6 +9786,87 @@
    "status": "deferred",
    "commit": "",
    "note": "Backend AC covered by tests/integration/estimates (set l); axe and NVDA pass deferred to the release QA pass"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S05-T01"
+   ],
+   "status": "done",
+   "commit": "pending",
+   "note": "Revision 0055: retention_cutoff (floors 365 logs/clinical, 30 comms), retention_holds, retention_preview, retention_batch (5,000, hold lock shared, SKIP LOCKED); audit/recordings/clinical counted, not applied; set h tests"
+  },
+  {
+   "date": "24 Dec 2026",
+   "tasks": [
+    "E02-S05-T01"
+   ],
+   "status": "done",
+   "commit": "0eee80d",
+   "note": "Revision 0055: retention_cutoff (floors 365 logs/clinical, 30 comms), retention_holds, retention_preview, retention_batch (5,000, hold lock shared, SKIP LOCKED); audit/recordings/clinical counted, not applied; set h tests"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T02"
+   ],
+   "status": "done",
+   "commit": "481a277",
+   "note": "retention.py (dry run, enable after 7-day dry run, retention.apply 02:50 per tenant, cursor resume), legal_holds.py, 7 routes; AC1-AC6 in test_retention.py (set h); AC6 not yet in P2-S10 suite"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T03"
+   ],
+   "status": "deferred",
+   "commit": "481a277",
+   "note": "No DevOps per user: metric retention_runs_failed_total and job_runs failure emitted; CloudWatch alarm in terraform waits for infra work"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T04"
+   ],
+   "status": "done",
+   "commit": "481a277",
+   "note": "Batch EXECUTE maintenance only (42501 tested); holds excluded in SQL and the hold lock closes the race; no context raises 42501; floors in the function; audit counts only"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T06"
+   ],
+   "status": "done",
+   "commit": "481a277",
+   "note": "test_retention_functions.py + test_retention.py on set h: dry run deletes nothing, batches and report, holds per id, 365 floor, cut-short run resumed with exact counts, tenant B untouched"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T05"
+   ],
+   "status": "done",
+   "commit": "pending",
+   "note": "Runbook: retention runs and legal holds; staff-api: dry run, enable, runs, holds; LLD sources: release_reason, job 02:50, enable/disable and runs routes"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S06-T01"
+   ],
+   "status": "doing",
+   "commit": "2577ad5",
+   "note": "Reopened 25 Dec: 2577ad5 made erasure_jobs/steps only; the pseudonymising cascade function does not exist yet"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S05-T05"
+   ],
+   "status": "done",
+   "commit": "82fb8d8",
+   "note": "Runbook: retention runs and legal holds; staff-api: dry run, enable, runs, holds; LLD sources: release_reason, job 02:50 tenant-local, enable/disable and runs routes"
   }
  ]
 }
