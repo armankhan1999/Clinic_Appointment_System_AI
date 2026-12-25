@@ -18,7 +18,6 @@ E02-S05-AC1 to AC6; data LLD 5.2, backend LLD 7.3 and 8.5).
   categories and counts only.
 """
 
-import json
 import secrets
 import time
 from collections.abc import Mapping
@@ -29,7 +28,8 @@ from uuid import UUID, uuid7
 
 import structlog
 from opentelemetry import metrics
-from sqlalchemy import func, select, text
+from sqlalchemy import BigInteger, DateTime, Integer, Text, column, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.compliance.app.retention_policies import policies_version
@@ -101,28 +101,36 @@ async def preview(
     session: AsyncSession, category: str, period_days: int
 ) -> tuple[int, datetime | None, dict[str, int]]:
     """Revision 0055's dry run of one category for the session's tenant: due, oldest due, held per hold id."""
-    row = (
-        await session.execute(
-            text(f"SELECT due, oldest, held FROM {_schema(session)}.retention_preview(:c, :d)"),  # noqa: S608  # schema from settings
-            {"c": category, "d": period_days},
+    found = (
+        getattr(func, _schema(session))
+        .retention_preview(literal(category, Text()), literal(period_days, Integer()))
+        .table_valued(
+            column("due", BigInteger()), column("oldest", DateTime(timezone=True)), column("held", JSONB())
         )
-    ).one()
-    held = json.loads(row.held) if isinstance(row.held, str) else row.held  # jsonb arrives as text
-    return int(row.due), row.oldest, {str(key): int(value) for key, value in held.items()}
+    )
+    row = (await session.execute(select(found.c.due, found.c.oldest, found.c.held))).one()
+    return int(row.due), row.oldest, {str(key): int(value) for key, value in row.held.items()}
 
 
 async def _batch(
     session: AsyncSession, category: str, period_days: int, after_at: datetime | None, after_key: str | None
 ) -> tuple[int, datetime | None, str | None]:
-    row = (
-        await session.execute(
-            text(
-                f"SELECT affected, last_at, last_key FROM {_schema(session)}.retention_batch("  # noqa: S608  # schema from settings
-                ":c, :d, :after_at, :after_key, :n)"
-            ),
-            {"c": category, "d": period_days, "after_at": after_at, "after_key": after_key, "n": BATCH},
+    done = (
+        getattr(func, _schema(session))
+        .retention_batch(
+            literal(category, Text()),
+            literal(period_days, Integer()),
+            literal(after_at, DateTime(timezone=True)),
+            literal(after_key, Text()),
+            literal(BATCH, Integer()),
         )
-    ).one()
+        .table_valued(
+            column("affected", BigInteger()),
+            column("last_at", DateTime(timezone=True)),
+            column("last_key", Text()),
+        )
+    )
+    row = (await session.execute(select(done.c.affected, done.c.last_at, done.c.last_key))).one()
     return int(row.affected), row.last_at, row.last_key
 
 
