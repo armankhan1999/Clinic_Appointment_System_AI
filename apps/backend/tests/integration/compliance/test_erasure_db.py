@@ -1,0 +1,322 @@
+"""The database step of an erasure (E02-S06-T01; E02-S06-AC1, AC3, AC7; data LLD 5.3): a seeded patient and
+account holder keep no identifier outside what retained records need, a rerun changes nothing, a held subject
+is left untouched, another tenant's ids reach nothing, and append-only rows change only through revision
+0058's function, which only the maintenance role may call."""
+
+import hashlib
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from clinic.compliance.app.erasure_db import ERASED_NAME, RowsErased, Subject, erase_rows, identifiers_left
+from clinic.config import Settings
+from clinic.shared.db import DbRouter, UnitOfWork
+from clinic.shared.tenancy import TENANT_1_ID
+
+from ..test_identity_tables import add_tenant_b
+from ..test_outbox_relay import context
+from ..test_tenant_foundation import TENANT_B_ID, schema_tx
+from .test_retention_functions import _call, _chat, _hold, _person, maintenance
+
+__all__ = ["maintenance"]
+
+
+def _bidx(seed: str) -> bytes:
+    return hashlib.sha256(seed.encode()).digest()
+
+
+async def _staff(conn: AsyncConnection, tenant: uuid.UUID) -> uuid.UUID:
+    staff = uuid.uuid7()
+    await conn.execute(
+        text("insert into staff_users (tenant_id, id, email, display_name) values (:t, :id, :email, 'DPO')"),
+        {"t": tenant, "id": staff, "email": f"dpo-e-{staff.hex[-12:]}@hospital.example"},
+    )
+    return staff
+
+
+async def _seed(
+    conn: AsyncConnection, tenant: uuid.UUID, phone: str, staff: uuid.UUID
+) -> dict[str, uuid.UUID]:
+    """A patient with a self-linked holder, their chat, a call, a portal session and code, a UHID and an ABHA
+    number, a consent given and an assistant run with staff feedback (append-only)."""
+    person, holder = await _person(conn, tenant, phone)
+    now = datetime.now(UTC)
+    await conn.execute(
+        text(
+            "update patients set date_of_birth = '1980-02-01', pincode = '834001', name_phonetic = 'RVKMR', "
+            "phone_ct = '\\x01', phone_bidx = :b, phone_last4 = '0001', enc_key_version = 1, "
+            "bidx_key_version = 1 where id = :id"
+        ),
+        {"id": person, "b": _bidx(f"p{phone}")},
+    )
+    await conn.execute(
+        text(
+            "update account_holders set display_name = 'Ravi', phone_ct = '\\x01', phone_bidx = :b, "
+            "phone_last4 = '0001', enc_key_version = 1, bidx_key_version = 1 where id = :id"
+        ),
+        {"id": holder, "b": _bidx(f"h{phone}")},
+    )
+    chat = await _chat(conn, tenant, holder, person, now, 2)
+    call = await _call(conn, tenant, holder, now)
+    await conn.execute(
+        text(
+            "update calls set remote_number_ct = '\\x01', remote_number_bidx = :b, "
+            "remote_number_last4 = '0001', bidx_key_version = 1 where id = :id"
+        ),
+        {"id": call, "b": _bidx(f"h{phone}")},
+    )
+    await conn.execute(
+        text(
+            "insert into patient_sessions (tenant_id, account_holder_id, token_hash, verified_by, "
+            "expires_at) values (:t, :h, :b, 'otp_sms', now() + interval '1 day')"
+        ),
+        {"t": tenant, "h": holder, "b": _bidx(f"s{tenant}{phone}")},
+    )
+    await conn.execute(
+        text(
+            "insert into otp_challenges (tenant_id, destination_bidx, destination_last4, channel, purpose, "
+            "code_hash, salt, expires_at) values (:t, :b, '0001', 'sms', 'patient_login', :b, "
+            "'\\x00112233445566778899aabbccddeeff', now() + interval '5 minutes')"
+        ),
+        {"t": tenant, "b": _bidx(f"h{phone}")},
+    )
+    for kind, issuer in (("uhid", "hospital"), ("abha_number", "abdm")):
+        await conn.execute(
+            text(
+                "insert into person_identifiers (tenant_id, patient_id, kind, issuer, value_ct, value_bidx, "
+                "value_last4, enc_key_version, bidx_key_version, status) values (:t, :p, :kind, :issuer, "
+                "'\\x01', :b, '0001', 1, 1, 'active')"
+            ),
+            {"t": tenant, "p": person, "kind": kind, "issuer": issuer, "b": _bidx(f"{kind}{tenant}{phone}")},
+        )
+    notice = uuid.uuid7()
+    await conn.execute(
+        text(
+            "insert into notice_versions (tenant_id, id, kind, locale, version_no, body_text, body_sha256, "
+            "status, approved_by, published_at) values (:t, :id, 'consent_text', 'en', 1, 'Your number.', "
+            "sha256('n'), 'published', :staff, now())"
+        ),
+        {"t": tenant, "id": notice, "staff": staff},
+    )
+    await conn.execute(
+        text(
+            "insert into consent_records (tenant_id, patient_id, account_holder_id, purpose, action, "
+            "notice_version_id, locale, channel, actor_kind, evidence_ref) values (:t, :p, :h, "
+            "'booking_and_reminders', 'given', :n, 'en', 'whatsapp', 'patient', 'chat:1')"
+        ),
+        {"t": tenant, "p": person, "h": holder, "n": notice},
+    )
+    run = uuid.uuid7()
+    await conn.execute(
+        text(
+            "insert into agent_runs (tenant_id, id, conversation_id, thread_id, graph_name, model) "
+            "values (:t, :id, :c, :thread, 'knowledge', 'gemini')"
+        ),
+        {"t": tenant, "id": run, "c": chat, "thread": f"{tenant}:{chat}"},
+    )
+    await conn.execute(
+        text(
+            "insert into answer_feedback (tenant_id, agent_run_id, staff_user_id, helpful, comment_redacted) "
+            "values (:t, :run, :staff, false, 'wrong timing for <PERSON>')"
+        ),
+        {"t": tenant, "run": run, "staff": staff},
+    )
+    return {"person": person, "holder": holder, "chat": chat, "call": call}
+
+
+async def _erase(router: DbRouter, tenant: uuid.UUID, subject: Subject, staff: uuid.UUID) -> RowsErased:
+    async with UnitOfWork(router, context(tenant)) as uow:
+        return await erase_rows(uow.session, uuid.uuid7(), subject, staff, datetime.now(UTC))
+
+
+async def _left(router: DbRouter, tenant: uuid.UUID, subject: Subject, *, retained: bool) -> dict[str, int]:
+    async with UnitOfWork(router, context(tenant)) as uow:
+        found = await identifiers_left(uow.session, subject, identity_retained=retained)
+    return {name: count for name, count in found.items() if count}
+
+
+async def test_ac1_ac7_the_subject_keeps_no_identifier_and_another_tenant_is_untouched(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    schema = settings.db_test_schema
+    await add_tenant_b(migrator_engine, schema)
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500001", staff)
+    async with schema_tx(migrator_engine, schema, TENANT_B_ID) as conn:
+        other = await _seed(conn, TENANT_B_ID, "+919800500001", await _staff(conn, TENANT_B_ID))
+    subject = Subject(seeded["person"], seeded["holder"])
+    stranger = Subject(other["person"], other["holder"])
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False)  # the seed carries identifiers
+
+    reached = await _erase(maintenance, TENANT_1_ID, stranger, staff)  # B's ids under A's context
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+    again = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert not any(reached.counts.values())
+    counts = erased.counts
+    assert (counts["messages"], counts["answer_feedback"], counts["consent_records"]) == (2, 1, 1)
+    assert counts["person_identifiers"] == 2  # no retained records: the UHID goes too
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+    assert (again.counts["consent_records"], again.counts["messages"]) == (0, 0)
+    assert len(await _left(maintenance, TENANT_B_ID, stranger, retained=False)) > 5
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        patient = (
+            await conn.execute(
+                text("select full_name, date_of_birth, deleted_at from patients where id = :p"),
+                {"p": seeded["person"]},
+            )
+        ).one()
+        withdrawn = await conn.scalar(
+            text("select evidence_ref from consent_records where patient_id = :p and action = 'withdrawn'"),
+            {"p": seeded["person"]},
+        )
+        conversation = await conn.scalar(
+            text("select status from conversations where id = :c"), {"c": seeded["chat"]}
+        )
+    assert (patient.full_name, patient.date_of_birth) == (ERASED_NAME, None)
+    assert patient.deleted_at is not None
+    assert str(withdrawn).startswith("erasure:")
+    assert conversation == "closed"
+
+
+async def test_ac1_retained_records_keep_the_name_birth_date_and_hospital_number(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    schema = settings.db_test_schema
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500002", staff)
+        await conn.execute(
+            text(
+                "insert into documents (tenant_id, patient_id, kind, source, object_key, content_type, "
+                "size_bytes, sha256) values (:t, :p, 'report', 'his', :key, 'application/pdf', 10, "
+                "sha256('r'))"
+            ),
+            {"t": TENANT_1_ID, "p": seeded["person"], "key": f"{TENANT_1_ID}/reports/r.pdf"},
+        )
+    subject = Subject(seeded["person"], seeded["holder"])
+
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert erased.identity_retained
+    assert erased.counts["person_identifiers"] == 1
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=True) == {}
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        kept = (
+            await conn.execute(
+                text(
+                    "select p.full_name, p.date_of_birth, p.pincode, "
+                    "(select array_agg(kind) from person_identifiers where patient_id = p.id) as kinds "
+                    "from patients p where p.id = :p"
+                ),
+                {"p": seeded["person"]},
+            )
+        ).one()
+    assert (kept.full_name, str(kept.date_of_birth), kept.pincode, kept.kinds) == (
+        "Ravi Kumar", "1980-02-01", None, ["uhid"]
+    )  # fmt: skip
+
+
+async def test_ac3_a_held_subject_is_left_untouched(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    schema = settings.db_test_schema
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500003", staff)
+        hold = await _hold(conn, TENANT_1_ID, seeded["person"])
+    before = await _left(
+        maintenance, TENANT_1_ID, Subject(seeded["person"], seeded["holder"]), retained=False
+    )
+
+    # The holder alone is covered too: the held patient is linked to them.
+    for subject in (Subject(seeded["person"], None), Subject(None, seeded["holder"])):
+        erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+        assert (erased.held_by, erased.counts) == ((hold,), {})
+
+    after = await _left(maintenance, TENANT_1_ID, Subject(seeded["person"], seeded["holder"]), retained=False)
+    assert after == before
+
+
+async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    """Patient A's chat runs through holder B; B is covered by the hold on C, another patient B looks after.
+    Erasing A alone leaves the chat, its messages and the A-B link, and lists them; A's own rows go."""
+    schema = settings.db_test_schema
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500005", staff)
+        other, _ = await _person(conn, TENANT_1_ID, "+919800500006")
+        await conn.execute(
+            text(
+                "insert into family_links (tenant_id, account_holder_id, patient_id, relationship) "
+                "values (:t, :holder, :person, 'parent')"
+            ),
+            {"t": TENANT_1_ID, "holder": seeded["holder"], "person": other},
+        )
+        hold = await _hold(conn, TENANT_1_ID, other)
+    subject = Subject(seeded["person"], None)
+
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert erased.held_by == ()  # A is not held; only what A shares with B is
+    assert erased.kept_for_holds == {"conversations": 1, "messages": 2, "family_links": 1}
+    assert erased.counts.get("messages", 0) == 0
+    assert erased.counts["person_identifiers"] == 2
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        kept = await conn.scalar(
+            text("select count(*) from messages where conversation_id = :c and body_ct is not null"),
+            {"c": seeded["chat"]},
+        )
+        still_held = await conn.scalar(text("select status from legal_holds where id = :id"), {"id": hold})
+    assert (kept, still_held) == (2, "active")
+
+
+async def test_append_only_rows_change_only_through_the_function_and_the_maintenance_role(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, test_engine: AsyncEngine
+) -> None:
+    schema = settings.db_test_schema
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500004", staff)
+        feedback = await conn.scalar(text("select id from answer_feedback"))
+    call = "select erase_append_only(:table, array[cast(:id as uuid)], :job)"
+
+    async def owner_with_override() -> None:
+        async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+            await conn.execute(text("select set_config('app.append_only_override', 'x', true)"))
+            await conn.execute(
+                text("update consent_records set evidence_ref = 'x' where patient_id = :p"),
+                {"p": seeded["person"]},
+            )
+
+    async def delete_after_a_call() -> None:
+        async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+            await conn.execute(
+                text(call), {"table": "survey_responses", "id": uuid.uuid7(), "job": uuid.uuid7()}
+            )
+            await conn.execute(text("delete from answer_feedback where id = :id"), {"id": feedback})
+
+    async def call_as(engine: AsyncEngine, table: str) -> None:
+        async with schema_tx(engine, schema, TENANT_1_ID) as conn:
+            await conn.execute(text(call), {"table": table, "id": feedback, "job": uuid.uuid7()})
+
+    # The owner with the override set still cannot touch a table off the allow-list.
+    with pytest.raises(DBAPIError, match="append-only"):
+        await owner_with_override()
+    with pytest.raises(DBAPIError, match="not erasable"):
+        await call_as(migrator_engine, "consent_records")
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await call_as(test_engine, "answer_feedback")
+    # The override does not outlive the call: a later delete in the same transaction is refused.
+    with pytest.raises(DBAPIError, match="append-only"):
+        await delete_after_a_call()
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        assert await conn.scalar(text("select count(*) from answer_feedback")) == 1

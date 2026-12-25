@@ -621,6 +621,15 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "PREVIEW": Checked(1, "module constant: retention_preview's signature"),
         "BATCH": Checked(1, "module constant: retention_batch's signature"),
     },
+    "migrations/tenant/versions/0058_erase_append_only.py": {
+        "where.schema": Checked(5, _CHECKED_NEWTABLES),
+        "where.roles.maintenance_role": Checked(1, _CHECKED_NEWTABLES),
+        "{s}": Checked(1, "ERASE_BODY template, formatted with s=where.schema only"),
+        "ERASE": Checked(3, "module constant: erase_append_only's signature"),
+        "APPEND_ONLY_FUNCTION": Checked(2, "constant of newtables: reject_append_only_change"),
+        "OVERRIDE": Checked(1, "module constant: the trigger body with the erasure allow-list"),
+        "EARLIER": Checked(1, "module constant: the trigger body revision 0010 created"),
+    },
     "migrations/tenant/versions/0029_inbox_lookups.py": {
         "{s}": Checked(3, "_BODY and query templates, formatted with s=where.schema"),
         "{name}": Checked(1, "_BODY template, formatted with a key of the module constant FUNCTIONS"),
