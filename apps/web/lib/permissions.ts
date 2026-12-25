@@ -41,6 +41,7 @@ export type PermissionCode =
   | "payments.rules.read"
   | "privacy_contacts.manage"
   | "profile.publish"
+  | "queue.displays.manage"
   | "queue.operate"
   | "queue.prioritise"
   | "queue.read"

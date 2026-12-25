@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/page-header";
 import { ErrorState, InlineError, LoadingState } from "@/components/states";
 import { Pill } from "@/components/status";
 import { useToast } from "@/components/toaster";
+import { DisplayScreens } from "@/features/queue/display-screens";
 import { getBranch, updateBranch, type BranchChange, type OrgBranch } from "@/lib/api/org";
 import { can } from "@/lib/permissions";
 import { queryKeys } from "@/lib/query";
@@ -163,6 +164,7 @@ export function BranchDetails({ branchId }: { branchId: string }) {
         actions={back}
       />
       <BranchForm key={etag ?? String(data.version)} branch={data} etag={etag ?? `"${data.version}"`} editable={can(session.data, "branches.manage")} />
+      {can(session.data, "queue.displays.manage") ? <DisplayScreens branchId={data.id} /> : null}
     </div>
   );
 }

@@ -237,6 +237,8 @@ export const doctorProfileSchema = z.object({
   branch_ids: z.array(z.string()),
   department_id: z.string().nullable(),
   opd_hours: z.array(z.object({ branch_id: z.string(), weekday: z.number().int(), start: z.string(), end: z.string() })),
+  /** Where the doctor sees patients at each branch; not on the patient pages (D-96). */
+  rooms: z.array(z.object({ branch_id: z.string(), room: z.string().nullable() })),
   status: z.enum(["draft", "pending_approval", "published", "unpublished"]),
   slug: z.string().nullable(),
   edited_by_you: z.boolean(),
@@ -273,6 +275,13 @@ export const updateDoctorProfile = (doctorId: string, change: DoctorProfileChang
  */
 export const publishDoctorProfile = (doctorId: string, etag: string) =>
   apiRequestWithEtag(`${profilePath(doctorId)}/profile/publish`, doctorProfileSchema, { method: "POST", ifMatch: etag });
+
+/** Where the doctor sees patients at a branch, or null to clear it; Call next shows it on the screens (D-96). */
+export const setDoctorRoom = (doctorId: string, branchId: string, room: string | null) =>
+  apiRequestWithEtag(`${profilePath(doctorId)}/branches/${encodeURIComponent(branchId)}/room`, doctorProfileSchema, {
+    method: "PUT",
+    body: { room },
+  });
 
 const bioDraftSchema = z.object({ en: z.string(), hi: z.string(), label: z.string() });
 export type BioDraft = z.infer<typeof bioDraftSchema>;

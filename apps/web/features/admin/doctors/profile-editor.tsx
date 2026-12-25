@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, LoaderCircle, Save, Send, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
+import { BadgeCheck, DoorOpen, LoaderCircle, Save, Send, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -14,11 +14,13 @@ import {
   getBranches,
   getDoctorProfile,
   publishDoctorProfile,
+  setDoctorRoom,
   updateDoctorProfile,
   type BioDraft,
   type DoctorProfile,
   type DoctorProfileChange,
 } from "@/lib/api/org";
+import { ROOM_PATTERN } from "@/lib/api/displays";
 import { formatLongDate } from "@/lib/dates";
 import { can } from "@/lib/permissions";
 import { queryKeys } from "@/lib/query";
@@ -316,6 +318,74 @@ function ProfileForm({ profile, etag, editable }: { profile: DoctorProfile; etag
   );
 }
 
+/** One branch's room (D-96): saved on its own, because it changes no patient-facing text and needs no publish. */
+function RoomRow({ profile, branchId, branchName, room, editable }: { profile: DoctorProfile; branchId: string; branchName: string; room: string | null; editable: boolean }) {
+  const queryClient = useQueryClient();
+  const notify = useToast();
+  const save = useMutation({
+    mutationFn: (next: string | null) => setDoctorRoom(profile.id, branchId, next),
+    onSuccess: (saved, next) => {
+      notify({ tone: "success", title: next ? `Room ${next} saved` : "Room cleared", description: `For ${branchName}. Calls from now on show it.` });
+      queryClient.setQueryData(queryKeys.doctorProfile(profile.id), saved);
+    },
+  });
+  const id = `room-${branchId}`;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const next = String(new FormData(event.currentTarget).get("room") ?? "").trim();
+    if (next !== (room ?? "")) save.mutate(next || null);
+  };
+  return (
+    <li>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-3" aria-label={`Room at ${branchName}`}>
+        <Field className="w-56">
+          <FieldLabel htmlFor={id}>{branchName}</FieldLabel>
+          <Input
+            id={id}
+            name="room"
+            defaultValue={room ?? ""}
+            maxLength={20}
+            pattern={ROOM_PATTERN}
+            title={'Letters, digits, spaces, "/" and "-", starting with a letter or digit; at most 20.'}
+            placeholder="For example: 14"
+            disabled={!editable || save.isPending}
+          />
+        </Field>
+        {editable ? (
+          <Button type="submit" variant="outline" disabled={save.isPending}>
+            {save.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Save aria-hidden />}
+            Save room
+          </Button>
+        ) : null}
+        <InlineError error={save.error} title="The room was not saved" className="basis-full" />
+      </form>
+    </li>
+  );
+}
+
+/** Where the doctor sees patients at each branch; Call next shows it on the waiting-hall screens (E13-S04, D-96). */
+function DoctorRooms({ profile, editable }: { profile: DoctorProfile; editable: boolean }) {
+  const branches = useQuery({ queryKey: queryKeys.orgBranches, queryFn: ({ signal }) => getBranches(signal) });
+  if (profile.rooms.length === 0) return null;
+  const nameOf = (id: string) => branches.data?.items.find((branch) => branch.id === id)?.name ?? "Branch";
+  return (
+    <section aria-labelledby="doctor-rooms" className="max-w-3xl space-y-3 rounded-xl border bg-card p-5">
+      <h2 id="doctor-rooms" className="flex items-center gap-2 text-title font-semibold">
+        <DoorOpen aria-hidden className="size-5 text-muted-foreground" />
+        Consultation rooms
+      </h2>
+      <p className="text-body-sm text-muted-foreground">
+        The waiting-hall screens show this room when the doctor calls a patient. It is not shown on the profile and needs no publishing.
+      </p>
+      <ul className="space-y-3">
+        {profile.rooms.map((each) => (
+          <RoomRow key={`${each.branch_id}-${each.room ?? ""}`} profile={profile} branchId={each.branch_id} branchName={nameOf(each.branch_id)} room={each.room} editable={editable} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 const stale = (error: unknown) => isApiError(error) && error.status === 412;
 
 function Approval({ profile, etag, publisher }: { profile: DoctorProfile; etag: string; publisher: boolean }) {
@@ -469,6 +539,7 @@ export function ProfileEditor({ doctorId }: { doctorId: string }) {
     <div className="space-y-4">
       <ProfileForm key={etag ?? String(data.version)} profile={data} etag={etag ?? `"${data.version}"`} editable={can(session.data, "doctors.manage")} />
       <Approval key={etag ?? String(data.version)} profile={data} etag={etag ?? `"${data.version}"`} publisher={can(session.data, "profile.publish")} />
+      <DoctorRooms profile={data} editable={can(session.data, "doctors.manage")} />
     </div>
   );
 }
