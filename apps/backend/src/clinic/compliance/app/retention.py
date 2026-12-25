@@ -312,11 +312,18 @@ async def apply_retention(uow: UnitOfWork, now: datetime, *, budget: timedelta =
                     await _record(step, run_id, category, held=held)
             after_at = datetime.fromisoformat(place["after_at"]) if place.get("after_at") else None
             after_key = place.get("after_key")
+            purged = 0
             while True:
                 if time.monotonic() > deadline:
                     await _finish(uow, run_id, total, more_remaining=True)
                     return total
                 async with uow.separate() as step:
+                    if not await _rule_unchanged(step.session, category, period_days):
+                        await _record(step, run_id, category, done=True)
+                        log.warning(
+                            "retention_rule_changed", run_id=str(run_id), category=category, records=purged
+                        )
+                        break
                     affected, last_at, last_key = await _batch(
                         step.session, category, period_days, after_at, after_key
                     )
@@ -326,6 +333,7 @@ async def apply_retention(uow: UnitOfWork, now: datetime, *, budget: timedelta =
                         after_at=last_at or after_at, after_key=last_key or after_key,
                     )  # fmt: skip
                 total += affected
+                purged += affected
                 _applied.add(affected, {"category": category})
                 after_at, after_key = last_at or after_at, last_key or after_key
                 if done:
@@ -340,6 +348,19 @@ async def apply_retention(uow: UnitOfWork, now: datetime, *, budget: timedelta =
         raise
     await _finish(uow, run_id, total, more_remaining=False)
     return total
+
+
+async def _rule_unchanged(session: AsyncSession, category: str, period_days: int) -> bool:
+    """The rule as the run read it, still enabled with the same period. The row stays share-locked until the
+    batch commits, so a DPO's disable or new period waits for the batch in flight and stops the rest."""
+    rule = (
+        await session.execute(
+            select(RetentionPolicy.status, RetentionPolicy.period_days)
+            .where(RetentionPolicy.data_category == category)
+            .with_for_update(read=True)
+        )
+    ).first()
+    return rule is not None and rule.status == "enabled" and rule.period_days == period_days
 
 
 async def _start(uow: UnitOfWork) -> tuple[UUID, dict[str, Any]]:

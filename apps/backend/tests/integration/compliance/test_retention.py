@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from clinic.compliance.app import retention
 from clinic.compliance.app.legal_holds import LegalHolds
 from clinic.compliance.app.retention import RetentionRuns, apply_retention
 from clinic.compliance.domain.privacy import RetentionDryRunRequired, RetentionNotApplied
@@ -197,6 +198,57 @@ async def test_ac5_a_cut_short_run_is_resumed_from_its_cursor_and_nothing_is_don
     assert (failed[1], failed[4]) == ("failed", None)  # its cursor was taken over, once
     assert _doc(tonight[2]) == {"chat_messages": {"affected": 2}}
     assert _doc(tomorrow[2]) == {"chat_messages": {"affected": 0}}
+
+
+async def test_ac2_a_rule_disabled_during_a_run_stops_before_the_next_batch(
+    settings: Settings,
+    clean_db: None,
+    migrator_engine: AsyncEngine,
+    maintenance: DbRouter,
+    old_partition: datetime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schema, at = settings.db_test_schema, old_partition
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        person, holder = await _person(conn, TENANT_1_ID, "+919800400002")
+        chat = await _chat(conn, TENANT_1_ID, holder, person, at, 3)
+    await _rule(migrator_engine, schema, "chat_messages", 365)
+    async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+        dpo = uuid.uuid7()
+        await conn.execute(
+            text("insert into staff_users (id, email, display_name) values (:id, 'dpo-c@h.example', 'DPO')"),
+            {"id": dpo},
+        )
+        await conn.execute(
+            text("update retention_policies set status = 'enabled', dry_run_at = now(), enabled_by = :dpo"),
+            {"dpo": dpo},
+        )
+
+    checked = retention._rule_unchanged
+    calls = 0
+
+    async def dpo_disables_before_the_second_batch(
+        session: AsyncSession, category: str, period_days: int
+    ) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 2:  # the first batch has committed; the DPO's change commits before this batch's check
+            async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
+                await conn.execute(
+                    text("update retention_policies set status = 'disabled', version = version + 1")
+                )
+        return await checked(session, category, period_days)
+
+    monkeypatch.setattr(retention, "BATCH", 2)
+    monkeypatch.setattr(retention, "_rule_unchanged", dpo_disables_before_the_second_batch)
+    async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
+        changed = await apply_retention(uow, datetime.now(UTC))
+
+    assert (changed, calls) == (2, 2)
+    assert await _scalar(migrator_engine, schema, chat) == 1  # the second batch purged nothing
+    ((kind, status, counts, _, cursor, error),) = await _runs(migrator_engine, schema)
+    assert (kind, status, error, cursor) == ("apply", "completed", None, None)
+    assert _doc(counts) == {"chat_messages": {"affected": 2}}
 
 
 async def test_ac3_holds_need_the_dpo_a_fresh_sign_in_and_the_hospitals_own_record(
