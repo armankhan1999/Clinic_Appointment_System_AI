@@ -2960,9 +2960,9 @@
   },
   "E01-S07-T02": {
    "status": "done",
-   "date": "23 Dec 2026",
+   "date": "26 Dec 2026",
    "commit": "83d5278",
-   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md"
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md. Fix 8c6b5c3 (26 Dec): /persons/search takes branch_id as a string; it answered 422 for every branch-scoped search. That commit body names E01-S07-T03 by mistake"
   },
   "E01-S07-T03": {
    "status": "review",
@@ -9867,6 +9867,15 @@
    "status": "done",
    "commit": "82fb8d8",
    "note": "Runbook: retention runs and legal holds; staff-api: dry run, enable, runs, holds; LLD sources: release_reason, job 02:50 tenant-local, enable/disable and runs routes"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E01-S07-T02"
+   ],
+   "status": "done",
+   "commit": "83d5278",
+   "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md. Fix 8c6b5c3 (26 Dec): /persons/search takes branch_id as a string; it answered 422 for every branch-scoped search. That commit body names E01-S07-T03 by mistake"
   }
  ]
 }
