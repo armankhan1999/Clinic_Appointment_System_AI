@@ -5087,6 +5087,48 @@
    "date": "26 Dec 2026",
    "commit": "82fb8d8",
    "note": "Runbook: retention runs and legal holds; staff-api: dry run, enable, runs, holds; LLD sources: release_reason, job 02:50 tenant-local, enable/disable and runs routes"
+  },
+  "E13-S04-T02": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "487596e",
+   "note": "Staff side 319febc, TV side 487596e; test_displays.py on set g (pair, single use, expiry, 401 before pairing, revoke, audit)"
+  },
+  "E13-S04-T03": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "36ab395",
+   "note": "Feed and SSE 487596e; fail-closed sensitive filter d24ac29 and 36ab395 (security reviews MEDIUM, HIGH); set g passed, mutation check fails on old subquery"
+  },
+  "E13-S04-T04": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "c1efd1d",
+   "note": "features/queue/waiting-hall.ts; Vitest fake clock 8 passed (code refresh, Reconnecting at 30 s, polling fallback, revoke)"
+  },
+  "E13-S04-T05": {
+   "status": "review",
+   "date": "26 Dec 2026",
+   "commit": "c1efd1d",
+   "note": "TV page and admin section built; live pairing passed in Playwright, calls not shown on dev: no branch departments, fail-closed rule; decision asked"
+  },
+  "E13-S04-T06": {
+   "status": "doing",
+   "date": "26 Dec 2026",
+   "commit": "36ab395",
+   "note": "Two coordinator security reviews fixed; the test that calls every other API with a device token is not written yet"
+  },
+  "E13-S04-T07": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "57fac28",
+   "note": "staff-api.md Waiting-hall screens and room route; runbook pairing entry; D-96 and LLD rows"
+  },
+  "E13-S04-T08": {
+   "status": "doing",
+   "date": "26 Dec 2026",
+   "commit": "36ab395",
+   "note": "test_displays.py covers AC1, AC2, AC4, AC6 on set g; display.spec.ts written, waits on the empty-feed decision"
   }
  },
  "log": [
@@ -9885,6 +9927,69 @@
    "status": "done",
    "commit": "9ba1930",
    "note": "erasure_db.erase_rows (LLD 5.3 cascade, holds refuse or keep shared rows, RC-CLIN/FIN/complaints retained) + 0058 erase_append_only; 5 set-h tests"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T02"
+   ],
+   "status": "done",
+   "commit": "487596e",
+   "note": "Staff side 319febc, TV side 487596e; test_displays.py on set g (pair, single use, expiry, 401 before pairing, revoke, audit)"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T03"
+   ],
+   "status": "done",
+   "commit": "36ab395",
+   "note": "Feed and SSE 487596e; fail-closed sensitive filter d24ac29 and 36ab395 (security reviews MEDIUM, HIGH); set g passed, mutation check fails on old subquery"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T04"
+   ],
+   "status": "done",
+   "commit": "c1efd1d",
+   "note": "features/queue/waiting-hall.ts; Vitest fake clock 8 passed (code refresh, Reconnecting at 30 s, polling fallback, revoke)"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T05"
+   ],
+   "status": "review",
+   "commit": "c1efd1d",
+   "note": "TV page and admin section built; live pairing passed in Playwright, calls not shown on dev: no branch departments, fail-closed rule; decision asked"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T06"
+   ],
+   "status": "doing",
+   "commit": "36ab395",
+   "note": "Two coordinator security reviews fixed; the test that calls every other API with a device token is not written yet"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T07"
+   ],
+   "status": "done",
+   "commit": "57fac28",
+   "note": "staff-api.md Waiting-hall screens and room route; runbook pairing entry; D-96 and LLD rows"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E13-S04-T08"
+   ],
+   "status": "doing",
+   "commit": "36ab395",
+   "note": "test_displays.py covers AC1, AC2, AC4, AC6 on set g; display.spec.ts written, waits on the empty-feed decision"
   }
  ]
 }
