@@ -35,6 +35,7 @@ from clinic.db.models import (
     Reminder,
     StaffUser,
 )
+from clinic.patients.infra.models import FamilyLink
 from clinic.scheduling.infra.models import DoctorDelay, QueueToken
 from clinic.shared.db import tenant_session
 from tests.e2e_support.common import MARKER, STAFF_MARKER, Fixture, FixtureError, run
@@ -72,6 +73,8 @@ async def _delete_patient(session: AsyncSession, patient_id: UUID) -> str | None
     await session.execute(delete(HandoffTicket).where(HandoffTicket.patient_id == patient_id))
     await session.execute(delete(EmergencyAlert).where(EmergencyAlert.patient_id == patient_id))
     if not has_tokens:
+        # The patient's own links (a synthetic patient checked above), in the same transaction as the patient.
+        await session.execute(delete(FamilyLink).where(FamilyLink.patient_id == patient_id))
         await session.execute(delete(Patient).where(Patient.id == patient_id))
         return "deleted"
     await session.execute(
