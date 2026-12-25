@@ -5129,6 +5129,12 @@
    "date": "26 Dec 2026",
    "commit": "36ab395",
    "note": "test_displays.py covers AC1, AC2, AC4, AC6 on set g; display.spec.ts written, waits on the empty-feed decision"
+  },
+  "E02-S06-T02": {
+   "status": "done",
+   "date": "26 Dec 2026",
+   "commit": "bd13640",
+   "note": "erasure.py: approval emits erasure.approved, inventory + steps in LLD order, db last, hold wait/resume, erasure.progress, audit hashes only; 404 cross-tenant"
   }
  },
  "log": [
@@ -9990,6 +9996,15 @@
    "status": "doing",
    "commit": "36ab395",
    "note": "test_displays.py covers AC1, AC2, AC4, AC6 on set g; display.spec.ts written, waits on the empty-feed decision"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S06-T02"
+   ],
+   "status": "done",
+   "commit": "bd13640",
+   "note": "erasure.py: approval emits erasure.approved, inventory + steps in LLD order, db last, hold wait/resume, erasure.progress, audit hashes only; 404 cross-tenant"
   }
  ]
 }
