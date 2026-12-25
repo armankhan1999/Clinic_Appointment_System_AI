@@ -14,13 +14,13 @@ from clinic.identity.api.deps import requires
 from clinic.identity.app.access import StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.org.api.deps import Doctors
-from clinic.org.app.profiles import ProfileView
+from clinic.org.app.profiles import BranchRoom, ProfileView
 from clinic.org.domain.claims_check import hidden_characters
 from clinic.shared.api.client import origin_of
 from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody
+from clinic.shared.api.schemas import Identifier, PatchBody, PlainText, RequestBody, Room
 
 router = APIRouter(tags=["doctors"], route_class=StrictRoute)
 
@@ -57,6 +57,10 @@ class ProfilePatch(PatchBody):
     bio_ai_assisted: Literal[False] | None = None
 
 
+class RoomIn(RequestBody):
+    room: Room | None  # null clears it
+
+
 class RegistrationCheckIn(RequestBody):
     public_register: PlainText = Field(min_length=1, max_length=200)  # such as "NMC Indian Medical Register"
 
@@ -67,6 +71,12 @@ class OpdHoursOut:
     weekday: int
     start: dt.time
     end: dt.time
+
+
+@dataclass(frozen=True)
+class BranchRoomOut:
+    branch_id: UUID
+    room: str | None
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,7 @@ class ProfileOut:
     branch_ids: list[UUID]
     department_id: UUID | None
     opd_hours: list[OpdHoursOut]
+    rooms: list[BranchRoomOut]
     status: str
     slug: str | None
     edited_by_you: bool
@@ -107,9 +118,14 @@ class BioDraftOut:
 
 def profile_out(view: ProfileView, response: Response) -> ProfileOut:
     response.headers["ETag"] = etag(view.version)
-    fields = {name: getattr(view, name) for name in ProfileOut.__dataclass_fields__ if name != "opd_hours"}
+    built = {"opd_hours", "rooms"}
+    fields = {name: getattr(view, name) for name in ProfileOut.__dataclass_fields__ if name not in built}
     hours = [OpdHoursOut(h.branch_id, h.weekday, h.start, h.end) for h in view.opd_hours]
-    return ProfileOut(**fields, opd_hours=hours)
+    return ProfileOut(**fields, opd_hours=hours, rooms=[_room_out(each) for each in view.rooms])
+
+
+def _room_out(room: BranchRoom) -> BranchRoomOut:
+    return BranchRoomOut(room.branch_id, room.room)
 
 
 @router.get("/doctors/{doctor_id}/profile")
@@ -133,6 +149,24 @@ async def change_profile(
 ) -> ProfileOut:
     changes = body.model_dump(exclude_unset=True)
     view = await doctors.profiles.change(principal, doctor_id, version, changes, origin_of(request))
+    return profile_out(view, response)
+
+
+@router.put("/doctors/{doctor_id}/branches/{branch_id}/room")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
+async def set_room(
+    doctor_id: UUID,
+    branch_id: UUID,
+    body: RoomIn,
+    request: Request,
+    response: Response,
+    principal: DoctorManager,
+    doctors: Doctors,
+) -> ProfileOut:
+    """Where the doctor sees patients at this branch (D-96); Call next shows it on the waiting-hall
+    screens. It needs no new publish. A branch outside the caller's reach, or one the doctor does not work
+    at, is 404."""
+    view = await doctors.profiles.set_room(principal, doctor_id, branch_id, body.room, origin_of(request))
     return profile_out(view, response)
 
 

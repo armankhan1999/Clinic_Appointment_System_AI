@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import Field, StringConstraints
+from pydantic import Field
 
 from clinic.identity.api.deps import requires
 from clinic.identity.api.patient import client_of
@@ -21,7 +21,7 @@ from clinic.scheduling.app.queue_moves import PriorityReason
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody
+from clinic.shared.api.schemas import Identifier, QueryParams, RequestBody, Room
 
 QUEUE_FEATURE: Final = "F13"
 
@@ -31,16 +31,6 @@ Arriver = Annotated[StaffPrincipal, requires(Permission.APPOINTMENTS_ARRIVE)]
 Reader = Annotated[StaffPrincipal, requires(Permission.QUEUE_READ)]
 Operator = Annotated[StaffPrincipal, requires(Permission.QUEUE_OPERATE)]
 Mover = Annotated[StaffPrincipal, requires(Permission.QUEUE_PRIORITISE)]  # front desk and branch admin
-
-
-# A room as the desk names it, for example "14" or "OPD-3"; shown to the patient in the transfer message, so
-# ASCII letters, digits, spaces, '/' and '-' only: no dot, so it cannot read as a link (security review).
-Room = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9 /-]*$"
-    ),
-]
 
 
 class ArriveIn(RequestBody):

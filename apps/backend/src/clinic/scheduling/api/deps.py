@@ -13,6 +13,7 @@ from clinic.payments.contracts import PaymentHolds
 from clinic.platform.app.entitlements import Entitlements
 from clinic.scheduling.app.availability import Availability
 from clinic.scheduling.app.booking import Booking
+from clinic.scheduling.app.displays import Displays
 from clinic.scheduling.app.holds import SlotHolds
 from clinic.scheduling.app.queue import OpdQueue
 from clinic.scheduling.app.queue_desk import DoctorDesk
@@ -30,6 +31,7 @@ class SchedulingServices:
     queue: OpdQueue
     desk: DoctorDesk
     moves: QueueMoves
+    displays: Displays
 
 
 def build_scheduling(
@@ -54,7 +56,8 @@ def build_scheduling(
     moves = QueueMoves(
         router, settings, audit, entitlements=entitlements, clock=clock, notices=TransferNotices(outbound)
     )
-    return SchedulingServices(availability, booking, holds, queue, desk, moves)
+    displays = Displays(router, audit, entitlements=entitlements, clock=clock)
+    return SchedulingServices(availability, booking, holds, queue, desk, moves, displays)
 
 
 def scheduling_services(request: Request) -> SchedulingServices:

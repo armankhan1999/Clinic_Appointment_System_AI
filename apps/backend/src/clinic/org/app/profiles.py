@@ -173,6 +173,12 @@ class OpdHours:
 
 
 @dataclass(frozen=True, slots=True)
+class BranchRoom:
+    branch_id: UUID
+    room: str | None  # where the doctor sees patients at this branch (D-96)
+
+
+@dataclass(frozen=True, slots=True)
 class ProfileView:
     id: UUID
     name: str
@@ -185,6 +191,7 @@ class ProfileView:
     branch_ids: list[UUID]
     department_id: UUID | None
     opd_hours: list[OpdHours]
+    rooms: list[BranchRoom]
     status: str
     slug: str | None
     edited_by_you: bool  # edited since the last publish, so may not publish (SEGREGATION_OF_DUTIES)
@@ -283,6 +290,47 @@ class DoctorProfiles:
             if HPR_UNIQUE not in str(error.orig):
                 raise
             raise Conflict("Another doctor already has this HPR ID.", reason="hpr_id_taken") from None
+
+    async def set_room(
+        self, principal: StaffPrincipal, doctor_id: UUID, branch_id: UUID, room: str | None, origin: Origin
+    ) -> ProfileView:
+        """The room where the doctor sees patients at one branch, or none (D-96). Call next puts it on the
+        token for the waiting-hall screens. The patient pages do not show it, so the profile stays as
+        published. A branch outside the caller's reach, or one the doctor does not work at, is 404."""
+        async with UnitOfWork(self._router, current_tenant()) as uow:
+            session = uow.session
+            doctor = await self._doctor(session, principal, Permission.DOCTORS_MANAGE, doctor_id, origin)
+            row = None
+            if principal.access.reaches(Permission.DOCTORS_MANAGE, Place(branch_id)):
+                row = await session.scalar(
+                    select(DoctorBranch)
+                    .where(
+                        DoctorBranch.doctor_id == doctor.id,
+                        DoctorBranch.branch_id == branch_id,
+                        DoctorBranch.status == "active",
+                    )
+                    .with_for_update()
+                )
+            if row is None:
+                raise NotFound("The doctor does not work at this branch.")
+            if row.room != room:
+                before, row.room = row.room, room
+                await session.flush()
+                self._audit.write(
+                    session,
+                    AuditEntry(
+                        action="doctor.room_set",
+                        entity_type="doctor",
+                        entity_id=str(doctor.id),
+                        branch_id=branch_id,
+                        before={"room": before},
+                        after={"room": room},
+                        args={"doctor_id": str(doctor.id), "branch_id": str(branch_id)},
+                        ip=origin.ip,
+                        user_agent=origin.user_agent,
+                    ),
+                )
+            return await _view(session, doctor, principal)
 
     async def publish(
         self, principal: StaffPrincipal, doctor_id: UUID, expected_version: int, origin: Origin
@@ -620,6 +668,11 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         .where(DoctorSchedule.doctor_id == doctor.id, DoctorSchedule.branch_id.in_(branch_ids))
         .order_by(DoctorSchedule.weekday, DoctorSchedule.start_time)
     )
+    rooms = await session.execute(
+        select(DoctorBranch.branch_id, DoctorBranch.room)
+        .where(DoctorBranch.doctor_id == doctor.id, DoctorBranch.status == "active")
+        .order_by(DoctorBranch.branch_id)
+    )
     return ProfileView(
         id=doctor.id,
         name=doctor.name,
@@ -632,6 +685,7 @@ async def _view(session: AsyncSession, doctor: Doctor, principal: StaffPrincipal
         branch_ids=branch_ids,
         department_id=department_id,
         opd_hours=[OpdHours(row[0], row[1], row[2], row[3]) for row in hours if row[0] is not None],
+        rooms=[BranchRoom(branch_id, room) for branch_id, room in rooms],
         status=doctor.profile_status,
         slug=doctor.slug,
         edited_by_you=principal.user_id in (*doctor.profile_editors, doctor.profile_submitted_by),

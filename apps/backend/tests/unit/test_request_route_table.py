@@ -279,6 +279,12 @@ PHASE2_ENDPOINTS = {
     "POST /api/v1/queue/doctors/{doctor_id}/resume",
     "POST /api/v1/queue/tokens/{token_id}/priority",
     "POST /api/v1/queue/tokens/{token_id}/transfer",
+    # E13-S04: waiting-hall screens for branch admins, and the doctor's room the screens show (D-96)
+    "POST /api/v1/display-devices",
+    "GET /api/v1/display-devices",
+    "POST /api/v1/display-devices/{device_id}/pair",
+    "DELETE /api/v1/display-devices/{device_id}",
+    "PUT /api/v1/doctors/{doctor_id}/branches/{branch_id}/room",
     "POST /api/v1/doctors/{doctor_id}/registration-check",
     "POST /api/v1/account-holders/{holder_id}/consent-codes",
     "GET /api/v1/auth/sessions",

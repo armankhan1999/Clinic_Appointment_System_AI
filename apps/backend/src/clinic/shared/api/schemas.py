@@ -88,6 +88,15 @@ _MINUTE = r"[0-9]{2}:[0-9]{2}"
 # Postgres cannot store it. Every use adds its own max_length. Not for passwords, whose spaces count.
 PlainText = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^\x00]*$")]
 Identifier = Annotated[UUID, Strict(False)]
+# A room as the hospital names it, for example "14" or "OPD-3", shown to patients on screens and in messages:
+# ASCII letters, digits, spaces, '/' and '-' only, so no dot and it cannot read as a link (security review);
+# the database checks the same rule on doctor_branches.room (D-96).
+Room = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9 /-]*$"
+    ),
+]
 # YYYY-MM-DD
 IsoDate = Annotated[dt.date, Strict(False), Field(ge=MIN_DATE, le=MAX_DATE), _text_like(_DAY)]
 # HH:MM or HH:MM:SS on the clinic's clock, so without an offset
