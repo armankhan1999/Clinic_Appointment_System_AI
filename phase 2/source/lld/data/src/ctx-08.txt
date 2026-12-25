@@ -297,6 +297,7 @@ c placed_by | uuid | N | |
 c status | text | N | 'active' | {{active}}, {{released}}
 c released_by | uuid | Y | |
 c released_at | timestamptz | Y | |
+c release_reason | text | Y | | 1 to 500 characters; set when the hold is released (revision 0055)
 ck ck_legal_holds_one CHECK (num_nonnulls(patient_id, insurance_case_id, complaint_id) = 1)
 ix ix_legal_holds_patient (tenant_id, patient_id) WHERE status = 'active'
 fk tenant_id, patient_id -> patients(tenant_id, id) restrict

@@ -302,6 +302,27 @@ images only) and mailed to the DPO and the chain admins.
 Go-live needs a DPO and a breach contact: until both are saved, `Compliance.checklist_items` reports the item
 `privacy_contacts` as blocked with "Privacy contacts missing".
 
+### Retention runs and legal holds (Phase 2, E02-S05)
+
+A rule runs only after a dry run of its current period (within 7 days) and the DPO enabling it. The nightly job
+`retention.apply` (02:50 tenant-local, maintenance role) purges message bodies and call transcripts in place and deletes
+redaction counts, in batches of 5,000; it never touches a record an active legal hold covers, and audit and security
+logs keep 365 days whatever the period. Audit rows, call recordings, prescriptions and reports are counted by the
+dry run but cannot be enabled yet (`409 RETENTION_NOT_APPLIED`): audit rows wait for the chain's anchor
+(E02-S09-T03), recordings and clinical records for the deletion of every S3 object version.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `POST /retention-policies/dry-run` | `retention.manage` | Per saved rule: `due` (past the period, not held), `oldest`, `held: [{hold_id, records}]`, `applied`; deletes nothing; draft rules become `dry_run_done`; the new collection `ETag` |
+| `POST /retention-policies/{category}/enable` | `retention.manage` | `If-Match` (the collection), sign-in within 5 minutes; `409 RETENTION_DRY_RUN_REQUIRED` without a dry run of the current period in the last 7 days; `409 RETENTION_NOT_APPLIED`; returns the policies with their `ETag` |
+| `POST /retention-policies/{category}/disable` | `retention.manage` | As enable; the rule stops at the next night |
+| `GET /retention-runs` | `retention.manage` | The last 20 dry runs and nightly runs: per category `due` or `affected` and `held` per hold id; `more_remaining` when the next night goes on from the run's cursor |
+| `GET /legal-holds` | `retention.manage` | `status=active\|released\|all` (default `active`), newest first, at most 200 |
+| `POST /legal-holds` | `retention.manage` | `{scope: patient\|insurance_case\|complaint, target_id, reason}`; `Idempotency-Key`; sign-in within 5 minutes; another hospital's record is `404`; covers the patient, the case's or complaint's patient and account holder, and every account holder linked to the patient |
+| `DELETE /legal-holds/{id}` | `retention.manage` | `{reason}`, `If-Match`, sign-in within 5 minutes; the hold stays as `released` with the reason; `409` if already released |
+
+Reasons are personal text: they reach audit rows only as hashes. Run audit rows (`retention.run`) carry counts only.
+
 ### Data rights requests (Phase 2, E02-S04)
 
 Requests to see, correct or erase personal data, a grievance, a nominee or a consent withdrawal. DPDP Rules r.14(3)

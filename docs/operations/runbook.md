@@ -168,6 +168,31 @@ tenant schema for 30 days of handoff context (HLD RET-AI).
 - Not built yet: the erasure workflow (E02-S07) that calls `delete_checkpoint_thread`. Until it exists, an
   erasure is done by an operator as the maintenance role with the conversation's thread id.
 
+## Retention runs and legal holds
+
+E02-S05. Revision 0055's functions do the work; `compliance/app/retention.py` runs them.
+
+| Step | When | How | Re-run |
+|---|---|---|---|
+| Dry run | the DPO, `POST /retention-policies/dry-run` | `retention_preview` per saved rule (app role may call it) | Safe: counts only |
+| `retention.apply` | daily 02:50, per tenant, queue `compliance`, maintenance role | enabled rules of `chat_messages`, `transcripts`, `security_log`; `retention_batch` 5,000 at a time; each batch commits with the run's counts and cursor; stops after 45 s (the job's transaction ends at 90 s) | Safe: purged rows are never selected again; the next run takes over the cursor of a run that failed or stopped early |
+
+Reading a run report: `GET /retention-runs`, or `retention_runs` rows. `counts_doc` has `affected` per category,
+`held_doc` the held records per hold id, `cursor_doc` the resume point (`null` when the run finished everything),
+`error_code` the exception class of a failed run. Metrics: `retention_records_total{category}`,
+`retention_runs_failed_total` (alarm on any increase; E02-S05-T03); the job's run and failure are also in
+`platform.job_runs`, and the queue retries a failed run.
+
+Resuming a failed run: nothing to do. The queue retries it; otherwise the next night's run starts from its
+cursor. A run whose worker died stays `running` until the next run marks it `failed` (`INTERRUPTED`).
+
+Placing a legal hold: the DPO, `POST /legal-holds` with the patient, insurance case or complaint and a reason.
+It takes effect for the next batch: a batch in flight finishes first (the tenant's hold lock). Release with
+`DELETE /legal-holds/{id}` and a reason; the row stays.
+
+Only the maintenance role may run `retention_batch` (SQLSTATE 42501 for others); no function runs without a
+tenant in context. Downgrading 0055 is refused while a released hold keeps its reason (rule M-12).
+
 ## Known issues on this PC
 
 | Symptom | Cause | Fix |
