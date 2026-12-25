@@ -1627,10 +1627,10 @@
    "note": "Revision 0055: retention_cutoff (floors 365 logs/clinical, 30 comms), retention_holds, retention_preview, retention_batch (5,000, hold lock shared, SKIP LOCKED); audit/recordings/clinical counted, not applied; set h tests"
   },
   "E02-S06-T01": {
-   "status": "doing",
+   "status": "done",
    "date": "26 Dec 2026",
-   "commit": "2577ad5",
-   "note": "Reopened 25 Dec: 2577ad5 made erasure_jobs/steps only; the pseudonymising cascade function does not exist yet"
+   "commit": "9ba1930",
+   "note": "erasure_db.erase_rows (LLD 5.3 cascade, holds refuse or keep shared rows, RC-CLIN/FIN/complaints retained) + 0058 erase_append_only; 5 set-h tests"
   },
   "E02-S09-T01": {
    "status": "done",
@@ -9876,6 +9876,15 @@
    "status": "done",
    "commit": "83d5278",
    "note": "Record groups in search and person view, minimised other branches, audit, notice and patient page; staff-api.md. Fix 8c6b5c3 (26 Dec): /persons/search takes branch_id as a string; it answered 422 for every branch-scoped search. That commit body names E01-S07-T03 by mistake"
+  },
+  {
+   "date": "26 Dec 2026",
+   "tasks": [
+    "E02-S06-T01"
+   ],
+   "status": "done",
+   "commit": "9ba1930",
+   "note": "erasure_db.erase_rows (LLD 5.3 cascade, holds refuse or keep shared rows, RC-CLIN/FIN/complaints retained) + 0058 erase_append_only; 5 set-h tests"
   }
  ]
 }
