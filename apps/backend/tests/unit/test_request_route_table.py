@@ -351,6 +351,14 @@ PHASE2_ENDPOINTS = {
     "GET /api/v1/rights-requests/{request_id}",
     "POST /api/v1/rights-requests/{request_id}/verify-identity",
     "POST /api/v1/rights-requests/{request_id}/decide",
+    # E02-S05-T02: dry run, enabling a rule, run reports and legal holds
+    "POST /api/v1/retention-policies/dry-run",
+    "POST /api/v1/retention-policies/{data_category}/enable",
+    "POST /api/v1/retention-policies/{data_category}/disable",
+    "GET /api/v1/retention-runs",
+    "GET /api/v1/legal-holds",
+    "POST /api/v1/legal-holds",
+    "DELETE /api/v1/legal-holds/{hold_id}",
     # E19: gateway accounts, payment rules, payment requests, the counter QR and refunds
     "GET /api/v1/payment-gateways",
     "POST /api/v1/payment-gateways/razorpay/connect",

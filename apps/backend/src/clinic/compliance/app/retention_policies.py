@@ -116,7 +116,7 @@ class RetentionPolicies:
                 classes = await self._read_classes(uow)
                 _check(changes, classes)
                 rows = await self._rows(uow, lock=True)
-                if _version(rows.values()) != expected_version:
+                if policies_version(rows.values()) != expected_version:
                     raise PreconditionFailed()
                 before = {category: (row.period_days, row.action) for category, row in rows.items()}
                 changed = []
@@ -184,7 +184,8 @@ class RetentionPolicies:
         return {row.data_category: row for row in found}
 
 
-def _version(rows: Iterable[RetentionPolicy]) -> int:
+def policies_version(rows: Iterable[RetentionPolicy]) -> int:
+    """The collection's ETag: one more than the sum of its rows' versions (module docstring)."""
     return 1 + sum(row.version for row in rows)
 
 
@@ -241,4 +242,4 @@ def _view(classes: Mapping[str, RetentionClass], rows: Mapping[str, RetentionPol
                 status=row.status if row is not None else "default",
             )
         )
-    return PoliciesView(tuple(policies), _version(rows.values()))
+    return PoliciesView(tuple(policies), policies_version(rows.values()))

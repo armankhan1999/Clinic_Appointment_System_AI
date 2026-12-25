@@ -34,6 +34,10 @@ CATEGORIES: Final[Mapping[str, str]] = {
     "reports": "RC-CLIN",
 }
 LOG_CATEGORIES: Final = frozenset({"audit_log", "security_log"})
+# The categories the nightly job applies (revision 0055's retention_batch). The dry run counts every category;
+# audit rows wait for their chain's anchor (E02-S09-T03), recordings and clinical records for the deletion of
+# every version of their S3 objects (data LLD 5.2), so their rules cannot be enabled yet.
+APPLIED_CATEGORIES: Final = frozenset({"chat_messages", "transcripts", "security_log"})
 NOTICE_LOCALES: Final = frozenset({"en", "hi"})
 # Hindi spells some conjuncts with the zero-width joiner and non-joiner; every other invisible is refused.
 _JOINERS: Final = frozenset({"\u200c", "\u200d"})
@@ -45,6 +49,22 @@ class RetentionBelowMinimum(ProblemError):  # noqa: N818  # name fixed by backen
     code = "RETENTION_BELOW_MINIMUM"
     status = 422
     title = "Retention period below the legal minimum"
+
+
+class RetentionNotApplied(ProblemError):  # noqa: N818  # problem names end in what happened
+    """The category's rule cannot run yet: the nightly job does not apply it (APPLIED_CATEGORIES)."""
+
+    code = "RETENTION_NOT_APPLIED"
+    status = 409
+    title = "This category is not deleted automatically yet"
+
+
+class RetentionDryRunRequired(ProblemError):  # noqa: N818  # problem names end in what happened
+    """A rule is enabled only after a dry run of its current period within the last 7 days (data LLD 5.2)."""
+
+    code = "RETENTION_DRY_RUN_REQUIRED"
+    status = 409
+    title = "Run a dry run first"
 
 
 def is_contact_role(value: str) -> TypeIs[ContactRole]:

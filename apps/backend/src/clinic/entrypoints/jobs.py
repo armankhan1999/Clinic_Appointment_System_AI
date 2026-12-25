@@ -23,6 +23,8 @@ from clinic.compliance.app.audit_chain import JOB_NAME as AUDIT_CHAIN_JOB
 from clinic.compliance.app.audit_chain import SWEEP_JOB_NAME as AUDIT_SWEEP_JOB
 from clinic.compliance.app.audit_chain import seal as seal_audit_chain
 from clinic.compliance.app.audit_chain import sweep as sweep_audit_chain
+from clinic.compliance.app.retention import JOB_NAME as RETENTION_JOB
+from clinic.compliance.app.retention import apply_retention
 from clinic.compliance.app.rights import TIMER_KIND as RIGHTS_DEADLINE
 from clinic.compliance.timers import RightsTimer
 from clinic.estimates.app.clock import IrdaiTimer
@@ -78,6 +80,9 @@ def release_jobs(timers: Timers, payments: PaymentJobs, claims: ClaimJobs) -> tu
         Job("job_runs.purge", Daily(time(2, 30)), "compliance", OnPlatform(purge_runs), role="maintenance"),
         # Assistant checkpoints older than 30 days (E10-S08-T05, HLD RET-AI).
         Job("checkpoints.prune", Daily(time(2, 40)), "compliance", prune_checkpoints, role="maintenance"),
+        # The DPO's enabled retention rules (E02-S05-AC2). 02:00 is outbox.purge's slot, so 02:50 (the
+        # criterion's time is Proposed).
+        Job(RETENTION_JOB, Daily(time(2, 50)), "compliance", apply_retention, role="maintenance"),
         # The tenant's audit rows into its hash chain, by one sealer at a time (E02-S09-AC1).
         Job(AUDIT_CHAIN_JOB, Every(minutes=1), "compliance", seal_audit_chain, role="maintenance"),
         # Audit rows the per-minute sealer can no longer reach, chained and alerted on before the anchor.

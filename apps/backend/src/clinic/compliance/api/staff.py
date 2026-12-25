@@ -5,16 +5,19 @@ the DPO and the chain admin (`privacy_contacts.manage`); every staff member may 
 wording, changing retention and changing the contacts need a fresh sign-in.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import Field
 
 from clinic.compliance.app.desk_consents import ConsentPage, ConsentView, DeskConsent
+from clinic.compliance.app.legal_holds import HoldFilter, HoldScope, HoldView
 from clinic.compliance.app.notices import NoticeView
 from clinic.compliance.app.privacy_contacts import Contact, ContactsView
+from clinic.compliance.app.retention import DryRunView, RunView
 from clinic.compliance.app.retention_policies import PoliciesView, PolicyChange
 from clinic.compliance.app.rights import RightsKind, RightsPage, RightsView, StaffChannel
 from clinic.compliance.app.rights_decisions import REASON_MAX, Correction, Decision
@@ -29,7 +32,7 @@ from clinic.shared.api.concurrency import ExpectedVersion, etag
 from clinic.shared.api.endpoint import endpoint
 from clinic.shared.api.idempotency import REPLAYED_HEADER, IdempotencyKeyHeader
 from clinic.shared.api.routing import StrictRoute
-from clinic.shared.api.schemas import Instant, IsoDate, PageQuery, PlainText, RequestBody
+from clinic.shared.api.schemas import Instant, IsoDate, PageQuery, PlainText, QueryParams, RequestBody
 from clinic.shared.errors import FieldProblem, ValidationProblem
 from clinic.shared.ports import ConsentPurpose, NoticeKind
 
@@ -534,3 +537,248 @@ async def decide_rights_request(
     )
     response.headers["ETag"] = etag(view.version)
     return rights_out(view)
+
+
+# Retention runs and legal holds (E02-S05-T02; backend LLD 7.3): the DPO's dry run, enabling a rule, the run
+# reports and the holds that retention and erasure skip.
+
+CategoryPath = Annotated[str, Path(max_length=40, pattern=r"^[a-z0-9_]{1,40}$")]
+
+
+class HeldOut(RequestBody):
+    hold_id: str
+    records: int
+
+
+class DryRunCategoryOut(RequestBody):
+    data_category: str
+    period_days: int
+    due: int
+    oldest: datetime | None
+    held: list[HeldOut]
+    applied: bool  # false: counted only; the nightly job does not delete this category yet
+
+
+class DryRunOut(RequestBody):
+    run_id: UUID
+    ran_at: datetime
+    categories: list[DryRunCategoryOut]
+
+
+class RunCategoryOut(RequestBody):
+    data_category: str
+    due: int | None  # dry runs
+    affected: int | None  # nightly runs: records deleted or purged
+    held: list[HeldOut]
+
+
+class RunOut(RequestBody):
+    id: UUID
+    kind: str
+    status: str
+    started_at: datetime
+    finished_at: datetime | None
+    error_code: str | None
+    more_remaining: bool  # the next night goes on from where this run stopped
+    categories: list[RunCategoryOut]
+
+
+class RunsOut(RequestBody):
+    items: list[RunOut]
+
+
+def _held(per_hold: Mapping[str, object]) -> list[HeldOut]:
+    return [HeldOut(hold_id=hold, records=int(str(n))) for hold, n in sorted(per_hold.items())]
+
+
+def dry_run_out(view: DryRunView) -> DryRunOut:
+    return DryRunOut(
+        run_id=view.run_id,
+        ran_at=view.ran_at,
+        categories=[
+            DryRunCategoryOut(
+                data_category=c.data_category,
+                period_days=c.period_days,
+                due=c.due,
+                oldest=c.oldest,
+                held=_held(c.held),
+                applied=c.applied,
+            )
+            for c in view.categories
+        ],
+    )
+
+
+def run_out(view: RunView) -> RunOut:
+    categories = sorted(set(view.counts) | set(view.held))
+    return RunOut(
+        id=view.id,
+        kind=view.kind,
+        status=view.status,
+        started_at=view.started_at,
+        finished_at=view.finished_at,
+        error_code=view.error_code,
+        more_remaining=view.more_remaining,
+        categories=[
+            RunCategoryOut(
+                data_category=category,
+                due=_count(view.counts.get(category), "due"),
+                affected=_count(view.counts.get(category), "affected"),
+                held=_held(view.held.get(category) or {}),
+            )
+            for category in categories
+        ],
+    )
+
+
+def _count(entry: object, name: str) -> int | None:
+    value = entry.get(name) if isinstance(entry, Mapping) else None
+    return value if isinstance(value, int) else None
+
+
+@router.post("/retention-policies/dry-run")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="W")
+async def dry_run_retention(
+    request: Request, response: Response, principal: RetentionManager, compliance: Compliance
+) -> DryRunOut:
+    view = await compliance.retention_runs.dry_run(principal, origin_of(request))
+    response.headers["ETag"] = etag(view.version)
+    return dry_run_out(view)
+
+
+@router.post("/retention-policies/{data_category}/enable")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
+async def enable_retention(
+    data_category: CategoryPath,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: RetentionManager,
+    compliance: Compliance,
+) -> PoliciesOut:
+    await compliance.retention_runs.set_enabled(principal, data_category, True, version, origin_of(request))
+    view = await compliance.retention.read(principal)
+    response.headers["ETag"] = etag(view.version)
+    return policies_out(view)
+
+
+@router.post("/retention-policies/{data_category}/disable")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
+async def disable_retention(
+    data_category: CategoryPath,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: RetentionManager,
+    compliance: Compliance,
+) -> PoliciesOut:
+    await compliance.retention_runs.set_enabled(principal, data_category, False, version, origin_of(request))
+    view = await compliance.retention.read(principal)
+    response.headers["ETag"] = etag(view.version)
+    return policies_out(view)
+
+
+@router.get("/retention-runs")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_retention_runs(principal: RetentionManager, compliance: Compliance) -> RunsOut:
+    return RunsOut(items=[run_out(view) for view in await compliance.retention_runs.runs(principal)])
+
+
+class HoldIn(RequestBody):
+    scope: HoldScope
+    target_id: UUID
+    reason: PlainText = Field(min_length=1, max_length=500)
+
+
+class HoldReleaseIn(RequestBody):
+    reason: PlainText = Field(min_length=1, max_length=500)
+
+
+class HoldQuery(QueryParams):
+    status: HoldFilter = "active"
+
+
+class HoldOut(RequestBody):
+    id: UUID
+    scope: str
+    target_id: UUID
+    reason: str
+    status: str
+    placed_by: UUID
+    placed_at: datetime
+    released_by: UUID | None
+    released_at: datetime | None
+    release_reason: str | None
+
+
+class HoldsOut(RequestBody):
+    items: list[HoldOut]
+
+
+def hold_out(view: HoldView) -> HoldOut:
+    return HoldOut(
+        id=view.id,
+        scope=view.scope,
+        target_id=view.target_id,
+        reason=view.reason,
+        status=view.status,
+        placed_by=view.placed_by,
+        placed_at=view.placed_at,
+        released_by=view.released_by,
+        released_at=view.released_at,
+        release_reason=view.release_reason,
+    )
+
+
+def _reason(text: str) -> str:
+    if has_invisible(text):
+        raise ValidationProblem(
+            "The reason has invisible characters.",
+            [FieldProblem("/reason", "invisible_characters", "Remove invisible characters.")],
+        )
+    return text
+
+
+@router.get("/legal-holds")
+@endpoint(auth="staff", entitlement=None, idempotency="none", rate_limit="R")
+async def list_legal_holds(
+    principal: RetentionManager, compliance: Compliance, query: Annotated[HoldQuery, Query()]
+) -> HoldsOut:
+    return HoldsOut(items=[hold_out(v) for v in await compliance.legal_holds.list(principal, query.status)])
+
+
+@router.post("/legal-holds", status_code=201)
+@endpoint(auth="staff", entitlement=None, idempotency="key", rate_limit="M")
+async def place_legal_hold(
+    body: HoldIn,
+    key: IdempotencyKeyHeader,
+    request: Request,
+    response: Response,
+    principal: RetentionManager,
+    compliance: Compliance,
+) -> HoldOut:
+    view = await compliance.legal_holds.place(
+        principal, body.scope, body.target_id, _reason(body.reason), origin_of(request), idempotency_key=key
+    )
+    if view.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    response.headers["ETag"] = etag(view.version)
+    return hold_out(view)
+
+
+@router.delete("/legal-holds/{hold_id}")
+@endpoint(auth="staff", entitlement=None, idempotency="natural", rate_limit="M")
+async def release_legal_hold(
+    hold_id: UUID,
+    body: HoldReleaseIn,
+    version: ExpectedVersion,
+    request: Request,
+    response: Response,
+    principal: RetentionManager,
+    compliance: Compliance,
+) -> HoldOut:
+    view = await compliance.legal_holds.release(
+        principal, hold_id, _reason(body.reason), version, origin_of(request)
+    )
+    response.headers["ETag"] = etag(view.version)
+    return hold_out(view)

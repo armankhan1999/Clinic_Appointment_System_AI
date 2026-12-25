@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from clinic.compliance.app.desk_consents import DeskConsents, Notifier
+from clinic.compliance.app.legal_holds import LegalHolds
 from clinic.compliance.app.notices import Notices
 from clinic.compliance.app.privacy_contacts import PrivacyContacts
 from clinic.compliance.app.privacy_mail import PrivacyMail
+from clinic.compliance.app.retention import RetentionRuns
 from clinic.compliance.app.retention_policies import RetentionPolicies
 from clinic.compliance.app.rights import RightsRequests
 from clinic.compliance.app.rights_decisions import IdentityCorrector, RightsDecisions
@@ -25,6 +27,8 @@ class ComplianceServices:
     desk_consents: DeskConsents
     rights: RightsRequests
     decisions: RightsDecisions
+    retention_runs: RetentionRuns
+    legal_holds: LegalHolds
 
 
 def staff_compliance(
@@ -47,4 +51,6 @@ def staff_compliance(
         desk_consents=DeskConsents(sessions, SqlConsents(), audit, notifier),
         rights=RightsRequests(sessions, audit),
         decisions=RightsDecisions(sessions, audit, notifier, identity, step_up_max_age=step_up),
+        retention_runs=RetentionRuns(sessions, audit, step_up_max_age=step_up),
+        legal_holds=LegalHolds(sessions, audit, step_up_max_age=step_up),
     )

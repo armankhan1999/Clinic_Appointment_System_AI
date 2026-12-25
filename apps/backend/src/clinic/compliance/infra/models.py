@@ -263,6 +263,7 @@ class LegalHold(MutableRow, Base):
         CheckConstraint("scope IN ('patient', 'insurance_case', 'complaint')", name="scope"),
         CheckConstraint("status IN ('active', 'released')", name="status"),
         CheckConstraint("char_length(reason) BETWEEN 1 AND 500", name="text"),
+        CheckConstraint("char_length(release_reason) BETWEEN 1 AND 500", name="release_reason"),  # 0055
         Index(
             "ix_legal_holds_patient", "tenant_id", "patient_id", postgresql_where=text("status = 'active'")
         ),
@@ -277,6 +278,7 @@ class LegalHold(MutableRow, Base):
     status: Mapped[str] = mapped_column(server_default=text("'active'"))
     released_by: Mapped[uuid.UUID | None]
     released_at: Mapped[datetime | None]
+    release_reason: Mapped[str | None]
 
 
 class RetentionPolicy(MutableRow, Base):

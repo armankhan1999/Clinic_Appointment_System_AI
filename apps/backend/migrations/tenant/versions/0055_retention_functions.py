@@ -43,6 +43,7 @@ Create Date: 2026-12-24
 from collections.abc import Sequence
 
 from alembic import op
+from sqlalchemy import text
 
 from clinic.db.unfinished import step_by_step
 from newtables import Target, refuse_data_loss, target
@@ -329,9 +330,22 @@ def upgrade() -> None:
     steps.report()
 
 
+def _has_release_reason(schema: str) -> bool:
+    """A schema upgraded by an earlier draft of this revision has no column to count (builder C, set l)."""
+    found = op.get_bind().execute(
+        text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = :schema AND table_name = 'legal_holds' AND column_name = 'release_reason'"
+        ),
+        {"schema": schema},
+    )
+    return found.first() is not None
+
+
 def downgrade() -> None:
     where = target()
-    refuse_data_loss(revision, {"legal_holds": "release_reason IS NOT NULL"})
+    if _has_release_reason(where.schema):
+        refuse_data_loss(revision, {"legal_holds": "release_reason IS NOT NULL"})
     with step_by_step(op.get_context(), where.schema, "downgrade", revision, "0054"):
         steps = Steps(revision, "downgrade", where)
         steps.run(
