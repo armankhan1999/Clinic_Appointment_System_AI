@@ -169,6 +169,12 @@ async def issue_token(
             QueueToken.doctor_id == doctor_id, QueueToken.service_date == day
         )
     )
+    if department_id is None:  # the waiting-hall screens leave out a token whose department is unknown
+        department_id = await session.scalar(
+            select(DoctorDepartment.department_id).where(
+                DoctorDepartment.doctor_id == doctor_id, DoctorDepartment.is_primary
+            )
+        )
     token = QueueToken(
         branch_id=branch_id,
         department_id=department_id,

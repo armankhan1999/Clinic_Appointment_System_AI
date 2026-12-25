@@ -188,8 +188,10 @@ class DoctorDesk:
             token.status = "called"
             token.called_at = now
             token.updated_by = principal.user_id
-            # The doctor's room here, for the waiting-hall screens (D-96); a transfer's room wins.
+            # The doctor's room here and department, for the waiting-hall screens (D-96); a transfer's
+            # room wins, and a token without a department would be left off the screens.
             token.room = token.room or works_here.room
+            token.department_id = token.department_id or department_id
             session.add(QueueEvent(queue_token_id=token.id, event="called", actor=str(principal.user_id)))
             await session.flush()
             await complete(

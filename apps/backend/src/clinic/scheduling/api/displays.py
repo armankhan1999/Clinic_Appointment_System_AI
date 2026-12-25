@@ -11,7 +11,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Final
 from uuid import UUID
 
@@ -225,8 +225,8 @@ async def display_feed(request: Request, response: Response, scheduling: Schedul
 @endpoint(auth="public", entitlement=QUEUE_FEATURE, idempotency="none", rate_limit="S", activity=False)
 async def display_events(request: Request, scheduling: Scheduling) -> StreamingResponse:
     """`event: feed` with the feed whenever it changes, checked every 2 s against the device token, so a
-    revoked screen gets `event: unpaired` and the stream ends within seconds. The stream ends after 5
-    minutes and the browser reconnects with its cookie."""
+    revoked screen gets `event: unpaired` and the stream ends within seconds; `event: alive` every 15 s
+    otherwise. The stream ends after 5 minutes and the browser reconnects with its cookie."""
     _limit(scheduling.screen_reads, request)
     screen = await scheduling.displays.paired_screen(request.cookies.get(DEVICE_COOKIE))
     ctx = _screen_context(screen.tenant_id, screen.device_id)
@@ -243,8 +243,8 @@ async def display_events(request: Request, scheduling: Scheduling) -> StreamingR
             if feed is not None and (feed.name, feed.rooms, feed.called) != seen:
                 yield f"event: feed\ndata: {_json(feed)}\n\n"
                 seen, pinged = (feed.name, feed.rooms, feed.called), loop.time()
-            elif loop.time() - pinged >= PING_S:
-                yield ": ping\n\n"
+            elif loop.time() - pinged >= PING_S:  # named, so the page sees the stream is alive (AC3)
+                yield f"event: alive\ndata: {json.dumps({'server_time': datetime.now(UTC).isoformat()})}\n\n"
                 pinged = loop.time()
             await asyncio.sleep(POLL_S)
             try:

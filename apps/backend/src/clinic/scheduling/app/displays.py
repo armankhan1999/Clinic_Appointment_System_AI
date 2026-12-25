@@ -13,10 +13,13 @@ is 404. A wrong or expired code is 422 VALIDATION_ERROR. Audit `display.create`,
 `display.revoke` with the screen, branch and rooms.
 
 The TV has no staff session: its tenant comes from the screen through `DisplayLookup` (revision 0057), and
-its feed holds token labels, rooms and states only, never a name, phone, UHID or department, and nothing of a
-department the branch marks sensitive (E13-S04-AC2). A screen with rooms shows the tokens called to those
-rooms; one without rooms shows the whole branch (D-96). Every read checks the token again, so a revoked
-screen gets nothing more. An unknown, unpaired or revoked device gets one and the same refusal.
+its feed holds token labels, rooms and states only, never a name, phone, UHID or department (E13-S04-AC2).
+It fails closed on sensitive departments: a token shows only when its department (its own, or else its
+doctor's primary one) is known at the branch and not marked sensitive, and when none of its doctor's
+departments is sensitive there; so a public screen never tells who waits for psychiatry or an HIV clinic.
+A screen with rooms shows the tokens called to those rooms; one without rooms shows the whole branch (D-96).
+Every read checks the token again, so a revoked screen gets nothing more. An unknown, unpaired or revoked
+device gets one and the same refusal.
 """
 
 import hashlib
@@ -29,14 +32,15 @@ from typing import Final, Protocol
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from clinic.identity.app.access import Place, Reach, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.permissions import Permission
 from clinic.identity.infra.scoping import within
-from clinic.org.infra.models import Branch, BranchDepartment
+from clinic.org.infra.models import Branch, BranchDepartment, DoctorDepartment
 from clinic.platform.app.entitlements import Entitlements
 from clinic.platform.domain.settings import QUEUE
 from clinic.scheduling.infra.models import DisplayDevice, QueueToken
@@ -258,18 +262,19 @@ class Displays:
             branch = await self._settings.get(device.branch_id)
             query = (
                 select(QueueToken.token_label, QueueToken.room, QueueToken.status, QueueToken.called_at)
-                .outerjoin(
+                .join(
                     BranchDepartment,
                     and_(
                         BranchDepartment.branch_id == QueueToken.branch_id,
-                        BranchDepartment.department_id == QueueToken.department_id,
+                        BranchDepartment.department_id == _department_of(QueueToken),
+                        BranchDepartment.is_sensitive.is_(False),
                     ),
                 )
                 .where(
                     QueueToken.branch_id == device.branch_id,
                     QueueToken.service_date == now.astimezone(branch.tz).date(),
                     QueueToken.status.in_(SHOWN),
-                    BranchDepartment.is_sensitive.is_not(True),
+                    ~_doctor_is_sensitive_here(),
                 )
                 .order_by(QueueToken.called_at.desc().nulls_last(), QueueToken.id)
                 .limit(FEED_SIZE)
@@ -374,6 +379,27 @@ class Displays:
             ),
         )
         log.info(action, device_id=str(device.id))
+
+
+def _department_of(token: type[QueueToken]) -> ColumnElement[UUID | None]:
+    """The token's department, or else its doctor's primary one; NULL when neither is known."""
+    primary = (
+        select(DoctorDepartment.department_id)
+        .where(DoctorDepartment.doctor_id == token.doctor_id, DoctorDepartment.is_primary)
+        .limit(1)
+        .scalar_subquery()
+    )
+    return func.coalesce(token.department_id, primary)
+
+
+def _doctor_is_sensitive_here() -> ColumnElement[bool]:
+    """One of the token's doctor's departments is marked sensitive at the token's branch."""
+    return exists().where(
+        DoctorDepartment.doctor_id == QueueToken.doctor_id,
+        BranchDepartment.branch_id == QueueToken.branch_id,
+        BranchDepartment.department_id == DoctorDepartment.department_id,
+        BranchDepartment.is_sensitive.is_(True),
+    )
 
 
 async def _device(session: AsyncSession, device_id: UUID, reach: Reach) -> DisplayDevice:

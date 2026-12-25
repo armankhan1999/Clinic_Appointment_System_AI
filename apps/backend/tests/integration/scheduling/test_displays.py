@@ -3,7 +3,8 @@ once and only for 10 minutes, a paired screen cannot be re-coded, revoking clear
 stored, another branch's admin gets 404 and the front desk 403. The TV finds its tenant through the 0057
 lookups, reads only the calls of its rooms (labels, rooms and states, nothing of a sensitive department),
 and is refused the same way before pairing and after a revoke; Call next puts the doctor's room on the
-token."""
+token. Sensitive departments fail closed: a token without a department whose doctor is in one, a token in
+one, and a token whose department cannot be told are all left out."""
 
 import re
 import uuid
@@ -163,19 +164,19 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
     whole = await displays.paired_screen(entrance.device_token)
 
     async with session_factory() as session:
-        session.add_all([
-            token(first, chain.whitefield, "OPD-001", 1, room="14"),
-            token(second, chain.whitefield, "OPD-002", 2, room="15"),
-            token(third, chain.whitefield, "OPD-003", 3, room="14", department_id=chain.ortho),
-            token(fourth, chain.whitefield, "OPD-004", 4, status="waiting", doctor_id=chain.rao),
-        ])  # fmt: skip
-        await session.execute(
-            update(BranchDepartment)
-            .where(
-                BranchDepartment.branch_id == chain.whitefield, BranchDepartment.department_id == chain.ortho
-            )
-            .values(is_sensitive=True)
+        # Cardiology is sensitive at Whitefield; Dr Kumar's primary department is cardiology, Dr Rao's ortho.
+        session.add(
+            BranchDepartment(branch_id=chain.whitefield, department_id=chain.cardio, is_sensitive=True)
         )
+        wf = chain.whitefield
+        session.add_all([
+            token(first, wf, "OPD-001", 1, room="14", doctor_id=chain.rao),
+            token(second, wf, "OPD-002", 2, room="15", doctor_id=chain.rao),
+            token(third, wf, "OPD-003", 3, room="14", doctor_id=chain.kumar),
+            token(first, wf, "OPD-005", 5, room="14", doctor_id=chain.rao, department_id=chain.cardio),
+            token(second, wf, "OPD-006", 6, room="14"),
+            token(fourth, wf, "OPD-004", 4, status="waiting", doctor_id=chain.rao),
+        ])  # fmt: skip
         await session.execute(
             update(DoctorBranch)
             .where(DoctorBranch.doctor_id == chain.rao, DoctorBranch.branch_id == chain.whitefield)
@@ -185,7 +186,10 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
     assert set(CalledToken.__dataclass_fields__) == {"label", "room", "status", "called_at"}, "no names"
     feed = await displays.feed(screen)
     assert (feed.name, feed.rooms) == ("Hall A", ("14",))
-    assert [(each.label, each.room) for each in feed.called] == [("OPD-001", "14")], "room 14 only, not ortho"
+    # OPD-003: no department, doctor in cardiology; OPD-005: in cardiology; OPD-006: no department or doctor.
+    assert [(each.label, each.room) for each in feed.called] == [("OPD-001", "14")], (
+        "room 14, nothing sensitive"
+    )
     assert [each.label for each in (await displays.feed(whole)).called] == ["OPD-001", "OPD-002"]
 
     desk = DoctorDesk(
