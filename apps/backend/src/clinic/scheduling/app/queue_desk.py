@@ -119,13 +119,15 @@ class DoctorDesk:
                 )
             )
             reach = principal.access.authorize(Permission.QUEUE_OPERATE, Place(branch_id, department_id))
-            works_here = await session.scalar(
-                select(DoctorBranch.doctor_id).where(
-                    DoctorBranch.doctor_id == doctor_id,
-                    DoctorBranch.branch_id == branch_id,
-                    DoctorBranch.status == "active",
+            works_here = (
+                await session.execute(
+                    select(DoctorBranch.doctor_id, DoctorBranch.room).where(
+                        DoctorBranch.doctor_id == doctor_id,
+                        DoctorBranch.branch_id == branch_id,
+                        DoctorBranch.status == "active",
+                    )
                 )
-            )
+            ).first()
             if works_here is None:
                 raise NotFound("Doctor not found.")
             body = {"doctor_id": doctor_id, "branch_id": branch_id}
@@ -186,6 +188,8 @@ class DoctorDesk:
             token.status = "called"
             token.called_at = now
             token.updated_by = principal.user_id
+            # The doctor's room here, for the waiting-hall screens (D-96); a transfer's room wins.
+            token.room = token.room or works_here.room
             session.add(QueueEvent(queue_token_id=token.id, event="called", actor=str(principal.user_id)))
             await session.flush()
             await complete(

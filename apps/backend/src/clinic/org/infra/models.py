@@ -147,6 +147,8 @@ class DoctorBranch(Base):
         tenant_fk("doctor_id", "doctors", ondelete="CASCADE"),
         tenant_fk("branch_id", "branches"),
         CheckConstraint("status IN ('active', 'ended')", name="status"),
+        # The transfer room's rule (E13-S03-AC2, D-96): no dot, so it cannot read as a link.
+        CheckConstraint("room ~ '^[A-Za-z0-9][A-Za-z0-9 /-]{0,19}$'", name="room"),
         Index("ix_doctor_branches_tenant_branch", "tenant_id", "branch_id"),
     )
 
@@ -155,6 +157,7 @@ class DoctorBranch(Base):
     branch_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     status: Mapped[str] = mapped_column(server_default=text("'active'"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    room: Mapped[str | None]  # where the doctor sees patients here; Call next puts it on the token
 
 
 class DoctorDepartment(Base):
