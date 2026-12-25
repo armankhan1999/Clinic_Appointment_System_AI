@@ -17,12 +17,23 @@ import { Input } from "@slotsense/ui/input";
 import { PasswordInput } from "./password-input";
 import { SignInNote } from "./sign-in-alert";
 
+// Read once per page load. Next.js turns the address change below into a router update that mounts this page again,
+// and the new mount finds the "#" part gone; accepting ends with a full load, which clears this.
+let linkToken: string | undefined;
+
+function takeLinkToken(): string {
+  if (linkToken === undefined) {
+    linkToken = window.location.hash.slice(1);
+    if (linkToken) window.history.replaceState(null, "", window.location.pathname);
+  }
+  return linkToken;
+}
+
 /** Takes the token out of the address bar at once, so it does not stay in the history or in a screenshot. */
 function useTokenFromLink(): string | null | undefined {
   const [token, setToken] = useState<string | null | undefined>(undefined);
   useEffect(() => {
-    const found = window.location.hash.slice(1);
-    if (found) window.history.replaceState(null, "", window.location.pathname);
+    const found = takeLinkToken();
     // Read once after hydration: the server never sees the part behind the "#".
     const timer = setTimeout(() => setToken((known) => known ?? (found || null)), 0);
     return () => clearTimeout(timer);
