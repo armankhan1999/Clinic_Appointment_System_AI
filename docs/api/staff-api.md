@@ -173,6 +173,7 @@ sender and a registered DLT template.
 | `PATCH /doctors/{id}/profile` | `doctors.manage`; `If-Match` | any of `specialty`, `qualifications`, `registration_council`, `registration_number`, `hpr_id`, `languages`, `branch_ids`, `bio` (at most 1500 characters; empty clears it; the same text again is no edit), `bio_ai_assisted` (only `false`: removes the AI-assisted mark) | `Profile`; saved as a draft: a published profile leaves the patient pages until a second person publishes it; a changed bio needs approval again (`bio_status: draft`) | E09-S01-AC1, E09-S05-AC3 |
 | `POST /doctors/{id}/profile/publish` | `profile.publish`; `If-Match` | — | `Profile`; someone who edited since the last publish → `403 SEGREGATION_OF_DUTIES`; a banned claim → `422 VALIDATION_ERROR` (code `banned_claim`). Publishing approves the bio: `bio_status: approved`, approver and time stored | E09-S01-AC1, E09-S05-AC3, E09-S06-AC1 |
 | `POST /doctors/{id}/registration-check` | `profile.publish`; `If-Match` | `{ public_register }` | `Profile` with `registration_checked: true` | E09-S01-AC3 |
+| `PUT /doctors/{id}/branches/{branch_id}/room` | `doctors.manage` within the branch | `{ room }`: 1–20 letters, digits, spaces, `/` or `-`, starting with a letter or digit; `null` clears it | `Profile` with `rooms: [{ branch_id, room }]`; a branch outside the caller's reach, or one the doctor does not work at → `404`. Needs no publish (not on patient pages); audit `doctor.room_set` with the old and new room, none when unchanged. Call next puts the room on a token that has none (D-96) | E13-S03-AC2, E13-S04 |
 | `POST /doctors/{id}/profile/bio-drafts` | `doctors.manage`; `Idempotency-Key` | — | `{ en, hi, label: "AI-generated draft" }`: at most 120 words each, from the profile's fields only; nothing is saved but the time it was issued (`doctors.bio_draft_issued_at`, revision 0045); the live bio and its label do not change. A second ungrounded draft → `409 CONFLICT` (reason `bio_draft_ungrounded`: write the bio yourself); AI off → `409 AI_DISABLED`; model failure or time-out → `503` "Draft not available, try again" | E09-S05-AC1, AC2, AC4 |
 
 A changed, non-empty bio saved after a draft was issued is marked AI-assisted in that edit, so the mark is versioned and published by a second person; clearing the bio keeps it, and only `bio_ai_assisted: false` removes it (an audited edit), from the text current then: any later changed bio is marked again, a publish included. `bio_ai_assisted: false` together with a changed bio after a draft is `409` `ai_label_with_new_bio`, and a removal shows in `Profile.bio_ai_unmarked_at` until someone else publishes, so a bio written with AI help is never shown unlabelled
@@ -204,6 +205,24 @@ booked patients (branch setting, 1 to 5, default 2), counted across calls. Both 
 need `F13`. Each new token writes the `queue.check_in` audit row, and the desk writes `queue.call_next`,
 `queue.start` and `queue.status`, all with ids only. The HIS consult-start event reaches the queue through
 `his_consult_started` on the scheduling contract.
+
+### Waiting-hall screens (Phase 2, E13-S04; plan feature `F13`)
+
+| Route | Who | Body | Answer | Criteria |
+|---|---|---|---|---|
+| `POST /display-devices` | `queue.displays.manage` within the branch; `Idempotency-Key` | `{ branch_id, name, rooms }`; `rooms` up to 100, each as the doctor room rule; empty shows the whole branch | `201 Screen` with `status: pairing` and `display_path` (`/queue/display/{id}`); audit `display.create` | E13-S04-AC1 |
+| `GET /display-devices?branch_id=` | `queue.displays.manage` | — | `{ items: [Screen] }`; a branch outside the caller's reach → `404` | E13-S04 |
+| `POST /display-devices/{id}/pair` | `queue.displays.manage` | `{ code }`: the 6 digits the TV shows | `Screen` now `active`; a wrong, used or expired code → `422 VALIDATION_ERROR`; audit `display.pair` | E13-S04-AC1 |
+| `DELETE /display-devices/{id}` | `queue.displays.manage` | — | `204`; the TV's feed and stream refuse it within seconds; audit `display.revoke` | E13-S04-AC4 |
+| `POST /display-devices/{id}/pairing-codes` | the TV, no session; 10 a minute per address | — | `201 { code, expires_at }`: a new 6-digit code for 10 minutes, replacing any earlier one, and a new device token in the `display_device` cookie (httpOnly, `SameSite=Strict`, path `/api/v1/queue/display`, `Secure` in production; only hashes are stored). A paired, revoked or unknown screen → `404` | E13-S04-AC1 |
+| `GET /queue/display` | the device cookie; 120 a minute per address | — | `{ name, rooms, called: [{ label, room, status, called_at }], server_time }`: the latest 30 tokens called or with the doctor today in the screen's rooms. No name, phone, UHID or department, and nothing whose department, or whose doctor's department at the branch, is marked sensitive; a token whose department cannot be told is left out. An unknown, unpaired or revoked device → `401 UNAUTHENTICATED`, one message for all three | E13-S04-AC2, AC4 |
+| `GET /queue/display/events` | the device cookie | — | SSE: `event: feed` with the same body when it changes (checked every 2 s), `event: alive` every 15 s, `event: unpaired` and the end of the stream when the device is refused; the stream ends after 5 minutes and the browser reconnects | E13-S04-AC2, AC3, AC4 |
+
+`Screen` is `{ id, branch_id, name, rooms, status: pairing | active | revoked, paired_at, last_seen_at, display_path, version }`;
+`last_seen_at` is written at most once a minute. The TV finds its hospital from the screen through the definer
+lookups of revision 0057, not from a session. Known limits: a hospital on its own database cluster cannot pair a
+screen yet (the lookup reads the shared cluster); the feed has no wait estimate; several TVs behind one address
+share its read limit (the TV polls every 5 s only when the stream is down).
 
 ### One patient record across a chain's branches (Phase 2, E01-S07)
 

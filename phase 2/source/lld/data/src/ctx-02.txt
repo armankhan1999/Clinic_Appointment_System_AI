@@ -547,10 +547,12 @@ c tenant_id | uuid | N | clinic.current_tenant_id() |
 c doctor_id | uuid | N | |
 c branch_id | uuid | N | |
 c status | text | N | 'active' | {{active}}, {{ended}}
+c room | text | Y | | Where the doctor sees patients at this branch, such as {{14}} or {{OPD-3}}; Call next puts it on a token that has none and the waiting-hall screens match on it (D-96, added in {{0057}})
 c created_at | timestamptz | N | now() |
 pk pk_doctor_branches (doctor_id, branch_id)
 uq uq_doctor_branches_tenant_id_doctor_id_branch_id (tenant_id, doctor_id, branch_id)
 ix ix_doctor_branches_tenant_branch (tenant_id, branch_id)
+ck ck_doctor_branches_room CHECK (room ~ '^[A-Za-z0-9][A-Za-z0-9 /-]{0,19}$') -- added NOT VALID and validated in {{0057}} (rule M-5)
 fk tenant_id, doctor_id -> doctors(tenant_id, id) cascade
 fk tenant_id, branch_id -> branches(tenant_id, id) restrict
 

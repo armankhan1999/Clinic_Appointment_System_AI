@@ -193,6 +193,24 @@ It takes effect for the next batch: a batch in flight finishes first (the tenant
 Only the maintenance role may run `retention_batch` (SQLSTATE 42501 for others); no function runs without a
 tenant in context. Downgrading 0055 is refused while a released hold keeps its reason (rule M-12).
 
+## Waiting-hall screens
+
+E13-S04. A branch admin pairs a TV in three steps; the TV never types anything.
+
+1. Settings, Branches, the branch, Waiting-hall screens: name the screen and list its rooms (none shows the
+   whole branch), then Create screen and Copy address.
+2. Open the address (`/queue/display/{id}` on the dashboard's host) in the TV's browser, full screen. It shows a
+   6-digit code and asks for a new one every 10 minutes.
+3. Type that code in the screen's row and Pair screen. The TV shows the calls of its rooms within seconds.
+
+A doctor's room is set on the doctor's page, Consultation rooms; Call next shows it. A token called before the
+room was set has none, so it appears only on whole-branch screens.
+
+Removing a screen (Remove screen) stops its TV within seconds: it then says the address is not in use. To reuse
+the TV, create a new screen and pair it. A TV that says Reconnecting has had no data for 30 s: check its network;
+it recovers by itself. "Cannot reach SlotSense AI" before pairing means the code request failed or was rate
+limited (10 a minute per address); it tries again after 15 s.
+
 ## Known issues on this PC
 
 | Symptom | Cause | Fix |
