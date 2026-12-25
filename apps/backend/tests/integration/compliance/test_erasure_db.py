@@ -1,27 +1,55 @@
-"""The database step of an erasure (E02-S06-T01; E02-S06-AC1, AC3, AC7; data LLD 5.3): a seeded patient and
-account holder keep no identifier outside what retained records need, a rerun changes nothing, a held subject
-is left untouched, another tenant's ids reach nothing, and append-only rows change only through revision
-0058's function, which only the maintenance role may call."""
+"""Erasure (E02-S06-T01, T02; E02-S06-AC1, AC3, AC6, AC7; data LLD 5.3).
+
+The database step: a seeded patient and account holder keep no identifier outside what retained records need,
+a rerun changes nothing, a held subject is left untouched, another tenant's ids reach nothing, and append-only
+rows change only through revision 0058's function, which only the maintenance role may call.
+
+The orchestration: an approved request runs every store in order with the database last, waits under a hold
+and resumes after it, audits only hashes, and a DPO cannot log an erasure for another tenant's person.
+"""
 
 import hashlib
+import json
+import secrets
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Select, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from clinic.compliance.app.erasure import (
+    COMPLETED,
+    FINAL,
+    STEPS,
+    Erasure,
+    StepDone,
+    StepRun,
+    StepRunner,
+    erase_database,
+    redrive,
+)
 from clinic.compliance.app.erasure_db import ERASED_NAME, RowsErased, Subject, erase_rows, identifiers_left
+from clinic.compliance.infra.models import ErasureJob, ErasureStep
 from clinic.config import Settings
+from clinic.db.models import OutboxEvent
+from clinic.shared.crypto import Crypto, LocalKeyWrapper
 from clinic.shared.db import DbRouter, UnitOfWork
-from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID
+from clinic.shared.errors import NotFound
+from clinic.shared.events import ERASURE_APPROVED
+from clinic.shared.messaging.envelope import Envelope
+from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID, current_tenant
 
+from ...unit.test_crypto import FakeKeyStore
 from ..test_identity_tables import add_tenant_b
 from ..test_outbox_relay import context
 from ..test_tenant_foundation import TENANT_B_ID, schema_tx
+from .test_consent_desk import Factory, person
+from .test_privacy_settings import ORIGIN, KeptAudit
 from .test_retention_functions import _call, _chat, _hold, _person, maintenance
+from .test_rights_decisions import Desk, request_row
 
 __all__ = ["maintenance"]
 
@@ -272,6 +300,30 @@ async def test_ac1_retained_records_keep_the_name_birth_date_and_hospital_number
     )  # fmt: skip
 
 
+async def test_ac1_the_persons_own_copies_keep_no_identity(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    """A data export and chat media are the person's own copies, not records the hospital must keep."""
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500008", staff)
+        for kind in ("export", "message_media"):
+            await conn.execute(
+                text(
+                    "insert into documents (tenant_id, patient_id, kind, source, object_key, content_type, "
+                    "size_bytes, sha256) values (:t, :p, :kind, 'generated', :key, 'application/json', 10, "
+                    "sha256('e'))"
+                ),
+                {"t": TENANT_1_ID, "p": seeded["person"], "kind": kind, "key": f"{TENANT_1_ID}/x/{kind}"},
+            )
+    subject = Subject(seeded["person"], seeded["holder"])
+
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert not erased.identity_retained
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+
+
 async def test_ac3_a_held_subject_is_left_untouched(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
 ) -> None:
@@ -397,3 +449,166 @@ async def test_append_only_rows_change_only_through_the_function_and_the_mainten
         await delete_after_a_call()
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
         assert await conn.scalar(text("select count(*) from answer_feedback")) == 1
+
+
+def _approved(request_id: uuid.UUID, job_id: uuid.UUID) -> Envelope:
+    return Envelope(
+        event_id=uuid.uuid7(),
+        type=ERASURE_APPROVED.type,
+        version=1,
+        tenant_id=current_tenant().tenant_id,
+        occurred_at=datetime.now(UTC),
+        aggregate_type="rights_request",
+        aggregate_id=request_id,
+        traceparent=None,
+        payload={"rights_request_id": str(request_id), "erasure_job_id": str(job_id)},
+    )
+
+
+class Stores:
+    """The stores this release has no runner for, as fakes that find nothing; the database step is real."""
+
+    def __init__(self) -> None:
+        self.order: list[str] = []
+        self.runners: dict[str, StepRunner] = {
+            name: self._fake(name) for name in ("vectors", "caches", "his_notice")
+        }
+        self.runners["db_rows"] = self._database
+
+    def _fake(self, name: str) -> StepRunner:
+        async def run(_run: StepRun) -> StepDone:
+            self.order.append(name)
+            return StepDone("done", 0, {"found": 0})
+
+        return run
+
+    async def _database(self, run: StepRun) -> StepDone:
+        self.order.append("db_rows")
+        return await erase_database(run)
+
+
+async def _approve_erasure(
+    desk: Desk, sessions: Factory
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
+    """A holder's verified erasure request for the person they registered as themselves, approved."""
+    dpo = await desk.dpo()
+    person_id, holder_id = await person(sessions, None)
+    asked = await desk.rights.log_by_holder(
+        holder_id, "erasure", "web", person_id, ORIGIN, signed_in_with_otp=True
+    )
+    approved = await desk.decisions.decide(dpo, asked.id, "approved", asked.version, ORIGIN)
+    assert approved.status == "approved"
+    async with sessions() as session:
+        job = (
+            await session.scalars(select(ErasureJob).where(ErasureJob.rights_request_id == asked.id))
+        ).one()
+        queued = await session.scalar(_sent(asked.id))
+    assert (job.patient_id, job.account_holder_id, job.status, queued) == (person_id, holder_id, "pending", 1)
+    return asked.id, job.id, person_id, holder_id
+
+
+def _sent(request_id: uuid.UUID) -> Select[int]:
+    return select(func.count()).where(
+        OutboxEvent.event_type == ERASURE_APPROVED.type, OutboxEvent.aggregate_id == request_id
+    )
+
+
+async def _steps(router: DbRouter, job_id: uuid.UUID) -> dict[str, tuple[str, int | None]]:
+    async with UnitOfWork(router, current_tenant()) as uow:
+        rows = await uow.session.scalars(select(ErasureStep).where(ErasureStep.erasure_job_id == job_id))
+        return {row.step: (row.status, row.items_affected) for row in rows}
+
+
+async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_and_audits_hashes_only(
+    session_factory: Factory, maintenance: DbRouter
+) -> None:
+    desk = Desk(session_factory)
+    request_id, job_id, person_id, holder_id = await _approve_erasure(desk, session_factory)
+    stores, audit = Stores(), KeptAudit()
+    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+    erasure = Erasure(crypto, audit, runners=stores.runners)
+
+    for _ in range(2):  # a repeated delivery runs nothing again
+        async with UnitOfWork(maintenance, current_tenant()) as uow:
+            await erasure.advance(_approved(request_id, job_id), uow)
+
+    assert stores.order == ["vectors", "caches", "his_notice", "db_rows"]  # the database last
+    steps = await _steps(maintenance, job_id)
+    assert set(steps) == set(STEPS)
+    assert all(status in FINAL for status, _ in steps.values())
+    assert steps["db_rows"][0] == "done"
+    assert (steps["db_rows"][1] or 0) > 0
+    assert steps["checkpoints"] == ("not_applicable", 0)  # nothing in the inventory
+    row = await request_row(session_factory, request_id)
+    assert row.status == "in_progress"  # until the certificate (E02-S06-T04)
+    [entry] = audit.entries
+    assert (entry.action, entry.entity_type, entry.entity_id, entry.patient_id) == (
+        COMPLETED,
+        "rights_requests",
+        str(request_id),
+        None,
+    )
+    assert set(entry.args) == {"subject", "account", "steps"}
+    written = json.dumps(dict(entry.args))
+    assert all(len(str(entry.args[name])) == 64 for name in ("subject", "account"))
+    assert str(person_id) not in written
+    assert str(holder_id) not in written
+    assert "Ravi" not in written
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        left = await identifiers_left(
+            uow.session, Subject(person_id, holder_id), identity_retained=False, now=datetime.now(UTC)
+        )
+    assert {name: count for name, count in left.items() if count} == {}
+
+
+async def test_ac3_a_held_subject_waits_and_the_progress_job_resumes_it_after_the_release(
+    settings: Settings, session_factory: Factory, maintenance: DbRouter, migrator_engine: AsyncEngine
+) -> None:
+    desk = Desk(session_factory)
+    tenant = current_tenant().tenant_id
+    request_id, job_id, person_id, _ = await _approve_erasure(desk, session_factory)
+    async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
+        hold = await _hold(conn, tenant, person_id)
+    stores = Stores()
+    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+    erasure = Erasure(crypto, KeptAudit(), runners=stores.runners)
+
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        await erasure.advance(_approved(request_id, job_id), uow)
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        job = await uow.session.get(ErasureJob, job_id)
+        assert job is not None
+        assert job.status == "blocked_by_hold"
+    assert (await _steps(maintenance, job_id), stores.order) == ({}, [])
+
+    async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
+        await conn.execute(
+            text(
+                "update legal_holds set status = 'released', released_at = now(), released_by = placed_by, "
+                "release_reason = 'Order lifted' where id = :id"
+            ),
+            {"id": hold},
+        )
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        assert await redrive(uow, datetime.now(UTC)) == 1
+        sent = await uow.session.scalar(_sent(request_id))
+    assert sent == 2  # the approval's and the job's
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        await erasure.advance(_approved(request_id, job_id), uow)
+
+    assert stores.order[-1] == "db_rows"
+    assert all(status in FINAL for status, _ in (await _steps(maintenance, job_id)).values())
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        assert await redrive(uow, datetime.now(UTC)) == 0  # nothing waits any more
+
+
+async def test_ac7_a_dpo_cannot_log_an_erasure_for_another_tenants_person(
+    settings: Settings, session_factory: Factory, migrator_engine: AsyncEngine
+) -> None:
+    await add_tenant_b(migrator_engine, settings.db_test_schema)
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_B_ID) as conn:
+        elsewhere, _ = await _person(conn, TENANT_B_ID, "+919800500009")
+    desk = Desk(session_factory)
+
+    with pytest.raises(NotFound):
+        await desk.rights.log_by_staff(await desk.dpo(), "erasure", "email", elsewhere, ORIGIN)

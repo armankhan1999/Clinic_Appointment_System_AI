@@ -355,13 +355,15 @@ sets the ceiling: every request is answered within 90 days of arrival (`due_at`)
 | `GET /rights-requests` | `rights_requests.manage` | Soonest due first; `open_only`, `page`, `page_size`; carries `server_time`, so the console counts deadlines on the server's clock |
 | `GET /rights-requests/{id}` | `rights_requests.manage` | With its history; `account_holder_id` is the requester; while none is set, `linked_holders` lists the person's family accounts linked when the request was logged; `ETag` |
 | `POST /rights-requests/{id}/verify-identity` | `rights_requests.manage` | `{account_holder_id?}`, `If-Match`. Accepted only after the requester signed in to the patient app with a one-time code since the request was logged. The requester is the request's own holder, or else the person's only linked holder, or else the one named. `409` `not_signed_in`, `holder_not_named` (several linked, none named), `other_holder`, `no_linked_holder`, `link_ended`; `422` `not_linked` |
-| `POST /rights-requests/{id}/decide` | `rights_requests.manage` | `{decision: approved\|rejected, reason?, correction?: {person_version, full_name?, date_of_birth?}}`, `If-Match`, sign-in within 5 minutes (`STEP_UP_REQUIRED`). A rejection needs a reason and a saved DPO contact (`409 dpo_contact_missing`). Any correction decision needs a reason. `409` `not_verified`, `already_decided`, `link_ended` (on an approval) |
+| `POST /rights-requests/{id}/decide` | `rights_requests.manage` | `{decision: approved\|rejected, reason?, correction?: {person_version, full_name?, date_of_birth?}}`, `If-Match`, sign-in within 5 minutes (`STEP_UP_REQUIRED`). A rejection needs a reason and a saved DPO contact (`409 dpo_contact_missing`). Any correction decision needs a reason. `409` `not_verified`, `already_decided`, `link_ended` (on an approval), `no_subject` (an erasure naming no person or account) |
 
 States: `awaiting_verification`, then `verified`, then the decision:
 
 - `rejected`: the reason goes to the holder with the DPO's contact and the Data Protection Board of India.
 - an approved access request: `in_progress` until its export is delivered.
-- an approved erasure: `approved` until the erasure cascade runs.
+- an approved erasure: `approved`, then `in_progress` while the erasure runs store by store with the database
+  last (data LLD 5.3); a person under a legal hold waits until it is released. The request closes with the
+  certificate (E02-S06-T04).
 - other approved kinds: `completed`.
 
 An approved correction is made through the desk's person correction. The reason text never enters audit rows or

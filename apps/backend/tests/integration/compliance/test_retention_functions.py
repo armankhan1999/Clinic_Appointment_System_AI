@@ -139,7 +139,7 @@ async def _hold(conn: AsyncConnection, tenant: uuid.UUID, person: uuid.UUID) -> 
     staff, hold = uuid.uuid7(), uuid.uuid7()
     await conn.execute(
         text("insert into staff_users (tenant_id, id, email, display_name) values (:t, :id, :email, 'DPO')"),
-        {"t": tenant, "id": staff, "email": f"dpo-{staff.hex[:8]}@hospital.example"},
+        {"t": tenant, "id": staff, "email": f"dpo-h-{staff.hex[-12:]}@hospital.example"},
     )
     await conn.execute(
         text(

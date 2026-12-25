@@ -93,6 +93,9 @@ RETAINED_TABLES: Final = (
     "complaints",
     "referrals",
 )
+# Documents that are the person's own copies, not records the hospital must keep: they never retain the
+# identity (the s3_objects step deletes their files).
+ERASABLE_DOCUMENTS: Final = ("message_media", "export", "support_attachment")
 LOCK_TIMEOUT: Final = "5s"  # a row a writer holds fails the step fast; the queue retries it
 
 
@@ -206,6 +209,31 @@ class _Scope:
                 Conversation.id.in_(list(self.held.conversations)) if self.held.conversations else false(),
             ),
         )
+
+
+@dataclass(frozen=True)
+class Reach:
+    """The subject's rows that other stores key on, held ones left out: what the erasure's inventory lists."""
+
+    conversations: tuple[UUID, ...]
+    calls: tuple[UUID, ...]
+    runs: tuple[UUID, ...]
+
+
+async def reach(session: AsyncSession, subject: Subject) -> Reach:
+    held = await held_parties(session)
+    scope = _Scope(subject, held)
+    conversations = tuple(await session.scalars(scope.conversations()))
+    by_holder = [Call.account_holder_id == subject.account_holder_id] if subject.account_holder_id else []
+    calls = await session.scalars(
+        select(Call.id).where(
+            or_(false(), *by_holder, Call.conversation_id.in_(conversations)),
+            *_not_in(Call.account_holder_id, held.holders),
+            or_(Call.conversation_id.is_(None), Call.conversation_id.not_in(scope.kept_conversations())),
+        )
+    )
+    runs = await session.scalars(select(AgentRun.id).where(AgentRun.conversation_id.in_(conversations)))
+    return Reach(conversations, tuple(calls), tuple(runs))
 
 
 async def erase_rows(
@@ -638,7 +666,8 @@ async def _has_retained_records(session: AsyncSession, patient_id: UUID) -> bool
     tables = Base.metadata.tables
     for name in RETAINED_TABLES:
         table = tables[name]
-        if await session.scalar(select(exists().where(table.c.patient_id == patient_id))):
+        kept = [table.c.kind.not_in(ERASABLE_DOCUMENTS)] if name == "documents" else []
+        if await session.scalar(select(exists().where(table.c.patient_id == patient_id, *kept))):
             return True
     return False
 

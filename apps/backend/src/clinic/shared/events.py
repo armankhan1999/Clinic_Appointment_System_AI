@@ -326,6 +326,17 @@ RIGHTS_EXPORT_REQUESTED: Final = EventSchema(
     queues=("exports",),
 )
 
+# Backend LLD 8.2 evt-erasure_approved. An approved erasure is to run (E02-S06-AC1): `compliance.erasure`
+# takes the inventory and runs the steps on `erasure`, one request's messages in order (data LLD 5.3).
+ERASURE_APPROVED: Final = EventSchema(
+    type="erasure.approved",
+    version=1,
+    aggregate_type="rights_request",
+    fields={"rights_request_id": "id", "erasure_job_id": "id"},
+    queues=("erasure",),
+    fifo_key="rights_request_id",
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -351,6 +362,7 @@ EVENTS: Final = registry(
     AGENT_TURN_COMPLETED,
     PAYMENT_CAPTURED,
     RIGHTS_EXPORT_REQUESTED,
+    ERASURE_APPROVED,
 )
 
 

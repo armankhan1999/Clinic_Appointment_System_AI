@@ -403,6 +403,7 @@ def test_by_default_the_worker_runs_this_release_s_handlers_on_the_queues_it_nam
         "assistant.settings_changed",
         "payments.receipt",
         "compliance.rights_export",
+        "compliance.erasure",
         "channels.send_clinic_notice",
         "timers.run",
         "jobs.run",

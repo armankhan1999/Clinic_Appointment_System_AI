@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clinic.analytics.infra.models import ExportJob
 from clinic.channels.app.outbound import Notice, Sent
 from clinic.channels.domain.errors import TemplateRenderFailed
+from clinic.compliance.app import erasure
 from clinic.compliance.app.rights import CLOSED, RightsView, _event, _view
 from clinic.compliance.infra.models import PrivacyContact, RightsRequest
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
@@ -99,6 +100,7 @@ DECIDED_ALREADY: Final = "This request has already been decided."
 NO_DPO: Final = "Save the DPO contact in the privacy settings first: a refusal must name it."
 STEP_UP: Final = "Please sign in again to decide this request."
 NO_PERSON: Final = "This correction names no person. Reject it, or log a request for the person."
+NO_SUBJECT: Final = "This erasure names no person or account. Reject it, or log a request for the person."
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +236,8 @@ class RightsDecisions:
             session.add(_event(row.id, decision, actor))
             if row.kind == "access" and decision == "approved":
                 await self._queue_export(uow, row, principal.user_id)
+            if row.kind == "erasure" and decision == "approved":
+                await erasure.start(uow, row, principal.user_id)  # the cascade runs on `erasure` (E02-S06)
             await session.flush()
             self._audit.write(
                 session,
@@ -361,6 +365,9 @@ def _checked(
         raise ValidationProblem("Check the decision.", problems)
     if approving_correction and row.patient_id is None:
         raise Conflict(NO_PERSON, reason="no_person")
+    no_subject = row.patient_id is None and row.account_holder_id is None
+    if decision == "approved" and row.kind == "erasure" and no_subject:
+        raise Conflict(NO_SUBJECT, reason="no_subject")
     return cleaned
 
 

@@ -37,6 +37,7 @@ from clinic.assistant.app.turns import AGENT_TURNS
 from clinic.assistant.wiring import chat_assistant
 from clinic.channels.app.inbound import InboundProcessor
 from clinic.channels.wiring import channel_services
+from clinic.compliance.app.erasure import Erasure
 from clinic.compliance.app.privacy_mail import PrivacyMail
 from clinic.compliance.app.rights import RightsDeadline
 from clinic.compliance.app.rights_export import RightsExport
@@ -94,6 +95,7 @@ RELEASE_QUEUES: Final = (
     "events",
     "render",
     "exports",
+    "erasure",
 )
 
 
@@ -171,6 +173,8 @@ def release_subscriptions(
         RightsExport(
             crypto, LocalObjectStore.from_settings(settings), SqlAuditWriter(secrets.token_bytes(32))
         ).subscription(),
+        # Approved erasures, store by store, as clinic_maintenance (E02-S06); no before or after state either.
+        Erasure(crypto, SqlAuditWriter(secrets.token_bytes(32))).subscription(),
     )
 
 

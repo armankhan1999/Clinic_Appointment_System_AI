@@ -21,7 +21,9 @@ import phonenumbers
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-type BlindIndexDomain = Literal["phone", "wa_id", "telegram_chat", "email", "claim_subject"]
+type BlindIndexDomain = Literal[
+    "phone", "wa_id", "telegram_chat", "email", "claim_subject", "erasure_subject"
+]
 
 FORMAT_V1: Final = 0x01
 NONCE_BYTES: Final = 12
@@ -139,6 +141,16 @@ def normalise(domain: str, value: str) -> str:
             # The caller's own spelling: a folded name and an ISO date (profile claims, revision 0049).
             if not value or "\x00" in value:
                 raise ValueError("not a claim subject in its domain")
+            return value
+        case "erasure_subject":
+            # An erased person's or account's id in its canonical text: the erasure's audit row and the
+            # backups' replay entry hold this hash, never the id (data LLD 5.3, 5.4).
+            try:
+                canonical = str(UUID(value))
+            except ValueError:
+                raise ValueError("not a subject id in its domain") from None
+            if canonical != value:
+                raise ValueError("not a subject id in its domain")
             return value
         case _:
             raise ValueError("unknown blind index domain")
