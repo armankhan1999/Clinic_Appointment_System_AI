@@ -240,8 +240,7 @@ function OpenCaseForm({ onDone }: { onDone: () => void }) {
         </div>
         {canSearch ? null : (
           <p className="text-body-sm md:col-span-2" role="note">
-            Your roles do not include finding patients by mobile number. Ask your admin to add a role that can search
-            patients (for example Front-desk executive at this branch) to open cases here.
+            Your roles do not include finding patients by mobile number, which opening a case needs. Ask your admin.
           </p>
         )}
         <div className="space-y-1.5" hidden={!canSearch}>

@@ -234,6 +234,16 @@ export function createQueueTokens(count = 2) {
   return backendFixture("queue_fixture", ["--count", String(count)], queueFixture);
 }
 
+/** A synthetic active TPA payer with two documents, which no E2E account may add; see payer_fixture.py. */
+export function createPayer() {
+  return backendFixture("payer_fixture", [], z.object({ id: z.string(), name: z.string() }));
+}
+
+/** Switches off a payer createPayer made (a payer a case uses cannot be deleted). */
+export function deactivatePayer(id: string) {
+  return backendFixture("payer_fixture", ["--deactivate", id], z.object({ deactivated: z.string() }));
+}
+
 /**
  * Deletes rows these specs created (patients with their appointments, doctors, staff accounts). A patient with OPD
  * tokens is retired instead (tokens cancelled, the patient deleted as the app does); see cleanup.py.
