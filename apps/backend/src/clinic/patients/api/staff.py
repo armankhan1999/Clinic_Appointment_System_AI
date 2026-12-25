@@ -109,7 +109,7 @@ class MobileSearch(RequestBody):
 
     mobile: PlainText = Field(max_length=20)
     # The branch the person is being booked at: only its record group is searched (E01-S07-AC5).
-    branch_id: UUID | None = None
+    branch_id: Identifier | None = None
 
 
 @dataclass(frozen=True)

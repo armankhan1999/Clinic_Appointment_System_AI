@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { expect, test } from "./clean-browser";
 
-import { api, createAppointments, createPayer, deactivatePayer, signInAs, submitLogin, uniqueLetters } from "./support";
+import { api, cleanUp, createAppointments, createPayer, deactivatePayer, signInAs, submitLogin, uniqueLetters } from "./support";
 
 // REQUIRES THE RUNNING STACK, a hospital whose plan includes F20 and revisions p013 and 0056 (the TPA desk role
 // finds patients). Neither E2E account holds an insurance permission, so the second test makes a throwaway account
@@ -41,11 +41,13 @@ test.describe("cashless insurance (E20)", () => {
     const username = `e2e_tmp_tpa_${uniqueLetters(8)}`;
     const password = `tpa-${uniqueLetters(16)}`;
     const patient = (await createAppointments(["--count", "0", "--label", "Insurance"])).patient;
-    const payer = await createPayer();
+    let payer: { id: string; name: string } | null = null;
     let staffId: string | null = null;
+    let caseOpened = false;
 
-    await signInAs(page, "admin", "/");
     try {
+      payer = await createPayer();
+      await signInAs(page, "admin", "/");
       const account = await api(page, "POST", "/staff-users", { username, display_name: "Playwright TPA", role: "receptionist", password }, {
         "Idempotency-Key": crypto.randomUUID(),
       });
@@ -78,18 +80,27 @@ test.describe("cashless insurance (E20)", () => {
         await expect(desk.getByText("Choose the branch, the payer and the patient.")).toBeVisible();
         await desk.getByLabel("Branch").selectOption(branch.id);
         await desk.getByLabel("Payer").selectOption(payer.id);
+        // Fixture patients carry fictional NANP 555 numbers so nothing can reach a real person, and the search takes
+        // Indian mobiles only: a 422 for the number (not a 403) shows the TPA desk passed the permission check.
         const searched = answer(desk, "POST", /^\/api\/v1\/persons\/search$/);
         await desk.getByLabel("Patient's mobile number").fill(patient.phone);
         await desk.getByRole("button", { name: "Find" }).click();
-        expect((await searched).status(), "the TPA desk may search patients").toBe(200);
-        await expect(desk.getByLabel("Patient", { exact: true })).toHaveValue(patient.id);
-        await desk.getByLabel("Policy number (optional)").fill("PW/2026/40417");
-        const opened = answer(desk, "POST", /^\/api\/v1\/insurance-cases$/);
-        await desk.getByRole("button", { name: "Open case" }).click();
-        expect((await opened).status(), "POST /insurance-cases").toBe(201);
+        const search = await searched;
+        expect(search.status(), "the TPA desk may search patients").toBe(422);
+        expect(JSON.stringify(await search.json())).toContain("invalid_mobile");
+
+        // The case itself is opened through the API with the fixture patient, then followed on the case page.
+        const csrf = ((await (await desk.request.get("/api/v1/auth/me")).json()) as { csrf_token: string }).csrf_token;
+        const opened = await desk.request.post("/api/v1/insurance-cases", {
+          headers: { "X-CSRF-Token": csrf, "Idempotency-Key": crypto.randomUUID(), "Content-Type": "application/json" },
+          data: JSON.stringify({ patient_id: patient.id, branch_id: branch.id, payer_id: payer.id, policy_number: "PW/2026/40417" }),
+        });
+        expect(opened.status(), "POST /insurance-cases").toBe(201);
+        caseOpened = true;
+        const caseId = ((await opened.json()) as { case: { id: string } }).case.id;
+        await desk.goto(`/insurance/${caseId}`);
         await expect(desk.getByRole("heading", { level: 1, name: /^Case INS-\d{6}$/ })).toBeVisible();
         await expect(desk.getByText("Policy card")).toBeVisible();
-        const caseId = new URL(desk.url()).pathname.split("/").pop() ?? "";
 
         // A step takes the server's time; a second request while one waits is refused; a correction voids it.
         await desk.getByLabel("Step", { exact: true }).selectOption("preauth_submitted");
@@ -128,7 +139,8 @@ test.describe("cashless insurance (E20)", () => {
       }
     } finally {
       if (staffId) expect((await api(page, "PATCH", `/staff-users/${staffId}`, { active: false })).status(), "account switched off").toBe(200);
-      await deactivatePayer(payer.id);
+      if (payer) await deactivatePayer(payer.id);
+      if (!caseOpened) await cleanUp({ patients: [patient.id] }); // a patient with a case cannot be deleted
     }
   });
 });

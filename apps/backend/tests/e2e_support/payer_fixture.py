@@ -26,8 +26,8 @@ async def create(session_factory: async_sessionmaker[AsyncSession]) -> dict[str,
     letters = random_letters(8)
     payer = Payer(
         id=uuid.uuid7(),
-        code=f"e2e_{letters}",
-        name=f"{MARKER}Payer {letters.capitalize()}",
+        code=f"e2e_{letters.lower()}",  # ck_payers_code: lowercase only
+        name=f"{MARKER}Payer {letters}",
         kind="tpa",
         status="active",
         non_payables_doc=non_payables_doc([PayerItem("gloves_and_masks", "Gloves and masks")]),
