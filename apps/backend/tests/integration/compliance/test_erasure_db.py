@@ -20,18 +20,9 @@ from sqlalchemy import Select, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from clinic.compliance.app.erasure import (
-    COMPLETED,
-    FINAL,
-    STEPS,
-    Erasure,
-    StepDone,
-    StepRun,
-    StepRunner,
-    erase_database,
-    redrive,
-)
+from clinic.compliance.app.erasure import COMPLETED, FINAL, STEPS, Erasure, redrive
 from clinic.compliance.app.erasure_db import ERASED_NAME, RowsErased, Subject, erase_rows, identifiers_left
+from clinic.compliance.app.erasure_steps import StepDone, StepRun, StepRunner, erase_database
 from clinic.compliance.infra.models import ErasureJob, ErasureStep
 from clinic.config import Settings
 from clinic.db.models import OutboxEvent

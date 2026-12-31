@@ -337,6 +337,17 @@ ERASURE_APPROVED: Final = EventSchema(
     fifo_key="rights_request_id",
 )
 
+# Backend LLD 8.2 evt-erasure_step_completed. One store of an erasure is done or not applicable (E02-S07-T01):
+# `compliance.erasure` advances the cascade from the next unfinished step.
+ERASURE_STEP_COMPLETED: Final = EventSchema(
+    type="erasure.step_completed",
+    version=1,
+    aggregate_type="rights_request",
+    fields={"rights_request_id": "id", "erasure_job_id": "id", "step": "code"},
+    queues=("erasure",),
+    fifo_key="rights_request_id",
+)
+
 EVENTS: Final = registry(
     APPOINTMENT_BOOKED,
     SESSION_REVOKED,
@@ -363,6 +374,7 @@ EVENTS: Final = registry(
     PAYMENT_CAPTURED,
     RIGHTS_EXPORT_REQUESTED,
     ERASURE_APPROVED,
+    ERASURE_STEP_COMPLETED,
 )
 
 

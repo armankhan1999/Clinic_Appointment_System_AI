@@ -14,10 +14,13 @@ can reach another tenant whatever ids it is given (AC7).
   each with the opaque ids that store needs (no name, number or text).
 - Then it runs the steps in order, each in a savepoint:
   - a step whose inventory found nothing is `not_applicable`;
-  - a step whose store has no runner yet stays `pending`, and the chain waits there;
-  - a failure is recorded with its error code and attempt count, and stops the chain.
+  - a step whose store has no runner yet (`erasure_steps.runners`) stays `pending`, and the chain waits;
+  - a failure is recorded with its error code and attempt count, and stops the chain; it is retried after a
+    jittered backoff from 5 minutes doubling to 6 hours, and from the fifth failure on it alerts;
+  - a finished step emits `erasure.step_completed` (E02-S07-T01).
 - The database step runs last, so a retry after any failure still knows what to delete.
-- `erasure.progress` re-drives every job that is waiting.
+- `erasure.progress` re-drives every job that is waiting, and alerts on any unfinished 24 hours after it
+  started; the request stays `in_progress` and `certificate_ready` stays false (E02-S07-AC6).
 
 Holds. A subject an active legal hold covers is not erased: the job waits as `blocked_by_hold` until the
 hold is released. Rows shared with another held party are kept, and the database step counts them for
@@ -28,27 +31,22 @@ request id and the subject's hash (the tenant's blind index of the subject's id)
 erased value. The certificate and the request's close are E02-S06-T04.
 """
 
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Final, Literal
+import secrets
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from typing import Any, Final
 from uuid import UUID, uuid7
 
 import structlog
-from sqlalchemy import exists, false, or_, select
+from opentelemetry import metrics
+from sqlalchemy import exists, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.assistant.infra.models import EvalCase
 from clinic.care.infra.models import Document
 from clinic.channels.infra.models import Call, InteractionSummary
-from clinic.compliance.app.erasure_db import (
-    ERASABLE_DOCUMENTS,
-    Subject,
-    erase_rows,
-    held_parties,
-    identifiers_left,
-    reach,
-)
+from clinic.compliance.app.erasure_db import ERASABLE_DOCUMENTS, Subject, held_parties, reach
+from clinic.compliance.app.erasure_steps import StepFailedError, StepRun, StepRunner
 from clinic.compliance.app.rights import _event
 from clinic.compliance.infra.models import ErasureJob, ErasureStep, RightsRequest
 from clinic.knowledge.infra.models import AnswerFeedback
@@ -56,7 +54,7 @@ from clinic.patients.infra.models import FamilyLink, MergeDecision
 from clinic.services.availability import utc_now
 from clinic.shared.crypto import Crypto
 from clinic.shared.db.unit_of_work import UnitOfWork
-from clinic.shared.events import ERASURE_APPROVED
+from clinic.shared.events import ERASURE_APPROVED, ERASURE_STEP_COMPLETED
 from clinic.shared.messaging.envelope import Envelope
 from clinic.shared.messaging.subscriptions import Subscription
 from clinic.shared.outbox import DomainEvent
@@ -83,58 +81,17 @@ ALWAYS: Final = frozenset({"vectors", "caches", "his_notice", "db_rows"})
 WAITING: Final = ("pending", "running", "blocked_by_hold")
 COMPLETED: Final = "erasure.completed"
 PROGRESS_JOB: Final = "erasure.progress"
+ATTENTION_AFTER: Final = 5  # failures before the DPO and on-call are alerted (data LLD 5.3)
+OVERDUE_AFTER: Final = timedelta(hours=24)  # E02-S07-AC6
+FIRST_RETRY: Final = timedelta(minutes=5)
+LONGEST_RETRY: Final = timedelta(hours=6)
 
-
-@dataclass(frozen=True, slots=True)
-class StepRun:
-    session: AsyncSession
-    job: ErasureJob
-    subject: Subject
-    inventory: Mapping[str, Any]
-    now: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class StepDone:
-    status: Literal["done", "not_applicable"]
-    items: int
-    evidence: Mapping[str, object]
-
-
-class StepFailedError(Exception):
-    """A step's verification found something left; `code` is lower-case, `details` ids and counts only."""
-
-    def __init__(self, code: str, details: Mapping[str, object] | None = None) -> None:
-        super().__init__(code)
-        self.code = code
-        self.details = dict(details or {})
-
-
-type StepRunner = Callable[[StepRun], Awaitable[StepDone]]
-
-
-async def erase_database(run: StepRun) -> StepDone:
-    """`db_rows`: the tenant tables (E02-S06-T01), verified by `identifiers_left`."""
-    erased = await erase_rows(run.session, run.job.id, run.subject, run.job.approved_by, run.now)
-    if erased.held_by:  # a hold placed since this delivery checked
-        raise StepFailedError("held", {"held_by": [str(each) for each in erased.held_by]})
-    left = await identifiers_left(
-        run.session, run.subject, identity_retained=erased.identity_retained, now=run.now
-    )
-    if found := {table: count for table, count in left.items() if count}:
-        raise StepFailedError("identifiers_left", {"left": found})
-    return StepDone(
-        "done",
-        sum(erased.counts.values()),
-        {
-            "counts": erased.counts,
-            "kept_for_holds": erased.kept_for_holds,
-            "identity_retained": erased.identity_retained,
-        },
-    )
-
-
-RUNNERS: Final[Mapping[str, StepRunner]] = {"db_rows": erase_database}
+_attention = metrics.get_meter(__name__).create_counter(
+    "compliance_erasure_step_attention_total", description="Erasure steps failed five times or more"
+)
+_overdue = metrics.get_meter(__name__).create_counter(
+    "compliance_erasure_overdue_total", description="Erasure jobs still unfinished 24 hours after approval"
+)
 
 
 async def start(uow: UnitOfWork, row: RightsRequest, approved_by: UUID) -> ErasureJob:
@@ -174,8 +131,8 @@ class Erasure:
         self,
         crypto: Crypto,
         audit: AuditWriter,
+        runners: Mapping[str, StepRunner],
         *,
-        runners: Mapping[str, StepRunner] = RUNNERS,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._crypto = crypto
@@ -184,9 +141,8 @@ class Erasure:
         self._clock = clock
 
     def subscription(self) -> Subscription:
-        return Subscription(
-            "compliance.erasure", "erasure", (ERASURE_APPROVED,), self.advance, role="maintenance"
-        )
+        events = (ERASURE_APPROVED, ERASURE_STEP_COMPLETED)
+        return Subscription("compliance.erasure", "erasure", events, self.advance, role="maintenance")
 
     async def advance(self, envelope: Envelope, uow: UnitOfWork) -> None:
         session = uow.session
@@ -217,8 +173,8 @@ class Erasure:
             step.step: step
             for step in await session.scalars(select(ErasureStep).where(ErasureStep.erasure_job_id == job.id))
         }
-        finished = await self._run(session, job, subject, steps, now)
-        if finished and all(step.status in FINAL for step in steps.values()):
+        finished = await self._run(uow, job, subject, steps, now)
+        if finished and certificate_ready(steps):
             await self._completed(uow, job, row, subject, steps)
 
     async def _open(
@@ -253,14 +209,15 @@ class Erasure:
 
     async def _run(
         self,
-        session: AsyncSession,
+        uow: UnitOfWork,
         job: ErasureJob,
         subject: Subject,
         steps: Mapping[str, ErasureStep],
         now: datetime,
     ) -> bool:
-        """The steps in order, up to the first that does not finish; whether any finished in this call."""
-        finished = False
+        """The steps in order, up to the first that does not finish; whether any finished in this call. A
+        failed step is retried after a jittered backoff that doubles per attempt (data LLD 5.3)."""
+        session, finished = uow.session, False
         for name in STEPS:
             step = steps[name]
             if step.status in FINAL:
@@ -268,6 +225,9 @@ class Erasure:
             runner = self._runners.get(name)
             if runner is None:
                 log.info("erasure_step_waiting", step=name, reason="no_runner")
+                return finished
+            if step.status == "failed" and now < step.updated_at + retry_after(step.attempts):
+                log.info("erasure_step_waiting", step=name, reason="backoff", attempts=step.attempts)
                 return finished
             step.status, step.started_at = "running", step.started_at or now
             step.attempts += 1
@@ -278,16 +238,23 @@ class Erasure:
             except StepFailedError as failed:
                 step.status, step.error_code = "failed", failed.code
                 step.evidence_doc = {"inventory": inventory, "failure": failed.details}
-                log.warning("erasure_step_failed", step=name, code=failed.code, attempts=step.attempts)
+                _failed(step)
                 return finished
             except Exception as error:  # any store's failure: recorded on the step and retried by the job
                 step.status, step.error_code = "failed", type(error).__name__
-                log.warning("erasure_step_failed", step=name, code=step.error_code, attempts=step.attempts)
+                _failed(step)
                 return finished
             step.status, step.items_affected = done.status, done.items
             step.evidence_doc = {"inventory": inventory, "result": dict(done.evidence)}
             step.error_code, step.finished_at = None, now
             finished = True
+            uow.outbox.add(
+                DomainEvent.of(
+                    ERASURE_STEP_COMPLETED,
+                    job.rights_request_id,
+                    {"rights_request_id": job.rights_request_id, "erasure_job_id": job.id, "step": name},
+                )
+            )
             log.info("erasure_step_done", step=name, items=done.items)
         return finished
 
@@ -327,6 +294,14 @@ async def redrive(uow: UnitOfWork, now: datetime) -> int:
             ErasureJob.status.in_(WAITING), or_(ErasureJob.status != "running", unfinished)
         )
     )
+    overdue = await uow.session.scalar(
+        select(func.count()).where(
+            ErasureJob.status.in_(WAITING), ErasureJob.started_at < now - OVERDUE_AFTER, unfinished
+        )
+    )
+    if overdue:  # the DPO and on-call are alerted while the request stays in progress (E02-S07-AC6)
+        _overdue.add(int(overdue))
+        log.error("erasure_overdue", jobs=int(overdue))
     count = 0
     for job_id, request_id in rows:
         uow.outbox.add(
@@ -336,6 +311,28 @@ async def redrive(uow: UnitOfWork, now: datetime) -> int:
         )
         count += 1
     return count
+
+
+def retry_after(attempts: int) -> timedelta:
+    """5 minutes after the first failure, doubling to at most 6 hours, each within plus or minus 20 %."""
+    wait: timedelta = min(FIRST_RETRY * (2 ** max(attempts - 1, 0)), LONGEST_RETRY)
+    jitter: float = secrets.SystemRandom().uniform(0.8, 1.2)
+    return wait * jitter
+
+
+def certificate_ready(steps: Mapping[str, ErasureStep]) -> bool:
+    """No certificate while any store is pending, running or failed (E02-S07-AC6, E02-S06-T04)."""
+    return set(steps) == set(STEPS) and all(step.status in FINAL for step in steps.values())
+
+
+def _failed(step: ErasureStep) -> None:
+    if step.attempts >= ATTENTION_AFTER:
+        _attention.add(1, {"step": step.step})
+        log.error(
+            "erasure_step_needs_attention", step=step.step, code=step.error_code, attempts=step.attempts
+        )
+    else:
+        log.warning("erasure_step_failed", step=step.step, code=step.error_code, attempts=step.attempts)
 
 
 async def _inventory(session: AsyncSession, subject: Subject, tenant_id: UUID) -> dict[str, dict[str, Any]]:
