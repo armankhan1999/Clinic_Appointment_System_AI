@@ -51,7 +51,7 @@ from clinic.analytics.infra.models import ExportJob
 from clinic.channels.app.outbound import Notice, Sent
 from clinic.channels.domain.errors import TemplateRenderFailed
 from clinic.compliance.app import erasure
-from clinic.compliance.app.rights import CLOSED, RightsView, _event, _view
+from clinic.compliance.app.rights import CLOSED, PRINCIPAL_KINDS, RightsView, _event, _view, require_principal
 from clinic.compliance.infra.models import PrivacyContact, RightsRequest
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.app.staff_auth import Client
@@ -168,6 +168,8 @@ class RightsDecisions:
             if await link_ended(uow.session, row):
                 raise Conflict(LINK_ENDED, reason="link_ended")
             holder_id = await _requester(uow.session, row, account_holder_id)
+            if row.kind in PRINCIPAL_KINDS and row.patient_id is not None:
+                await require_principal(uow.session, holder_id, row.patient_id, self._clock())
             if not await _signed_in_since(uow.session, holder_id, row.created_at):
                 raise Conflict(NOT_SIGNED_IN, reason="not_signed_in")
             row.account_holder_id = holder_id
@@ -209,6 +211,8 @@ class RightsDecisions:
             reason = _checked(row, decision, expected_version, reason, correction)
             if decision == "approved" and await link_ended(uow.session, row):
                 raise Conflict(LINK_ENDED, reason="link_ended")
+            if decision == "approved":
+                await _principal_check(uow.session, row, self._clock())
             person_id = row.patient_id
         if decision == "approved" and correction is not None and person_id is not None:
             # The desk's service, in its own transaction: a failure there leaves the request undecided.
@@ -223,6 +227,8 @@ class RightsDecisions:
             ended = await link_ended(session, row)
             if decision == "approved" and ended:
                 raise Conflict(LINK_ENDED, reason="link_ended")
+            if decision == "approved":
+                await _principal_check(session, row, self._clock())
             dpo = await _dpo(session) if decision == "rejected" else None
             if decision == "rejected" and dpo is None:
                 raise Conflict(NO_DPO, reason="dpo_contact_missing")
@@ -376,6 +382,14 @@ async def _locked(session: AsyncSession, request_id: UUID) -> RightsRequest:
     if row is None:  # another tenant's id is hidden by row-level security
         raise NotFound()
     return row
+
+
+async def _principal_check(session: AsyncSession, row: RightsRequest, now: datetime) -> None:
+    """An erasure or access request about a named person is approved only for that person's own account or a
+    child's guardian (D-99), checked again under the row's lock: a request logged before the rule, or a child
+    who has turned 18 since, is refused here."""
+    if row.kind in PRINCIPAL_KINDS and row.patient_id is not None and row.account_holder_id is not None:
+        await require_principal(session, row.account_holder_id, row.patient_id, now)
 
 
 async def link_ended(session: AsyncSession, row: RightsRequest) -> bool:

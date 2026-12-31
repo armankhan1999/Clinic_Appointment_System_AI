@@ -10,6 +10,12 @@ OTP check (P8-S03). A request made in the patient app comes from a session that 
 starts `verified`; desk, email and chat requests are verified later (E02-S04-T03). A chat request is logged in
 the turn's own transaction (`log_in_chat`), its first event naming the conversation it came from.
 
+Only the person may ask for their data's erasure or a copy of it (D-99, chosen by the user 1 Jan 2027): a
+holder names a person for those kinds only through that person's own account (the `self` link), or through a
+guardian link while the person is a child, under 18 by date of birth (DPDP Act s.2(f)); an unknown date of
+birth refuses. Anyone else gets 409 `not_the_data_principal`. Correction, grievance, nomination and withdrawal
+keep the linked-family rule. Nominees and court orders go to the DPO outside the app.
+
 A request logged by staff or from the patient app carries an Idempotency-Key: a retried POST gets the request
 the first one made, never a second request with a second clock.
 
@@ -24,6 +30,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID, uuid7
+from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import func, select
@@ -31,16 +38,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.compliance.app.privacy_mail import PrivacyMail
 from clinic.compliance.infra.models import RightsRequest, RightsRequestEvent
-from clinic.db.models import Patient
+from clinic.db.models import ClinicSettings, Patient
 from clinic.identity.app.access import HOSPITAL, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
-from clinic.patients.app.chain_record import reaches_group
+from clinic.patients.app.chain_record import DEFAULT_TIMEZONE, reaches_group
 from clinic.patients.contracts import linked
 from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.services.availability import utc_now
 from clinic.shared.api.idempotency import claim, complete
 from clinic.shared.db.unit_of_work import SessionSource, UnitOfWork
-from clinic.shared.errors import NotFound
+from clinic.shared.errors import Conflict, NotFound
 from clinic.shared.origin import Origin
 from clinic.shared.ports import AuditEntry, AuditWriter
 from clinic.shared.tenancy import current_tenant
@@ -54,6 +61,13 @@ type PatientChannel = Literal["web", "whatsapp", "telegram"]
 type ChatChannel = Literal["whatsapp", "telegram"]
 
 DUE: Final = timedelta(days=90)
+PRINCIPAL_KINDS: Final = frozenset({"erasure", "access"})  # D-99
+ADULT_AGE: Final = 18  # DPDP Act s.2(f): a child is under 18
+NOT_THE_PRINCIPAL: Final = (
+    "Only the person themselves, or a parent or guardian of a child under 18, can ask for this person's data "
+    "to be erased or copied. Please ask them to make the request from their own account, or contact the "
+    "hospital's Data Protection Officer."
+)
 TARGET: Final = timedelta(days=30)  # the hospital's internal target (E02-S04-AC3, Proposed)
 TIMER_KIND: Final = "rights_request_deadline"  # revision 0004
 CLOSED: Final = frozenset({"completed", "closed", "rejected"})
@@ -194,6 +208,8 @@ class RightsRequests:
                 return replayed
             if person_id is not None and not await linked(uow.session, holder_id, person_id):
                 raise NotFound()
+            if kind in PRINCIPAL_KINDS and person_id is not None:
+                await require_principal(uow.session, holder_id, person_id, self._clock())
             row = await self._open(uow, kind, channel, person_id, holder_id, self._clock(), None)
             if signed_in_with_otp:
                 row.status, row.verified_at = "verified", row.received_at
@@ -345,6 +361,37 @@ class RightsDeadline:
         )
         await self._mail.send(notice)
         log.warning(REMINDED, day=day, level=reminder.level, recipients=len(notice.recipients))
+
+
+async def may_act_for(session: AsyncSession, holder_id: UUID, person_id: UUID, now: datetime) -> bool:
+    """Whether the holder may ask for the person's erasure or a copy of their data (D-99): the person's own
+    account, or a guardian while the person is under 18 on the hospital's calendar. Fails closed."""
+    links = (
+        await session.execute(
+            select(FamilyLink.relationship, FamilyLink.is_guardian).where(
+                FamilyLink.account_holder_id == holder_id,
+                FamilyLink.patient_id == person_id,
+                FamilyLink.status == "active",
+            )
+        )
+    ).all()
+    if any(relationship == "self" for relationship, _ in links):
+        return True
+    if not any(guardian for _, guardian in links):
+        return False
+    born = await session.scalar(select(Patient.date_of_birth).where(Patient.id == person_id))
+    if born is None:
+        return False
+    zone = ZoneInfo(await session.scalar(select(ClinicSettings.timezone)) or DEFAULT_TIMEZONE)
+    today = now.astimezone(zone).date()
+    age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+    return age < ADULT_AGE
+
+
+async def require_principal(session: AsyncSession, holder_id: UUID, person_id: UUID, now: datetime) -> None:
+    if not await may_act_for(session, holder_id, person_id, now):
+        log.info("rights_request_refused", reason="not_the_data_principal")
+        raise Conflict(NOT_THE_PRINCIPAL, reason="not_the_data_principal")
 
 
 async def _linked_holders(session: AsyncSession, row: RightsRequest) -> tuple[LinkedHolder, ...]:

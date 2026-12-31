@@ -305,6 +305,7 @@
       "send": "Send request",
       "sending": "Sending",
       "sent": "Request sent.",
+      "notPrincipal": "Only the person themselves, or a parent or guardian of a child under 18, can ask for a copy of this person's data or its erasure. They can ask from their own account, or contact the hospital's data protection officer.",
       "yours": "Your requests",
       "none": "You have no requests yet.",
       "reference": "Reference",

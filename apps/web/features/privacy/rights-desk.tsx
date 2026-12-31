@@ -245,6 +245,8 @@ const PROBLEM_TEXT: Record<string, string> = {
   holder_not_named: "Several family accounts are linked to this person. Choose the one who made the request.",
   no_linked_holder: "No family account is linked to this person, so no sign-in can prove who asked.",
   link_ended: "The requester is no longer linked to this person, so they cannot act for them.",
+  not_the_data_principal:
+    "Only the person, or a parent or guardian of a child under 18, can ask for this person's data to be erased or copied. Refuse the request, or ask the person to make it from their own account.",
 };
 
 function reasonOf(error: unknown): string | undefined {

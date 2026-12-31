@@ -150,7 +150,9 @@ audited as `security.idor_attempt`. Ending a link closes that holder's waiting d
 ## Data rights: `GET /rights-requests` and `POST /rights-requests` (E02-S04)
 
 `POST {kind: access|correction|erasure|grievance|nomination|withdrawal, person_id?}`, with `Idempotency-Key` (rate
-class P). The request is about the holder, or about a person on their number; any other person gives `404`. It
+class P). The request is about the holder, or about a person on their number; any other person gives `404`. An
+`erasure` or `access` request about a person is taken only from that person's own account or from a guardian while
+the person is under 18 by date of birth; anyone else gets `409` with `reason: not_the_data_principal` (D-99). It
 starts `verified`, because the session signed in with a one-time code. `GET` (rate class R) lists the holder's own
 requests, newest first, at most 50. Both answers give `reference`, `kind`, `status`, `received_at` and `due_at` (90
 days after arrival); the list also gives `server_time`.

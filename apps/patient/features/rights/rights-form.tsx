@@ -49,7 +49,7 @@ export function RightsForm({ locale, texts, problems, persons }: RightsFormProps
       setKey(crypto.randomUUID());
       router.refresh();
     } catch (error) {
-      setSaid({ message: isApiError(error) ? problemText(problems, error.code) : problems.UNKNOWN, failed: true });
+      setSaid({ message: refusalText(error, texts, problems), failed: true });
       if (!isApiError(error)) throw error;
     } finally {
       setBusy(false);
@@ -96,4 +96,10 @@ export function RightsForm({ locale, texts, problems, persons }: RightsFormProps
       </p>
     </form>
   );
+}
+
+/** A request about someone else's erasure or copy is refused unless the holder is them or a child's guardian (D-99). */
+function refusalText(error: unknown, texts: RightsFormProps["texts"], problems: RightsFormProps["problems"]): string {
+  if (!isApiError(error)) return problems.UNKNOWN;
+  return error.details.reason === "not_the_data_principal" ? texts.notPrincipal : problemText(problems, error.code);
 }

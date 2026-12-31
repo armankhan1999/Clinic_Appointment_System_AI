@@ -60,9 +60,10 @@ async def publish(sessions: Factory, kind: NoticeKind, body: str) -> uuid.UUID:
 
 
 async def person(
-    sessions: Factory, born: date | None, relationship: str = "self"
+    sessions: Factory, born: date | None, relationship: str = "self", *, guardian: bool = False
 ) -> tuple[uuid.UUID, uuid.UUID]:
-    """A person, and the account holder who books for them and gets their messages."""
+    """A person, and the account holder who books for them and gets their messages (`guardian`: the holder is
+    the person's parent or guardian, as for a child)."""
     person_id, holder_id, number = uuid.uuid7(), uuid.uuid7(), next(NUMBERS)
     async with UnitOfWork(sessions, current_tenant()) as uow:
         await in_test_schema(uow)
@@ -79,10 +80,10 @@ async def person(
         )
         await uow.session.execute(
             text(
-                "insert into family_links (account_holder_id, patient_id, relationship) "
-                "values (:holder, :person, :relationship)"
+                "insert into family_links (account_holder_id, patient_id, relationship, is_guardian) "
+                "values (:holder, :person, :relationship, :guardian)"
             ),
-            {"holder": holder_id, "person": person_id, "relationship": relationship},
+            {"holder": holder_id, "person": person_id, "relationship": relationship, "guardian": guardian},
         )
     return person_id, holder_id
 

@@ -7,6 +7,7 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 import pytest
 from sqlalchemy import func, select, text
@@ -16,7 +17,7 @@ from clinic.care.infra.models import Document
 from clinic.channels.app.conversations import BODY
 from clinic.channels.app.outbound import Notice, Sent
 from clinic.channels.infra.models import Message
-from clinic.compliance.app.rights import RightsRequests
+from clinic.compliance.app.rights import RightsKind, RightsRequests
 from clinic.compliance.app.rights_decisions import Correction, RightsDecisions
 from clinic.compliance.app.rights_export import OBJECT_CONTEXT, RightsExport
 from clinic.compliance.infra.models import RightsRequest
@@ -68,6 +69,11 @@ class KeptCorrections:
             raise self._error
         self.calls.append((person_id, change, expected_version))
         return None
+
+
+# A child of 10: their guardian may ask for a copy or erasure of their data (D-99).
+CHILD_BORN: Final = date(datetime.now(UTC).year - 10, 1, 1)
+PRINCIPAL_KINDS_TESTED: Final[tuple[RightsKind, ...]] = ("erasure", "access")
 
 
 class Desk:
@@ -378,7 +384,7 @@ async def test_a_family_link_ended_after_intake_stops_the_check_the_approval_and
     desk = Desk(session_factory)
     dpo = await desk.dpo()
     await save_dpo_contact(session_factory)
-    person_id, holder_id = await person(session_factory, None, "parent")
+    person_id, holder_id = await person(session_factory, CHILD_BORN, "child", guardian=True)
     exported = await desk.rights.log_by_holder(
         holder_id, "access", "web", person_id, ORIGIN, signed_in_with_otp=True
     )
@@ -484,7 +490,7 @@ async def test_ac4_an_export_holds_the_requesters_chats_about_the_person_and_no_
     """Security review: another family member's chat about the same person is their personal data too."""
     desk = Desk(session_factory)
     dpo = await desk.dpo()
-    person_id, holder_a = await person(session_factory, None, "parent")
+    person_id, holder_a = await person(session_factory, CHILD_BORN, "child", guardian=True)
     _, holder_b = await person(session_factory, None)
     async with UnitOfWork(session_factory, current_tenant()) as uow:
         await in_test_schema(uow)
@@ -532,7 +538,7 @@ async def test_ac2_only_the_requesters_own_sign_in_verifies_when_several_holders
     """Security review: another family member's sign-in is not the requester's."""
     desk = Desk(session_factory)
     dpo = await desk.dpo()
-    person_id, holder_a = await person(session_factory, None, "parent")
+    person_id, holder_a = await person(session_factory, CHILD_BORN, "child", guardian=True)
     _, holder_b = await person(session_factory, None)
     async with UnitOfWork(session_factory, current_tenant()) as uow:
         await in_test_schema(uow)
@@ -609,3 +615,69 @@ async def test_ac2_a_holder_linked_after_the_request_was_logged_cannot_verify_it
         await desk.decisions.verify_identity(
             dpo, logged.id, logged.version, ORIGIN, account_holder_id=newcomer
         )
+
+
+async def test_d99_only_the_person_or_a_childs_guardian_may_ask_for_erasure_or_a_copy(
+    session_factory: Factory,
+) -> None:
+    """User decision 1 Jan 2027 (D-99): a caregiver of an adult is refused at intake and at the desk's
+    identity check; a guardian of a child, and the person themselves, are not."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    adult_born = date(datetime.now(UTC).year - 40, 1, 1)
+    adult_id, caregiver = await person(session_factory, adult_born, "parent")
+    unknown_id, guardian_unknown = await person(session_factory, None, "child", guardian=True)
+    child_id, guardian = await person(session_factory, CHILD_BORN, "child", guardian=True)
+    self_id, self_holder = await person(session_factory, adult_born)
+
+    for kind in PRINCIPAL_KINDS_TESTED:
+        for holder, about in ((caregiver, adult_id), (guardian_unknown, unknown_id)):
+            with pytest.raises(Conflict) as refused:
+                await desk.rights.log_by_holder(holder, kind, "web", about, ORIGIN, signed_in_with_otp=True)
+            assert refused.value.extensions["reason"] == "not_the_data_principal"
+    kept = await desk.rights.log_by_holder(
+        caregiver, "correction", "web", adult_id, ORIGIN, signed_in_with_otp=True
+    )
+    assert kept.status == "verified"  # other kinds keep the linked-family rule
+    for kind in PRINCIPAL_KINDS_TESTED:
+        by_guardian = await desk.rights.log_by_holder(
+            guardian, kind, "web", child_id, ORIGIN, signed_in_with_otp=True
+        )
+        by_self = await desk.rights.log_by_holder(
+            self_holder, kind, "web", self_id, ORIGIN, signed_in_with_otp=True
+        )
+        assert (by_guardian.status, by_self.status) == ("verified", "verified")
+
+    at_desk = await desk.rights.log_by_staff(dpo, "erasure", "desk", adult_id, ORIGIN)
+    await signed_in(session_factory, caregiver)
+    with pytest.raises(Conflict) as at_check:
+        await desk.decisions.verify_identity(dpo, at_desk.id, at_desk.version, ORIGIN)
+    assert at_check.value.extensions["reason"] == "not_the_data_principal"
+    assert (await request_row(session_factory, at_desk.id)).status == "awaiting_verification"
+
+
+async def test_d99_a_child_who_turned_18_before_the_decision_is_refused_when_approved(
+    session_factory: Factory,
+) -> None:
+    """The rule is read again under the row's lock: a pending request breaks it once the child is 18."""
+    desk = Desk(session_factory)
+    dpo = await desk.dpo()
+    child_id, guardian = await person(session_factory, CHILD_BORN, "child", guardian=True)
+    asked = await desk.rights.log_by_holder(
+        guardian, "access", "web", child_id, ORIGIN, signed_in_with_otp=True
+    )
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text("update patients set date_of_birth = :born where id = :id"),
+            {"born": date(datetime.now(UTC).year - 19, 1, 1), "id": child_id},
+        )
+
+    with pytest.raises(Conflict) as refused:
+        await desk.decisions.decide(dpo, asked.id, "approved", asked.version, ORIGIN)
+    assert refused.value.extensions["reason"] == "not_the_data_principal"
+    row = await request_row(session_factory, asked.id)
+    assert (row.status, row.export_id) == ("verified", None)
+    with pytest.raises(Conflict) as grown:
+        await desk.rights.log_by_holder(guardian, "erasure", "web", child_id, ORIGIN, signed_in_with_otp=True)
+    assert grown.value.extensions["reason"] == "not_the_data_principal"
