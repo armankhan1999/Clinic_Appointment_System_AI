@@ -32,6 +32,8 @@ from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.assistant.api import staff as assistant_staff
 from clinic.assistant.contracts import AiTasks
 from clinic.assistant.wiring import staff_assistant
+from clinic.care.api import document_settings as care_document_settings
+from clinic.care.wiring import document_settings
 from clinic.channels.api import staff as channels_staff
 from clinic.channels.app.outbound import Outbound
 from clinic.channels.wiring import staff_channels
@@ -391,6 +393,7 @@ def create_app(
     app.state.compliance = compliance
     app.state.payments = payments
     app.state.estimates = estimate_services(settings, session_factory, crypto, audit, secret, clock=clock)
+    app.state.document_settings = document_settings(settings, session_factory, audit)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(ApiError, api_error_handler)
@@ -420,6 +423,7 @@ def create_app(
     app.include_router(compliance_staff.router, prefix="/api/v1")
     app.include_router(payments_staff.router, prefix="/api/v1")
     app.include_router(estimates_staff.router, prefix="/api/v1")
+    app.include_router(care_document_settings.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
     app.mount(OPS_API_PATH, ops_app)
 

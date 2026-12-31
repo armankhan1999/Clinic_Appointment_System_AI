@@ -435,6 +435,24 @@ IRDAI clocks (E20-S06): `preauth_submitted` starts a 1-hour clock that the next 
 `409`. When a clock runs out, the worker emails the insurance desk and finance managers of the branch (case number
 and branch only) and audits `insurance.irdai_alert`.
 
+### Document settings (Phase 2, E15-S11; plan feature `F15`)
+
+Without `F15` every route below, and a branch settings save that names a document setting, is `403`
+`FEATURE_NOT_IN_PLAN`. A row with a `branch_id` needs the permission at that branch; a row without one is the
+hospital's and needs it for the whole hospital; another branch's or tenant's row is `404`. Every change is audited
+as `documents.settings_update` with before and after (hashes). Changes apply to documents rendered after the save.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `PATCH /branches/{id}/settings` | `settings.write` | `care: {signature_tier, delivery_mode}` (`image_signature`, `dsc`, `esign`; `otp_link`, `pdf`; null resets to the hospital's) and `alerts_on_call_doctor_staff_user_id` (an active staff account linked to a doctor, else `422` `not_a_doctor_account`; with `F17` alone it may still be set). `PATCH /tenant/settings` takes `care` for the whole hospital |
+| `GET /result-hold-rules?branch_id=` | `settings.read` or `reports.hold` | Active rules of the caller's branches plus the hospital's; with `branch_id`, that branch's and the hospital's |
+| `POST /result-hold-rules` | `settings.write` | `{branch_id?, match_kind: test_code or category, match_value, notify_role_id?}`, `Idempotency-Key`; an active duplicate is `409`; a removed one comes back |
+| `DELETE /result-hold-rules/{id}` | `settings.write` | `204`; marks the rule inactive; a repeat changes nothing |
+| `GET /partner-pharmacies` | `settings.read` | The hospital's partners (never pharmacies a patient typed), active and inactive, with `version` |
+| `POST /partner-pharmacies` | `settings.write` | `{name, branch_id?, delivery_channel: whatsapp or email, delivery_address, whatsapp_opt_in_at?, whatsapp_opt_in_evidence?}`, `Idempotency-Key`; WhatsApp numbers in E.164 (`+91...`); an opt-in needs the WhatsApp channel and its evidence |
+| `PATCH /partner-pharmacies/{id}` | `settings.write` | Any field, `If-Match`; channel and address change together; `whatsapp_opt_in_at: null` withdraws the opt-in; `status: inactive` deactivates (never deleted) |
+| `POST /branches/{id}/letterhead-uploads` | `settings.write` | Not served yet: waits for the malware scanner (PNG under 1 MB, else `413`; other types `415`) |
+
 `GET /auth/me` also returns `features`: each plan switch as `on`, `not_in_plan`, or `off_by_admin` when the plan includes
 it but the hospital's admin turned it off for every branch (P2-S07-AC2).
 
