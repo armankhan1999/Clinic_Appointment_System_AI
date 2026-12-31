@@ -5135,6 +5135,30 @@
    "date": "26 Dec 2026",
    "commit": "bd13640",
    "note": "erasure.py: approval emits erasure.approved, inventory + steps in LLD order, db last, hold wait/resume, erasure.progress, audit hashes only; 404 cross-tenant"
+  },
+  "E02-S07-T01": {
+   "status": "done",
+   "date": "31 Dec 2026",
+   "commit": "bfccbb9",
+   "note": "backoff 5m-6h jittered, attention after 5 failures, 24h overdue alert, certificate_ready gate, erasure.step_completed; set h tests"
+  },
+  "E02-S07-T02": {
+   "status": "review",
+   "date": "31 Dec 2026",
+   "commit": "bfccbb9",
+   "note": "checkpoints deleted+counted 0, summaries deleted; vector check searches phone forms only (names collide with doctors) - AC2 pseudonym search differs"
+  },
+  "E02-S07-T04": {
+   "status": "doing",
+   "date": "31 Dec 2026",
+   "commit": "bfccbb9",
+   "note": "transcripts cleared+counted, caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
+  },
+  "E02-S07-T03": {
+   "status": "blocked",
+   "date": "31 Dec 2026",
+   "commit": "bfccbb9",
+   "note": "no Langfuse deployed (P6-S04) and no suite version store (P6-S06); runner: traces n/a when none recorded, eval cases deleted per suite"
   }
  },
  "log": [
@@ -10005,6 +10029,42 @@
    "status": "done",
    "commit": "bd13640",
    "note": "erasure.py: approval emits erasure.approved, inventory + steps in LLD order, db last, hold wait/resume, erasure.progress, audit hashes only; 404 cross-tenant"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T01"
+   ],
+   "status": "done",
+   "commit": "bfccbb9",
+   "note": "backoff 5m-6h jittered, attention after 5 failures, 24h overdue alert, certificate_ready gate, erasure.step_completed; set h tests"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T02"
+   ],
+   "status": "review",
+   "commit": "bfccbb9",
+   "note": "checkpoints deleted+counted 0, summaries deleted; vector check searches phone forms only (names collide with doctors) - AC2 pseudonym search differs"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T04"
+   ],
+   "status": "doing",
+   "commit": "bfccbb9",
+   "note": "transcripts cleared+counted, caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T03"
+   ],
+   "status": "blocked",
+   "commit": "bfccbb9",
+   "note": "no Langfuse deployed (P6-S04) and no suite version store (P6-S06); runner: traces n/a when none recorded, eval cases deleted per suite"
   }
  ]
 }
