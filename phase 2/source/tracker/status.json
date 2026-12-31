@@ -5107,10 +5107,10 @@
    "note": "features/queue/waiting-hall.ts; Vitest fake clock 8 passed (code refresh, Reconnecting at 30 s, polling fallback, revoke)"
   },
   "E13-S04-T05": {
-   "status": "review",
-   "date": "26 Dec 2026",
+   "status": "done",
+   "date": "31 Dec 2026",
    "commit": "c1efd1d",
-   "note": "TV page and admin section built; live pairing passed in Playwright, calls not shown on dev: no branch departments, fail-closed rule; decision asked"
+   "note": "TV page and admin section; display.spec.ts passed live at 1920x1080 (AC1, AC3, AC5 visible), console and network clean"
   },
   "E13-S04-T06": {
    "status": "done",
@@ -5125,10 +5125,10 @@
    "note": "staff-api.md Waiting-hall screens and room route; runbook pairing entry; D-96 and LLD rows"
   },
   "E13-S04-T08": {
-   "status": "doing",
-   "date": "26 Dec 2026",
-   "commit": "36ab395",
-   "note": "test_displays.py covers AC1, AC2, AC4, AC6 on set g; display.spec.ts written, waits on the empty-feed decision"
+   "status": "done",
+   "date": "31 Dec 2026",
+   "commit": "850d404",
+   "note": "test_displays.py 3 passed (set g); test_display_token_scope.py 2 passed; display.spec.ts 1 passed live (2.2 min); Vitest 9 passed"
   },
   "E02-S06-T02": {
    "status": "done",
@@ -10222,6 +10222,33 @@
    "status": "done",
    "commit": "0bcbf59",
    "note": "Browser pass 31 Dec (spec 3e98e7d): insurance.spec.ts 'TPA desk' passed on desktop and tablet: a branch-scoped TPA desk finds the patient by mobile (POST /persons/search 200), opens a case in the form (201), records a step, gets 409 on a second request, corrects it, exports the PDF; unknown case 404; settings read-only."
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E13-S04-T05"
+   ],
+   "status": "done",
+   "commit": "c1efd1d",
+   "note": "TV page and admin section; display.spec.ts passed live at 1920x1080 (AC1, AC3, AC5 visible), console and network clean"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E13-S04-T08"
+   ],
+   "status": "done",
+   "commit": "HEAD",
+   "note": "test_displays.py 3 passed (set g); test_display_token_scope.py 2 passed; display.spec.ts 1 passed live (2.2 min); Vitest 9 passed"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E13-S04-T08"
+   ],
+   "status": "done",
+   "commit": "850d404",
+   "note": "test_displays.py 3 passed (set g); test_display_token_scope.py 2 passed; display.spec.ts 1 passed live (2.2 min); Vitest 9 passed"
   }
  ]
 }
