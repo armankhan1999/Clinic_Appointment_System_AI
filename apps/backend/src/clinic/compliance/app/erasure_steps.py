@@ -12,16 +12,19 @@ StepFailedError with a code and ids or counts only. Every runner is idempotent: 
 - eval_cases: the cases sourced from the subject are deleted and counted per suite (E02-S07-AC4). No
   suite version is stored yet (P6-S06), so the affected suites are listed for the certificate instead.
 - vectors: a check, not a delete. Section 3.9 builds chunks only from approved hospital documents. The
-  tenant's active chunks are searched for the subject's phone numbers; a hit fails the step with the chunk
-  ids, for the DPO to retract the document version (E02-S07-AC2). Names are not searched: a patient's name
-  often matches a doctor's in the hospital's own documents.
-- transcripts: call transcripts cleared and interaction summaries deleted (a handoff ticket loses its
-  pointer to one), then counted (E02-S07-AC5).
+  tenant's active chunks are searched for the subject's numbers: the person's phone (plain, else sealed), the
+  account's phone and WhatsApp id. A sealed number that does not open fails the step, so the search never
+  runs short; a hit fails it with the chunk ids, for the DPO to retract the document version (E02-S07-AC2).
+  Names are not searched: a patient's name often matches a doctor's in the hospital's own documents.
+- transcripts: under the hold lock, the listed calls and summaries still reachable (none shared with a party
+  a hold now covers) have their transcripts cleared and summaries deleted (a handoff ticket loses its pointer
+  to one), then counted (E02-S07-AC5); the ones a hold keeps are counted for the certificate.
 - caches: no shared cache exists yet (Valkey is deferred, decision D-69). In-process entries expire within
   minutes, so the step is not_applicable.
 - his_notice: not_applicable without a connector. With one, the step fails until connector notices are
   built (E08), so the DPO sends the notice by hand.
-- db_rows: the tenant tables (erasure_db), verified by `identifiers_left`; always last.
+- db_rows: the tenant tables (erasure_db), verified by `identifiers_left` and by no checkpoint thread,
+  transcript or summary of the subject being left (`left_in_stores`); always last.
 
 Recordings and documents (S3, E02-S06-T03) have no runner yet: a job whose inventory lists them waits there.
 """
@@ -33,18 +36,23 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 import phonenumbers
-from sqlalchemy import Text, column, delete, func, literal, or_, select, table, update
+from sqlalchemy import Text, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.assistant.infra.models import AgentRun, EvalCase
+from clinic.channels.app.outbound import HOLDER_WA_ID
 from clinic.channels.infra.models import Call, InteractionSummary
-from clinic.compliance.app.erasure_db import Subject, erase_rows, identifiers_left
+from clinic.compliance.app.erasure_db import Subject, erase_rows, identifiers_left, lock_holds, reach
+from clinic.compliance.app.erasure_inventory import left_in_stores, state_tables, summaries_of
 from clinic.compliance.infra.models import ErasureJob
 from clinic.db.models import HandoffTicket, Patient
 from clinic.integration.infra.models import Connector
 from clinic.knowledge.infra.models import KnowledgeChunk
+from clinic.patients.app.family import HOLDER_PHONE, PERSON_PHONE
+from clinic.patients.infra.models import AccountHolder
+from clinic.shared.crypto import CipherError, Field, TenantKeys
+from clinic.shared.tenancy import current_tenant
 
-STATE_TABLES: Final = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 LIVE_CONNECTORS: Final = ("testing", "active", "paused", "error")
 
 
@@ -55,6 +63,7 @@ class StepRun:
     subject: Subject
     inventory: Mapping[str, Any]
     now: datetime
+    keys: TenantKeys
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,13 +95,13 @@ def runners(state_schema: str) -> Mapping[str, StepRunner]:
         "transcripts": transcripts,
         "caches": caches,
         "his_notice": his_notice,
-        "db_rows": erase_database,
+        "db_rows": Database(state_schema),
     }
 
 
 class Checkpoints:
     def __init__(self, state_schema: str) -> None:
-        self._tables = [table(name, column("thread_id"), schema=state_schema) for name in STATE_TABLES]
+        self._tables = state_tables(state_schema)
 
     async def __call__(self, run: StepRun) -> StepDone:
         threads = [str(each) for each in run.inventory.get("threads", [])]
@@ -142,7 +151,7 @@ async def eval_cases(run: StepRun) -> StepDone:
 
 
 async def vectors(run: StepRun) -> StepDone:
-    numbers = await _phone_forms(run.session, run.subject)
+    numbers = await _phone_forms(run)
     if not numbers:
         return StepDone("done", 0, {"searched": "no_phone_on_record", "hits": 0})
     hits = list(
@@ -158,8 +167,22 @@ async def vectors(run: StepRun) -> StepDone:
 
 
 async def transcripts(run: StepRun) -> StepDone:
-    calls = [UUID(each) for each in run.inventory.get("calls", [])]
-    summaries = [UUID(each) for each in run.inventory.get("summaries", [])]
+    held = await lock_holds(run.session)
+    if held_by := held.covering(run.subject):  # a hold placed since this delivery checked
+        raise StepFailedError("held", {"held_by": [str(each) for each in held_by]})
+    found = await reach(run.session, run.subject, held)
+    listed_calls = [UUID(each) for each in run.inventory.get("calls", [])]
+    listed_summaries = [UUID(each) for each in run.inventory.get("summaries", [])]
+    calls = [each for each in listed_calls if each in set(found.calls)]
+    reachable = set(
+        await run.session.scalars(
+            select(InteractionSummary.id).where(
+                InteractionSummary.id.in_(listed_summaries), summaries_of(found)
+            )
+        )
+    )
+    summaries = [each for each in listed_summaries if each in reachable]
+    kept = {"calls": len(listed_calls) - len(calls), "summaries": len(listed_summaries) - len(summaries)}
     cleared: Any = await run.session.execute(
         update(Call).where(Call.id.in_(calls), Call.transcript_ct.is_not(None)).values(transcript_ct=None)
     )
@@ -181,7 +204,11 @@ async def transcripts(run: StepRun) -> StepDone:
     return StepDone(
         "done",
         int(cleared.rowcount) + int(removed.rowcount),
-        {"transcripts_cleared": int(cleared.rowcount), "summaries_deleted": int(removed.rowcount)},
+        {
+            "transcripts_cleared": int(cleared.rowcount),
+            "summaries_deleted": int(removed.rowcount),
+            "kept_for_holds": {name: count for name, count in kept.items() if count},
+        },
     )
 
 
@@ -196,39 +223,78 @@ async def his_notice(run: StepRun) -> StepDone:
     return StepDone("not_applicable", 0, {"reason": "no_connector"})
 
 
-async def erase_database(run: StepRun) -> StepDone:
-    """`db_rows`: the tenant tables (E02-S06-T01), verified by `identifiers_left`."""
-    erased = await erase_rows(run.session, run.job.id, run.subject, run.job.approved_by, run.now)
-    if erased.held_by:  # a hold placed since this delivery checked
-        raise StepFailedError("held", {"held_by": [str(each) for each in erased.held_by]})
-    left = await identifiers_left(
-        run.session, run.subject, identity_retained=erased.identity_retained, now=run.now
-    )
-    if found := {name: count for name, count in left.items() if count}:
-        raise StepFailedError("identifiers_left", {"left": found})
-    return StepDone(
-        "done",
-        sum(erased.counts.values()),
-        {
-            "counts": erased.counts,
-            "kept_for_holds": erased.kept_for_holds,
-            "identity_retained": erased.identity_retained,
-        },
-    )
+class Database:
+    """`db_rows`: the tenant tables (E02-S06-T01), verified by `identifiers_left`, and the stores the earlier
+    steps cleared checked once more in the same transaction: a chat turn or summary written after them fails
+    the step, and the next delivery's inventory reopens the step that missed it."""
+
+    def __init__(self, state_schema: str) -> None:
+        self._state_schema = state_schema
+
+    async def __call__(self, run: StepRun) -> StepDone:
+        session, subject = run.session, run.subject
+        erased = await erase_rows(session, run.job.id, subject, run.job.approved_by, run.now)
+        if erased.held_by:  # a hold placed since this delivery checked
+            raise StepFailedError("held", {"held_by": [str(each) for each in erased.held_by]})
+        left = await identifiers_left(
+            session, subject, identity_retained=erased.identity_retained, now=run.now
+        )
+        left.update(await left_in_stores(session, subject, current_tenant().tenant_id, self._state_schema))
+        if found := {name: count for name, count in left.items() if count}:
+            raise StepFailedError("identifiers_left", {"left": found})
+        return StepDone(
+            "done",
+            sum(erased.counts.values()),
+            {
+                "counts": erased.counts,
+                "kept_for_holds": erased.kept_for_holds,
+                "identity_retained": erased.identity_retained,
+            },
+        )
 
 
-async def _phone_forms(session: AsyncSession, subject: Subject) -> list[str]:
-    """The subject's number as E.164 and as its national digits, read before the database step clears it."""
-    if subject.patient_id is None:
-        return []
-    phone = await session.scalar(select(Patient.phone).where(Patient.id == subject.patient_id))
-    if not phone:
-        return []
+async def _phone_forms(run: StepRun) -> list[str]:
+    """The subject's numbers, each as stored, as E.164 and as national digits, read before the database step
+    clears them. Raises StepFailedError when a sealed number does not open."""
+    session, subject, numbers = run.session, run.subject, []
+    if subject.patient_id is not None:
+        person = (
+            await session.execute(
+                select(Patient.phone, Patient.phone_ct).where(Patient.id == subject.patient_id)
+            )
+        ).one_or_none()
+        if person is not None and person.phone:
+            numbers.append(person.phone)
+        elif person is not None and person.phone_ct is not None:
+            numbers.append(_open(run.keys, PERSON_PHONE, subject.patient_id, person.phone_ct))
+    if subject.account_holder_id is not None:
+        holder = (
+            await session.execute(
+                select(AccountHolder.phone_ct, AccountHolder.whatsapp_wa_id_ct).where(
+                    AccountHolder.id == subject.account_holder_id
+                )
+            )
+        ).one_or_none()
+        if holder is not None and holder.phone_ct is not None:
+            numbers.append(_open(run.keys, HOLDER_PHONE, subject.account_holder_id, holder.phone_ct))
+        if holder is not None and holder.whatsapp_wa_id_ct is not None:
+            wa_id = _open(run.keys, HOLDER_WA_ID, subject.account_holder_id, holder.whatsapp_wa_id_ct)
+            numbers.append(f"+{wa_id}")
+    forms: list[str] = []
+    for number in numbers:
+        forms.extend((number, number.removeprefix("+")))
+        try:
+            forms.append(str(phonenumbers.parse(number, None).national_number))
+        except phonenumbers.NumberParseException:
+            continue
+    return list(dict.fromkeys(forms))
+
+
+def _open(keys: TenantKeys, field: Field, row_id: UUID, sealed: bytes) -> str:
     try:
-        parsed = phonenumbers.parse(phone, None)
-    except phonenumbers.NumberParseException:
-        return [phone]
-    return list(dict.fromkeys((phone, str(parsed.national_number))))
+        return keys.open_text(field, row_id, sealed)
+    except CipherError:
+        raise StepFailedError("phone_unreadable", {"field": f"{field.table}.{field.column}"}) from None
 
 
 def _schema(session: AsyncSession) -> str:

@@ -10,15 +10,20 @@ their own (data LLD 5.3).
 
 The cascade. `compliance.erasure` runs it as clinic_maintenance under the tenant's context, so no step
 can reach another tenant whatever ids it is given (AC7).
-- First delivery: it takes the inventory, writing one `erasure_steps` row per store in the data LLD order,
-  each with the opaque ids that store needs (no name, number or text).
+- First delivery: it takes the inventory (erasure_inventory), writing one `erasure_steps` row per store in the
+  data LLD order, each with the opaque ids that store needs (no name, number or text). The subject is paused
+  in the same transaction: their account is blocked, so it cannot sign in, book, get notices or chat on, and
+  every web session and unused code ends.
 - Then it runs the steps in order, each in a savepoint:
   - a step whose inventory found nothing is `not_applicable`;
   - a step whose store has no runner yet (`erasure_steps.runners`) stays `pending`, and the chain waits;
   - a failure is recorded with its error code and attempt count, and stops the chain; it is retried after a
     jittered backoff from 5 minutes doubling to 6 hours, and from the fifth failure on it alerts;
   - a finished step emits `erasure.step_completed` (E02-S07-T01).
-- The database step runs last, so a retry after any failure still knows what to delete.
+- The database step runs last, so a retry after any failure still knows what to delete. Just before it, in
+  its transaction, the inventory is taken again: new ids join each step's list, and a finished step with
+  something new (or, for a step that removes all it lists, anything left) is reopened and the chain runs
+  again from the first open step. The database step then checks those stores once more.
 - `erasure.progress` re-drives every job that is waiting, and alerts on any unfinished 24 hours after it
   started; the request stays `in_progress` and `certificate_ready` stays false (E02-S07-AC6).
 
@@ -39,20 +44,18 @@ from uuid import UUID, uuid7
 
 import structlog
 from opentelemetry import metrics
-from sqlalchemy import exists, false, func, or_, select
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from clinic.assistant.infra.models import EvalCase
-from clinic.care.infra.models import Document
-from clinic.channels.infra.models import Call, InteractionSummary
-from clinic.compliance.app.erasure_db import ERASABLE_DOCUMENTS, Subject, held_parties, reach
+from clinic.compliance.app.erasure_db import Subject, held_parties
+from clinic.compliance.app.erasure_inventory import take
 from clinic.compliance.app.erasure_steps import StepFailedError, StepRun, StepRunner
 from clinic.compliance.app.rights import _event
 from clinic.compliance.infra.models import ErasureJob, ErasureStep, RightsRequest
-from clinic.knowledge.infra.models import AnswerFeedback
-from clinic.patients.infra.models import FamilyLink, MergeDecision
+from clinic.identity.app.patient_ports import PatientAccess
+from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.services.availability import utc_now
-from clinic.shared.crypto import Crypto
+from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import ERASURE_APPROVED, ERASURE_STEP_COMPLETED
 from clinic.shared.messaging.envelope import Envelope
@@ -78,6 +81,9 @@ STEPS: Final = (
 FINAL: Final = frozenset({"done", "not_applicable", "skipped_legal_hold"})
 # Steps with work to do even when the inventory lists nothing: a search, computed key names, a notice, rows.
 ALWAYS: Final = frozenset({"vectors", "caches", "his_notice", "db_rows"})
+# Steps that remove everything they list: anything a later inventory finds for them is left over.
+REMOVES_ALL: Final = frozenset({"checkpoints", "eval_cases", "transcripts"})
+REFRESHES: Final = 3  # inventories before the database step in one delivery; more waits for the next
 WAITING: Final = ("pending", "running", "blocked_by_hold")
 COMPLETED: Final = "erasure.completed"
 PROGRESS_JOB: Final = "erasure.progress"
@@ -133,11 +139,15 @@ class Erasure:
         audit: AuditWriter,
         runners: Mapping[str, StepRunner],
         *,
+        access: PatientAccess,
+        state_schema: str,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._crypto = crypto
         self._audit = audit
         self._runners = runners
+        self._access = access
+        self._state_schema = state_schema
         self._clock = clock
 
     def subscription(self) -> Subscription:
@@ -168,7 +178,7 @@ class Erasure:
             job.status = "pending" if job.started_at is None else "running"
             session.add(_event(row.id, "erasure_resumed", "system"))
         if job.status == "pending":
-            await self._open(session, job, row, subject, now, uow.context.tenant_id)
+            await self._open(session, job, row, subject, now)
         steps = {
             step.step: step
             for step in await session.scalars(select(ErasureStep).where(ErasureStep.erasure_job_id == job.id))
@@ -184,9 +194,8 @@ class Erasure:
         row: RightsRequest,
         subject: Subject,
         now: datetime,
-        tenant_id: UUID,
     ) -> None:
-        inventory = await _inventory(session, subject, tenant_id)
+        inventory = await take(session, subject, job.tenant_id, self._state_schema)
         for name in STEPS:
             evidence = inventory.get(name, {})
             nothing = name not in ALWAYS and not any(evidence.values())
@@ -205,7 +214,22 @@ class Erasure:
         row.status = "in_progress"
         row.version += 1
         session.add(_event(row.id, "erasure_started", "system"))
+        await self._pause(session, job, subject)
         await session.flush()
+
+    async def _pause(self, session: AsyncSession, job: ErasureJob, subject: Subject) -> None:
+        """Nothing new about the subject while the stores are erased: the account is blocked (no sign-in,
+        booking, notice or chat; erasure ends it as `erased`) and its sessions and unused codes end."""
+        holder = subject.account_holder_id
+        if holder is None:
+            return
+        await session.execute(
+            update(AccountHolder)
+            .where(AccountHolder.id == holder, AccountHolder.status == "active")
+            .values(status="blocked", version=AccountHolder.version + 1, updated_by=job.approved_by)
+        )
+        ended = await self._access.end_holder_access(session, holder)
+        log.info("erasure_subject_paused", sessions_ended=ended)
 
     async def _run(
         self,
@@ -217,8 +241,11 @@ class Erasure:
     ) -> bool:
         """The steps in order, up to the first that does not finish; whether any finished in this call. A
         failed step is retried after a jittered backoff that doubles per attempt (data LLD 5.3)."""
-        session, finished = uow.session, False
-        for name in STEPS:
+        session, finished, refreshes, position = uow.session, False, 0, 0
+        keys: TenantKeys | None = None
+        while position < len(STEPS):
+            name = STEPS[position]
+            position += 1
             step = steps[name]
             if step.status in FINAL:
                 continue
@@ -229,23 +256,33 @@ class Erasure:
             if step.status == "failed" and now < step.updated_at + retry_after(step.attempts):
                 log.info("erasure_step_waiting", step=name, reason="backoff", attempts=step.attempts)
                 return finished
+            if name == "db_rows" and await self._refresh(session, job, subject, steps):
+                refreshes += 1
+                if refreshes >= REFRESHES:
+                    log.warning("erasure_step_waiting", step=name, reason="still_growing")
+                    return finished
+                position = 0
+                continue
+            keys = keys or await self._crypto.keys(uow.context)
             step.status, step.started_at = "running", step.started_at or now
             step.attempts += 1
             inventory = dict(step.evidence_doc.get("inventory", {}))
+            earlier = list(step.evidence_doc.get("earlier", []))
             try:
                 async with session.begin_nested():
-                    done = await runner(StepRun(session, job, subject, inventory, now))
+                    done = await runner(StepRun(session, job, subject, inventory, now, keys))
             except StepFailedError as failed:
                 step.status, step.error_code = "failed", failed.code
-                step.evidence_doc = {"inventory": inventory, "failure": failed.details}
+                step.evidence_doc = _evidence(inventory, earlier, failure=failed.details)
                 _failed(step)
                 return finished
             except Exception as error:  # any store's failure: recorded on the step and retried by the job
                 step.status, step.error_code = "failed", type(error).__name__
                 _failed(step)
                 return finished
-            step.status, step.items_affected = done.status, done.items
-            step.evidence_doc = {"inventory": inventory, "result": dict(done.evidence)}
+            step.status = done.status
+            step.items_affected = done.items + sum(int(each.get("items") or 0) for each in earlier)
+            step.evidence_doc = _evidence(inventory, earlier, result=dict(done.evidence))
             step.error_code, step.finished_at = None, now
             finished = True
             uow.outbox.add(
@@ -257,6 +294,37 @@ class Erasure:
             )
             log.info("erasure_step_done", step=name, items=done.items)
         return finished
+
+    async def _refresh(
+        self, session: AsyncSession, job: ErasureJob, subject: Subject, steps: Mapping[str, ErasureStep]
+    ) -> list[str]:
+        """The inventory again, in the database step's transaction: what was written about the subject after
+        the earlier steps ran joins their lists, and each finished step with something to do is reopened.
+        Returns the reopened steps."""
+        fresh = await take(session, subject, job.tenant_id, self._state_schema)
+        reopened = []
+        for name, found in fresh.items():
+            step = steps[name]
+            stored: Mapping[str, list[str]] = step.evidence_doc.get("inventory", {})
+            gained = any(set(ids) - set(stored.get(key, [])) for key, ids in found.items())
+            if step.status not in FINAL or not (gained or (name in REMOVES_ALL and any(found.values()))):
+                continue
+            merged = {key: list(dict.fromkeys([*stored.get(key, []), *ids])) for key, ids in found.items()}
+            earlier = [
+                *step.evidence_doc.get("earlier", []),
+                {
+                    "status": step.status,
+                    "items": step.items_affected,
+                    "result": step.evidence_doc.get("result"),
+                },
+            ]
+            step.status, step.items_affected, step.finished_at, step.error_code = "pending", None, None, None
+            step.evidence_doc = _evidence(merged, earlier)
+            reopened.append(name)
+        if reopened:
+            await session.flush()
+            log.info("erasure_steps_reopened", steps=reopened)
+        return reopened
 
     async def _completed(
         self,
@@ -325,6 +393,11 @@ def certificate_ready(steps: Mapping[str, ErasureStep]) -> bool:
     return set(steps) == set(STEPS) and all(step.status in FINAL for step in steps.values())
 
 
+def _evidence(inventory: Mapping[str, Any], earlier: list[Any], **outcome: Any) -> dict[str, Any]:
+    """A step's evidence: what it was given, what it did, and what it did before it was reopened."""
+    return {"inventory": dict(inventory), **outcome, **({"earlier": earlier} if earlier else {})}
+
+
 def _failed(step: ErasureStep) -> None:
     if step.attempts >= ATTENTION_AFTER:
         _attention.add(1, {"step": step.step})
@@ -333,62 +406,3 @@ def _failed(step: ErasureStep) -> None:
         )
     else:
         log.warning("erasure_step_failed", step=step.step, code=step.error_code, attempts=step.attempts)
-
-
-async def _inventory(session: AsyncSession, subject: Subject, tenant_id: UUID) -> dict[str, dict[str, Any]]:
-    """Per step, the opaque ids its store needs, read before anything is deleted."""
-    found = await reach(session, subject)
-    conversations = [str(each) for each in found.conversations]
-    calls = list(found.calls)
-    summaries = list(
-        await session.scalars(
-            select(InteractionSummary.id).where(
-                or_(
-                    InteractionSummary.conversation_id.in_(found.conversations),
-                    InteractionSummary.call_id.in_(calls),
-                )
-            )
-        )
-    )
-    p = subject.patient_id
-    feedback = select(AnswerFeedback.id).where(AnswerFeedback.agent_run_id.in_(found.runs))
-    decisions = select(MergeDecision.id).where(
-        or_(MergeDecision.survivor_patient_id == p, MergeDecision.merged_patient_id == p)
-    )
-    cases = await session.scalars(
-        select(EvalCase.id).where(
-            or_(
-                EvalCase.patient_id == p if p is not None else false(),
-                (EvalCase.source_kind == "answer_feedback") & EvalCase.source_id.in_(feedback),
-                (EvalCase.source_kind == "interaction_summary") & EvalCase.source_id.in_(summaries),
-                (EvalCase.source_kind == "merge_decision") & EvalCase.source_id.in_(decisions),
-            )
-        )
-    )
-    recordings = await session.execute(
-        select(Call.id, Call.recording_object_key).where(
-            Call.id.in_(calls), Call.recording_object_key.is_not(None)
-        )
-    )
-    transcripts = await session.scalars(
-        select(Call.id).where(Call.id.in_(calls), Call.transcript_ct.is_not(None))
-    )
-    documents: list[UUID] = []
-    if p is not None:
-        documents.extend(
-            await session.scalars(
-                select(Document.id).where(Document.patient_id == p, Document.kind.in_(ERASABLE_DOCUMENTS))
-            )
-        )
-    return {
-        # LangGraph thread ids, `<tenant_id>:<conversation_id>` (data LLD 2.5).
-        "checkpoints": {"threads": [f"{tenant_id}:{each}" for each in conversations]},
-        "langfuse_traces": {"conversations": conversations},
-        "eval_cases": {"cases": [str(each) for each in cases]},
-        "recordings": {"calls": [str(call) for call, _ in recordings]},
-        "transcripts": {
-            "calls": [str(each) for each in transcripts],
-            "summaries": [str(each) for each in summaries],
-        },
-        "s3_objects": {"documents": [str(each) for each in documents]},
-    }

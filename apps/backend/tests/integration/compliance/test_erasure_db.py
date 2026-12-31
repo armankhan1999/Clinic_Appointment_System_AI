@@ -12,7 +12,7 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -22,10 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from clinic.compliance.app.erasure import COMPLETED, FINAL, STEPS, Erasure, redrive
 from clinic.compliance.app.erasure_db import ERASED_NAME, RowsErased, Subject, erase_rows, identifiers_left
-from clinic.compliance.app.erasure_steps import StepDone, StepRun, StepRunner, erase_database
+from clinic.compliance.app.erasure_steps import Database, StepDone, StepRun, StepRunner
 from clinic.compliance.infra.models import ErasureJob, ErasureStep
 from clinic.config import Settings
 from clinic.db.models import OutboxEvent
+from clinic.identity.infra.patient_access import SqlPatientAccess
+from clinic.services.availability import utc_now
 from clinic.shared.crypto import Crypto, LocalKeyWrapper
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.errors import NotFound
@@ -459,12 +461,25 @@ def _approved(request_id: uuid.UUID, job_id: uuid.UUID) -> Envelope:
 class Stores:
     """The stores this release has no runner for, as fakes that find nothing; the database step is real."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Settings) -> None:
+        self.state_schema = settings.db_test_agent_state_schema
         self.order: list[str] = []
         self.runners: dict[str, StepRunner] = {
             name: self._fake(name) for name in ("vectors", "caches", "his_notice")
         }
         self.runners["db_rows"] = self._database
+        self._db_rows = Database(self.state_schema)
+
+    def erasure(self, audit: KeptAudit | None = None, clock: Callable[[], datetime] = utc_now) -> Erasure:
+        crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+        return Erasure(
+            crypto,
+            audit or KeptAudit(),
+            self.runners,
+            access=SqlPatientAccess(),
+            state_schema=self.state_schema,
+            clock=clock,
+        )
 
     def _fake(self, name: str) -> StepRunner:
         async def run(_run: StepRun) -> StepDone:
@@ -475,7 +490,7 @@ class Stores:
 
     async def _database(self, run: StepRun) -> StepDone:
         self.order.append("db_rows")
-        return await erase_database(run)
+        return await self._db_rows(run)
 
 
 async def _approve_erasure(
@@ -511,13 +526,12 @@ async def _steps(router: DbRouter, job_id: uuid.UUID) -> dict[str, tuple[str, in
 
 
 async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_and_audits_hashes_only(
-    session_factory: Factory, maintenance: DbRouter
+    settings: Settings, session_factory: Factory, maintenance: DbRouter
 ) -> None:
     desk = Desk(session_factory)
     request_id, job_id, person_id, holder_id = await _approve_erasure(desk, session_factory)
-    stores, audit = Stores(), KeptAudit()
-    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
-    erasure = Erasure(crypto, audit, runners=stores.runners)
+    stores, audit = Stores(settings), KeptAudit()
+    erasure = stores.erasure(audit)
 
     for _ in range(2):  # a repeated delivery runs nothing again
         async with UnitOfWork(maintenance, current_tenant()) as uow:
@@ -560,9 +574,8 @@ async def test_ac3_a_held_subject_waits_and_the_progress_job_resumes_it_after_th
     request_id, job_id, person_id, _ = await _approve_erasure(desk, session_factory)
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         hold = await _hold(conn, tenant, person_id)
-    stores = Stores()
-    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
-    erasure = Erasure(crypto, KeptAudit(), runners=stores.runners)
+    stores = Stores(settings)
+    erasure = stores.erasure()
 
     async with UnitOfWork(maintenance, current_tenant()) as uow:
         await erasure.advance(_approved(request_id, job_id), uow)

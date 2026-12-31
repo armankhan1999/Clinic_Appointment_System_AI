@@ -362,7 +362,8 @@ States: `awaiting_verification`, then `verified`, then the decision:
 - `rejected`: the reason goes to the holder with the DPO's contact and the Data Protection Board of India.
 - an approved access request: `in_progress` until its export is delivered.
 - an approved erasure: `approved`, then `in_progress` while the erasure runs store by store with the database
-  last (data LLD 5.3); a person under a legal hold waits until it is released. The request closes with the
+  last (data LLD 5.3); a person under a legal hold waits until it is released. When it starts, the account
+  is blocked (no sign-in, booking, notice or chat) and its sessions end. The request closes with the
   certificate (E02-S06-T04).
 - other approved kinds: `completed`.
 

@@ -46,7 +46,7 @@ from clinic.identity.app.patient_ports import AccountHolders
 from clinic.identity.domain.patient_otp import NotAMobileNumberError, mobile_number
 from clinic.patients.app.family import hospital_today
 from clinic.patients.domain.family import AGE_OF_MAJORITY, age_on
-from clinic.patients.infra.models import FamilyLink
+from clinic.patients.infra.models import AccountHolder, FamilyLink
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.ports import AuditEntry, AuditWriter, ConsentChecker, ConsentGiven, ConsentPurpose, Notice
@@ -114,6 +114,8 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "survey_given": "Thank you. We will also send you surveys and health tips.",
         "survey_declined": "No problem. We will only send you messages about your bookings.",
         "ready": "How can we help you today?",
+        "closed": "Your account with us is closed, so we cannot continue on this chat. Please contact the "
+        "hospital directly.",
         "access": "a copy of your data",
         "correction": "a correction to your data",
         "erasure": "deletion of your data",
@@ -138,6 +140,7 @@ TEXTS: Final[Mapping[str, Mapping[str, str]]] = {
         "survey_given": "धन्यवाद। हम आपको सर्वे और स्वास्थ्य सुझाव भी भेजेंगे।",
         "survey_declined": "ठीक है। हम आपको केवल आपकी बुकिंग से जुड़े संदेश भेजेंगे।",
         "ready": "आज हम आपकी क्या मदद कर सकते हैं?",
+        "closed": "हमारे यहाँ आपका खाता बंद है, इसलिए हम इस चैट पर आगे नहीं बढ़ सकते। कृपया सीधे अस्पताल से संपर्क करें।",
         "access": "आपके डेटा की कॉपी",
         "correction": "आपके डेटा में सुधार",
         "erasure": "आपका डेटा हटाने",
@@ -250,10 +253,16 @@ class ChatPrivacy:
         session = uow.session
         keys = await self._crypto.keys(uow.context)
         e164 = _number(keys, conversation)
-        holder_id = conversation.account_holder_id
+        holder_id, active = conversation.account_holder_id, True
         if holder_id is None and e164 is not None:
             found = await self._holders.find_by_phone(session, keys, e164)
-            holder_id = found.holder_id if found is not None else None
+            if found is not None:
+                holder_id, active = found.holder_id, found.active
+        elif holder_id is not None:
+            status = await session.scalar(select(AccountHolder.status).where(AccountHolder.id == holder_id))
+            active = status == "active"
+        if not active:  # blocked, or paused while an approved erasure runs: nothing new is kept about them
+            return Handled((Say(_text("closed", language)),), "privacy.account_closed")
         tapped = action if isinstance(action, str) else ""
         agreed = holder_id is not None and await self._agreed(session, holder_id, conversation.patient_id)
         if agreed and holder_id is not None:

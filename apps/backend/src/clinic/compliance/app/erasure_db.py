@@ -220,8 +220,19 @@ class Reach:
     runs: tuple[UUID, ...]
 
 
-async def reach(session: AsyncSession, subject: Subject) -> Reach:
-    held = await held_parties(session)
+async def lock_holds(session: AsyncSession) -> HeldParties:
+    """The tenant's holds, read under the hold lock taken shared until the transaction ends: no hold is
+    placed while a step that read them is still changing rows. A writer holding it fails the step fast."""
+    tenant_id = current_tenant().tenant_id
+    await session.execute(select(func.set_config("lock_timeout", LOCK_TIMEOUT, True)))
+    await session.execute(
+        select(func.pg_advisory_xact_lock_shared(func.hashtextextended(hold_lock_key(tenant_id), 0)))
+    )
+    return await held_parties(session)
+
+
+async def reach(session: AsyncSession, subject: Subject, held: HeldParties | None = None) -> Reach:
+    held = held if held is not None else await held_parties(session)
     scope = _Scope(subject, held)
     conversations = tuple(await session.scalars(scope.conversations()))
     by_holder = [Call.account_holder_id == subject.account_holder_id] if subject.account_holder_id else []
@@ -241,12 +252,7 @@ async def erase_rows(
 ) -> RowsErased:
     """The cascade, in the caller's transaction. `actor_id` is the DPO who approved the erasure: the consent
     ledger's withdrawn rows name them."""
-    tenant_id = current_tenant().tenant_id
-    await session.execute(select(func.set_config("lock_timeout", LOCK_TIMEOUT, True)))
-    await session.execute(
-        select(func.pg_advisory_xact_lock_shared(func.hashtextextended(hold_lock_key(tenant_id), 0)))
-    )
-    held = await held_parties(session)
+    held = await lock_holds(session)
     if held_by := held.covering(subject):
         return RowsErased(held_by=held_by)
     scope = _Scope(subject, held)

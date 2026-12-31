@@ -61,6 +61,7 @@ from clinic.entrypoints.polling import QueuePolls
 from clinic.entrypoints.relaying import RelayLoop
 from clinic.entrypoints.startup import EXIT_CONFIG, load_settings
 from clinic.estimates.app.clock import IrdaiAlerts, IrdaiTimer
+from clinic.identity.infra.patient_access import SqlPatientAccess
 from clinic.patients.app.claim_window import ClaimCompletion, ClaimNotices
 from clinic.patients.claim_jobs import ClaimJobs
 from clinic.payments.app.processing import PaymentProcessor
@@ -176,7 +177,11 @@ def release_subscriptions(
         ).subscription(),
         # Approved erasures, store by store, as clinic_maintenance (E02-S06); no before or after state either.
         Erasure(
-            crypto, SqlAuditWriter(secrets.token_bytes(32)), erasure_runners(settings.db_agent_state_schema)
+            crypto,
+            SqlAuditWriter(secrets.token_bytes(32)),
+            erasure_runners(settings.db_agent_state_schema),
+            access=SqlPatientAccess(),
+            state_schema=settings.db_agent_state_schema,
         ).subscription(),
     )
 
