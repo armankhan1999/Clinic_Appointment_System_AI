@@ -5145,14 +5145,14 @@
   "E02-S07-T02": {
    "status": "review",
    "date": "31 Dec 2026",
-   "commit": "31816d6",
-   "note": "Vector check uses person phone (plain else sealed), account phone and WhatsApp id; unreadable seal fails (phone_unreadable); checkpoints/summaries reopened when late rows appear"
+   "commit": "2ec186f",
+   "note": "Vector check uses every number form (unreadable seal fails); knowledge gap and routed-question text cleared of the subject's numbers; checkpoints under the hold lock with kept_for_holds"
   },
   "E02-S07-T04": {
-   "status": "doing",
+   "status": "review",
    "date": "31 Dec 2026",
-   "commit": "31816d6",
-   "note": "Transcripts under the hold lock, kept_for_holds counted; caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
+   "commit": "9f34f5e",
+   "note": "Recordings erased from the object store (every version) and keys cleared; transcripts and summaries under the hold lock; Valkey keys n/a until Valkey exists (D-69); S3 versioning waits for the S3 adapter"
   },
   "E02-S07-T03": {
    "status": "blocked",
@@ -5231,6 +5231,36 @@
    "date": "31 Dec 2026",
    "commit": "",
    "note": "Needs a design decision: no registration or encounter entity exists to carry an emergency flag (scheduling/app/registration.py absent; the LLD defines no flag column or audit target for encounter.emergency_flag). AC2's payment half already holds: payment rules refuse EMERGENCY_NOT_GATED (payments/app/rules.py:199-204) and the branch_departments_emergency_guard trigger."
+  },
+  "E02-S06-T03": {
+   "status": "review",
+   "date": "31 Dec 2026",
+   "commit": "9f34f5e",
+   "note": "Object store port erase/remaining + local adapter; recordings and s3_objects runners under the hold lock, foreign or unreadable keys refused, 0 versions left verified (AC2 on the local store). S3 versions in Mumbai and the ap-south-2 replica wait for the S3 adapter (P1-S09)"
+  },
+  "E02-S06-T04": {
+   "status": "done",
+   "date": "31 Dec 2026",
+   "commit": "9f34f5e",
+   "note": "Certificate PDF (each store, time, check; kept and why; 30-day deadline; 35-day backups) as documents erasure_certificate with SHA-256 in erasure_jobs; request completed; replay entry + python -m clinic.entrypoints.erasure_replay; AC4 replayed onto the pre-erasure state. Hash = tenant blind-index key (no new secret; LLD 5.3/5.4 updated). Not built: sending the certificate to the person (no contact left after erasure)"
+  },
+  "E02-S06-T05": {
+   "status": "done",
+   "date": "31 Dec 2026",
+   "commit": "2ec186f",
+   "note": "PII tables vs cascade: abdm_transactions now deleted (evidence-linked ones lose gateway_txn_id), residual subject numbers in knowledge gap/question text set to [removed], agent_runs kept (ids/metrics, ai_usage; LLD fixed); foreign object keys refused; certificate hash over the whole PDF; audit, certificate and replay entry hold no ids (tests)"
+  },
+  "E02-S06-T06": {
+   "status": "review",
+   "date": "31 Dec 2026",
+   "commit": "9f34f5e",
+   "note": "Runbook: Erasures and restores, with the replay step and its checks; the staging rehearsal waits for a staging environment; the per-tenant read-only mode is not built"
+  },
+  "E02-S06-T07": {
+   "status": "deferred",
+   "date": "31 Dec 2026",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
   }
  },
  "log": [
@@ -10249,6 +10279,69 @@
    "status": "done",
    "commit": "850d404",
    "note": "test_displays.py 3 passed (set g); test_display_token_scope.py 2 passed; display.spec.ts 1 passed live (2.2 min); Vitest 9 passed"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T03"
+   ],
+   "status": "review",
+   "commit": "9f34f5e",
+   "note": "Object store port erase/remaining + local adapter; recordings and s3_objects runners under the hold lock, foreign or unreadable keys refused, 0 versions left verified (AC2 on the local store). S3 versions in Mumbai and the ap-south-2 replica wait for the S3 adapter (P1-S09)"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T04"
+   ],
+   "status": "done",
+   "commit": "9f34f5e",
+   "note": "Certificate PDF (each store, time, check; kept and why; 30-day deadline; 35-day backups) as documents erasure_certificate with SHA-256 in erasure_jobs; request completed; replay entry + python -m clinic.entrypoints.erasure_replay; AC4 replayed onto the pre-erasure state. Hash = tenant blind-index key (no new secret; LLD 5.3/5.4 updated). Not built: sending the certificate to the person (no contact left after erasure)"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T05"
+   ],
+   "status": "done",
+   "commit": "2ec186f",
+   "note": "PII tables vs cascade: abdm_transactions now deleted (evidence-linked ones lose gateway_txn_id), residual subject numbers in knowledge gap/question text set to [removed], agent_runs kept (ids/metrics, ai_usage; LLD fixed); foreign object keys refused; certificate hash over the whole PDF; audit, certificate and replay entry hold no ids (tests)"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T06"
+   ],
+   "status": "review",
+   "commit": "9f34f5e",
+   "note": "Runbook: Erasures and restores, with the replay step and its checks; the staging rehearsal waits for a staging environment; the per-tenant read-only mode is not built"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T07"
+   ],
+   "status": "deferred",
+   "commit": "",
+   "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T04"
+   ],
+   "status": "review",
+   "commit": "9f34f5e",
+   "note": "Recordings erased from the object store (every version) and keys cleared; transcripts and summaries under the hold lock; Valkey keys n/a until Valkey exists (D-69); S3 versioning waits for the S3 adapter"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T02"
+   ],
+   "status": "review",
+   "commit": "2ec186f",
+   "note": "Vector check uses every number form (unreadable seal fails); knowledge gap and routed-question text cleared of the subject's numbers; checkpoints under the hold lock with kept_for_holds"
   }
  ]
 }
