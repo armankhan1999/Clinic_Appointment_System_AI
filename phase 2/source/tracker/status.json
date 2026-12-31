@@ -4975,10 +4975,10 @@
    "note": "AC1-AC5 in test_queue_override.py; queue-moves.spec.ts adds the keyboard-only move up, focus return and an axe scan (0 serious or critical); NVDA/TalkBack manual pass not recorded yet"
   },
   "P3-S08-T03": {
-   "status": "blocked",
-   "date": "24 Dec 2026",
-   "commit": "e84db34",
-   "note": "Owner step: create clinic_ops_signin and its test twin (bootstrap_phase2.sql) and set DB_OPS_SIGNIN, DB_TEST_OPS_SIGNIN, DB_PLATFORM_OPS and DB_TEST_PLATFORM_OPS passwords; p013 waits, as the test conftest migrates to head"
+   "status": "doing",
+   "date": "01 Jan 2027",
+   "commit": "7f9cc5c",
+   "note": "Backend done (7f9cc5c): /api/ops/v1/auth login, resend, verify, logout, me; platform p015 committed, not applied (needs pg_trgm for p014 first). Next: ops console sign-in screens, owner create-operator script, live browser check."
   },
   "E20-S09-T02": {
    "status": "done",
@@ -10417,6 +10417,15 @@
    "status": "review",
    "commit": "91a795a",
    "note": "SEC fixes: knowledge text matched by digits only with Indian-script digits folded (spaced, dashed, Devanagari forms), rechecked after clearing; vectors takes the hold lock and stops when held"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "P3-S08-T03"
+   ],
+   "status": "doing",
+   "commit": "7f9cc5c",
+   "note": "Backend done (7f9cc5c): /api/ops/v1/auth login, resend, verify, logout, me; platform p015 committed, not applied (needs pg_trgm for p014 first). Next: ops console sign-in screens, owner create-operator script, live browser check."
   }
  ]
 }
