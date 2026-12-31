@@ -3,8 +3,9 @@ import { browserTests } from "@slotsense/config/playwright";
 
 /*
  * End-to-end tests against the standalone production build, the same server the container image runs.
- * They need no backend: they cover what the console does before an operator is signed in, and that it stays
- * closed when the operations API does not confirm a session. Run `npm run build` first.
+ * They need no backend: they cover the sign-in with the API's answers stubbed, what the console does before an
+ * operator is signed in, and that it stays closed when the operations API does not confirm a session. Run
+ * `npm run build` first.
  */
 const port = Number(process.env.OPS_E2E_PORT ?? 3300);
 const shared = browserTests(!!process.env.CI);

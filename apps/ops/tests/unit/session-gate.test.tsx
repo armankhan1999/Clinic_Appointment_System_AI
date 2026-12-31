@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionGate } from "@/components/session-gate";
 import { leaveTo } from "@/lib/leave";
 
-import { jsonResponse, renderConsole, stubFetch, unauthenticated } from "./helpers";
+import { jsonResponse, operatorSession, renderConsole, stubFetch, unauthenticated } from "./helpers";
 
 vi.mock("@/lib/leave", () => ({ leaveTo: vi.fn() }));
 
@@ -32,7 +32,7 @@ describe("SessionGate (P3-S08-AC1: no console page without a confirmed operator 
   });
 
   it("shows the page once the operations API confirms the session", async () => {
-    stubFetch([jsonResponse(200, { csrf_token: "csrf-1" })]);
+    stubFetch([jsonResponse(200, operatorSession())]);
     renderGate();
 
     expect(await screen.findByText(SECRET)).toBeTruthy();
@@ -65,7 +65,7 @@ describe("SessionGate (P3-S08-AC1: no console page without a confirmed operator 
   it("shows the support reference and opens after a successful retry", async () => {
     stubFetch([
       jsonResponse(403, { error: { code: "FORBIDDEN", message: "x", request_id: "req-77" } }),
-      jsonResponse(200, { csrf_token: "csrf-1" }),
+      jsonResponse(200, operatorSession()),
     ]);
     renderGate();
 
@@ -75,7 +75,7 @@ describe("SessionGate (P3-S08-AC1: no console page without a confirmed operator 
   });
 
   it("closes a page that was open when a later check says the session has ended", async () => {
-    stubFetch([jsonResponse(200, { csrf_token: "csrf-1" }), unauthenticated()]);
+    stubFetch([jsonResponse(200, operatorSession()), unauthenticated()]);
     renderGate();
     await screen.findByText(SECRET);
 

@@ -7,6 +7,16 @@ import { Providers } from "@/components/providers";
 export const jsonResponse = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
+/** An operator session as the operations API answers GET /auth/me (backend LLD 7.5). */
+export const operatorSession = (csrfToken = "csrf-1") => ({
+  operator: { id: "0190a1b2-0000-7000-8000-000000000001", email: "asha@slotsense.test", display_name: "Asha Rao", role: "support" },
+  csrf_token: csrfToken,
+  expires_at: "2027-01-01T08:00:00Z",
+  mfa_at: "2027-01-01T00:00:00Z",
+  idle_timeout_seconds: 900,
+  active_grants: [],
+});
+
 export const unauthenticated = () =>
   jsonResponse(401, { error: { code: "UNAUTHENTICATED", message: "The session has ended." } });
 

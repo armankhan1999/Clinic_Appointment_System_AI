@@ -3,8 +3,9 @@
 For SlotSense AI's own operators, never for hospital or clinic staff. Next.js 16 (App Router), React 19, Tailwind CSS 4,
 TanStack Query; tokens and primitives from `packages/ui`.
 
-Today it has the shell, the session check and the security headers. There is no sign-in form yet: the operator sign-in
-API comes with P3-S08-T03, so the sign-in page says that sign-in is not available and nothing else can be opened.
+Today it has the sign-in, the shell, the session check and the security headers. An operator signs in with a password
+and a code mailed to them (P3-S08-T03, D-69); the API sets the session cookie and the console never reads it. The
+owner creates operators with `apps/backend/scripts/create_operator.py`; there is no sign-up.
 
 ## Run and check (PowerShell)
 
@@ -16,7 +17,7 @@ npm run lint
 npx tsc --noEmit
 npm run test            # unit and component tests (Vitest)
 npm run build
-npm run test:e2e        # Playwright against the standalone build (run after build; needs no backend)
+npm run test:e2e        # Playwright against the standalone build (run after build; the API's answers are stubbed)
 ```
 
 `npm run build` makes a standalone server in `.next/standalone` with only the files it needs, for the container image.

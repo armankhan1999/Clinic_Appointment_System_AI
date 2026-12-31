@@ -11,14 +11,13 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { leaveTo } from "@/lib/leave";
 import {
+  SESSION_QUERY_KEY,
   fetchSession,
   setSessionChangedHandler,
   setSessionUserSource,
   setUnauthenticatedHandler,
   type OperatorSession,
 } from "@/lib/ops-client";
-
-const SESSION_KEY = ["session"];
 
 /**
  * Renders console pages only after the operations API has confirmed the session. Anything else it can
@@ -28,7 +27,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [ended, setEnded] = useState(false);
   const session = useQuery({
-    queryKey: SESSION_KEY,
+    queryKey: SESSION_QUERY_KEY,
     queryFn: ({ signal }) => fetchSession(signal),
     staleTime: 60_000,
   });
@@ -43,7 +42,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
       leaveTo(loginUrlFor(window.location.pathname + window.location.search));
     });
     const offSource = setSessionUserSource(
-      () => queryClient.getQueryData<OperatorSession>(SESSION_KEY)?.csrf_token ?? null,
+      () => queryClient.getQueryData<OperatorSession>(SESSION_QUERY_KEY)?.csrf_token ?? null,
     );
     const offChanged = setSessionChangedHandler(() => {
       leave();

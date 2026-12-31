@@ -1,10 +1,12 @@
 import { BrandMark, BrandWordmark } from "@slotsense/ui/brand-mark";
-import { LockKeyhole } from "lucide-react";
+import { Skeleton } from "@slotsense/ui/skeleton";
 import type { Metadata } from "next";
+import { Suspense } from "react";
+
+import { LoginForm } from "@/components/sign-in/login-form";
 
 export const metadata: Metadata = { title: "Operator sign-in" };
 
-// The sign-in form arrives with the operator sign-in API (P3-S08-T03). Until then the page says so.
 export default function LoginPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-sidebar bg-[image:var(--login-glow)] text-sidebar-foreground">
@@ -21,19 +23,21 @@ export default function LoginPage() {
           <p className="max-w-sm text-body-sm leading-relaxed">
             The operations console is for the people who run SlotSense AI, not for hospital or clinic staff.
           </p>
+          <p className="max-w-sm text-body-sm leading-relaxed">
+            You are signed out after 15 minutes without activity and 8 hours after signing in.
+          </p>
         </div>
 
         <section
-          aria-labelledby="availability"
+          aria-labelledby="sign-in-title"
           className="rounded-2xl border border-white/10 bg-card p-6 text-card-foreground shadow-[var(--shadow-overlay)] sm:p-8"
         >
-          <LockKeyhole aria-hidden className="size-6 text-violet" />
-          <h2 id="availability" className="mt-4 font-heading text-heading font-medium">
-            Sign-in isn&apos;t available in this release
+          <h2 id="sign-in-title" className="mb-6 font-heading text-heading font-medium">
+            Sign in with your operator account
           </h2>
-          <p className="mt-2 text-muted-foreground">
-            The console stays closed for everyone until operator accounts are set up.
-          </p>
+          <Suspense fallback={<Skeleton className="h-56 w-full" />}>
+            <LoginForm />
+          </Suspense>
           <p className="mt-6 border-t pt-4 text-body-sm text-muted-foreground">
             Work at a hospital or clinic? Your dashboard has its own address. Ask your admin for it.
           </p>

@@ -17,7 +17,7 @@ grant usage on schema extensions to clinic_migrator, clinic_app, clinic_test_app
 
 -- Runtime roles, none able to create roles or databases or bypass RLS; each test twin has the same rights
 -- on the _test schemas only. clinic_ops_signin is the operator sign-in pool (decision D-71): the only role that
--- may run the operator sign-in functions of platform revision p013, which read a password hash and open a
+-- may run the operator sign-in functions of platform revision p015, which read a password hash and open a
 -- session; clinic_platform_ops, which decides two-person requests, can do neither.
 do $$
 declare
