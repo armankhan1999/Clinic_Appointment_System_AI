@@ -228,10 +228,12 @@ export function createAttentionItems() {
 
 /**
  * `count` new synthetic patients with walk-in tokens waiting for the first doctor in session today, the next such
- * doctor to transfer to, and a new synthetic doctor for a break; see queue_fixture.py.
+ * doctor to transfer to, and a new synthetic doctor for a break; see queue_fixture.py. With `calledRoom` the first
+ * token is marked called in that room, as Call next leaves it, for a waiting-hall screen.
  */
-export function createQueueTokens(count = 2) {
-  return backendFixture("queue_fixture", ["--count", String(count)], queueFixture);
+export function createQueueTokens(count = 2, calledRoom?: string) {
+  const room = calledRoom === undefined ? [] : ["--called-room", calledRoom];
+  return backendFixture("queue_fixture", ["--count", String(count), ...room], queueFixture);
 }
 
 /** A synthetic active TPA payer with two documents, which no E2E account may add; see payer_fixture.py. */

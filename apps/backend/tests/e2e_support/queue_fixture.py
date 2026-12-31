@@ -10,6 +10,10 @@ doctor's queue stops, and clean-up deletes it with its breaks. The patients have
 Telegram link, so a transfer finds nobody to message. Prints {"branch_id", "from_doctor", "to_doctor",
 "break_doctor", "patients": [...], "tokens": [{id, label, patient_id}]}.
 
+With `--called-room ROOM` (E13-S04 browser pass) the first token is marked called now in that room, as Call
+next would leave it, without calling a real doctor's queue or messaging anyone; a waiting-hall screen for
+ROOM shows it.
+
 A token's history (queue_events) is append-only, so clean-up cancels these tokens instead of deleting them.
 """
 
@@ -25,6 +29,7 @@ from clinic.db.models import Doctor
 from clinic.org.infra.models import DoctorBranch
 from clinic.scheduling.app.queue import issue_token
 from clinic.scheduling.app.queue_moves import _open_on
+from clinic.scheduling.infra.models import QueueToken
 from clinic.services.clinic_settings import ClinicSettingsService
 from clinic.shared.db import tenant_session
 from clinic.shared.tenancy import TENANT_1_MAIN_BRANCH_ID
@@ -43,6 +48,7 @@ from tests.e2e_support.common import (
 def _arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--count", type=int, default=2, choices=range(1, 6))
+    parser.add_argument("--called-room", default=None)
     return parser.parse_args(argv)
 
 
@@ -95,6 +101,11 @@ def fixture(args: argparse.Namespace) -> Fixture:
                 )
                 patients.append(describe_patient(patient))
                 tokens.append({"id": token.id, "label": token.token_label, "patient_id": patient.id})
+            if args.called_room is not None:
+                first = await session.get(QueueToken, tokens[0]["id"])
+                if first is None:
+                    raise FixtureError("the first token was not stored")
+                first.status, first.called_at, first.room = "called", now, args.called_room
             await session.flush()
             return {
                 "branch_id": branch_id,
