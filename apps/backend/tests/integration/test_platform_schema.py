@@ -32,6 +32,7 @@ P006_TABLES = {"staff_identities", "staff_sign_in_locks", "staff_sign_in_attempt
 P007_TABLES = {"job_runs"}
 P009_TABLES = {"specialties"}
 P012_TABLES = {"retention_classes"}
+P014_TABLES = {"drug_master"}
 EXPECTED_PLATFORM_TABLES = (
     P001_TABLES
     | P002_TABLES
@@ -42,6 +43,7 @@ EXPECTED_PLATFORM_TABLES = (
     | P007_TABLES
     | P009_TABLES
     | P012_TABLES
+    | P014_TABLES
 )
 # Template T6 (data LLD 2.5): read before a tenant is known, so enabled but not forced.
 T6_TABLES = {
@@ -57,7 +59,7 @@ TENANT_READ_TABLES = {
 # Template T3 runtime_read: reference data the runtime roles read (no analytics role exists yet).
 RUNTIME_READ_TABLES = {
     "role_templates", "features", "plans", "plan_features", "prompt_versions", "specialties",
-    *P012_TABLES,
+    *P012_TABLES, *P014_TABLES,
 }  # fmt: skip
 LOOKUP_FUNCTIONS = {
     "resolve_channel_route": {"app", "gateway"},

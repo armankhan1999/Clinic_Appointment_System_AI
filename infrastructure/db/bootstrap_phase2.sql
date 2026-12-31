@@ -10,6 +10,9 @@
 -- Vectors for the knowledge search (data LLD 3.9). clinic_migrator names the type and its operator class in
 -- DDL; the app role names the type and the distance operator in its queries.
 create extension if not exists vector with schema extensions;
+-- Trigram search on the drug master's generic name (data LLD 3.2 platform.drug_master, platform revision p014;
+-- HLD lists pg_trgm as an allowed extension). clinic_migrator names its operator class in the index DDL.
+create extension if not exists pg_trgm with schema extensions;
 grant usage on schema extensions to clinic_migrator, clinic_app, clinic_test_app;
 
 -- Runtime roles, none able to create roles or databases or bypass RLS; each test twin has the same rights

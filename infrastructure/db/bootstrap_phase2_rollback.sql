@@ -15,6 +15,8 @@ drop schema if exists analytics cascade;
 drop schema if exists analytics_test cascade;
 -- No cascade: refused while a column still has a vector type.
 drop extension if exists vector;
+-- No cascade: refused while an index still uses a trigram operator class.
+drop extension if exists pg_trgm;
 revoke usage on schema extensions from clinic_migrator, clinic_app, clinic_test_app;
 
 do $$

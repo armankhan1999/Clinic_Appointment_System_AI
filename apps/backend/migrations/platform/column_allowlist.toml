@@ -123,6 +123,12 @@ staff_sign_in_attempts = [
     "created_at", "verified_at", "consumed_at", "closed_at",
 ]
 
+# p014 (E15-S01-T02). The platform drug reference: medicines, their schedule and telemedicine list; no patient.
+drug_master = [
+    "id", "code", "source", "source_version", "generic_name", "strength", "dosage_form", "brand_names",
+    "schedule", "telemedicine_list", "status", "created_at", "updated_at", "version",
+]
+
 [reviewed]
 "db_clusters.name" = "name of a database cluster, for example shared-1; not a person"
 "tenants.legal_name" = "registered legal name of the customer organisation (a hospital or chain); not a person"
@@ -136,3 +142,5 @@ staff_sign_in_attempts = [
 "role_templates.name" = "name of a default staff role, for example Front-desk executive; not a person"
 "features.name" = "name of a product feature, for example AI voice receptionist; not a person"
 "plans.name" = "name of a sellable plan, for example Hospital chain; not a person"
+"drug_master.generic_name" = "generic name of a medicine, for example paracetamol; not a person"
+"drug_master.brand_names" = "trade names of a medicine from the drug master; not a person"

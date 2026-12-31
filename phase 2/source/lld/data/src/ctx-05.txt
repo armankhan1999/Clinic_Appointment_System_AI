@@ -73,8 +73,9 @@ c status | text | N | 'active' | {{active}}, {{withdrawn}}
 uq uq_drug_master_source_code (source, source_version, code)
 ck ck_drug_master_schedule CHECK (schedule IN ('none', 'h', 'h1', 'x', 'ndps'))
 ck ck_drug_master_telemedicine CHECK (telemedicine_list IS NULL OR telemedicine_list IN ('o', 'a', 'b', 'prohibited'))
-ix ix_drug_master_generic_trgm USING gin (lower(generic_name) gin_trgm_ops) WHERE status = 'active' -- search as the doctor types; needs {{pg_trgm}}, available on the dev project (1.6) but not installed, so {{bootstrap_phase2.sql}} installs it (Proposed)
-n Platform revision {{p004}} creates it; rows are loaded by an operations job, never by a tenant. A tenant's own formulary limits are prescription templates, not edits to this table.
+ck ck_drug_master_status CHECK (status IN ('active', 'withdrawn')) -- with length bounds on the text columns
+ix ix_drug_master_generic_trgm USING gin (lower(generic_name) extensions.gin_trgm_ops) WHERE status = 'active' -- search as the doctor types ({{lower(generic_name) LIKE}} uses it with no extension operator in the query); needs {{pg_trgm}}, which {{bootstrap_phase2.sql}} installs in the schema {{extensions}} like {{vector}}
+n Platform revision {{p014}} creates it; rows are loaded by an operations job, never by a tenant. A tenant's own formulary limits are prescription templates, not edits to this table.
 
 T prescriptions | clinic | M | T1 | RC-CLIN | sensitive health | New
 d A prescription written for one visit or teleconsult (E15). It is issued only after the doctor checks and signs every line; an AI dictation draft (E15-S09) only fills lines that the doctor must check. Issued prescriptions are never edited: a correction cancels the issued row with a reason (kept in the record) and issues a replacement with a new reference and verification code whose {{replaces_prescription_id}} points at the cancelled one; the old QR then shows Cancelled with the cancellation date, and the replacement is delivered as replacing the earlier one (E15-S02-AC4; backend LLD 7.3).
