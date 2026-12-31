@@ -4,21 +4,25 @@ Each runner gets the step's inventory (opaque ids taken before anything was dele
 clinic_maintenance in the tenant's transaction, verifies its store and returns what it did, or raises
 StepFailedError with a code and ids or counts only. Every runner is idempotent: a rerun finds nothing left.
 
-- checkpoints: each thread through revision 0037's `delete_checkpoint_thread`, then a count of the three
-  state tables for those thread ids must be 0 (E02-S07-AC1).
+- checkpoints: each listed thread still reachable through revision 0037's `delete_checkpoint_thread`, then a
+  count of the three state tables for those thread ids must be 0 (E02-S07-AC1).
 - langfuse_traces: this deployment sends no traces to any store yet (P6-S04 is not built). The step is
   not_applicable when none of the subject's assistant runs carries a trace id. A run that does carry one
   fails the step, because a trace store this code cannot reach would hold it.
-- eval_cases: the cases sourced from the subject are deleted and counted per suite (E02-S07-AC4). No
-  suite version is stored yet (P6-S06), so the affected suites are listed for the certificate instead.
+- eval_cases: the listed cases still sourced from the subject are deleted and counted per suite
+  (E02-S07-AC4). No suite version is stored yet (P6-S06), so the affected suites are listed for the
+  certificate instead.
 - vectors: a check, not a delete. Section 3.9 builds chunks only from approved hospital documents. The
   tenant's active chunks are searched for the subject's numbers: the person's phone (plain, else sealed), the
   account's phone and WhatsApp id. A sealed number that does not open fails the step, so the search never
   runs short; a hit fails it with the chunk ids, for the DPO to retract the document version (E02-S07-AC2).
   Names are not searched: a patient's name often matches a doctor's in the hospital's own documents.
-- transcripts: under the hold lock, the listed calls and summaries still reachable (none shared with a party
-  a hold now covers) have their transcripts cleared and summaries deleted (a handoff ticket loses its pointer
-  to one), then counted (E02-S07-AC5); the ones a hold keeps are counted for the certificate.
+- transcripts: the listed calls and summaries still reachable have their transcripts cleared and summaries
+  deleted (a handoff ticket loses its pointer to one), then counted (E02-S07-AC5).
+
+Checkpoints, eval cases and transcripts each take the tenant's hold lock shared, stop when a hold now covers
+the subject, and work only on listed ids a fresh `reach` still finds: what a hold placed since the inventory
+covers is kept and counted in `kept_for_holds` for the certificate (E02-S06-AC3).
 - caches: no shared cache exists yet (Valkey is deferred, decision D-69). In-process entries expire within
   minutes, so the step is not_applicable.
 - his_notice: not_applicable without a connector. With one, the step fails until connector notices are
@@ -42,8 +46,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clinic.assistant.infra.models import AgentRun, EvalCase
 from clinic.channels.app.outbound import HOLDER_WA_ID
 from clinic.channels.infra.models import Call, InteractionSummary
-from clinic.compliance.app.erasure_db import Subject, erase_rows, identifiers_left, lock_holds, reach
-from clinic.compliance.app.erasure_inventory import left_in_stores, state_tables, summaries_of
+from clinic.compliance.app.erasure_db import (
+    HeldParties,
+    Reach,
+    Subject,
+    erase_rows,
+    identifiers_left,
+    lock_holds,
+    reach,
+)
+from clinic.compliance.app.erasure_inventory import (
+    eval_cases_of,
+    left_in_stores,
+    state_tables,
+    summaries_of,
+    threads_of,
+)
 from clinic.compliance.infra.models import ErasureJob
 from clinic.db.models import HandoffTicket, Patient
 from clinic.integration.infra.models import Connector
@@ -104,7 +122,10 @@ class Checkpoints:
         self._tables = state_tables(state_schema)
 
     async def __call__(self, run: StepRun) -> StepDone:
-        threads = [str(each) for each in run.inventory.get("threads", [])]
+        _, found = await _reachable(run)
+        listed = [str(each) for each in run.inventory.get("threads", [])]
+        reachable = set(threads_of(current_tenant().tenant_id, found.conversations))
+        threads = [each for each in listed if each in reachable]
         schema = _schema(run.session)
         deleted = 0
         for thread in threads:
@@ -119,7 +140,10 @@ class Checkpoints:
                 left[state.name] = int(found)
         if left:
             raise StepFailedError("checkpoints_left", {"left": left})
-        return StepDone("done", deleted, {"threads": len(threads), "checkpoints_deleted": deleted})
+        kept = _kept(threads=len(listed) - len(threads))
+        return StepDone(
+            "done", deleted, {"threads": len(threads), "checkpoints_deleted": deleted, "kept_for_holds": kept}
+        )
 
 
 async def traces(run: StepRun) -> StepDone:
@@ -135,7 +159,10 @@ async def traces(run: StepRun) -> StepDone:
 
 
 async def eval_cases(run: StepRun) -> StepDone:
-    cases = [UUID(each) for each in run.inventory.get("cases", [])]
+    held, found = await _reachable(run)
+    listed = [UUID(each) for each in run.inventory.get("cases", [])]
+    reachable = set(await eval_cases_of(run.session, run.subject, found, held))
+    cases = [each for each in listed if each in reachable]
     suites = dict(
         (
             await run.session.execute(
@@ -147,7 +174,15 @@ async def eval_cases(run: StepRun) -> StepDone:
     if left := await run.session.scalar(select(func.count()).where(EvalCase.id.in_(cases))):
         raise StepFailedError("eval_cases_left", {"left": int(left)})
     # No suite version is stored yet (P6-S06): the certificate lists the suites that lost cases.
-    return StepDone("done", sum(suites.values()), {"suites": suites, "suite_version": "not_stored"})
+    return StepDone(
+        "done",
+        sum(suites.values()),
+        {
+            "suites": suites,
+            "suite_version": "not_stored",
+            "kept_for_holds": _kept(cases=len(listed) - len(cases)),
+        },
+    )
 
 
 async def vectors(run: StepRun) -> StepDone:
@@ -167,22 +202,19 @@ async def vectors(run: StepRun) -> StepDone:
 
 
 async def transcripts(run: StepRun) -> StepDone:
-    held = await lock_holds(run.session)
-    if held_by := held.covering(run.subject):  # a hold placed since this delivery checked
-        raise StepFailedError("held", {"held_by": [str(each) for each in held_by]})
-    found = await reach(run.session, run.subject, held)
+    held, found = await _reachable(run)
     listed_calls = [UUID(each) for each in run.inventory.get("calls", [])]
     listed_summaries = [UUID(each) for each in run.inventory.get("summaries", [])]
     calls = [each for each in listed_calls if each in set(found.calls)]
     reachable = set(
         await run.session.scalars(
             select(InteractionSummary.id).where(
-                InteractionSummary.id.in_(listed_summaries), summaries_of(found)
+                InteractionSummary.id.in_(listed_summaries), summaries_of(found, held)
             )
         )
     )
     summaries = [each for each in listed_summaries if each in reachable]
-    kept = {"calls": len(listed_calls) - len(calls), "summaries": len(listed_summaries) - len(summaries)}
+    kept = _kept(calls=len(listed_calls) - len(calls), summaries=len(listed_summaries) - len(summaries))
     cleared: Any = await run.session.execute(
         update(Call).where(Call.id.in_(calls), Call.transcript_ct.is_not(None)).values(transcript_ct=None)
     )
@@ -207,7 +239,7 @@ async def transcripts(run: StepRun) -> StepDone:
         {
             "transcripts_cleared": int(cleared.rowcount),
             "summaries_deleted": int(removed.rowcount),
-            "kept_for_holds": {name: count for name, count in kept.items() if count},
+            "kept_for_holds": kept,
         },
     )
 
@@ -251,6 +283,18 @@ class Database:
                 "identity_retained": erased.identity_retained,
             },
         )
+
+
+async def _reachable(run: StepRun) -> tuple[HeldParties, Reach]:
+    """The holds and what the subject still reaches, under the hold lock until the step's transaction ends."""
+    held = await lock_holds(run.session)
+    if held_by := held.covering(run.subject):  # a hold placed since this delivery checked
+        raise StepFailedError("held", {"held_by": [str(each) for each in held_by]})
+    return held, await reach(run.session, run.subject, held)
+
+
+def _kept(**counts: int) -> dict[str, int]:
+    return {name: count for name, count in counts.items() if count}
 
 
 async def _phone_forms(run: StepRun) -> list[str]:

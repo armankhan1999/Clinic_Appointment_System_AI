@@ -1,6 +1,8 @@
 """WhatsApp consent before the assistant asks anything (E02-S02-AC1, AC2; D-93): a new contact gets the
 hospital's privacy notice, 'I agree' writes the ledger row on the number's account holder, surveys are a
-consent of their own, and the notification service sends no survey without it.
+consent of their own, and the notification service sends no survey without it. A blocked account (or one
+paused by an approved erasure, E02-S06) is told it is closed on WhatsApp and Telegram, and the assistant does
+not run for it.
 
 Real database (the builder's test schema set), the real ChatPrivacy, Registry and Outbound. Every name, number
 and id here is made up.
@@ -56,9 +58,9 @@ async def publish(sessions: Factory, body: str) -> uuid.UUID:
 
 
 class Chat:
-    """One new WhatsApp contact writing to the hospital's number."""
+    """One new contact writing to the hospital's WhatsApp number, or to its Telegram bot."""
 
-    def __init__(self, sessions: Factory) -> None:
+    def __init__(self, sessions: Factory, channel: str = "whatsapp", contact: str | None = None) -> None:
         self.sessions = sessions
         self.crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(os.urandom(32)))
         self.audit = KeptAudit()
@@ -66,7 +68,8 @@ class Chat:
         self.privacy = ChatPrivacy(
             self.crypto, self.consents, RightsRequests(sessions, self.audit), self.audit, Registry()
         )
-        self.wa_id = f"9198{secrets.randbelow(10**8):08d}"
+        self.channel = channel
+        self.wa_id = contact or f"9198{secrets.randbelow(10**8):08d}"
         self.conversation_id = uuid.uuid7()  # set by open()
 
     async def open(self) -> None:
@@ -77,8 +80,8 @@ class Chat:
             uow.session.add(
                 ChannelAccount(
                     id=account_id,
-                    channel="whatsapp",
-                    provider="meta_whatsapp_cloud",
+                    channel=self.channel,
+                    provider="meta_whatsapp_cloud" if self.channel == "whatsapp" else "telegram",
                     external_account_id=f"made-up-{account_id}",
                     status="active",
                     credentials_ct=token.ciphertext,
@@ -87,7 +90,7 @@ class Chat:
             )
             await uow.session.flush()
             self.conversation_id = await open_conversation(
-                uow, keys, account_id=account_id, branch_id=None, channel="whatsapp", contact=self.wa_id
+                uow, keys, account_id=account_id, branch_id=None, channel=self.channel, contact=self.wa_id
             )
             conversation = await uow.session.get(Conversation, self.conversation_id)
             assert conversation is not None
@@ -269,3 +272,46 @@ async def test_e02_s04_ac1_ac2_send_me_my_data_logs_a_request_that_waits_for_the
     assert (row.kind, row.channel, row.status) == ("access", "whatsapp", "awaiting_verification")
     assert row.due_at - row.received_at == DUE
     assert row.reference in asked.replies[0].text
+
+
+async def _set_status(sessions: Factory, holder_id: uuid.UUID, status: str) -> None:
+    async with UnitOfWork(sessions, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text("update account_holders set status = :status where id = :id"),
+            {"id": holder_id, "status": status},
+        )
+
+
+async def test_e02_s06_a_closed_account_is_told_so_on_telegram_and_whatsapp(session_factory: Factory) -> None:
+    user, holder_id = 7_000_000_000 + secrets.randbelow(10**9), uuid.uuid7()
+    async with UnitOfWork(session_factory, current_tenant()) as uow:
+        await in_test_schema(uow)
+        await uow.session.execute(
+            text("insert into account_holders (id, telegram_user_id, status) values (:id, :user, 'blocked')"),
+            {"id": holder_id, "user": user},
+        )
+    telegram = Chat(session_factory, "telegram", str(user))
+    await telegram.open()
+
+    closed = await telegram.say()  # found by the Telegram user id: no conversation link is needed
+    assert closed is not None
+    assert closed.outcome == "privacy.account_closed"
+    assert await telegram.holder() is None  # and none is made
+
+    await _set_status(session_factory, holder_id, "active")
+    assert await telegram.say() is None  # an open account on Telegram: the assistant answers, no notice
+
+    version = await publish(session_factory, NOTICE_TEXT)
+    whatsapp = Chat(session_factory)
+    await whatsapp.open()
+    agreed = await whatsapp.say(AGREE + str(version))
+    assert agreed is not None
+    linked = await whatsapp.holder()
+    assert linked is not None
+    await _set_status(session_factory, linked, "blocked")  # as an approved erasure pauses it
+
+    paused = await whatsapp.say()
+    assert paused is not None
+    assert paused.outcome == "privacy.account_closed"
+    assert buttons(paused) == []  # not even the staff handoff: nothing new is kept about them

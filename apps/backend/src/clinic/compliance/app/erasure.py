@@ -21,9 +21,9 @@ can reach another tenant whatever ids it is given (AC7).
     jittered backoff from 5 minutes doubling to 6 hours, and from the fifth failure on it alerts;
   - a finished step emits `erasure.step_completed` (E02-S07-T01).
 - The database step runs last, so a retry after any failure still knows what to delete. Just before it, in
-  its transaction, the inventory is taken again: new ids join each step's list, and a finished step with
-  something new (or, for a step that removes all it lists, anything left) is reopened and the chain runs
-  again from the first open step. The database step then checks those stores once more.
+  its transaction, the inventory is taken again: a finished step with something new (or, for a step that
+  removes all it lists, anything left) is reopened with the fresh list, and the chain runs again from the
+  first open step. The database step then checks those stores once more.
 - `erasure.progress` re-drives every job that is waiting, and alerts on any unfinished 24 hours after it
   started; the request stays `in_progress` and `certificate_ready` stays false (E02-S07-AC6).
 
@@ -298,9 +298,9 @@ class Erasure:
     async def _refresh(
         self, session: AsyncSession, job: ErasureJob, subject: Subject, steps: Mapping[str, ErasureStep]
     ) -> list[str]:
-        """The inventory again, in the database step's transaction: what was written about the subject after
-        the earlier steps ran joins their lists, and each finished step with something to do is reopened.
-        Returns the reopened steps."""
+        """The inventory again, in the database step's transaction: each finished step that the subject now
+        reaches something new in, or that removes all it lists and still finds something, is reopened with
+        the fresh list. Returns the reopened steps."""
         fresh = await take(session, subject, job.tenant_id, self._state_schema)
         reopened = []
         for name, found in fresh.items():
@@ -309,7 +309,6 @@ class Erasure:
             gained = any(set(ids) - set(stored.get(key, [])) for key, ids in found.items())
             if step.status not in FINAL or not (gained or (name in REMOVES_ALL and any(found.values()))):
                 continue
-            merged = {key: list(dict.fromkeys([*stored.get(key, []), *ids])) for key, ids in found.items()}
             earlier = [
                 *step.evidence_doc.get("earlier", []),
                 {
@@ -319,7 +318,8 @@ class Erasure:
                 },
             ]
             step.status, step.items_affected, step.finished_at, step.error_code = "pending", None, None, None
-            step.evidence_doc = _evidence(merged, earlier)
+            # Only what the subject still reaches: an id a hold has covered since is not carried forward.
+            step.evidence_doc = _evidence(found, earlier)
             reopened.append(name)
         if reopened:
             await session.flush()

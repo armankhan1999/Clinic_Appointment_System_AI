@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from structlog.testing import capture_logs
 
+from clinic.assistant.infra.models import EvalCase
 from clinic.channels.app.outbound import HOLDER_WA_ID
 from clinic.channels.infra.models import Call, InteractionSummary
 from clinic.compliance.app.erasure import certificate_ready, redrive, retry_after
@@ -28,6 +29,8 @@ from clinic.compliance.app.erasure_steps import (
     StepDone,
     StepFailedError,
     StepRun,
+    StepRunner,
+    eval_cases,
     transcripts,
     vectors,
 )
@@ -49,7 +52,7 @@ from ..test_outbox_relay import context
 from ..test_tenant_foundation import schema_tx
 from .test_consent_desk import Factory
 from .test_erasure_db import Stores, _approve_erasure, _approved
-from .test_retention_functions import _chat, _hold, _person, maintenance
+from .test_retention_functions import _call, _chat, _hold, _person, maintenance
 from .test_rights_decisions import Desk, request_row
 
 __all__ = ["empty_state", "maintenance"]
@@ -76,16 +79,48 @@ async def _keys(crypto: Crypto, router: DbRouter) -> TenantKeys:
         return await crypto.keys(uow.context)
 
 
-async def _summary(conn: AsyncConnection, tenant: uuid.UUID, conversation: uuid.UUID) -> uuid.UUID:
+async def _summary(
+    conn: AsyncConnection, tenant: uuid.UUID, conversation: uuid.UUID, call: uuid.UUID | None = None
+) -> uuid.UUID:
     summary = uuid.uuid7()
     await conn.execute(
         text(
-            "insert into interaction_summaries (tenant_id, id, conversation_id, kind, summary_ct, "
-            "enc_key_version, model) values (:t, :id, :c, 'conversation_close', '\\x01', 1, 'model')"
+            "insert into interaction_summaries (tenant_id, id, conversation_id, call_id, kind, summary_ct, "
+            "enc_key_version, model) values (:t, :id, :c, :call, 'conversation_close', '\\x01', 1, 'model')"
         ),
-        {"t": tenant, "id": summary, "c": conversation},
+        {"t": tenant, "id": summary, "c": conversation, "call": call},
     )
     return summary
+
+
+async def _eval_case(
+    conn: AsyncConnection,
+    tenant: uuid.UUID,
+    *,
+    patient: uuid.UUID | None = None,
+    summary: uuid.UUID | None = None,
+) -> uuid.UUID:
+    case = uuid.uuid7()
+    await conn.execute(
+        text(
+            "insert into eval_cases (tenant_id, id, suite, source_kind, source_id, patient_id, "
+            "input_redacted_ct, expected_ct, enc_key_version) values (:t, :id, 'summaries', :kind, :source, "
+            ":patient, '\\x01', '\\x01', 1)"
+        ),
+        {
+            "t": tenant,
+            "id": case,
+            "kind": "interaction_summary" if summary else "manual",
+            "source": summary,
+            "patient": patient,
+        },
+    )
+    return case
+
+
+async def _cases_left(router: DbRouter, ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    async with UnitOfWork(router, current_tenant()) as uow:
+        return list(await uow.session.scalars(select(EvalCase.id).where(EvalCase.id.in_(ids))))
 
 
 async def _summaries_left(router: DbRouter, ids: list[uuid.UUID]) -> list[uuid.UUID]:
@@ -188,8 +223,11 @@ async def test_ac6_a_failing_store_is_retried_after_its_backoff_and_blocks_the_c
 async def test_ac1_the_checkpoints_step_deletes_the_threads_of_its_tenant_only(
     settings: Settings, migrator_engine: AsyncEngine, maintenance: DbRouter, empty_state: None
 ) -> None:
-    mine, theirs = thread(TENANT_1_ID), thread(TENANT_B)
     at = datetime.now(UTC)
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
+        person_id, holder_id = await _person(conn, TENANT_1_ID, _phone())
+        chat = await _chat(conn, TENANT_1_ID, holder_id, person_id, at, 0)
+    mine, theirs = f"{TENANT_1_ID}:{chat}", thread(TENANT_B)
     async with state_tx(migrator_engine, settings, TENANT_1_ID) as conn:
         await add(conn, mine, at)
     async with state_tx(migrator_engine, settings, TENANT_B) as conn:
@@ -199,7 +237,7 @@ async def test_ac1_the_checkpoints_step_deletes_the_threads_of_its_tenant_only(
 
     crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
     async with UnitOfWork(maintenance, context(TENANT_1_ID)) as uow:
-        subject, keys = Subject(uuid.uuid7(), None), await crypto.keys(uow.context)
+        subject, keys = Subject(person_id, holder_id), await crypto.keys(uow.context)
         done = await step(StepRun(uow.session, job, subject, {"threads": [mine, theirs]}, at, keys))
 
     assert (done.status, done.evidence["checkpoints_deleted"]) == ("done", 1)
@@ -266,6 +304,10 @@ async def test_the_database_step_fails_while_a_summary_of_the_subject_is_left(
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         person_id, holder_id = await _person(conn, tenant, _phone())
         await _summary(conn, tenant, await _chat(conn, tenant, holder_id, person_id, now, 0))
+        # The subject's call, summarised in a chat of someone else's that no hold covers.
+        stranger, stranger_holder = await _person(conn, tenant, _phone())
+        elsewhere = await _chat(conn, tenant, stranger_holder, stranger, now, 0)
+        await _summary(conn, tenant, elsewhere, await _call(conn, tenant, holder_id, now))
     keys = await _keys(Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32))), maintenance)
     step = Database(settings.db_test_agent_state_schema)
 
@@ -275,27 +317,48 @@ async def test_the_database_step_fails_while_a_summary_of_the_subject_is_left(
 
     assert (failed.value.code, failed.value.details) == (
         "identifiers_left",
-        {"left": {"interaction_summaries": 1}},
+        {"left": {"interaction_summaries": 2, "call_transcripts": 1}},
     )
 
 
-async def test_ac3_transcripts_keep_what_a_hold_now_covers_and_stop_for_a_held_subject(
-    settings: Settings, migrator_engine: AsyncEngine, maintenance: DbRouter
+async def test_ac3_the_chat_steps_keep_what_a_hold_now_covers_and_stop_for_a_held_subject(
+    settings: Settings, migrator_engine: AsyncEngine, maintenance: DbRouter, empty_state: None
 ) -> None:
     tenant, now = current_tenant().tenant_id, datetime.now(UTC)
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         person_id, holder_id = await _person(conn, tenant, _phone())
         other, _ = await _person(conn, tenant, _phone())
-        shared = await _summary(conn, tenant, await _chat(conn, tenant, holder_id, other, now, 0))
-        own = await _summary(conn, tenant, await _chat(conn, tenant, holder_id, person_id, now, 0))
-        await _hold(conn, tenant, other)  # placed after the inventory listed both summaries
+        shared_chat = await _chat(conn, tenant, holder_id, other, now, 0)
+        own_chat = await _chat(conn, tenant, holder_id, person_id, now, 0)
+        shared, own = await _summary(conn, tenant, shared_chat), await _summary(conn, tenant, own_chat)
+        cases = [
+            await _eval_case(conn, tenant, summary=shared),
+            await _eval_case(conn, tenant, patient=person_id),
+        ]
+        await _hold(conn, tenant, other)  # placed after the inventory listed all of them
+    threads = [f"{tenant}:{shared_chat}", f"{tenant}:{own_chat}"]
+    async with state_tx(migrator_engine, settings, tenant) as conn:
+        for each in threads:
+            await add(conn, each, now)
     keys = await _keys(Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32))), maintenance)
-    subject, inventory = Subject(person_id, holder_id), {"calls": [], "summaries": [str(shared), str(own)]}
+    subject = Subject(person_id, holder_id)
+    steps: dict[str, tuple[StepRunner, dict[str, list[str]]]] = {
+        "checkpoints": (Checkpoints(settings.db_test_agent_state_schema), {"threads": threads}),
+        "eval_cases": (eval_cases, {"cases": [str(each) for each in cases]}),
+        "transcripts": (transcripts, {"calls": [], "summaries": [str(shared), str(own)]}),
+    }
 
-    async with UnitOfWork(maintenance, current_tenant()) as uow:
-        done = await transcripts(StepRun(uow.session, _job(), subject, inventory, now, keys))
+    async def run(name: str) -> StepDone:
+        step, inventory = steps[name]
+        async with UnitOfWork(maintenance, current_tenant()) as uow:
+            return await step(StepRun(uow.session, _job(), subject, inventory, now, keys))
 
-    assert done.evidence == {
+    assert (await run("checkpoints")).evidence["kept_for_holds"] == {"threads": 1}
+    assert await rows(migrator_engine, settings, tenant, threads[0]) == (1, 1, 1)
+    assert await rows(migrator_engine, settings, tenant, threads[1]) == (0, 0, 0)
+    assert (await run("eval_cases")).evidence["kept_for_holds"] == {"cases": 1}
+    assert await _cases_left(maintenance, cases) == cases[:1]
+    assert (await run("transcripts")).evidence == {
         "transcripts_cleared": 0,
         "summaries_deleted": 1,
         "kept_for_holds": {"summaries": 1},
@@ -304,10 +367,10 @@ async def test_ac3_transcripts_keep_what_a_hold_now_covers_and_stop_for_a_held_s
 
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         await _hold(conn, tenant, person_id)
-    with pytest.raises(StepFailedError) as failed:
-        async with UnitOfWork(maintenance, current_tenant()) as uow:
-            await transcripts(StepRun(uow.session, _job(), subject, inventory, now, keys))
-    assert failed.value.code == "held"
+    for name in steps:
+        with pytest.raises(StepFailedError) as failed:
+            await run(name)
+        assert failed.value.code == "held"
     assert await _summaries_left(maintenance, [shared, own]) == [shared]
 
 

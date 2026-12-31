@@ -247,22 +247,17 @@ class ChatPrivacy:
         language: str,
         texts: Mapping[str, str],
     ) -> Handled | None:
-        """None when the assistant may answer; otherwise what the contact is told instead."""
+        """None when the assistant may answer; otherwise what the contact is told instead. On every channel a
+        blocked account (or one paused while an approved erasure runs) is told it is closed, so nothing new is
+        kept about it; only WhatsApp asks for agreement to the privacy notice."""
+        session = uow.session
+        holder_id, status = await self._holder(uow, conversation)
+        if status not in {None, "active"}:
+            return Handled((Say(_text("closed", language)),), "privacy.account_closed")
         if conversation.channel != "whatsapp":
             return None
-        session = uow.session
         keys = await self._crypto.keys(uow.context)
         e164 = _number(keys, conversation)
-        holder_id, active = conversation.account_holder_id, True
-        if holder_id is None and e164 is not None:
-            found = await self._holders.find_by_phone(session, keys, e164)
-            if found is not None:
-                holder_id, active = found.holder_id, found.active
-        elif holder_id is not None:
-            status = await session.scalar(select(AccountHolder.status).where(AccountHolder.id == holder_id))
-            active = status == "active"
-        if not active:  # blocked, or paused while an approved erasure runs: nothing new is kept about them
-            return Handled((Say(_text("closed", language)),), "privacy.account_closed")
         tapped = action if isinstance(action, str) else ""
         agreed = holder_id is not None and await self._agreed(session, holder_id, conversation.patient_id)
         if agreed and holder_id is not None:
@@ -284,6 +279,35 @@ class ChatPrivacy:
                 return Handled((menu,), "privacy.number_unusable")
             return await self._agree(uow, keys, conversation, e164, notice, language)
         return await self._show(session, keys, conversation, notice, language, texts)
+
+    async def _holder(
+        self, uow: UnitOfWork, conversation: Conversation
+    ) -> tuple[uuid.UUID | None, str | None]:
+        """The contact's account holder and its status: the one the conversation is linked to, else the one
+        with the contact's WhatsApp number or Telegram user id. (None, None) for a contact with none."""
+        session = uow.session
+        holder_id = conversation.account_holder_id
+        if holder_id is None and conversation.external_thread_key_ct is not None:
+            keys = await self._crypto.keys(uow.context)
+            if conversation.channel == "whatsapp" and (e164 := _number(keys, conversation)) is not None:
+                found = await self._holders.find_by_phone(session, keys, e164)
+                holder_id = found.holder_id if found is not None else None
+            elif (
+                conversation.channel == "telegram"
+                and (user := _telegram_user(keys, conversation)) is not None
+            ):
+                # One holder per record group can carry the id; any of them closed closes the chat.
+                holder_id = await session.scalar(
+                    select(AccountHolder.id)
+                    .where(AccountHolder.telegram_user_id == user)
+                    .order_by(AccountHolder.status == "active", AccountHolder.id)
+                    .limit(1)
+                )
+        if holder_id is None:
+            return None, None
+        return holder_id, await session.scalar(
+            select(AccountHolder.status).where(AccountHolder.id == holder_id)
+        )
 
     async def _agreed(
         self, session: AsyncSession, holder_id: uuid.UUID, patient_id: uuid.UUID | None
@@ -400,6 +424,14 @@ def _number(keys: TenantKeys, conversation: Conversation) -> str | None:
         return mobile_number("+" + wa_id.lstrip("+"))
     except NotAMobileNumberError:
         return None
+
+
+def _telegram_user(keys: TenantKeys, conversation: Conversation) -> int | None:
+    """A private chat's id is its user's id; a group's is negative and names no one."""
+    if conversation.external_thread_key_ct is None:
+        return None
+    chat = keys.open_text(CONTACT, conversation.id, conversation.external_thread_key_ct)
+    return int(chat) if chat.isdecimal() else None
 
 
 def _version_of(value: str) -> uuid.UUID:

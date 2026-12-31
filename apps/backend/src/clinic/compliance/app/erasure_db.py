@@ -143,6 +143,18 @@ class HeldParties:
         """Rows whose patient and account holder no hold covers."""
         return and_(true(), *_not_in(patient, self.patients), *_not_in(holder, self.holders))
 
+    def covered_conversations(self) -> Select[UUID]:
+        """Every conversation a hold covers: by its patient or account holder, or by a complaint's hold."""
+        by_id = [Conversation.id.in_(list(self.conversations))] if self.conversations else []
+        return select(Conversation.id).where(
+            or_(~self.free(Conversation.patient_id, Conversation.account_holder_id), *by_id)
+        )
+
+    def covered_calls(self) -> Select[UUID]:
+        """Every call a hold covers: by its account holder, or as part of a covered conversation."""
+        by_holder = [Call.account_holder_id.in_(list(self.holders))] if self.holders else []
+        return select(Call.id).where(or_(Call.conversation_id.in_(self.covered_conversations()), *by_holder))
+
 
 async def held_parties(session: AsyncSession) -> HeldParties:
     rows = await session.execute(
