@@ -3,7 +3,17 @@ import { z } from "zod";
 
 import { expect, test } from "./clean-browser";
 
-import { api, cleanUp, createAppointments, createPayer, deactivatePayer, signInAs, submitLogin, uniqueLetters } from "./support";
+import {
+  api,
+  cleanUp,
+  createAppointments,
+  createPayer,
+  deactivatePayer,
+  sealPatientPhone,
+  signInAs,
+  submitLogin,
+  uniqueLetters,
+} from "./support";
 
 // REQUIRES THE RUNNING STACK, a hospital whose plan includes F20 and revisions p013 and 0056 (the TPA desk role
 // finds patients). Neither E2E account holds an insurance permission, so the second test makes a throwaway account
@@ -41,6 +51,7 @@ test.describe("cashless insurance (E20)", () => {
     const username = `e2e_tmp_tpa_${uniqueLetters(8)}`;
     const password = `tpa-${uniqueLetters(16)}`;
     const patient = (await createAppointments(["--count", "0", "--label", "Insurance"])).patient;
+    await sealPatientPhone(patient.id); // as registration does, so the desk's mobile search finds the patient
     let payer: { id: string; name: string } | null = null;
     let staffId: string | null = null;
     let caseOpened = false;

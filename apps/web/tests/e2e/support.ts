@@ -241,6 +241,11 @@ export function createPayer() {
   return backendFixture("payer_fixture", [], z.object({ id: z.string(), name: z.string() }));
 }
 
+/** Seals a fixture patient's number with its blind index, as registration does, so the desk's mobile search finds it. */
+export function sealPatientPhone(id: string) {
+  return backendFixture("seal_fixture", [id], z.object({ sealed: z.string() }));
+}
+
 /** Switches off a payer createPayer made (a payer a case uses cannot be deleted). */
 export function deactivatePayer(id: string) {
   return backendFixture("payer_fixture", ["--deactivate", id], z.object({ deactivated: z.string() }));
