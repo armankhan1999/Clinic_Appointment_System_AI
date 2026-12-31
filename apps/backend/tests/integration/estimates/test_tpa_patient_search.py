@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from clinic.config import Settings
 from clinic.shared.tenancy import TENANT_1_ID
 
-from ..conftest import run_alembic
+from ..conftest import run_alembic, seed_platform
 from ..scheduling.chain import build_chain
 from ..test_tenant_foundation import schema_tx
 
@@ -35,10 +35,15 @@ async def _template_searches(engine: AsyncEngine, schema: str) -> bool:
 
 
 async def test_the_tpa_template_and_unchanged_copies_search_and_both_revisions_round_trip(
-    settings: Settings, session_factory: async_sessionmaker[AsyncSession], migrator_engine: AsyncEngine
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    migrator_engine: AsyncEngine,
+    platform_engine: AsyncEngine,
 ) -> None:
+    await seed_platform(platform_engine, settings)  # other tests empty the platform tables
     await build_chain(session_factory)
     schema, platform = settings.db_test_schema, settings.db_test_platform_schema
+    assert await _template_searches(migrator_engine, platform)
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
         for code, version in (("tpa_desk_executive", 1), ("tpa_custom", 2)):
             await conn.execute(

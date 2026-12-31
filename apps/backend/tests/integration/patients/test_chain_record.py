@@ -123,6 +123,24 @@ async def test_search_keeps_to_the_tenant_and_the_branch_record_group(hospitals:
     assert audit["account_holder_ids"] == []
 
 
+async def test_a_desk_of_one_branch_searches_only_the_record_group_of_a_branch_it_reaches(
+    hospitals: Hospitals,
+) -> None:
+    """The TPA desk (p013) searches with its branch reach: its branch, never another (404) or all (403)."""
+    north = hospitals.world.north
+    crypto, number = local_crypto(), fictional_phone()
+    holder = await register(hospitals, crypto, north, number)
+    directory = PersonDirectory(hospitals.factory, crypto, SqlAuditWriter(b"test-secret"))
+    desk = await hospitals.principal("tpa_desk_executive", "whitefield")
+    with tenant_scope(staff_context(north, desk.user_id)):
+        found = await directory.search_by_mobile(desk, number, CLIENT, branch_id=hospitals.ids["whitefield"])
+        with pytest.raises(NotFound):
+            await directory.search_by_mobile(desk, number, CLIENT, branch_id=hospitals.ids["koramangala"])
+        with pytest.raises(Forbidden):
+            await directory.search_by_mobile(desk, number, CLIENT)
+    assert [f.account_holder_id for f in found.families] == [holder]
+
+
 async def test_other_branches_are_minimised_and_audited_and_chain_roles_see_all(hospitals: Hospitals) -> None:
     """AC3 and AC4; another tenant's person is 404."""
     north = hospitals.world.north

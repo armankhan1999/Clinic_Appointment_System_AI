@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.db.models import Patient
-from clinic.identity.app.access import HOSPITAL, StaffPrincipal
+from clinic.identity.app.access import HOSPITAL, Place, StaffPrincipal
 from clinic.identity.app.patient_ports import HolderRef, HolderSummary
 from clinic.identity.app.staff_auth import Client
 from clinic.identity.domain.patient_otp import NotAMobileNumberError, last4, mobile_number
@@ -153,7 +153,11 @@ class PersonDirectory:
     ) -> SearchResult:
         """With `branch_id`, only the record group of that branch is searched (E01-S07-AC5); without it, every
         group of the tenant, as before chains."""
-        principal.access.authorize(Permission.PATIENTS_SEARCH, HOSPITAL)
+        # A desk that covers one branch searches the record group of a branch it reaches (404 outside it);
+        # only hospital-wide reach searches every group.
+        principal.access.authorize(
+            Permission.PATIENTS_SEARCH, HOSPITAL if branch_id is None else Place(branch_id)
+        )
         try:
             e164 = mobile_number(raw)
         except NotAMobileNumberError:

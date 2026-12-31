@@ -80,26 +80,18 @@ test.describe("cashless insurance (E20)", () => {
         await expect(desk.getByText("Choose the branch, the payer and the patient.")).toBeVisible();
         await desk.getByLabel("Branch").selectOption(branch.id);
         await desk.getByLabel("Payer").selectOption(payer.id);
-        // Fixture patients carry fictional NANP 555 numbers so nothing can reach a real person, and the search takes
-        // Indian mobiles only: a 422 for the number (not a 403) shows the TPA desk passed the permission check.
         const searched = answer(desk, "POST", /^\/api\/v1\/persons\/search$/);
         await desk.getByLabel("Patient's mobile number").fill(patient.phone);
         await desk.getByRole("button", { name: "Find" }).click();
-        const search = await searched;
-        expect(search.status(), "the TPA desk may search patients").toBe(422);
-        expect(JSON.stringify(await search.json())).toContain("invalid_mobile");
-
-        // The case itself is opened through the API with the fixture patient, then followed on the case page.
-        const csrf = ((await (await desk.request.get("/api/v1/auth/me")).json()) as { csrf_token: string }).csrf_token;
-        const opened = await desk.request.post("/api/v1/insurance-cases", {
-          headers: { "X-CSRF-Token": csrf, "Idempotency-Key": crypto.randomUUID(), "Content-Type": "application/json" },
-          data: JSON.stringify({ patient_id: patient.id, branch_id: branch.id, payer_id: payer.id, policy_number: "PW/2026/40417" }),
-        });
-        expect(opened.status(), "POST /insurance-cases").toBe(201);
+        expect((await searched).status(), "the TPA desk searches its branch's record group").toBe(200);
+        await expect(desk.getByLabel("Patient", { exact: true })).toHaveValue(patient.id);
+        await desk.getByLabel("Policy number (optional)").fill("PW/2026/40417");
+        const opened = answer(desk, "POST", /^\/api\/v1\/insurance-cases$/);
+        await desk.getByRole("button", { name: "Open case" }).click();
+        expect((await opened).status(), "POST /insurance-cases").toBe(201);
         caseOpened = true;
-        const caseId = ((await opened.json()) as { case: { id: string } }).case.id;
-        await desk.goto(`/insurance/${caseId}`);
         await expect(desk.getByRole("heading", { level: 1, name: /^Case INS-\d{6}$/ })).toBeVisible();
+        const caseId = new URL(desk.url()).pathname.split("/").pop() ?? "";
         await expect(desk.getByText("Policy card")).toBeVisible();
 
         // A step takes the server's time; a second request while one waits is refused; a correction voids it.
