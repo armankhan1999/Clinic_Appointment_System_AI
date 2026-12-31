@@ -5096,9 +5096,9 @@
   },
   "E13-S04-T03": {
    "status": "done",
-   "date": "26 Dec 2026",
-   "commit": "36ab395",
-   "note": "Feed and SSE 487596e; fail-closed sensitive filter d24ac29 and 36ab395 (security reviews MEDIUM, HIGH); set g passed, mutation check fails on old subquery"
+   "date": "31 Dec 2026",
+   "commit": "d2beba8",
+   "note": "Feed 487596e; fail-closed d24ac29, 36ab395; D-97 unresolved department shows only where the branch marks none sensitive (user 31 Dec); set g 3 passed"
   },
   "E13-S04-T04": {
    "status": "done",
@@ -5113,10 +5113,10 @@
    "note": "TV page and admin section built; live pairing passed in Playwright, calls not shown on dev: no branch departments, fail-closed rule; decision asked"
   },
   "E13-S04-T06": {
-   "status": "doing",
-   "date": "26 Dec 2026",
-   "commit": "36ab395",
-   "note": "Two coordinator security reviews fixed; the test that calls every other API with a device token is not written yet"
+   "status": "done",
+   "date": "31 Dec 2026",
+   "commit": "82981a5",
+   "note": "test_display_token_scope.py: every non-public route refuses the device cookie (401/403, no service ran); only the TV routes read it; 2 passed"
   },
   "E13-S04-T07": {
    "status": "done",
@@ -5132,9 +5132,9 @@
   },
   "E02-S06-T02": {
    "status": "done",
-   "date": "26 Dec 2026",
-   "commit": "bd13640",
-   "note": "erasure.py: approval emits erasure.approved, inventory + steps in LLD order, db last, hold wait/resume, erasure.progress, audit hashes only; 404 cross-tenant"
+   "date": "31 Dec 2026",
+   "commit": "31816d6",
+   "note": "Security fixes: inventory retaken before db_rows (reopen steps with new or leftover ids), subject blocked and sessions ended at open, db_rows checks checkpoints/transcripts/summaries left; test_erasure_db + test_erasure_steps pass on set h"
   },
   "E02-S07-T01": {
    "status": "done",
@@ -5145,14 +5145,14 @@
   "E02-S07-T02": {
    "status": "review",
    "date": "31 Dec 2026",
-   "commit": "bfccbb9",
-   "note": "checkpoints deleted+counted 0, summaries deleted; vector check searches phone forms only (names collide with doctors) - AC2 pseudonym search differs"
+   "commit": "31816d6",
+   "note": "Vector check uses person phone (plain else sealed), account phone and WhatsApp id; unreadable seal fails (phone_unreadable); checkpoints/summaries reopened when late rows appear"
   },
   "E02-S07-T04": {
    "status": "doing",
    "date": "31 Dec 2026",
-   "commit": "bfccbb9",
-   "note": "transcripts cleared+counted, caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
+   "commit": "31816d6",
+   "note": "Transcripts under the hold lock, kept_for_holds counted; caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
   },
   "E02-S07-T03": {
    "status": "blocked",
@@ -10065,6 +10065,51 @@
    "status": "blocked",
    "commit": "bfccbb9",
    "note": "no Langfuse deployed (P6-S04) and no suite version store (P6-S06); runner: traces n/a when none recorded, eval cases deleted per suite"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E13-S04-T06"
+   ],
+   "status": "done",
+   "commit": "82981a5",
+   "note": "test_display_token_scope.py: every non-public route refuses the device cookie (401/403, no service ran); only the TV routes read it; 2 passed"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E13-S04-T03"
+   ],
+   "status": "done",
+   "commit": "d2beba8",
+   "note": "Feed 487596e; fail-closed d24ac29, 36ab395; D-97 unresolved department shows only where the branch marks none sensitive (user 31 Dec); set g 3 passed"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S06-T02"
+   ],
+   "status": "done",
+   "commit": "31816d6",
+   "note": "Security fixes: inventory retaken before db_rows (reopen steps with new or leftover ids), subject blocked and sessions ended at open, db_rows checks checkpoints/transcripts/summaries left; test_erasure_db + test_erasure_steps pass on set h"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T02"
+   ],
+   "status": "review",
+   "commit": "31816d6",
+   "note": "Vector check uses person phone (plain else sealed), account phone and WhatsApp id; unreadable seal fails (phone_unreadable); checkpoints/summaries reopened when late rows appear"
+  },
+  {
+   "date": "31 Dec 2026",
+   "tasks": [
+    "E02-S07-T04"
+   ],
+   "status": "doing",
+   "commit": "31816d6",
+   "note": "Transcripts under the hold lock, kept_for_holds counted; caches n/a (D-69); recordings wait for object delete (E02-S06-T03)"
   }
  ]
 }
