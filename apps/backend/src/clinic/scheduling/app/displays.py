@@ -14,9 +14,10 @@ is 404. A wrong or expired code is 422 VALIDATION_ERROR. Audit `display.create`,
 
 The TV has no staff session: its tenant comes from the screen through `DisplayLookup` (revision 0057), and
 its feed holds token labels, rooms and states only, never a name, phone, UHID or department (E13-S04-AC2).
-It fails closed on sensitive departments: a token shows only when its department (its own, or else its
-doctor's primary one) is known at the branch and not marked sensitive, and when none of its doctor's
-departments is sensitive there; so a public screen never tells who waits for psychiatry or an HIV clinic.
+It fails closed on sensitive departments (`_shown_on_screens`, D-97): a token shows only when none of its
+doctor's departments is sensitive at the branch and either its department (its own, or else its doctor's
+primary one) is on the branch and not marked sensitive, or no department can be told and the branch marks
+no department sensitive at all; so a public screen never tells who waits for psychiatry or an HIV clinic.
 A screen with rooms shows the tokens called to those rooms; one without rooms shows the whole branch (D-96).
 Every read checks the token again, so a revoked screen gets nothing more. An unknown, unpaired or revoked
 device gets one and the same refusal.
@@ -32,7 +33,7 @@ from typing import Final, Protocol
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -263,19 +264,11 @@ class Displays:
             branch = await self._settings.get(device.branch_id)
             query = (
                 select(QueueToken.token_label, QueueToken.room, QueueToken.status, QueueToken.called_at)
-                .join(
-                    BranchDepartment,
-                    and_(
-                        BranchDepartment.branch_id == QueueToken.branch_id,
-                        BranchDepartment.department_id == _department_of(QueueToken),
-                        BranchDepartment.is_sensitive.is_(False),
-                    ),
-                )
                 .where(
                     QueueToken.branch_id == device.branch_id,
                     QueueToken.service_date == now.astimezone(branch.tz).date(),
                     QueueToken.status.in_(SHOWN),
-                    ~_doctor_is_sensitive_here(),
+                    _shown_on_screens(),
                 )
                 .order_by(QueueToken.called_at.desc().nulls_last(), QueueToken.id)
                 .limit(FEED_SIZE)
@@ -394,22 +387,46 @@ def _department_of(token: type[QueueToken]) -> ColumnElement[UUID | None]:
     return func.coalesce(token.department_id, primary)
 
 
-def _doctor_is_sensitive_here() -> ColumnElement[bool]:
-    """One of the token's doctor's departments is marked sensitive at the token's branch. Its own alias of
-    branch_departments, correlated to the token only: the feed joins branch_departments for the token's
-    department, and an auto-correlated subquery would re-check that one row instead of every department."""
-    sensitive = aliased(BranchDepartment)
-    return (
-        select(DoctorDepartment.doctor_id)
-        .join(sensitive, sensitive.department_id == DoctorDepartment.department_id)
+def _shown_on_screens() -> ColumnElement[bool]:
+    """Whether a token may show on a public screen; anything not proven safe is left out (D-96, D-97).
+
+    Shown only when none of the token's doctor's departments is sensitive at the token's branch, and either
+    the token's department (its own, else the doctor's primary) is on the branch with `is_sensitive` false,
+    or no department can be told and the branch marks no department sensitive (the user's decision of
+    31 Dec 2026: such a branch has nothing to reveal). Each subquery has its own alias of branch_departments
+    and correlates to queue_tokens only, so none re-checks another's row (the HIGH finding of d24ac29).
+    """
+    department = _department_of(QueueToken)
+    known_safe, any_sensitive, doctor_sensitive = (aliased(BranchDepartment) for _ in range(3))
+    safe_department = (
+        select(known_safe.department_id)
         .where(
-            DoctorDepartment.doctor_id == QueueToken.doctor_id,
-            sensitive.branch_id == QueueToken.branch_id,
-            sensitive.is_sensitive.is_(True),
+            known_safe.branch_id == QueueToken.branch_id,
+            known_safe.department_id == department,
+            known_safe.is_sensitive.is_(False),
         )
         .correlate(QueueToken)
         .exists()
     )
+    branch_has_sensitive = (
+        select(any_sensitive.department_id)
+        .where(any_sensitive.branch_id == QueueToken.branch_id, any_sensitive.is_sensitive.is_(True))
+        .correlate(QueueToken)
+        .exists()
+    )
+    # A WHERE, not a JOIN: the tenant filter names an aliased JOIN target by its table, not its alias.
+    doctor_is_sensitive = (
+        select(DoctorDepartment.doctor_id)
+        .where(
+            doctor_sensitive.department_id == DoctorDepartment.department_id,
+            DoctorDepartment.doctor_id == QueueToken.doctor_id,
+            doctor_sensitive.branch_id == QueueToken.branch_id,
+            doctor_sensitive.is_sensitive.is_(True),
+        )
+        .correlate(QueueToken)
+        .exists()
+    )
+    return and_(~doctor_is_sensitive, or_(safe_department, and_(department.is_(None), ~branch_has_sensitive)))
 
 
 async def _device(session: AsyncSession, device_id: UUID, reach: Reach) -> DisplayDevice:

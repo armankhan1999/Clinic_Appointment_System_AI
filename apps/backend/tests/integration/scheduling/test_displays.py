@@ -211,3 +211,38 @@ async def test_a_paired_tv_reads_only_its_rooms_calls_and_is_refused_after_a_rev
     with pytest.raises(Unauthenticated):  # a stream that holds the screen stops at its next read
         await displays.feed(screen)
     assert (await displays.feed(whole)).called, "the other screen keeps working"
+
+
+async def test_a_token_without_a_department_shows_only_where_the_branch_marks_none_sensitive(
+    session_factory: Factory, settings: Settings
+) -> None:
+    """D-97 (the user's decision of 31 Dec 2026): a call whose department cannot be told shows while the
+    branch marks no department sensitive, and is left out as soon as one is; a call in a known, ordinary
+    department keeps showing."""
+    chain = await build_chain(session_factory, patients=2)
+    first, second = chain.patients
+    lookup = SqlDisplayLookup(session_factory, settings.db_test_schema)
+    displays = Displays(
+        session_factory, KeptAudit(), entitlements=queue_plan(), clock=lambda: NOW,
+        settings=ClinicSettingsService(session_factory), lookup=lookup,
+    )  # fmt: skip
+    ba = admin(chain.koramangala)
+    made = await displays.create(ba, chain.koramangala, "Koramangala hall", [], CLIENT, key=tap())
+    issued = await displays.issue_code(made.device_id)
+    await displays.pair(ba, made.device_id, issued.code, CLIENT)
+    screen = await displays.paired_screen(issued.device_token)
+    kor = chain.koramangala
+    async with session_factory() as session:
+        session.add_all([
+            token(first, kor, "OPD-001", 1, room="3"),  # no department and no doctor: cannot be told
+            token(second, kor, "OPD-002", 2, room="4", doctor_id=chain.mehta, department_id=chain.ortho),
+        ])  # fmt: skip
+        await session.commit()
+    labels = [each.label for each in (await displays.feed(screen)).called]
+    assert labels == ["OPD-001", "OPD-002"], "nothing at Koramangala is sensitive, so the unknown call shows"
+
+    async with session_factory() as session:
+        session.add(BranchDepartment(branch_id=kor, department_id=chain.cardio, is_sensitive=True))
+        await session.commit()
+    labels = [each.label for each in (await displays.feed(screen)).called]
+    assert labels == ["OPD-002"], "with a sensitive department at the branch, the unknown call is left out"
