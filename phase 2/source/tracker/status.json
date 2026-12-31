@@ -5261,6 +5261,18 @@
    "date": "31 Dec 2026",
    "commit": "",
    "note": "Skipped per user 21 Dec 2026: low-risk; covered by code checks and the epic browser pass"
+  },
+  "E15-S01-T02": {
+   "status": "review",
+   "date": "01 Jan 2027",
+   "commit": "8004e52",
+   "note": "p014 drug_master + bootstrap pg_trgm line; not applied (coordinator applies with backup), test_migrations to run after"
+  },
+  "E15-S04-T01": {
+   "status": "done",
+   "date": "01 Jan 2027",
+   "commit": "4777494",
+   "note": "D-98 phrase keys; en+hi product phrases; whole-line English fallback logs rx_phrase_missing; 25 unit tests passed"
   }
  },
  "log": [
@@ -10342,6 +10354,24 @@
    "status": "review",
    "commit": "2ec186f",
    "note": "Vector check uses every number form (unreadable seal fails); knowledge gap and routed-question text cleared of the subject's numbers; checkpoints under the hold lock with kept_for_holds"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E15-S01-T02"
+   ],
+   "status": "review",
+   "commit": "8004e52",
+   "note": "p014 drug_master + bootstrap pg_trgm line; not applied (coordinator applies with backup), test_migrations to run after"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E15-S04-T01"
+   ],
+   "status": "done",
+   "commit": "4777494",
+   "note": "D-98 phrase keys; en+hi product phrases; whole-line English fallback logs rx_phrase_missing; 25 unit tests passed"
   }
  ]
 }
