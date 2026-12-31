@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.channels.app.branch_routing import usable_central_queue
-from clinic.db.models import ClinicSettings
+from clinic.db.models import ClinicSettings, StaffUser
 from clinic.identity.app.access import HOSPITAL, Place, StaffPrincipal
 from clinic.identity.domain.permissions import Permission
 from clinic.org.infra.models import Branch
@@ -31,6 +31,9 @@ from clinic.platform.domain.settings import (
     CENTRAL_QUEUE,
     CHAIN,
     CHANNELS,
+    DOCUMENTS,
+    JOURNEYS,
+    ON_CALL_DOCTOR,
     QUEUE,
     RATING_SUMMARIES_PUBLIC,
     REGIONAL_LANGUAGES,
@@ -70,6 +73,7 @@ TEXT_KEYS: Final = frozenset(
 AUDIT_ACTIONS: Final[Mapping[str, str]] = {
     "channels": "settings.channels.updated",
     "profiles": "settings.profiles.updated",
+    "documents": "documents.settings_update",
 }
 DEFAULT_ACTION: Final = "settings.changed"
 # A branch without a branch_settings row inherits everything; its first write creates version 2.
@@ -263,6 +267,7 @@ class TenantSettings:
             if not changed:
                 return _branch_page(row, branch_id, stored)
             _check_branch(after, hospital)
+            await _check_on_call_doctor(uow.session, changes)
             await self._check_plan({name: after[name] for name in changed}, after)
             for channel in _switched_off(before, after):
                 await self._confirm_fallback(uow.session, channel, [branch_id], [], confirm_fallback)
@@ -312,11 +317,16 @@ class TenantSettings:
     async def _check_plan(self, changes: Mapping[str, object], after: Mapping[str, object]) -> None:
         """Regional languages are feature F10.regional (backend LLD 11.3); English and Hindi are in every
         plan. Channels are never gated. The travel buffer between branches is a chain's setting (F1.chain);
-        the queue settings are the OPD queue's (F13)."""
+        the queue settings are the OPD queue's (F13); document settings are e-prescriptions' (F15), and the
+        on-call doctor alone may also be set with care journeys (F17)."""
         if "roster.travel_buffer_minutes" in changes or SHARE_RECORD_ACROSS_BRANCHES in changes:
             await self._entitlements.require(CHAIN)
         if any(name.startswith("queue.") for name in changes):
             await self._entitlements.require(QUEUE)
+        if any(BY_NAME[name].section == "documents" for name in changes) and not (
+            set(changes) == {ON_CALL_DOCTOR} and JOURNEYS in await self._entitlements.enabled()
+        ):
+            await self._entitlements.require(DOCUMENTS)
         languages: list[str] = []
         if "default_language" in changes:
             languages.append(str(after["default_language"]))
@@ -466,6 +476,29 @@ async def _check_central_queue(session: AsyncSession, changes: Mapping[str, obje
                     "/handoff_central_queue_id",
                     "not_a_central_queue",
                     "Choose an active work queue that belongs to no branch.",
+                )
+            ],
+        )
+
+
+async def _check_on_call_doctor(session: AsyncSession, changes: Mapping[str, object | None]) -> None:
+    """E15-S07-AC2, E17-S07-AC2: an active staff account of this tenant with a doctor link."""
+    chosen = changes.get(ON_CALL_DOCTOR)
+    if chosen is None:
+        return
+    found = await session.scalar(
+        select(StaffUser.id).where(
+            StaffUser.id == UUID(str(chosen)), StaffUser.active.is_(True), StaffUser.doctor_id.is_not(None)
+        )
+    )
+    if found is None:
+        raise ValidationProblem(
+            "Some settings are not valid. Nothing was saved.",
+            [
+                FieldProblem(
+                    "/alerts_on_call_doctor_staff_user_id",
+                    "not_a_doctor_account",
+                    "Choose an active staff account that is linked to a doctor.",
                 )
             ],
         )

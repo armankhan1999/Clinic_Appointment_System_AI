@@ -3,7 +3,7 @@ E03-S10-T02, E09-S08-T02). Phase 1's `/api/v1/settings` stays as it was for the 
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -101,6 +101,18 @@ class QueuePatch(PatchBody):
     interleave_ratio: Interleave | None = None
 
 
+class CarePatch(PatchBody):
+    signature_tier: Literal["image_signature", "dsc", "esign"] | None = None
+    delivery_mode: Literal["otp_link", "pdf"] | None = None
+
+
+class BranchCarePatch(RequestBody):
+    """Null returns the value to the hospital's."""
+
+    signature_tier: Literal["image_signature", "dsc", "esign"] | None = None
+    delivery_mode: Literal["otp_link", "pdf"] | None = None
+
+
 class TenantSettingsPatch(PatchBody):
     clinic_name: PlainText | None = Field(default=None, min_length=2, max_length=120)
     phone: PlainText | None = Field(default=None, min_length=3, max_length=30)
@@ -121,6 +133,7 @@ class TenantSettingsPatch(PatchBody):
     channels: TenantChannelsPatch | None = None
     profiles: ProfilesPatch | None = None
     queue: QueuePatch | None = None
+    care: CarePatch | None = None
     roster_travel_buffer_minutes: TravelBuffer | None = None
     share_patient_record_across_branches: bool | None = None
     handoff_central_queue_id: Identifier | None = None  # E01-S06-AC2: null means no central queue
@@ -162,6 +175,9 @@ class BranchSettingsPatch(RequestBody):
     default_language: Language | None = None
     channels: BranchChannelsPatch | None = None
     queue: QueuePatch | None = None
+    care: BranchCarePatch | None = None
+    # E15-S07, E17-S07: a staff account with a doctor link; null clears it.
+    alerts_on_call_doctor_staff_user_id: Identifier | None = None
     confirm_fallback: bool | None = None
 
     @field_validator("emergency_phrases")
@@ -196,7 +212,13 @@ _RENAMED = {
     "emergency_escalation_minutes": "emergency.escalation_minutes",
     "roster_travel_buffer_minutes": "roster.travel_buffer_minutes",
     "handoff_central_queue_id": "handoff.central_queue_id",
+    "alerts_on_call_doctor_staff_user_id": "alerts.on_call_doctor_staff_user_id",
 }
+
+
+_NESTED: Final = (
+    TenantChannelsPatch, BranchChannelsPatch, ProfilesPatch, QueuePatch, CarePatch, BranchCarePatch,
+)  # fmt: skip
 
 
 def changes_of(body: TenantSettingsPatch | BranchSettingsPatch) -> dict[str, object]:
@@ -204,11 +226,13 @@ def changes_of(body: TenantSettingsPatch | BranchSettingsPatch) -> dict[str, obj
     changes: dict[str, object] = {}
     for name in body.model_fields_set - {"confirm_fallback"}:
         value = getattr(body, name)
-        if isinstance(value, TenantChannelsPatch | BranchChannelsPatch | ProfilesPatch | QueuePatch):
+        if isinstance(value, _NESTED):
             for inner in value.model_fields_set:
                 changes[f"{name}.{inner}"] = getattr(value, inner)
         elif name == "channels":  # null on a branch: every channel back to the hospital's value
             changes.update({f"channels.{channel}": None for channel in CHANNELS})
+        elif name == "care":  # null on a branch: both document settings back to the hospital's values
+            changes.update({f"care.{inner}": None for inner in BranchCarePatch.model_fields})
         elif value is None:
             changes[_RENAMED.get(name, name)] = None
         else:  # the settings document is JSON: an id is kept as text

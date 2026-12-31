@@ -33,6 +33,15 @@ CHAIN: Final = "F1.chain"
 SHARE_RECORD_ACROSS_BRANCHES: Final = "share_patient_record_across_branches"
 # The tenant-wide work queue that takes handoffs from chats with no branch chosen yet (E01-S06-AC2).
 CENTRAL_QUEUE: Final = "handoff.central_queue_id"
+# Document settings of e-prescriptions and reports (E15-S11; backend LLD 11.3 care.signature_tier,
+# care.delivery_mode, alerts.on_call_doctor_staff_user_id). F15 gates them; the on-call doctor is also F17's.
+DOCUMENTS: Final = "F15"
+JOURNEYS: Final = "F17"
+SIGNATURE_TIER: Final = "care.signature_tier"
+DELIVERY_MODE: Final = "care.delivery_mode"
+ON_CALL_DOCTOR: Final = "alerts.on_call_doctor_staff_user_id"
+SIGNATURE_TIERS: Final = ("image_signature", "dsc", "esign")
+DELIVERY_MODES: Final = ("otp_link", "pdf")
 
 # BCP 47 primary tags the product offers (Proposed, decision D-82). English and Hindi are in every plan; the
 # others are regional languages, feature F10.regional (backend LLD 11.3).
@@ -106,6 +115,10 @@ KEYS: Final[tuple[SettingKey, ...]] = (
     # the legal basis for one record across legal entities (E01-S07-AC5).
     SettingKey(SHARE_RECORD_ACROSS_BRANCHES, "patients", None, branch=False),
     SettingKey(CENTRAL_QUEUE, "handoff", None, branch=False),
+    SettingKey(SIGNATURE_TIER, "documents", None, branch=True),
+    SettingKey(DELIVERY_MODE, "documents", None, branch=True),
+    # Set per branch only: the hospital's value stays null (the settings API offers it on branches).
+    SettingKey(ON_CALL_DOCTOR, "documents", None, branch=True),
 )
 BY_NAME: Final[Mapping[str, SettingKey]] = {key.name: key for key in KEYS}
 BRANCH_KEYS: Final = tuple(key.name for key in KEYS if key.branch)
@@ -119,6 +132,9 @@ DOC_DEFAULTS: Final[Mapping[str, object]] = {
     "queue.interleave_ratio": DEFAULT_INTERLEAVE_RATIO,
     SHARE_RECORD_ACROSS_BRANCHES: False,
     CENTRAL_QUEUE: None,
+    SIGNATURE_TIER: "image_signature",  # Proposed (backend LLD 11.3)
+    DELIVERY_MODE: "otp_link",
+    ON_CALL_DOCTOR: None,
 }
 # Not offered in R1 (E09-S06-AC3): stored off for every tenant, never part of the settings API.
 RATING_SUMMARIES_PUBLIC: Final = False
