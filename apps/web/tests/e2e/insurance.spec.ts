@@ -143,7 +143,8 @@ test.describe("cashless insurance (E20)", () => {
     } finally {
       if (staffId) expect((await api(page, "PATCH", `/staff-users/${staffId}`, { active: false })).status(), "account switched off").toBe(200);
       if (payer) await deactivatePayer(payer.id);
-      if (!caseOpened) await cleanUp({ patients: [patient.id] }); // a patient with a case cannot be deleted
+      // A patient with a case cannot be deleted; the account (with its role grant) can.
+      await cleanUp({ patients: caseOpened ? [] : [patient.id], staff: staffId ? [username] : [] });
     }
   });
 });
