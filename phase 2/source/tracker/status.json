@@ -4975,10 +4975,10 @@
    "note": "AC1-AC5 in test_queue_override.py; queue-moves.spec.ts adds the keyboard-only move up, focus return and an axe scan (0 serious or critical); NVDA/TalkBack manual pass not recorded yet"
   },
   "P3-S08-T03": {
-   "status": "doing",
+   "status": "review",
    "date": "01 Jan 2027",
-   "commit": "7f9cc5c",
-   "note": "Backend done (7f9cc5c): /api/ops/v1/auth login, resend, verify, logout, me; platform p015 committed, not applied (needs pg_trgm for p014 first). Next: ops console sign-in screens, owner create-operator script, live browser check."
+   "commit": "c19d902",
+   "note": "Built and pushed (7f9cc5c API + p015, c19d902 console screens + create_operator.py); unit, e2e (stubbed API) pass. Waiting: owner installs pg_trgm (p014), applies p014+p015, API restart, then live browser pass and the integration suite."
   },
   "E20-S09-T02": {
    "status": "done",
@@ -10471,6 +10471,15 @@
    "status": "done",
    "commit": "45146ba",
    "note": "CTL-03 F15 gate and CTL-15 tenant B 404 covered by set l tests; CTL-57 audit hashes only; SVG refused (415) and letterhead not served until scanner (CTL-55, CTL-22); no sibling write paths"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "P3-S08-T03"
+   ],
+   "status": "review",
+   "commit": "c19d902",
+   "note": "Built and pushed (7f9cc5c API + p015, c19d902 console screens + create_operator.py); unit, e2e (stubbed API) pass. Waiting: owner installs pg_trgm (p014), applies p014+p015, API restart, then live browser pass and the integration suite."
   }
  ]
 }
