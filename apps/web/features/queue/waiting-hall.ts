@@ -12,6 +12,7 @@ import { displayFeedSchema, pairingCodeSchema, type DisplayFeed } from "@/lib/ap
  *                         browser gives the stream up, the feed is polled instead. 30 s without either and
  *                         the screen says Reconnecting with the last update time and drops the list, so an old
  *                         call is never shown as current (AC3)
+ *                         once stale it also polls, so it recovers even while the stream stays silent
  *   showing -> code       the stream says `unpaired` or the feed answers 401
  *   any -> missing        the screen is revoked, already paired elsewhere or unknown (404 for a code, AC4)
  */
@@ -114,15 +115,23 @@ export class WaitingHall {
 
   private show(feed: DisplayFeed) {
     const epoch = this.enter({ phase: "showing", feed, lastUpdate: Date.now(), stale: false });
+    let polling = false;
+    const poll = () => {
+      if (polling) return;
+      polling = true;
+      this.poll(epoch);
+    };
     this.every(epoch, TICK_MS, () => {
       const state = this.state;
       if (state.phase !== "showing") return;
       const stale = Date.now() - state.lastUpdate > STALE_AFTER_MS;
       if (stale !== state.stale) this.set({ ...state, stale });
+      // A stream the browser keeps retrying may stay silent after the network is back; the feed does not.
+      if (stale) poll();
     });
     const Source = this.deps.EventSource;
     if (Source === undefined) {
-      this.poll(epoch);
+      poll();
       return;
     }
     const source = new Source(EVENTS_URL);
@@ -141,7 +150,7 @@ export class WaitingHall {
       // The browser reconnects by itself unless it gave up (a 401 or a proxy that does not stream).
       if (epoch !== this.epoch || source.readyState !== Source.CLOSED) return;
       this.source = null;
-      this.poll(epoch);
+      poll();
     });
   }
 

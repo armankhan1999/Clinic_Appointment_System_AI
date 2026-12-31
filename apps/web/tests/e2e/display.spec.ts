@@ -155,12 +155,14 @@ test("a branch admin pairs a waiting-hall TV, which shows its room's call and st
     expect(tvErrors, "TV console before the network is cut").toEqual([]);
 
     // AC3: with the stream and the polls cut, Reconnecting with the last update time after 30 s, list cleared.
-    let feedCalls = 0;
-    await tv.route("**/api/v1/queue/display", (route) => (feedCalls++ === 0 ? route.continue() : route.abort()));
+    // The feed answers until the call shows again (a dev build runs the page's effect twice), then is cut too.
+    let cut = false;
+    await tv.route("**/api/v1/queue/display", (route) => (cut ? route.abort() : route.continue()));
     await tv.route("**/api/v1/queue/display/events", (route) => route.abort());
     await tv.reload();
     await expect(latest).toHaveText(token.label);
-    const banner = tv.getByRole("alert");
+    cut = true;
+    const banner = tv.getByRole("alert").filter({ hasText: "Reconnecting" });
     await expect(banner).toContainText(/Reconnecting\. Last update \d{2}:\d{2}:\d{2}/, { timeout: 45_000 });
     await expect(latest, "the old call is not shown as current").toHaveCount(0);
     await tv.unrouteAll();

@@ -147,6 +147,18 @@ describe("WaitingHall", () => {
     screen.stop();
   });
 
+  it("polls once stale while the stream stays silent, and is current again when the feed answers (AC3)", async () => {
+    const { screen, net } = hall({ [FEED_URL]: [{ status: 200, body: FEED }, "offline"] });
+    await vi.advanceTimersByTimeAsync(0);
+    stream().readyState = FakeEventSource.CONNECTING;
+    await vi.advanceTimersByTimeAsync(STALE_AFTER_MS + 2_000);
+    expect(screen.getState()).toMatchObject({ phase: "showing", stale: true });
+    net.routes[FEED_URL] = [{ status: 200, body: FEED }];
+    await vi.advanceTimersByTimeAsync(POLL_MS + 1_000);
+    expect(screen.getState()).toMatchObject({ phase: "showing", stale: false });
+    screen.stop();
+  });
+
   it("polls the feed when the browser gives the stream up, and goes stale when polls fail", async () => {
     const { screen, net } = hall({ [FEED_URL]: [{ status: 200, body: FEED }] });
     await vi.advanceTimersByTimeAsync(0);
