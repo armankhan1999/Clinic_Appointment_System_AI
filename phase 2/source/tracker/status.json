@@ -4892,9 +4892,9 @@
   },
   "E02-S04-T03": {
    "status": "doing",
-   "date": "24 Dec 2026",
-   "commit": "a528d38",
-   "note": "Built: verify (only the requester's sign-in, links as at logging), decide, export of sent messages, rights_update; patients.edits wired. Left: delivery through the P8-S05 link and OTP viewer"
+   "date": "01 Jan 2027",
+   "commit": "c3b2e01",
+   "note": "D-99: erasure/access only by the person's own account or a child's guardian (under 18 by DOB), 409 not_the_data_principal at intake, check and approval; 17 rights tests on set h. Left: delivery through the P8-S05 link and OTP viewer"
   },
   "P2-S07-T06": {
    "status": "done",
@@ -4952,9 +4952,9 @@
   },
   "E02-S04-T06": {
    "status": "doing",
-   "date": "24 Dec 2026",
-   "commit": "a528d38",
-   "note": "Six review findings fixed with tests (freshness, stale link, third-party chats, unsent notices, holder choice, late link). Export link checks wait for P8-S05"
+   "date": "01 Jan 2027",
+   "commit": "c3b2e01",
+   "note": "Six review findings fixed with tests; D-99 data-principal rule re-checked under the row lock (refuses pending requests and children now 18). Export link checks wait for P8-S05"
   },
   "E02-S04-T07": {
    "status": "done",
@@ -5144,9 +5144,9 @@
   },
   "E02-S07-T02": {
    "status": "review",
-   "date": "31 Dec 2026",
-   "commit": "2ec186f",
-   "note": "Vector check uses every number form (unreadable seal fails); knowledge gap and routed-question text cleared of the subject's numbers; checkpoints under the hold lock with kept_for_holds"
+   "date": "01 Jan 2027",
+   "commit": "91a795a",
+   "note": "SEC fixes: knowledge text matched by digits only with Indian-script digits folded (spaced, dashed, Devanagari forms), rechecked after clearing; vectors takes the hold lock and stops when held"
   },
   "E02-S07-T04": {
    "status": "review",
@@ -5240,15 +5240,15 @@
   },
   "E02-S06-T04": {
    "status": "done",
-   "date": "31 Dec 2026",
-   "commit": "9f34f5e",
-   "note": "Certificate PDF (each store, time, check; kept and why; 30-day deadline; 35-day backups) as documents erasure_certificate with SHA-256 in erasure_jobs; request completed; replay entry + python -m clinic.entrypoints.erasure_replay; AC4 replayed onto the pre-erasure state. Hash = tenant blind-index key (no new secret; LLD 5.3/5.4 updated). Not built: sending the certificate to the person (no contact left after erasure)"
+   "date": "01 Jan 2027",
+   "commit": "91a795a",
+   "note": "SEC fixes: replay entries carry hash_key_version, unmatched entries fail without that key, unreadable ones fail per entry; replay covers every tenant with entries, any status (tenant_not_in_copy fails); 6 tests on set h"
   },
   "E02-S06-T05": {
    "status": "done",
-   "date": "31 Dec 2026",
-   "commit": "2ec186f",
-   "note": "PII tables vs cascade: abdm_transactions now deleted (evidence-linked ones lose gateway_txn_id), residual subject numbers in knowledge gap/question text set to [removed], agent_runs kept (ids/metrics, ai_usage; LLD fixed); foreign object keys refused; certificate hash over the whole PDF; audit, certificate and replay entry hold no ids (tests)"
+   "date": "01 Jan 2027",
+   "commit": "91a795a",
+   "note": "SEC fix: unclaimed scan_share_tokens on the subject's ABDM exchanges deleted first; an exchange another patient's token uses keeps its row with gateway_txn_id cleared; identifiers_left checks both"
   },
   "E02-S06-T06": {
    "status": "review",
@@ -10372,6 +10372,51 @@
    "status": "done",
    "commit": "4777494",
    "note": "D-98 phrase keys; en+hi product phrases; whole-line English fallback logs rx_phrase_missing; 25 unit tests passed"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E02-S04-T03"
+   ],
+   "status": "doing",
+   "commit": "c3b2e01",
+   "note": "D-99: erasure/access only by the person's own account or a child's guardian (under 18 by DOB), 409 not_the_data_principal at intake, check and approval; 17 rights tests on set h. Left: delivery through the P8-S05 link and OTP viewer"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E02-S04-T06"
+   ],
+   "status": "doing",
+   "commit": "c3b2e01",
+   "note": "Six review findings fixed with tests; D-99 data-principal rule re-checked under the row lock (refuses pending requests and children now 18). Export link checks wait for P8-S05"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E02-S06-T04"
+   ],
+   "status": "done",
+   "commit": "91a795a",
+   "note": "SEC fixes: replay entries carry hash_key_version, unmatched entries fail without that key, unreadable ones fail per entry; replay covers every tenant with entries, any status (tenant_not_in_copy fails); 6 tests on set h"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E02-S06-T05"
+   ],
+   "status": "done",
+   "commit": "91a795a",
+   "note": "SEC fix: unclaimed scan_share_tokens on the subject's ABDM exchanges deleted first; an exchange another patient's token uses keeps its row with gateway_txn_id cleared; identifiers_left checks both"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E02-S07-T02"
+   ],
+   "status": "review",
+   "commit": "91a795a",
+   "note": "SEC fixes: knowledge text matched by digits only with Indian-script digits folded (spaced, dashed, Devanagari forms), rechecked after clearing; vectors takes the hold lock and stops when held"
   }
  ]
 }
