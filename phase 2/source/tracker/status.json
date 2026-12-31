@@ -5273,6 +5273,24 @@
    "date": "01 Jan 2027",
    "commit": "4777494",
    "note": "D-98 phrase keys; en+hi product phrases; whole-line English fallback logs rx_phrase_missing; 25 unit tests passed"
+  },
+  "E15-S11-T02": {
+   "status": "blocked",
+   "date": "01 Jan 2027",
+   "commit": "45146ba",
+   "note": "Settings keys fe98fcb, hold list + pharmacies 45146ba, routes 540b0a6 (set l 3 passed); letterhead upload waits for the malware scanner like E09-S01-T04; D-99 pharmacy contact"
+  },
+  "E15-S11-T06": {
+   "status": "done",
+   "date": "01 Jan 2027",
+   "commit": "540b0a6",
+   "note": "staff-api.md Document settings section"
+  },
+  "E15-S11-T05": {
+   "status": "done",
+   "date": "01 Jan 2027",
+   "commit": "45146ba",
+   "note": "CTL-03 F15 gate and CTL-15 tenant B 404 covered by set l tests; CTL-57 audit hashes only; SVG refused (415) and letterhead not served until scanner (CTL-55, CTL-22); no sibling write paths"
   }
  },
  "log": [
@@ -10426,6 +10444,33 @@
    "status": "doing",
    "commit": "7f9cc5c",
    "note": "Backend done (7f9cc5c): /api/ops/v1/auth login, resend, verify, logout, me; platform p015 committed, not applied (needs pg_trgm for p014 first). Next: ops console sign-in screens, owner create-operator script, live browser check."
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E15-S11-T02"
+   ],
+   "status": "blocked",
+   "commit": "45146ba",
+   "note": "Settings keys fe98fcb, hold list + pharmacies 45146ba, routes 540b0a6 (set l 3 passed); letterhead upload waits for the malware scanner like E09-S01-T04; D-99 pharmacy contact"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E15-S11-T06"
+   ],
+   "status": "done",
+   "commit": "540b0a6",
+   "note": "staff-api.md Document settings section"
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E15-S11-T05"
+   ],
+   "status": "done",
+   "commit": "45146ba",
+   "note": "CTL-03 F15 gate and CTL-15 tenant B 404 covered by set l tests; CTL-57 audit hashes only; SVG refused (415) and letterhead not served until scanner (CTL-55, CTL-22); no sibling write paths"
   }
  ]
 }
