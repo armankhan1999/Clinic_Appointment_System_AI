@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from clinic.agent.rate_limit import RateLimiter
@@ -27,6 +27,7 @@ from clinic.api.errors import (
     staff_problem_handler,
     validation_error_handler,
 )
+from clinic.api.ops_app import OPS_API_PATH, create_ops_app
 from clinic.api.patient_app import PATIENT_API_PATH, create_patient_app
 from clinic.assistant.api import staff as assistant_staff
 from clinic.assistant.contracts import AiTasks
@@ -44,10 +45,12 @@ from clinic.estimates.api import staff as estimates_staff
 from clinic.estimates.wiring import estimate_services
 from clinic.identity.api import staff as routes_auth
 from clinic.identity.api import staff_accounts, staff_members
+from clinic.identity.app.operator_access import OperatorAccess
 from clinic.identity.app.patient_ports import NotConnectedOtpSender, OtpSender
 from clinic.identity.app.patient_sessions import PatientSessions
 from clinic.identity.app.staff_auth import StaffAuth
 from clinic.identity.infra.local_identity import LocalIdentityProvider
+from clinic.identity.infra.operator_sign_in import SqlOperatorSignIn
 from clinic.identity.wiring import account_services
 from clinic.observability import bind_request_id, new_request_id, safe_exception_fields
 from clinic.org.api import fees as routes_fees
@@ -233,6 +236,7 @@ def create_app(
     mail: MailSender | None = None,
     crypto: Crypto | None = None,
     otp_sender: OtpSender | None = None,
+    operators: OperatorAccess | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     dispose: Callable[[], Awaitable[None]] | None = None
@@ -313,6 +317,15 @@ def create_app(
         Cursors(secret, "doctor-directory"),
     )
     sender = mail or mail_sender(settings)
+    # The operations API signs in and serves operators through their own roles only (D-71).
+    operator_engines: list[AsyncEngine] = []
+    if operators is None and (targets := DbTarget.operator_roles(settings)) is not None:
+        signin_target, ops_target = targets
+        signin_engine, ops_engine = make_engine(signin_target, settings), make_engine(ops_target, settings)
+        operator_engines = [signin_engine, ops_engine]
+        store = SqlOperatorSignIn(signin_engine, ops_engine, settings.db_platform_schema)
+        operators = OperatorAccess(store, secret=secret, mail=sender)
+    ops_app = create_ops_app(operators, development=development)
     compliance = staff_compliance(
         settings,
         session_factory,
@@ -356,6 +369,8 @@ def create_app(
             yield
         for close in (*channels.closers, *assistant.closers):
             await close()
+        for engine in operator_engines:
+            await engine.dispose()
         if dispose is not None:
             await dispose()
 
@@ -406,6 +421,7 @@ def create_app(
     app.include_router(payments_staff.router, prefix="/api/v1")
     app.include_router(estimates_staff.router, prefix="/api/v1")
     app.mount(PATIENT_API_PATH, patient_app)
+    app.mount(OPS_API_PATH, ops_app)
 
     @app.middleware("http")
     async def request_context(

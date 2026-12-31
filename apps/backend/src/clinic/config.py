@@ -439,6 +439,12 @@ class Settings(MailSettings):
     # never log in with them, so they start without these.
     db_maintenance_password: SecretStr | None = None
     db_test_maintenance_password: SecretStr | None = None
+    # The operations API's two roles (D-71): clinic_ops_signin signs operators in, clinic_platform_ops serves
+    # the console and resolves its sessions. Until both are set the operations API answers 503.
+    db_ops_signin_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    db_platform_ops_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    db_test_ops_signin_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
+    db_test_platform_ops_password: Annotated[SecretStr | None, BeforeValidator(_blank_is_unset)] = None
 
     telegram_bot_token: SecretStr
     gemini_api_key: SecretStr
@@ -523,6 +529,7 @@ class SchemaSet:
     app_role: str
     gateway_role: str
     platform_ops_role: str
+    ops_signin_role: str  # operator sign-in only (D-71)
     maintenance_role: str
     agent_state_role: str
     analytics_ro_role: str
@@ -533,15 +540,15 @@ class SchemaSet:
             return cls(
                 "dev", settings.db_schema, settings.db_platform_schema, settings.db_agent_state_schema,
                 settings.db_analytics_schema,
-                "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_maintenance",
-                "clinic_agent_state", "clinic_analytics_ro",
+                "clinic_app", "clinic_gateway", "clinic_platform_ops", "clinic_ops_signin",
+                "clinic_maintenance", "clinic_agent_state", "clinic_analytics_ro",
             )  # fmt: skip
         if name == "test":
             return cls(
                 "test", settings.db_test_schema, settings.db_test_platform_schema,
                 settings.db_test_agent_state_schema, settings.db_test_analytics_schema,
                 "clinic_test_app", "clinic_test_gateway",
-                "clinic_test_platform_ops", "clinic_test_maintenance",
+                "clinic_test_platform_ops", "clinic_test_ops_signin", "clinic_test_maintenance",
                 "clinic_test_agent_state", "clinic_test_analytics_ro",
             )  # fmt: skip
         raise ValueError(f"schema set {name!r} is not one of ['dev', 'test']")
@@ -599,6 +606,23 @@ class DbTarget:
         if not password:
             raise ValueError(f"{variable} is not set: {schema_set.maintenance_role} cannot log in without it")
         return cls(schema_set.maintenance_role, schema, password)
+
+    @classmethod
+    def operator_roles(
+        cls, settings: Settings, name: Literal["dev", "test"] = "dev"
+    ) -> tuple[DbTarget, DbTarget] | None:
+        """The sign-in and ops roles on the platform schema (D-71); None until both passwords are set."""
+        roles = SchemaSet.named(settings, name)
+        if name == "dev":
+            signin, ops = settings.db_ops_signin_password, settings.db_platform_ops_password
+        else:
+            signin, ops = settings.db_test_ops_signin_password, settings.db_test_platform_ops_password
+        if signin is None or ops is None:
+            return None
+        return (
+            cls(roles.ops_signin_role, roles.platform_schema, signin),
+            cls(roles.platform_ops_role, roles.platform_schema, ops),
+        )
 
     @staticmethod
     def app_role_for_schema(settings: Settings, schema: str) -> str:

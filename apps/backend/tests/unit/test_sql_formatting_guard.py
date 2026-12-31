@@ -630,6 +630,31 @@ CHECKED_IDENTIFIERS: dict[str, dict[str, Checked]] = {
         "OVERRIDE": Checked(1, "module constant: the trigger body with the erasure allow-list"),
         "EARLIER": Checked(1, "module constant: the trigger body revision 0010 created"),
     },
+    "migrations/platform/versions/p015_operator_sign_in.py": {
+        "{s}": Checked(
+            8,
+            "SIGN_IN_FUNCTIONS, OPS_FUNCTIONS and INTERNAL_FUNCTIONS templates, formatted with s=schema,"
+            " which _target() checks",
+        ),
+        "schema": Checked(
+            9,
+            "_target() checks it with _IDENTIFIER.fullmatch before any statement; 3 of the 9 into the"
+            " function templates (.format)",
+        ),
+        "signature": Checked(
+            6, "keys of the constant SIGN_IN_FUNCTIONS, OPS_FUNCTIONS and INTERNAL_FUNCTIONS mappings"
+        ),
+        "table": Checked(3, "the constant tuple TABLES and the table names of the constant TRIGGERS"),
+        "trigger": Checked(1, "keys of the constant TRIGGERS mapping"),
+        "signin": Checked(1, _FULLMATCH_ROLE.format("roles.ops_signin_role")),
+        "ops": Checked(1, _FULLMATCH_ROLE.format("roles.platform_ops_role")),
+        "OPERATOR_AUDIT_COLUMNS": Checked(
+            1, "module constant: the literal trigger arguments naming the audited operator columns"
+        ),
+        "SESSION_AUDIT_COLUMNS": Checked(
+            1, "module constant: the literal trigger arguments naming the audited session columns"
+        ),
+    },
     "migrations/tenant/versions/0057_display_lookups.py": {
         "{s}": Checked(1, "_BODY template, formatted with s=where.schema, which target() checks"),
         "{name}": Checked(1, "_BODY template, formatted with a key of the module constant FUNCTIONS"),
