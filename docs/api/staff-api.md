@@ -363,8 +363,10 @@ States: `awaiting_verification`, then `verified`, then the decision:
 - an approved access request: `in_progress` until its export is delivered.
 - an approved erasure: `approved`, then `in_progress` while the erasure runs store by store with the database
   last (data LLD 5.3); a person under a legal hold waits until it is released. When it starts, the account
-  is blocked (no sign-in, booking, notice or chat) and its sessions end. The request closes with the
-  certificate (E02-S06-T04).
+  is blocked (no sign-in, booking, notice or chat) and its sessions end. When every store is final, the
+  request becomes `completed` with `completed_at`, and the erasure certificate (a PDF naming no one, its
+  SHA-256 in `erasure_jobs`) is stored as a document of kind `erasure_certificate` (E02-S06-T04). No API
+  serves the certificate yet.
 - other approved kinds: `completed`.
 
 An approved correction is made through the desk's person correction. The reason text never enters audit rows or

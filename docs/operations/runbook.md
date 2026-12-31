@@ -41,6 +41,7 @@ exits 1.
 | `uv run python -m clinic.entrypoints.worker [--queues <list>]` | With `LOCAL_OBJECT_DIR`: runs the outbox relay and consumes the queues of `--queues` or `WORKER_QUEUES`, by default every queue that has a handler, until SIGTERM. While queues live in its memory (decision D-70) it must consume every queue that has a handler, and only one worker may run. Without `LOCAL_OBJECT_DIR` and without a list: logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:WORKER_HEALTH_PORT` (default 8082) |
 | `uv run python -m clinic.entrypoints.scheduler` | Logs `process_has_no_work` (warning) and serves only its health port, `127.0.0.1:SCHEDULER_HEALTH_PORT` (default 8083), until SIGTERM: no leader lock or job schedule is built yet (Phase 1 reminders still run in the bot) |
 | `uv run python -m clinic.entrypoints.migrate [--schema-set dev\|test]` | Upgrades the platform history, then the tenant history, to head (human-run; see [Database](#database)) |
+| `uv run python -m clinic.entrypoints.erasure_replay` | One-off, after a database restore and before traffic: re-applies every erasure in the replay log; needs the worker's settings with `LOCAL_OBJECT_DIR` and `DB_MAINTENANCE_PASSWORD` (see [Erasures and restores](#erasures-and-restores)). Serves no health port |
 
 While the worker runs (backend LLD 8.4):
 
@@ -165,8 +166,8 @@ tenant schema for 30 days of handoff context (HLD RET-AI).
   `platform.job_runs`, and a failed run is retried by the queue.
 - The app role cannot call either function (permission denied, SQLSTATE 42501); only the maintenance role
   has EXECUTE (`tests/integration/test_tenant_policies.py`).
-- Not built yet: the erasure workflow (E02-S07) that calls `delete_checkpoint_thread`. Until it exists, an
-  erasure is done by an operator as the maintenance role with the conversation's thread id.
+- The erasure job's `checkpoints` step calls the same function for each thread of the subject's
+  conversations (see "Erasures and restores" below).
 
 ## Retention runs and legal holds
 
@@ -192,6 +193,54 @@ It takes effect for the next batch: a batch in flight finishes first (the tenant
 
 Only the maintenance role may run `retention_batch` (SQLSTATE 42501 for others); no function runs without a
 tenant in context. Downgrading 0055 is refused while a released hold keeps its reason (rule M-12).
+
+## Erasures and restores
+
+E02-S06, E02-S07; data LLD 5.3, 5.4. The DPO approves an erasure request in the Data rights desk; the worker's
+`compliance.erasure` handler (queue `erasure`, maintenance role) runs the stores in order, the database last,
+then issues the certificate.
+
+| Step | When | How | Re-run |
+|---|---|---|---|
+| The cascade | on approval, then each step's completion | `compliance/app/erasure.py`; one `erasure_steps` row per store; the subject's account is blocked and its sessions end when it starts | Safe: a final step is never run again; `erasure.progress` (every 5 minutes) re-drives a waiting job |
+| Certificate | when every step is final | `compliance/app/certificates.py`: PDF at `<tenant>/erasure-certificates/<job id>`, a `documents` row of kind `erasure_certificate`, its SHA-256 in `erasure_jobs.certificate_sha256`; the job and the request become `completed` | Safe: a completed job is skipped |
+| Replay entry | with the certificate | `<tenant>/erasure-replay/<job id>`: job id, approving DPO, completion time, the subject's hashes; no personal data | Written once per job |
+| `erasure.replay` | after every restore, before traffic | `python -m clinic.entrypoints.erasure_replay` (below) | Safe: a person already erased changes no further |
+
+Reading a job: `erasure_steps` per store has `status`, `attempts`, `error_code` and `evidence_doc` (the
+inventory of opaque ids, the result, and `kept_for_holds`). A step failing 5 times logs
+`erasure_step_needs_attention`; a job unfinished 24 hours after approval logs `erasure_overdue`
+(`compliance_erasure_overdue_total`). Both reach the DPO and on-call.
+
+### Restoring a database: replay the erasures first
+
+A backup taken before an erasure still holds the person. Backups are kept 35 days, so every restore must
+re-apply the erasures of that window before the database is used (E02-S06-AC4).
+
+1. Restore into the target, and keep it out of service until step 4: no API, worker, scheduler or bot points
+   at it. (The per-tenant read-only mode of data LLD 5.4, in `tenant_controls`, is not built yet.)
+2. Make sure the worker's settings point at the restored database, and `LOCAL_OBJECT_DIR` at the live replay
+   log (not a copy restored with the database): the entries written after the backup are the ones needed.
+3. Run, from `apps/backend`, with the worker's environment:
+
+   ```powershell
+   uv run python -m clinic.entrypoints.erasure_replay
+   ```
+
+   It replays every tenant as `clinic_maintenance`, one transaction per tenant. Exit 0: every entry replayed.
+   Exit 1: a tenant or an entry failed; the log names the tenant, the job id and the error code
+   (`erasure_replay_failed`, `erasure_replay_entry_failed`), never the person. Exit 78: a setting is missing.
+4. Check the log line `erasure_replayed` per tenant: `entries` read, `matched` subjects (every erased person
+   still has a pseudonymised row, so `matched` equals `entries` unless the backup predates the person) and
+   `rows` changed. Fix any failure and run it again before the database goes back into service.
+5. A restore taken before an approval brings back the request as undecided: the replay still erases the
+   person, so tell the DPO, who closes the request from the certificate.
+
+Not built yet: the S3 adapter (P1-S09), which keeps the replay log in the audit archive bucket under Object
+Lock and erases every object version in Mumbai and in the `ap-south-2` replica. Today one local directory
+(`LOCAL_OBJECT_DIR`, decision D-69) holds documents, certificates and the replay log, and a file has one
+version. Not rehearsed yet: a real restore with this step (E02-S06-T06's staging rehearsal waits for the
+staging environment).
 
 ## Waiting-hall screens
 

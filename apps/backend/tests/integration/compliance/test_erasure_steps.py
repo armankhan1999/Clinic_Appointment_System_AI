@@ -5,13 +5,15 @@ unfinished after 24 hours raises the alert, and no certificate is possible until
 subject's account is paused when the job opens. The checkpoints step deletes the subject's threads from the
 three state tables and only this tenant's. A summary written after the job opened is erased before the
 database step, which fails while one is left. Transcripts keep what a hold now covers. The knowledge search
-uses every sealed number of the subject and fails when one does not open.
+uses every sealed number of the subject and fails when one does not open. Recordings and the person's own
+copies are erased from the object store, never another tenant's object or one a held chat still shows.
 """
 
 import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
@@ -19,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from structlog.testing import capture_logs
 
 from clinic.assistant.infra.models import EvalCase
+from clinic.care.infra.models import Document
 from clinic.channels.app.outbound import HOLDER_WA_ID
 from clinic.channels.infra.models import Call, InteractionSummary
 from clinic.compliance.app.erasure import certificate_ready, redrive, retry_after
@@ -26,6 +29,8 @@ from clinic.compliance.app.erasure_db import Subject
 from clinic.compliance.app.erasure_steps import (
     Checkpoints,
     Database,
+    Documents,
+    Recordings,
     StepDone,
     StepFailedError,
     StepRun,
@@ -43,6 +48,8 @@ from clinic.patients.infra.models import AccountHolder
 from clinic.shared.crypto import Crypto, LocalKeyWrapper, TenantKeys
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.events import ERASURE_STEP_COMPLETED
+from clinic.shared.local_object_store import LocalObjectStore
+from clinic.shared.object_store import ObjectKey
 from clinic.shared.tenancy import TENANT_1_ID, current_tenant
 
 from ...unit.test_crypto import FakeKeyStore
@@ -143,7 +150,7 @@ def test_retries_wait_five_minutes_then_double_to_at_most_six_hours_with_jitter(
 
 
 async def test_ac6_a_failing_store_is_retried_after_its_backoff_and_blocks_the_certificate_until_it_recovers(
-    settings: Settings, session_factory: Factory, maintenance: DbRouter
+    settings: Settings, session_factory: Factory, maintenance: DbRouter, tmp_path: Path
 ) -> None:
     desk = Desk(session_factory)
     request_id, job_id, _, holder_id = await _approve_erasure(desk, session_factory)
@@ -158,7 +165,7 @@ async def test_ac6_a_failing_store_is_retried_after_its_backoff_and_blocks_the_c
                 expires_at=datetime.now(UTC) + timedelta(days=1),
             )
         )
-    stores, calls = Stores(settings), []
+    stores, calls = Stores(settings, tmp_path), []
 
     async def flaky(run: StepRun) -> StepDone:
         calls.append(run.now)
@@ -246,11 +253,11 @@ async def test_ac1_the_checkpoints_step_deletes_the_threads_of_its_tenant_only(
 
 
 async def test_a_summary_written_after_the_job_opened_is_erased_before_the_database_step(
-    settings: Settings, session_factory: Factory, maintenance: DbRouter
+    settings: Settings, session_factory: Factory, maintenance: DbRouter, tmp_path: Path
 ) -> None:
     desk = Desk(session_factory)
     request_id, job_id, _, holder_id = await _approve_erasure(desk, session_factory)
-    stores, late = Stores(settings), list[uuid.UUID]()
+    stores, late = Stores(settings, tmp_path), list[uuid.UUID]()
     stores.runners["transcripts"] = transcripts
 
     async def a_call_ends_meanwhile(run: StepRun) -> StepDone:
@@ -434,3 +441,81 @@ async def test_ac2_the_knowledge_search_uses_every_sealed_number_and_fails_close
 
 def _bidx(seed: str) -> bytes:
     return hashlib.sha256(seed.encode()).digest()
+
+
+async def _document(conn: AsyncConnection, tenant: uuid.UUID, person: uuid.UUID, kind: str) -> ObjectKey:
+    document = uuid.uuid7()
+    key = ObjectKey(tenant, "documents", document)
+    await conn.execute(
+        text(
+            "insert into documents (tenant_id, id, patient_id, kind, source, object_key, content_type, "
+            "size_bytes, sha256) values (:t, :id, :p, :kind, 'generated', :key, 'application/pdf', 8, :sha)"
+        ),
+        {"t": tenant, "id": document, "p": person, "kind": kind, "key": str(key), "sha": _bidx(str(key))},
+    )
+    return key
+
+
+async def test_ac2_recordings_and_own_copies_leave_the_object_store_but_held_or_foreign_ones_stay(
+    settings: Settings, migrator_engine: AsyncEngine, maintenance: DbRouter, tmp_path: Path
+) -> None:
+    tenant, now, objects = current_tenant().tenant_id, datetime.now(UTC), LocalObjectStore(tmp_path)
+    async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
+        person_id, holder_id = await _person(conn, tenant, _phone())
+        other, _ = await _person(conn, tenant, _phone())
+        call = await _call(conn, tenant, holder_id, now)
+        recording = ObjectKey(tenant, "call-recordings", call)
+        await conn.execute(
+            text(
+                "update calls set recording_object_key = :key, recording_notice_played_at = :at "
+                "where id = :id"
+            ),
+            {"id": call, "key": str(recording), "at": now},
+        )
+        export = await _document(conn, tenant, person_id, "export")
+        shown = await _document(conn, tenant, person_id, "message_media")
+        held_chat = await _chat(conn, tenant, holder_id, other, now, 0)
+        await conn.execute(
+            text(
+                "insert into messages (tenant_id, conversation_id, direction, sender_kind, kind, body_ct, "
+                "enc_key_version, status, body_purge_after, media_document_id) values (:t, :c, 'inbound', "
+                "'patient', 'media', '\\x01', 1, 'received', :at, :media)"
+            ),
+            {"t": tenant, "c": held_chat, "at": now, "media": shown.object_id},
+        )
+        await _hold(conn, tenant, other)  # the chat about them is evidence now
+    for key in (recording, export, shown):
+        await objects.put(key, b"made-up!")
+    keys = await _keys(Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32))), maintenance)
+    subject = Subject(person_id, holder_id)
+
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        heard = await Recordings(objects)(
+            StepRun(uow.session, _job(), subject, {"calls": [str(call)]}, now, keys)
+        )
+    assert heard.evidence == {"recordings_erased": 1, "kept_for_holds": {}}
+    assert await objects.remaining(recording) == 0
+    documents = {"documents": [str(export.object_id), str(shown.object_id)]}
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        copies = await Documents(objects)(StepRun(uow.session, _job(), subject, documents, now, keys))
+    assert copies.evidence == {"objects_erased": 1, "kept_for_holds": {"documents": 1}}
+    assert (await objects.remaining(export), await objects.remaining(shown)) == (0, 1)
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        assert await uow.session.scalar(select(Call.recording_object_key).where(Call.id == call)) is None
+        erased = await uow.session.scalar(select(Document.deleted_at).where(Document.id == export.object_id))
+    assert erased is not None
+
+    elsewhere = ObjectKey(TENANT_B, "call-recordings", call)  # a row naming another tenant's object
+    await objects.put(elsewhere, b"made-up!")
+    async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
+        await conn.execute(
+            text("update calls set recording_object_key = :key where id = :id"),
+            {"id": call, "key": str(elsewhere)},
+        )
+    with pytest.raises(StepFailedError) as failed:
+        async with UnitOfWork(maintenance, current_tenant()) as uow:
+            await Recordings(objects)(
+                StepRun(uow.session, _job(), subject, {"calls": [str(call)]}, now, keys)
+            )
+    assert failed.value.code == "object_key_foreign"
+    assert await objects.remaining(elsewhere) == 1

@@ -14,6 +14,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Select, func, select, text
@@ -32,6 +33,7 @@ from clinic.shared.crypto import Crypto, LocalKeyWrapper
 from clinic.shared.db import DbRouter, UnitOfWork
 from clinic.shared.errors import NotFound
 from clinic.shared.events import ERASURE_APPROVED
+from clinic.shared.local_object_store import LocalObjectStore
 from clinic.shared.messaging.envelope import Envelope
 from clinic.shared.tenancy import TENANT_1_ID, TENANT_1_MAIN_BRANCH_ID, current_tenant
 
@@ -461,8 +463,9 @@ def _approved(request_id: uuid.UUID, job_id: uuid.UUID) -> Envelope:
 class Stores:
     """The stores this release has no runner for, as fakes that find nothing; the database step is real."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, root: Path) -> None:
         self.state_schema = settings.db_test_agent_state_schema
+        self.objects = LocalObjectStore(root)  # the certificates and the replay log
         self.order: list[str] = []
         self.runners: dict[str, StepRunner] = {
             name: self._fake(name) for name in ("vectors", "caches", "his_notice")
@@ -478,6 +481,8 @@ class Stores:
             self.runners,
             access=SqlPatientAccess(),
             state_schema=self.state_schema,
+            objects=self.objects,
+            replay_log=self.objects,
             clock=clock,
         )
 
@@ -526,11 +531,11 @@ async def _steps(router: DbRouter, job_id: uuid.UUID) -> dict[str, tuple[str, in
 
 
 async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_and_audits_hashes_only(
-    settings: Settings, session_factory: Factory, maintenance: DbRouter
+    settings: Settings, session_factory: Factory, maintenance: DbRouter, tmp_path: Path
 ) -> None:
     desk = Desk(session_factory)
     request_id, job_id, person_id, holder_id = await _approve_erasure(desk, session_factory)
-    stores, audit = Stores(settings), KeptAudit()
+    stores, audit = Stores(settings, tmp_path), KeptAudit()
     erasure = stores.erasure(audit)
 
     for _ in range(2):  # a repeated delivery runs nothing again
@@ -545,7 +550,7 @@ async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_an
     assert (steps["db_rows"][1] or 0) > 0
     assert steps["checkpoints"] == ("not_applicable", 0)  # nothing in the inventory
     row = await request_row(session_factory, request_id)
-    assert row.status == "in_progress"  # until the certificate (E02-S06-T04)
+    assert row.status == "completed"  # with the certificate (E02-S06-T04; test_erasure_certificate.py)
     [entry] = audit.entries
     assert (entry.action, entry.entity_type, entry.entity_id, entry.patient_id) == (
         COMPLETED,
@@ -567,14 +572,18 @@ async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_an
 
 
 async def test_ac3_a_held_subject_waits_and_the_progress_job_resumes_it_after_the_release(
-    settings: Settings, session_factory: Factory, maintenance: DbRouter, migrator_engine: AsyncEngine
+    settings: Settings,
+    session_factory: Factory,
+    maintenance: DbRouter,
+    migrator_engine: AsyncEngine,
+    tmp_path: Path,
 ) -> None:
     desk = Desk(session_factory)
     tenant = current_tenant().tenant_id
     request_id, job_id, person_id, _ = await _approve_erasure(desk, session_factory)
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         hold = await _hold(conn, tenant, person_id)
-    stores = Stores(settings)
+    stores = Stores(settings, tmp_path)
     erasure = stores.erasure()
 
     async with UnitOfWork(maintenance, current_tenant()) as uow:

@@ -31,9 +31,10 @@ Holds. A subject an active legal hold covers is not erased: the job waits as `bl
 hold is released. Rows shared with another held party are kept, and the database step counts them for
 the certificate (AC3).
 
-Audit. When the last step is final, one audit row `erasure.completed` is written (AC6). It holds the
-request id and the subject's hash (the tenant's blind index of the subject's id), never a patient id or an
-erased value. The certificate and the request's close are E02-S06-T04.
+Close. When the last step is final, in that transaction (E02-S06-T04): one audit row `erasure.completed`
+(AC6) with the request id and the subject's hashes (the tenant's blind index of the subject's ids), never a
+patient id or an erased value; then the certificate, the backup replay entry, the job `completed` and the
+request `completed` (`certificates.issue`; AC4, AC5).
 """
 
 import secrets
@@ -47,6 +48,7 @@ from opentelemetry import metrics
 from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clinic.compliance.app import certificates
 from clinic.compliance.app.erasure_db import Subject, held_parties
 from clinic.compliance.app.erasure_inventory import take
 from clinic.compliance.app.erasure_steps import StepFailedError, StepRun, StepRunner
@@ -60,6 +62,7 @@ from clinic.shared.db.unit_of_work import UnitOfWork
 from clinic.shared.events import ERASURE_APPROVED, ERASURE_STEP_COMPLETED
 from clinic.shared.messaging.envelope import Envelope
 from clinic.shared.messaging.subscriptions import Subscription
+from clinic.shared.object_store import ListableObjectStore, ObjectStore
 from clinic.shared.outbox import DomainEvent
 from clinic.shared.ports import AuditEntry, AuditWriter
 
@@ -82,7 +85,7 @@ FINAL: Final = frozenset({"done", "not_applicable", "skipped_legal_hold"})
 # Steps with work to do even when the inventory lists nothing: a search, computed key names, a notice, rows.
 ALWAYS: Final = frozenset({"vectors", "caches", "his_notice", "db_rows"})
 # Steps that remove everything they list: anything a later inventory finds for them is left over.
-REMOVES_ALL: Final = frozenset({"checkpoints", "eval_cases", "transcripts"})
+REMOVES_ALL: Final = frozenset({"checkpoints", "eval_cases", "recordings", "transcripts"})
 REFRESHES: Final = 3  # inventories before the database step in one delivery; more waits for the next
 WAITING: Final = ("pending", "running", "blocked_by_hold")
 COMPLETED: Final = "erasure.completed"
@@ -141,13 +144,19 @@ class Erasure:
         *,
         access: PatientAccess,
         state_schema: str,
+        objects: ObjectStore,
+        replay_log: ListableObjectStore,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
+        """`objects` keeps the certificates and `replay_log` the replay entries (in production the audit
+        archive bucket under Object Lock, data LLD 5.4; one local directory today, D-69)."""
         self._crypto = crypto
         self._audit = audit
         self._runners = runners
         self._access = access
         self._state_schema = state_schema
+        self._objects = objects
+        self._replay_log = replay_log
         self._clock = clock
 
     def subscription(self) -> Subscription:
@@ -185,7 +194,7 @@ class Erasure:
         }
         finished = await self._run(uow, job, subject, steps, now)
         if finished and certificate_ready(steps):
-            await self._completed(uow, job, row, subject, steps)
+            await self._completed(uow, job, row, subject, steps, now)
 
     async def _open(
         self,
@@ -333,13 +342,9 @@ class Erasure:
         row: RightsRequest,
         subject: Subject,
         steps: Mapping[str, ErasureStep],
+        now: datetime,
     ) -> None:
-        keys = await self._crypto.keys(uow.context)
-        hashed = {
-            name: keys.blind_index("erasure_subject", str(value)).value.hex()
-            for name, value in (("subject", subject.patient_id), ("account", subject.account_holder_id))
-            if value is not None
-        }
+        hashed = certificates.subject_hashes(await self._crypto.keys(uow.context), subject)
         uow.session.add(_event(row.id, "erasure_steps_done", "system"))
         self._audit.write(
             uow.session,
@@ -351,6 +356,10 @@ class Erasure:
             ),
         )
         log.info("erasure_steps_done", steps=len(steps))
+        await certificates.issue(
+            uow, job, row, steps, hashed, objects=self._objects, replay_log=self._replay_log, now=now
+        )
+        uow.session.add(_event(row.id, "erasure_completed", "system"))
 
 
 async def redrive(uow: UnitOfWork, now: datetime) -> int:

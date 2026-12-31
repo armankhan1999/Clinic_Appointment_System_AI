@@ -179,9 +179,11 @@ def release_subscriptions(
         Erasure(
             crypto,
             SqlAuditWriter(secrets.token_bytes(32)),
-            erasure_runners(settings.db_agent_state_schema),
+            erasure_runners(settings.db_agent_state_schema, LocalObjectStore.from_settings(settings)),
             access=SqlPatientAccess(),
             state_schema=settings.db_agent_state_schema,
+            objects=LocalObjectStore.from_settings(settings),
+            replay_log=LocalObjectStore.from_settings(settings),
         ).subscription(),
     )
 

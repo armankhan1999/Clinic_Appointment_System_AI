@@ -41,6 +41,6 @@
     </tbody></table></div>
   <ul>
     <li><b>Certificate</b> (E02-S06-AC5): a PDF stored as a <a href="#tbl-documents"><code>documents</code></a> row of kind <code>erasure_certificate</code>, listing each store, the time it finished, its verification result, each retained category with reason and end date, and the statements above. It holds no erased value. Its SHA-256 goes to <code>erasure_jobs.certificate_sha256</code>, and the patient receives it through an OTP-protected link.</li>
-    <li><b>Audit</b> (E02-S06-AC6): one row <code>erasure.completed</code> with the request ID and a subject hash, <code>HMAC-SHA256(replay key, subject UUID)</code>, and no patient ID or erased value. The same hash is the backup replay entry (section 5.4).</li>
+    <li><b>Audit</b> (E02-S06-AC6): one row <code>erasure.completed</code> with the request ID and the subject hashes, <code>HMAC-SHA256</code> of the person's and the account's UUIDs under the tenant's blind-index key with the domain <code>erasure_subject</code> (section 5.6), and no patient ID or erased value. The same hashes are the backup replay entry (section 5.4).</li>
     <li><b>After erasure</b> a person who writes again is a new contact; nothing links back, because the phone, WhatsApp and Telegram identifiers and their blind indexes are gone.</li>
   </ul>

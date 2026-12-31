@@ -17,12 +17,17 @@ StepFailedError with a code and ids or counts only. Every runner is idempotent: 
   account's phone and WhatsApp id. A sealed number that does not open fails the step, so the search never
   runs short; a hit fails it with the chunk ids, for the DPO to retract the document version (E02-S07-AC2).
   Names are not searched: a patient's name often matches a doctor's in the hospital's own documents.
+- recordings: each listed call's recording erased from the object store, every version and copy, then
+  checked gone and its key cleared (E02-S07-AC5).
 - transcripts: the listed calls and summaries still reachable have their transcripts cleared and summaries
   deleted (a handoff ticket loses its pointer to one), then counted (E02-S07-AC5).
+- s3_objects: the person's own copies (chat media, exports, support attachments) erased the same way and
+  marked deleted; one a chat outside the subject's reach still shows stays (E02-S06-AC2). Clinical files
+  are retained records and never listed.
 
-Checkpoints, eval cases and transcripts each take the tenant's hold lock shared, stop when a hold now covers
-the subject, and work only on listed ids a fresh `reach` still finds: what a hold placed since the inventory
-covers is kept and counted in `kept_for_holds` for the certificate (E02-S06-AC3).
+Checkpoints, eval cases, recordings, transcripts and documents each take the tenant's hold lock shared, stop
+when a hold now covers the subject, and work only on listed ids a fresh `reach` still finds: what a hold
+placed since the inventory covers is kept and counted in `kept_for_holds` for the certificate (E02-S06-AC3).
 - caches: no shared cache exists yet (Valkey is deferred, decision D-69). In-process entries expire within
   minutes, so the step is not_applicable.
 - his_notice: not_applicable without a connector. With one, the step fails until connector notices are
@@ -30,7 +35,8 @@ covers is kept and counted in `kept_for_holds` for the certificate (E02-S06-AC3)
 - db_rows: the tenant tables (erasure_db), verified by `identifiers_left` and by no checkpoint thread,
   transcript or summary of the subject being left (`left_in_stores`); always last.
 
-Recordings and documents (S3, E02-S06-T03) have no runner yet: a job whose inventory lists them waits there.
+An object key that does not parse, or names another tenant, fails the step before anything is erased from it.
+Not built yet: payloads of dead letters stored as objects (the data LLD lists them under s3_objects).
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -44,9 +50,11 @@ from sqlalchemy import Text, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.assistant.infra.models import AgentRun, EvalCase
+from clinic.care.infra.models import Document
 from clinic.channels.app.outbound import HOLDER_WA_ID
-from clinic.channels.infra.models import Call, InteractionSummary
+from clinic.channels.infra.models import Call, InteractionSummary, Message
 from clinic.compliance.app.erasure_db import (
+    ERASABLE_DOCUMENTS,
     HeldParties,
     Reach,
     Subject,
@@ -69,6 +77,7 @@ from clinic.knowledge.infra.models import KnowledgeChunk
 from clinic.patients.app.family import HOLDER_PHONE, PERSON_PHONE
 from clinic.patients.infra.models import AccountHolder
 from clinic.shared.crypto import CipherError, Field, TenantKeys
+from clinic.shared.object_store import ErasableObjectStore, ObjectKey
 from clinic.shared.tenancy import current_tenant
 
 LIVE_CONNECTORS: Final = ("testing", "active", "paused", "error")
@@ -103,14 +112,17 @@ class StepFailedError(Exception):
 type StepRunner = Callable[[StepRun], Awaitable[StepDone]]
 
 
-def runners(state_schema: str) -> Mapping[str, StepRunner]:
-    """Every runner this release has, the checkpoints step reading the `state_schema` tables."""
+def runners(state_schema: str, objects: ErasableObjectStore) -> Mapping[str, StepRunner]:
+    """Every runner this release has: the checkpoints read the `state_schema` tables, and recordings and
+    documents are erased from `objects`."""
     return {
         "checkpoints": Checkpoints(state_schema),
         "langfuse_traces": traces,
         "eval_cases": eval_cases,
         "vectors": vectors,
+        "recordings": Recordings(objects),
         "transcripts": transcripts,
+        "s3_objects": Documents(objects),
         "caches": caches,
         "his_notice": his_notice,
         "db_rows": Database(state_schema),
@@ -244,6 +256,64 @@ async def transcripts(run: StepRun) -> StepDone:
     )
 
 
+class Recordings:
+    def __init__(self, objects: ErasableObjectStore) -> None:
+        self._objects = objects
+
+    async def __call__(self, run: StepRun) -> StepDone:
+        _, found = await _reachable(run)
+        listed = [UUID(each) for each in run.inventory.get("calls", [])]
+        calls = [each for each in listed if each in set(found.calls)]
+        rows = (
+            await run.session.execute(
+                select(Call.id, Call.recording_object_key).where(
+                    Call.id.in_(calls), Call.recording_object_key.is_not(None)
+                )
+            )
+        ).all()
+        await _erase_objects(self._objects, [row.recording_object_key for row in rows])
+        if rows:
+            await run.session.execute(
+                update(Call).where(Call.id.in_([row.id for row in rows])).values(recording_object_key=None)
+            )
+        kept = _kept(calls=len(listed) - len(calls))
+        return StepDone("done", len(rows), {"recordings_erased": len(rows), "kept_for_holds": kept})
+
+
+class Documents:
+    def __init__(self, objects: ErasableObjectStore) -> None:
+        self._objects = objects
+
+    async def __call__(self, run: StepRun) -> StepDone:
+        _, found = await _reachable(run)
+        listed = [UUID(each) for each in run.inventory.get("documents", [])]
+        if run.subject.patient_id is None or not listed:
+            return StepDone("done", 0, {"objects_erased": 0})
+        # Media a chat outside the subject's reach still shows: that chat is held, or someone else's.
+        shown_elsewhere = select(Message.media_document_id).where(
+            Message.media_document_id.is_not(None), Message.conversation_id.not_in(found.conversations)
+        )
+        rows = (
+            await run.session.execute(
+                select(Document.id, Document.object_key).where(
+                    Document.id.in_(listed),
+                    Document.patient_id == run.subject.patient_id,
+                    Document.kind.in_(ERASABLE_DOCUMENTS),
+                    Document.id.not_in(shown_elsewhere),
+                )
+            )
+        ).all()
+        await _erase_objects(self._objects, [row.object_key for row in rows])
+        if rows:
+            await run.session.execute(
+                update(Document)
+                .where(Document.id.in_([row.id for row in rows]))
+                .values(deleted_at=func.coalesce(Document.deleted_at, run.now))
+            )
+        kept = _kept(documents=len(listed) - len(rows))
+        return StepDone("done", len(rows), {"objects_erased": len(rows), "kept_for_holds": kept})
+
+
 async def caches(run: StepRun) -> StepDone:
     return StepDone("not_applicable", 0, {"reason": "no_shared_cache"})  # decision D-69
 
@@ -291,6 +361,26 @@ async def _reachable(run: StepRun) -> tuple[HeldParties, Reach]:
     if held_by := held.covering(run.subject):  # a hold placed since this delivery checked
         raise StepFailedError("held", {"held_by": [str(each) for each in held_by]})
     return held, await reach(run.session, run.subject, held)
+
+
+async def _erase_objects(objects: ErasableObjectStore, texts: list[str]) -> None:
+    """Every version of each object, in every copy; fails while any is still stored."""
+    tenant_id = current_tenant().tenant_id
+    keys = []
+    for text in texts:
+        try:
+            key = ObjectKey.parse(text)
+        except ValueError:
+            raise StepFailedError("object_key_unreadable") from None
+        if key.tenant_id != tenant_id:  # never another tenant's object, whatever a row says
+            raise StepFailedError("object_key_foreign")
+        keys.append(key)
+    left = 0
+    for key in keys:
+        await objects.erase(key)
+        left += await objects.remaining(key)
+    if left:
+        raise StepFailedError("objects_left", {"versions": left})
 
 
 def _kept(**counts: int) -> dict[str, int]:

@@ -72,3 +72,25 @@ class ObjectStore(Protocol):
         malware scanner reads there, with access of its own (ADR-211).
         """
         ...
+
+
+class ErasableObjectStore(ObjectStore, Protocol):
+    """A store the erasure removes a person's objects from for good (E02-S06-AC2)."""
+
+    async def erase(self, key: ObjectKey) -> None:
+        """Remove every stored version of the object in every copy the store keeps; nothing to do when none is
+        stored. The S3 adapter deletes each version in the Mumbai bucket and in the `ap-south-2` replica
+        explicitly, because replication does not carry version deletes."""
+        ...
+
+    async def remaining(self, key: ObjectKey) -> int:
+        """How many versions of the object are still stored, across every copy: 0 after `erase`."""
+        ...
+
+
+class ListableObjectStore(ObjectStore, Protocol):
+    """A store whose objects in one context can be listed: the erasure replay log (data LLD 5.4)."""
+
+    async def listed(self, tenant_id: UUID, context: str) -> list[ObjectKey]:
+        """Every object stored under `<tenant id>/<context>/`, in key order; none when there is nothing."""
+        ...

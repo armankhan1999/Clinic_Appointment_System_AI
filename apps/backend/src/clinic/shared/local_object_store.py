@@ -13,6 +13,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Final, Self
+from uuid import UUID
 
 from clinic.config import WorkerSettings
 from clinic.shared.object_store import (
@@ -27,7 +28,7 @@ _PRIVATE_DIRECTORY: Final = 0o700
 
 
 class LocalObjectStore:
-    """Implements `ObjectStore` in one directory, which must exist."""
+    """Implements `ErasableObjectStore` and `ListableObjectStore` in one directory, which must exist."""
 
     def __init__(self, root: Path) -> None:
         if not root.is_dir():
@@ -47,6 +48,15 @@ class LocalObjectStore:
 
     async def get(self, key: ObjectKey, *, max_bytes: int) -> bytes:
         return await asyncio.to_thread(self.read, key, max_bytes)
+
+    async def erase(self, key: ObjectKey) -> None:
+        await asyncio.to_thread(self.remove, key)
+
+    async def remaining(self, key: ObjectKey) -> int:
+        return await asyncio.to_thread(self.count, key)
+
+    async def listed(self, tenant_id: UUID, context: str) -> list[ObjectKey]:
+        return await asyncio.to_thread(self.names, tenant_id, context)
 
     def path(self, key: ObjectKey) -> Path:
         path = self._root / str(key.tenant_id) / key.context / str(key.object_id)
@@ -73,6 +83,28 @@ class LocalObjectStore:
         except BaseException:
             partial.unlink(missing_ok=True)
             raise
+
+    def remove(self, key: ObjectKey) -> None:
+        """A file has one version here, and no replica."""
+        with self._lock:
+            self.path(key).unlink(missing_ok=True)
+
+    def count(self, key: ObjectKey) -> int:
+        with self._lock:
+            return 1 if self.path(key).is_file() else 0
+
+    def names(self, tenant_id: UUID, context: str) -> list[ObjectKey]:
+        """Complete objects only: a write in progress is a `.partial-` file, which is no key."""
+        folder = self.path(ObjectKey(tenant_id, context, UUID(int=1))).parent
+        with self._lock:
+            names = sorted(each.name for each in folder.iterdir()) if folder.is_dir() else []
+        keys = []
+        for name in names:
+            try:
+                keys.append(ObjectKey.parse(f"{tenant_id}/{context}/{name}"))
+            except ValueError:
+                continue  # not an object: a partial write or a stray file
+        return keys
 
     def read(self, key: ObjectKey, max_bytes: int) -> bytes:
         if key.context == QUARANTINE:
