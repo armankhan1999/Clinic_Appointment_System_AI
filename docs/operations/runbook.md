@@ -204,7 +204,7 @@ then issues the certificate.
 |---|---|---|---|
 | The cascade | on approval, then each step's completion | `compliance/app/erasure.py`; one `erasure_steps` row per store; the subject's account is blocked and its sessions end when it starts | Safe: a final step is never run again; `erasure.progress` (every 5 minutes) re-drives a waiting job |
 | Certificate | when every step is final | `compliance/app/certificates.py`: PDF at `<tenant>/erasure-certificates/<job id>`, a `documents` row of kind `erasure_certificate`, its SHA-256 in `erasure_jobs.certificate_sha256`; the job and the request become `completed` | Safe: a completed job is skipped |
-| Replay entry | with the certificate | `<tenant>/erasure-replay/<job id>`: job id, approving DPO, completion time, the subject's hashes; no personal data | Written once per job |
+| Replay entry | with the certificate | `<tenant>/erasure-replay/<job id>`: job id, approving DPO, completion time, the subject's hashes and the blind-index key version that made them (`hash_key_version`); no personal data | Written once per job |
 | `erasure.replay` | after every restore, before traffic | `python -m clinic.entrypoints.erasure_replay` (below) | Safe: a person already erased changes no further |
 
 Reading a job: `erasure_steps` per store has `status`, `attempts`, `error_code` and `evidence_doc` (the
@@ -227,12 +227,22 @@ re-apply the erasures of that window before the database is used (E02-S06-AC4).
    uv run python -m clinic.entrypoints.erasure_replay
    ```
 
-   It replays every tenant as `clinic_maintenance`, one transaction per tenant. Exit 0: every entry replayed.
-   Exit 1: a tenant or an entry failed; the log names the tenant, the job id and the error code
-   (`erasure_replay_failed`, `erasure_replay_entry_failed`), never the person. Exit 78: a setting is missing.
+   It replays every tenant that has an entry in the replay log, whatever its status in the restored catalog
+   (suspended and offboarding tenants too), as `clinic_maintenance`, one transaction per tenant. Exit 0:
+   every entry replayed, or its person was never in this copy. Exit 1: a tenant or an entry failed; the log
+   names the tenant, the job id and the error code (`erasure_replay_failed`, `erasure_replay_entry_failed`),
+   never the person. Exit 78: a setting is missing. Codes that stop the restore:
+
+   | Code | Meaning | What to do |
+   |---|---|---|
+   | `tenant_not_in_copy` | the log has entries for a tenant the restored catalog does not hold | Check the copy is the right one; a tenant whose offboarding finished needs its replay entries removed with its data |
+   | `hash_key_missing` | nobody matched, and the copy lacks the blind-index key version the entry was hashed with | Restore the tenant's `tenant_data_keys` rows of that version (a backup older than a key rotation), then run again |
+   | `hash_key_unknown` | nobody matched a version 1 entry, which does not name its key | Check by hand that the person is not in the copy, with the DPO |
+   | `entry_unreadable` | the entry (named by its job id) is not JSON of version 1 or 2 | The audit entry `erasure.completed` of that request holds the same hashes and key version: rewrite the entry from it with the DPO, then run again |
 4. Check the log line `erasure_replayed` per tenant: `entries` read, `matched` subjects (every erased person
-   still has a pseudonymised row, so `matched` equals `entries` unless the backup predates the person) and
-   `rows` changed. Fix any failure and run it again before the database goes back into service.
+   still has a pseudonymised row, so `matched` equals `entries` unless the backup predates the person),
+   `absent` (matched nobody under the key that hashed them: the person was never in this copy) and `rows`
+   changed. Fix any failure and run it again before the database goes back into service.
 5. A restore taken before an approval brings back the request as undecided: the replay still erases the
    person, so tell the DPO, who closes the request from the certificate.
 

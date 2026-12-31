@@ -94,3 +94,7 @@ class ListableObjectStore(ObjectStore, Protocol):
     async def listed(self, tenant_id: UUID, context: str) -> list[ObjectKey]:
         """Every object stored under `<tenant id>/<context>/`, in key order; none when there is nothing."""
         ...
+
+    async def tenants(self, context: str) -> list[UUID]:
+        """Every tenant with at least one object under `<tenant id>/<context>/`, in id order."""
+        ...

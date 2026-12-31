@@ -7,6 +7,7 @@ finished job wrote. The replay must leave the person erased and everyone else un
 """
 
 import hashlib
+import json
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -75,6 +76,7 @@ async def test_ac5_the_certificate_lists_every_store_carries_its_hash_and_names_
     entry = await stores.objects.get(ObjectKey(current_tenant().tenant_id, REPLAY, job_id), max_bytes=4096)
     assert str(person_id).encode() not in entry
     assert str(holder_id).encode() not in entry
+    assert json.loads(entry)["hash_key_version"] == 1  # the copy must hold this key to match the hashes
 
     async with UnitOfWork(maintenance, current_tenant()) as uow:  # a repeated delivery issues nothing more
         await erasure.advance(_approved(request_id, job_id), uow)
@@ -151,3 +153,48 @@ async def test_ac4_a_restored_copy_from_before_the_erasure_is_erased_again_by_th
             uow, crypto, log, steps, state_schema=settings.db_test_agent_state_schema, now=datetime.now(UTC)
         )
     assert (again.entries, again.matched, again.failed) == (1, 1, {})
+
+
+async def test_ac4_an_entry_the_copy_cannot_check_fails_the_replay_and_one_for_a_newer_person_does_not(
+    settings: Settings, session_factory: Factory, maintenance: DbRouter, tmp_path: Path
+) -> None:
+    """Security review: an entry matches nobody either because the person was never in the copy, or because
+    the copy lacks the key that hashed them; only the first is safe to pass."""
+    log = LocalObjectStore(tmp_path)
+    tenant_id = current_tenant().tenant_id
+    approver = uuid.uuid7()
+
+    def entry(schema: int, version: int | None) -> bytes:
+        doc: dict[str, object] = {
+            "schema_version": schema,
+            "kind": "subject",
+            "erasure_job_id": str(uuid.uuid7()),
+            "approved_by": str(approver),
+            "subject_hash": {"subject": secrets.token_hex(32)},
+        }
+        if version is not None:
+            doc["hash_key_version"] = version
+        return json.dumps(doc).encode()
+
+    jobs = {name: uuid.uuid7() for name in ("newer", "rotated", "old_format", "broken")}
+    await log.put(ObjectKey(tenant_id, REPLAY, jobs["newer"]), entry(2, 1))
+    await log.put(ObjectKey(tenant_id, REPLAY, jobs["rotated"]), entry(2, 9))
+    await log.put(ObjectKey(tenant_id, REPLAY, jobs["old_format"]), entry(1, None))
+    await log.put(ObjectKey(tenant_id, REPLAY, jobs["broken"]), b"{not json")
+    crypto = Crypto(FakeKeyStore(), LocalKeyWrapper(secrets.token_bytes(32)))
+
+    async with UnitOfWork(maintenance, current_tenant()) as uow:
+        done = await replay(
+            uow,
+            crypto,
+            log,
+            runners(settings.db_test_agent_state_schema, log),
+            state_schema=settings.db_test_agent_state_schema,
+            now=datetime.now(UTC),
+        )
+
+    assert (done.entries, done.matched, done.absent, done.rows) == (4, 0, 1, 0)
+    assert sorted(done.failed.values()) == ["entry_unreadable", "hash_key_missing", "hash_key_unknown"]
+    assert done.failed[str(jobs["broken"])] == "entry_unreadable"  # the object's name is the job id
+    assert await log.tenants(REPLAY) == [tenant_id]  # the entrypoint replays every tenant with entries
+    assert await log.tenants(CERTIFICATES) == []

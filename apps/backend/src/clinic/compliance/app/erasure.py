@@ -352,7 +352,11 @@ class Erasure:
                 COMPLETED,
                 "rights_requests",
                 str(row.id),
-                args={**hashed, "steps": {name: steps[name].status for name in STEPS}},
+                args={
+                    **hashed.values,
+                    "hash_key_version": hashed.key_version,
+                    "steps": {name: steps[name].status for name in STEPS},
+                },
             ),
         )
         log.info("erasure_steps_done", steps=len(steps))

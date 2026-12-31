@@ -353,6 +353,7 @@ async def test_ac3_the_chat_steps_keep_what_a_hold_now_covers_and_stop_for_a_hel
         "checkpoints": (Checkpoints(settings.db_test_agent_state_schema), {"threads": threads}),
         "eval_cases": (eval_cases, {"cases": [str(each) for each in cases]}),
         "transcripts": (transcripts, {"calls": [], "summaries": [str(shared), str(own)]}),
+        "vectors": (vectors, {}),
     }
 
     async def run(name: str) -> StepDone:
@@ -411,10 +412,14 @@ async def test_ac2_the_knowledge_search_uses_every_sealed_number_and_fails_close
             {"id": holder_id, "ct": wa_id.ciphertext, "v": wa_id.key_version, "b": _bidx(f"wa{phone}")},
         )
 
+        national = phone[-10:]
         gaps = {}
         for name, question in (
-            ("theirs", f"call me on {phone[-10:]} about fees"),
-            ("other", "parking fees?"),
+            ("theirs", f"call me on {national} about fees"),
+            ("spaced", f"my no. is +91 {national[:5]} {national[5:]}"),
+            ("dashed", f"ring ({national[:5]})-{national[5:]} pls"),
+            ("devanagari", "फ़ोन " + national.translate(str.maketrans("0123456789", "०१२३४५६७८९"))),
+            ("other", "parking fees? token 12, room 4"),
         ):
             gaps[name] = await conn.scalar(
                 text(
@@ -428,16 +433,19 @@ async def test_ac2_the_knowledge_search_uses_every_sealed_number_and_fails_close
         async with UnitOfWork(maintenance, current_tenant()) as uow:
             return await vectors(StepRun(uow.session, _job(), Subject(person_id, holder_id), {}, now, keys))
 
-    # The sealed person's number and WhatsApp id, each as E.164, international digits and national digits.
-    found = {"searched": "phone_numbers", "forms": 3, "hits": 0}
-    assert (await search()).evidence == {**found, "texts_cleared": 1}  # the number redaction missed
+    # The sealed person's number and WhatsApp id are one national number, matched in every written form.
+    found = {"searched": "phone_numbers", "forms": 1, "hits": 0}
+    assert (await search()).evidence == {**found, "texts_cleared": 4}  # the numbers redaction missed
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         rows = await conn.execute(
-            text("select id, question_redacted from knowledge_gaps where id in (:a, :b)"),
-            {"a": gaps["theirs"], "b": gaps["other"]},
+            text("select id, question_redacted from knowledge_gaps where id = any(:ids)"),
+            {"ids": list(gaps.values())},
         )
         texts = {row.id: row.question_redacted for row in rows}
-    assert texts == {gaps["theirs"]: "[removed]", gaps["other"]: "parking fees?"}
+    assert texts == {
+        **{gaps[name]: "[removed]" for name in ("theirs", "spaced", "dashed", "devanagari")},
+        gaps["other"]: "parking fees? token 12, room 4",
+    }
     assert (await search()).evidence == {**found, "texts_cleared": 0}
 
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:

@@ -58,6 +58,9 @@ class LocalObjectStore:
     async def listed(self, tenant_id: UUID, context: str) -> list[ObjectKey]:
         return await asyncio.to_thread(self.names, tenant_id, context)
 
+    async def tenants(self, context: str) -> list[UUID]:
+        return await asyncio.to_thread(self.holders, context)
+
     def path(self, key: ObjectKey) -> Path:
         path = self._root / str(key.tenant_id) / key.context / str(key.object_id)
         # The key cannot climb out; a link planted inside the directory could lead elsewhere.
@@ -105,6 +108,19 @@ class LocalObjectStore:
             except ValueError:
                 continue  # not an object: a partial write or a stray file
         return keys
+
+    def holders(self, context: str) -> list[UUID]:
+        with self._lock:
+            names = sorted(each.name for each in self._root.iterdir() if each.is_dir())
+        found = []
+        for name in names:
+            try:
+                tenant_id = UUID(name)
+            except ValueError:
+                continue  # not a tenant's directory
+            if str(tenant_id) == name and tenant_id.int != 0 and self.names(tenant_id, context):
+                found.append(tenant_id)
+        return found
 
     def read(self, key: ObjectKey, max_bytes: int) -> bytes:
         if key.context == QUARANTINE:

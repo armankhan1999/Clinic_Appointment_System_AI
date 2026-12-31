@@ -17,7 +17,9 @@ StepFailedError with a code and ids or counts only. Every runner is idempotent: 
   account's phone and WhatsApp id. A sealed number that does not open fails the step, so the search never
   runs short; a hit fails it with the chunk ids, for the DPO to retract the document version (E02-S07-AC2).
   Knowledge gaps and routed questions whose redacted text still holds one of those numbers get "[removed]"
-  in its place (data LLD 5.3, `knowledge_questions`: K, or P).
+  in its place (data LLD 5.3, `knowledge_questions`: K, or P), checked again afterwards. Texts are compared
+  by their digits only, with the digits of Indian scripts folded to 0-9, so "+91 98765 43210", "98765-43210"
+  and a number in Devanagari digits all match the national number. The step takes the hold lock first.
   Names are not searched: a patient's name often matches a doctor's in the hospital's own documents.
 - recordings: each listed call's recording erased from the object store, every version and copy, then
   checked gone and its key cleared (E02-S07-AC5).
@@ -84,6 +86,25 @@ from clinic.shared.tenancy import current_tenant
 
 LIVE_CONNECTORS: Final = ("testing", "active", "paused", "error")
 REMOVED_TEXT: Final = "[removed]"  # data LLD 5.3, knowledge_questions
+# The decimal digits of Arabic-Indic, Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada,
+# Malayalam and full-width text: each block holds 0-9 in order from its zero.
+_DIGIT_ZEROS: Final = (
+    0x0660,
+    0x06F0,
+    0x0966,
+    0x09E6,
+    0x0A66,
+    0x0AE6,
+    0x0B66,
+    0x0BE6,
+    0x0C66,
+    0x0CE6,
+    0x0D66,
+    0xFF10,
+)
+FOLD_FROM: Final = "".join(chr(zero + n) for zero in _DIGIT_ZEROS for n in range(10))
+FOLD_TO: Final = "0123456789" * len(_DIGIT_ZEROS)
+MIN_DIGITS: Final = 7  # shorter digit runs are too common in ordinary text to stand for a person
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,19 +222,22 @@ async def eval_cases(run: StepRun) -> StepDone:
 
 
 async def vectors(run: StepRun) -> StepDone:
-    numbers = await _phone_forms(run)
+    await _not_held(run)
+    numbers = _digit_forms(await _phone_numbers(run))
     if not numbers:
         return StepDone("done", 0, {"searched": "no_phone_on_record", "hits": 0})
+
+    def naming(column: Any) -> ColumnElement[bool]:
+        return or_(*(_digits_of(column).contains(each, autoescape=True) for each in numbers))
+
     hits = list(
         await run.session.scalars(
-            select(KnowledgeChunk.id).where(
-                KnowledgeChunk.is_active, or_(*(KnowledgeChunk.content.contains(each) for each in numbers))
-            )
+            select(KnowledgeChunk.id).where(KnowledgeChunk.is_active, naming(KnowledgeChunk.content))
         )
     )
     if hits:
         raise StepFailedError("subject_in_knowledge", {"chunks": [str(each) for each in hits]})
-    cleared = await _clear_knowledge_text(run, numbers)
+    cleared = await _clear_knowledge_text(run, naming)
     return StepDone(
         "done",
         cleared,
@@ -221,28 +245,46 @@ async def vectors(run: StepRun) -> StepDone:
     )
 
 
-async def _clear_knowledge_text(run: StepRun, numbers: list[str]) -> int:
+def _digits_of(column: Any) -> ColumnElement[str]:
+    """The text's digits only, each script's digits folded to 0-9: spaces, dashes and brackets go."""
+    return func.regexp_replace(func.translate(column, FOLD_FROM, FOLD_TO), "[^0-9]", "", "g", type_=Text())
+
+
+def _digit_forms(numbers: list[str]) -> list[str]:
+    """The digits each number is searched by: its national number, which every written form of it holds;
+    all its digits when it does not parse. Runs under MIN_DIGITS are left out."""
+    forms = []
+    for number in numbers:
+        try:
+            forms.append(str(phonenumbers.parse(number, None).national_number))
+        except phonenumbers.NumberParseException:
+            forms.append("".join(each for each in number if each.isascii() and each.isdigit()))
+    return [each for each in dict.fromkeys(forms) if len(each) >= MIN_DIGITS]
+
+
+async def _clear_knowledge_text(run: StepRun, naming: Callable[[Any], ColumnElement[bool]]) -> int:
     """Unanswered questions and their routed copies are redacted before they are stored and link to no person;
-    a number of the subject's that redaction missed is replaced, with the rest of that text (data LLD 5.3)."""
-
-    def naming(column: Any) -> ColumnElement[bool]:
-        return or_(*(column.contains(each, autoescape=True) for each in numbers))
-
-    statements = (
-        update(KnowledgeGap)
-        .where(naming(KnowledgeGap.question_redacted))
-        .values(question_redacted=REMOVED_TEXT),
-        update(KnowledgeQuestion)
-        .where(naming(KnowledgeQuestion.question_redacted))
-        .values(question_redacted=REMOVED_TEXT),
-        update(KnowledgeQuestion)
-        .where(naming(KnowledgeQuestion.answer_redacted))
-        .values(answer_redacted=REMOVED_TEXT),
+    a number of the subject's that redaction missed is replaced, with the rest of that text (data LLD 5.3).
+    Fails if any text still names one afterwards."""
+    columns = (
+        KnowledgeGap.question_redacted,
+        KnowledgeQuestion.question_redacted,
+        KnowledgeQuestion.answer_redacted,
     )
     cleared = 0
-    for statement in statements:
-        result: Any = await run.session.execute(statement)
+    for column in columns:
+        result: Any = await run.session.execute(
+            update(column.class_).where(naming(column)).values({column.key: REMOVED_TEXT})
+        )
         cleared += int(result.rowcount)
+    left = 0
+    for column in columns:
+        left += (
+            await run.session.scalar(select(func.count()).select_from(column.class_).where(naming(column)))
+            or 0
+        )
+    if left:
+        raise StepFailedError("subject_in_knowledge_text", {"left": left})
     return cleared
 
 
@@ -390,10 +432,16 @@ class Database:
 
 async def _reachable(run: StepRun) -> tuple[HeldParties, Reach]:
     """The holds and what the subject still reaches, under the hold lock until the step's transaction ends."""
+    held = await _not_held(run)
+    return held, await reach(run.session, run.subject, held)
+
+
+async def _not_held(run: StepRun) -> HeldParties:
+    """The holds, under the hold lock until the step's transaction ends; fails if one covers the subject."""
     held = await lock_holds(run.session)
     if held_by := held.covering(run.subject):  # a hold placed since this delivery checked
         raise StepFailedError("held", {"held_by": [str(each) for each in held_by]})
-    return held, await reach(run.session, run.subject, held)
+    return held
 
 
 async def _erase_objects(objects: ErasableObjectStore, texts: list[str]) -> None:
@@ -420,9 +468,9 @@ def _kept(**counts: int) -> dict[str, int]:
     return {name: count for name, count in counts.items() if count}
 
 
-async def _phone_forms(run: StepRun) -> list[str]:
-    """The subject's numbers, each as stored, as E.164 and as national digits, read before the database step
-    clears them. Raises StepFailedError when a sealed number does not open."""
+async def _phone_numbers(run: StepRun) -> list[str]:
+    """The subject's numbers as stored, read before the database step clears them. Raises StepFailedError
+    when a sealed number does not open."""
     session, subject, numbers = run.session, run.subject, []
     if subject.patient_id is not None:
         person = (
@@ -447,14 +495,7 @@ async def _phone_forms(run: StepRun) -> list[str]:
         if holder is not None and holder.whatsapp_wa_id_ct is not None:
             wa_id = _open(run.keys, HOLDER_WA_ID, subject.account_holder_id, holder.whatsapp_wa_id_ct)
             numbers.append(f"+{wa_id}")
-    forms: list[str] = []
-    for number in numbers:
-        forms.extend((number, number.removeprefix("+")))
-        try:
-            forms.append(str(phonenumbers.parse(number, None).national_number))
-        except phonenumbers.NumberParseException:
-            continue
-    return list(dict.fromkeys(forms))
+    return numbers
 
 
 def _open(keys: TenantKeys, field: Field, row_id: UUID, sealed: bytes) -> str:

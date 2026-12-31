@@ -144,6 +144,11 @@ class TenantKeys:
         version = self._ring.active["blind_index"]
         return BlindIndex(blind_index(self._ring.use("blind_index", version), domain, value), version)
 
+    @property
+    def blind_index_versions(self) -> frozenset[int]:
+        """The blind-index key versions this tenant still holds, active or decrypt-only."""
+        return frozenset(v for p, v in self._ring.plaintext if p == "blind_index")
+
     def blind_index_candidates(self, domain: BlindIndexDomain, value: str) -> tuple[bytes, ...]:
         """The index under every live key version, newest first: during a rotation a lookup or a uniqueness
         check also matches rows not yet rewritten (data LLD 5.6)."""

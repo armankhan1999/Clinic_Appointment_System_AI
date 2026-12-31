@@ -261,6 +261,14 @@ async def reach(session: AsyncSession, subject: Subject, held: HeldParties | Non
     return Reach(conversations, tuple(calls), tuple(runs))
 
 
+def _unlinked_scans(scope: _Scope) -> Select[UUID]:
+    """Scan tokens on the subject's ABDM exchanges that no profile has claimed: the scan's shared profile."""
+    return select(ScanShareToken.id).where(
+        ScanShareToken.patient_id.is_(None),
+        ScanShareToken.abdm_transaction_id.in_(select(AbdmTransaction.id).where(scope.rows(AbdmTransaction))),
+    )
+
+
 async def erase_rows(
     session: AsyncSession, erasure_job_id: UUID, subject: Subject, actor_id: UUID, now: datetime
 ) -> RowsErased:
@@ -316,14 +324,22 @@ async def erase_rows(
         await run("scan_share_tokens", delete(ScanShareToken).where(ScanShareToken.patient_id == p))
     if h is not None:
         await run("patient_sessions", delete(PatientSession).where(PatientSession.account_holder_id == h))
-    # ABDM exchanges go, apart from those an identity check (evidence) points at: those lose the gateway's
-    # reference, which ABDM could trace back to the person, and keep only ids, outcome and timing.
+    # ABDM exchanges go, apart from those an identity check (evidence) or another patient's scan token points
+    # at: those lose the gateway's reference, which ABDM could trace back to the person, and keep only ids,
+    # outcome and timing. A scan no profile has claimed yet holds the subject's shared profile: it goes first.
+    await run(
+        "scan_share_tokens", delete(ScanShareToken).where(ScanShareToken.id.in_(_unlinked_scans(scope)))
+    )
     evidence = select(IdentityVerification.abdm_transaction_id).where(
         IdentityVerification.abdm_transaction_id.is_not(None)
     )
     await run(
         "abdm_transactions",
-        delete(AbdmTransaction).where(scope.rows(AbdmTransaction), AbdmTransaction.id.not_in(evidence)),
+        delete(AbdmTransaction).where(
+            scope.rows(AbdmTransaction),
+            AbdmTransaction.id.not_in(evidence),
+            AbdmTransaction.id.not_in(select(ScanShareToken.abdm_transaction_id)),
+        ),
     )
     await run(
         "abdm_transactions",
@@ -543,6 +559,12 @@ async def identifiers_left(
         "abdm_transactions": select(AbdmTransaction.id).where(
             scope.rows(AbdmTransaction), AbdmTransaction.gateway_txn_id.is_not(None)
         ),
+        "scan_share_tokens": select(ScanShareToken.id).where(
+            or_(
+                ScanShareToken.patient_id == p if p is not None else false(),
+                ScanShareToken.id.in_(_unlinked_scans(scope)),
+            )
+        ),
         "waitlist_entries": select(WaitlistEntry.id).where(scope.rows(WaitlistEntry)),
         "messages": select(Message.id).where(Message.conversation_id.in_(conversations)),
         "reply_drafts": select(ReplyDraft.id).where(ReplyDraft.conversation_id.in_(conversations)),
@@ -607,7 +629,6 @@ async def identifiers_left(
             "patient_change_requests": select(PatientChangeRequest.id).where(
                 PatientChangeRequest.patient_id == p
             ),
-            "scan_share_tokens": select(ScanShareToken.id).where(ScanShareToken.patient_id == p),
             "appointments": select(Appointment.id).where(
                 Appointment.patient_id == p, Appointment.cancel_reason.is_not(None), *booker_free
             ),

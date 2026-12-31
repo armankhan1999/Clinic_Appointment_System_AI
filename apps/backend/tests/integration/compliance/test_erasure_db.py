@@ -346,23 +346,68 @@ async def test_ac1_the_persons_own_copies_keep_no_identity(
 async def test_ac1_abdm_exchanges_go_unless_an_identity_check_points_at_them(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
 ) -> None:
-    """The exchange an identity check (evidence) points at stays, without the gateway's reference."""
+    """An exchange an identity check (evidence) or another patient's scan token points at stays, without the
+    gateway's reference; an unclaimed scan of the subject's goes first (security review)."""
     async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
         staff = await _staff(conn, TENANT_1_ID)
         seeded = await _seed(conn, TENANT_1_ID, "+919800500009", staff)
+        scans = await _scans(conn, TENANT_1_ID, seeded["person"], seeded["holder"])
     subject = Subject(seeded["person"], seeded["holder"])
 
     erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
 
-    assert erased.counts["abdm_transactions"] == 2  # one deleted, one cleared
+    assert erased.counts["abdm_transactions"] == 4  # two deleted, two cleared
+    assert erased.counts["scan_share_tokens"] == 1  # the unclaimed scan; another patient's token stays
     async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
         rows = await conn.execute(
-            text("select id, gateway_txn_id from abdm_transactions where id in (:a, :b)"),
-            {"a": seeded["checked"], "b": seeded["lookup"]},
+            text("select id, gateway_txn_id from abdm_transactions where id = any(:ids)"),
+            {"ids": [seeded["checked"], seeded["lookup"], scans["scanned"], scans["shared"]]},
         )
         left = {row.id: row.gateway_txn_id for row in rows}
-    assert left == {seeded["checked"]: None}
+        tokens = set(await conn.scalars(text("select abdm_transaction_id from scan_share_tokens")))
+    assert left == {seeded["checked"]: None, scans["shared"]: None}
+    assert tokens == {scans["shared"]}
     assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+
+
+async def _scans(
+    conn: AsyncConnection, tenant: uuid.UUID, person: uuid.UUID, holder: uuid.UUID
+) -> dict[str, uuid.UUID]:
+    """Two of the subject's ABDM exchanges from a counter scan: one no profile has claimed yet, and one
+    another patient's token was linked to."""
+    other, _ = await _person(conn, tenant, "+919800500019")
+    counter = await conn.scalar(
+        text(
+            "insert into abdm_counters (tenant_id, branch_id, code, name) values (:t, :b, 'OPD9', 'OPD 9') "
+            "returning id"
+        ),
+        {"t": tenant, "b": TENANT_1_MAIN_BRANCH_ID},
+    )
+    scans = {"scanned": uuid.uuid7(), "shared": uuid.uuid7()}
+    for name, exchange in scans.items():
+        await conn.execute(
+            text(
+                "insert into abdm_transactions (tenant_id, id, kind, patient_id, account_holder_id, "
+                "request_id, gateway_txn_id, status) values (:t, :id, 'abha_verify_otp', :p, :h, :r, :g, "
+                "'succeeded')"
+            ),
+            {"t": tenant, "id": exchange, "p": person, "h": holder, "r": uuid.uuid7(), "g": f"gw-{name}"},
+        )
+        await conn.execute(
+            text(
+                "insert into scan_share_tokens (tenant_id, abdm_counter_id, abdm_transaction_id, patient_id, "
+                "token_label, expires_at, profile_ct, enc_key_version) values (:t, :c, :x, :p, :label, "
+                "now() + interval '1 hour', '\\x01', 1)"
+            ),
+            {
+                "t": tenant,
+                "c": counter,
+                "x": exchange,
+                "p": other if name == "shared" else None,
+                "label": f"A-{name[:3]}",
+            },
+        )
+    return scans
 
 
 async def test_ac3_a_held_subject_is_left_untouched(
@@ -611,7 +656,7 @@ async def test_ac1_ac6_an_approved_erasure_runs_every_store_then_the_database_an
         str(request_id),
         None,
     )
-    assert set(entry.args) == {"subject", "account", "steps"}
+    assert set(entry.args) == {"subject", "account", "hash_key_version", "steps"}
     written = json.dumps(dict(entry.args))
     assert all(len(str(entry.args[name])) == 64 for name in ("subject", "account"))
     assert str(person_id) not in written

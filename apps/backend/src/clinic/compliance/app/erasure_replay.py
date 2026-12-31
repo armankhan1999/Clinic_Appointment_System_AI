@@ -11,6 +11,12 @@ row still names is erased again, which does nothing when it is already gone.
 An erased person keeps a pseudonymised row, so every entry matches and is replayed; the runners change
 nothing more for a person already erased. Each entry runs in a savepoint: one that fails (a hold now covers
 the person, a store does not answer) is reported by job id and error code, and the others go on.
+
+An entry that matches nobody is `absent` (the copy is older than the person) only when the copy holds the
+blind-index key version the entry was hashed with. Without that key nothing could match, so the entry fails
+(`hash_key_missing`), as does a version 1 entry, which does not name its key (`hash_key_unknown`), and an
+entry that cannot be read (`entry_unreadable`): the restore stops instead of serving a copy that may still
+hold the person.
 """
 
 import json
@@ -34,7 +40,7 @@ from clinic.db.models import Patient
 from clinic.patients.infra.models import AccountHolder
 from clinic.shared.crypto import Crypto, TenantKeys
 from clinic.shared.db.unit_of_work import UnitOfWork
-from clinic.shared.object_store import ListableObjectStore
+from clinic.shared.object_store import ListableObjectStore, ObjectTooLargeError
 
 log = structlog.get_logger(__name__)
 
@@ -57,20 +63,26 @@ class ReplayEntry:
     erasure_job_id: UUID
     approved_by: UUID
     hashes: Mapping[str, str]
+    key_version: int | None  # None in a version 1 entry
 
     @classmethod
     def parse(cls, data: bytes) -> ReplayEntry:
         doc: dict[str, Any] = json.loads(data)
-        if doc.get("schema_version") != 1 or doc.get("kind") != "subject":
-            raise ValueError("not a subject entry of the replay log's version 1")
+        schema = doc.get("schema_version")
+        if schema not in {1, 2} or doc.get("kind") != "subject":
+            raise ValueError("not a subject entry of the replay log's version 1 or 2")
         hashes = {name: str(value) for name, value in dict(doc["subject_hash"]).items()}
-        return cls(UUID(doc["erasure_job_id"]), UUID(doc["approved_by"]), hashes)
+        version = doc["hash_key_version"] if schema == 2 else None
+        if version is not None and (type(version) is not int or version < 1):
+            raise ValueError("hash_key_version is not a key version")
+        return cls(UUID(doc["erasure_job_id"]), UUID(doc["approved_by"]), hashes, version)
 
 
 @dataclass
 class Replayed:
     entries: int = 0
     matched: int = 0
+    absent: int = 0  # matched nobody under the key that hashed them: the person was never in this copy
     rows: int = 0
     failed: dict[str, str] = field(default_factory=dict)  # erasure job id: error code
 
@@ -86,11 +98,14 @@ async def replay(
 ) -> Replayed:
     """The tenant of `uow`, in its transaction."""
     session, tenant_id = uow.session, uow.context.tenant_id
-    entries = [
-        ReplayEntry.parse(await replay_log.get(key, max_bytes=ENTRY_MAX_BYTES))
-        for key in await replay_log.listed(tenant_id, REPLAY)
-    ]
-    done = Replayed(entries=len(entries))
+    listed = await replay_log.listed(tenant_id, REPLAY)
+    done = Replayed(entries=len(listed))
+    entries: list[ReplayEntry] = []
+    for key in listed:
+        try:
+            entries.append(ReplayEntry.parse(await replay_log.get(key, max_bytes=ENTRY_MAX_BYTES)))
+        except ValueError, KeyError, TypeError, ObjectTooLargeError:
+            done.failed[str(key.object_id)] = "entry_unreadable"
     if not entries:
         return done
     keys = await crypto.keys(uow.context)
@@ -98,11 +113,17 @@ async def replay(
     patients = await _matches(session, keys, Patient.id, wanted)
     holders = await _matches(session, keys, AccountHolder.id, wanted)
     for entry in entries:
-        subject = Subject(
-            patients.get(entry.hashes.get("subject", "")), holders.get(entry.hashes.get("account", ""))
-        )
-        if subject.patient_id is None and subject.account_holder_id is None:
-            continue  # the person was never in this copy
+        patient_id = patients.get(entry.hashes.get("subject", ""))
+        holder_id = holders.get(entry.hashes.get("account", ""))
+        if patient_id is None and holder_id is None:
+            if entry.key_version is None:
+                done.failed[str(entry.erasure_job_id)] = "hash_key_unknown"
+            elif entry.key_version not in keys.blind_index_versions:
+                done.failed[str(entry.erasure_job_id)] = "hash_key_missing"
+            else:
+                done.absent += 1
+            continue
+        subject = Subject(patient_id, holder_id)
         done.matched += 1
         job = await session.get(ErasureJob, entry.erasure_job_id) or ErasureJob(
             id=entry.erasure_job_id, approved_by=entry.approved_by
@@ -118,6 +139,7 @@ async def replay(
         "erasure_replayed",
         entries=done.entries,
         matched=done.matched,
+        absent=done.absent,
         rows=done.rows,
         failed=len(done.failed),
     )

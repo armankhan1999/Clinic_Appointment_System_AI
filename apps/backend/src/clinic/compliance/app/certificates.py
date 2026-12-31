@@ -6,9 +6,10 @@
   finished and what it checked; what was kept, and why; and the stores the job does not edit, including
   backups, which age out within 35 days. It holds no erased value: the person appears only as the subject's
   hash. Its SHA-256 goes to `erasure_jobs.certificate_sha256`;
-- the replay entry under `<tenant>/erasure-replay/<job id>`: the job, the approving DPO, the completion time
-  and the subject's hashes, no personal data. Every restore runs `erasure_replay.replay` against these before
-  the database is used, because a backup taken before the erasure still holds the person (AC4);
+- the replay entry under `<tenant>/erasure-replay/<job id>`: the job, the approving DPO, the completion time,
+  the subject's hashes and the version of the blind-index key that made them, no personal data. Every
+  restore runs `erasure_replay.replay` against these before the database is used, because a backup taken
+  before the erasure still holds the person (AC4);
 - the job becomes `completed` and the request `completed`.
 
 Both objects are written before the rows, under keys named by the job: a transaction that rolls back after
@@ -22,6 +23,7 @@ so there is no address left to send it to; the DPO hands it over from the reques
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import uuid7
@@ -43,7 +45,7 @@ log = structlog.get_logger(__name__)
 
 CERTIFICATES: Final = "erasure-certificates"
 REPLAY: Final = "erasure-replay"
-REPLAY_VERSION: Final = 1
+REPLAY_VERSION: Final = 2  # 2 adds hash_key_version
 CONTENT_TYPE: Final = "application/pdf"
 DEADLINE: Final = timedelta(days=30)  # NFR-PRIV-5
 BACKUPS_KEPT_DAYS: Final = 35  # HLD 8.6
@@ -90,13 +92,23 @@ STATEMENTS: Final = (
 )
 
 
-def subject_hashes(keys: TenantKeys, subject: Subject) -> dict[str, str]:
+@dataclass(frozen=True, slots=True)
+class SubjectHashes:
+    values: Mapping[str, str]  # "subject" (the patient) and "account" (the holder), whichever the subject has
+    key_version: int  # the blind-index key that made them: a restored copy without it cannot match them
+
+
+def subject_hashes(keys: TenantKeys, subject: Subject) -> SubjectHashes:
     """The subject's ids under the tenant's blind-index key: the audit row's and the replay entry's hash."""
-    return {
-        name: keys.blind_index(HASH_DOMAIN, str(value)).value.hex()
+    indexes = {
+        name: keys.blind_index(HASH_DOMAIN, str(value))
         for name, value in (("subject", subject.patient_id), ("account", subject.account_holder_id))
         if value is not None
     }
+    if not indexes:
+        raise ValueError("an erasure subject has a patient or an account")
+    (version,) = {index.key_version for index in indexes.values()}
+    return SubjectHashes({name: index.value.hex() for name, index in indexes.items()}, version)
 
 
 async def issue(
@@ -104,7 +116,7 @@ async def issue(
     job: ErasureJob,
     row: RightsRequest,
     steps: Mapping[str, ErasureStep],
-    hashes: Mapping[str, str],
+    hashes: SubjectHashes,
     *,
     objects: ObjectStore,
     replay_log: ListableObjectStore,
@@ -117,7 +129,7 @@ async def issue(
     content = CertificateContent(
         hospital_name=organisation.legal_name if organisation is not None else "Hospital",
         reference=row.reference,
-        subject_hash=hashes.get("subject") or hashes["account"],
+        subject_hash=hashes.values.get("subject") or hashes.values["account"],
         approved_at=approved_at.astimezone(zone),
         deadline=(approved_at + DEADLINE).astimezone(zone),
         issued_at=now.astimezone(zone),
@@ -151,7 +163,7 @@ async def issue(
     return document
 
 
-def replay_entry(job: ErasureJob, hashes: Mapping[str, str], now: datetime) -> bytes:
+def replay_entry(job: ErasureJob, hashes: SubjectHashes, now: datetime) -> bytes:
     entry = {
         "schema_version": REPLAY_VERSION,
         "kind": "subject",
@@ -159,7 +171,8 @@ def replay_entry(job: ErasureJob, hashes: Mapping[str, str], now: datetime) -> b
         "erasure_job_id": str(job.id),
         "approved_by": str(job.approved_by),
         "completed_at": now.isoformat(),
-        "subject_hash": dict(hashes),
+        "subject_hash": dict(hashes.values),
+        "hash_key_version": hashes.key_version,
     }
     return json.dumps(entry, sort_keys=True).encode()
 
