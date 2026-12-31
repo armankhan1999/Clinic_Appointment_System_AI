@@ -64,8 +64,10 @@ from clinic.estimates.infra.models import InsuranceCase
 from clinic.identity.infra.models import OtpChallenge, PatientSession
 from clinic.knowledge.infra.models import AnswerFeedback
 from clinic.patients.infra.models import (
+    AbdmTransaction,
     AccountHolder,
     FamilyLink,
+    IdentityVerification,
     MergeCandidate,
     MergeDecision,
     PatientChangeRequest,
@@ -314,6 +316,21 @@ async def erase_rows(
         await run("scan_share_tokens", delete(ScanShareToken).where(ScanShareToken.patient_id == p))
     if h is not None:
         await run("patient_sessions", delete(PatientSession).where(PatientSession.account_holder_id == h))
+    # ABDM exchanges go, apart from those an identity check (evidence) points at: those lose the gateway's
+    # reference, which ABDM could trace back to the person, and keep only ids, outcome and timing.
+    evidence = select(IdentityVerification.abdm_transaction_id).where(
+        IdentityVerification.abdm_transaction_id.is_not(None)
+    )
+    await run(
+        "abdm_transactions",
+        delete(AbdmTransaction).where(scope.rows(AbdmTransaction), AbdmTransaction.id.not_in(evidence)),
+    )
+    await run(
+        "abdm_transactions",
+        update(AbdmTransaction)
+        .where(scope.rows(AbdmTransaction), AbdmTransaction.gateway_txn_id.is_not(None))
+        .values(gateway_txn_id=None),
+    )
     await run(
         "otp_challenges",
         delete(OtpChallenge).where(
@@ -523,6 +540,9 @@ async def identifiers_left(
             scope.pair(ProfileClaim.patient_id, ProfileClaim.claimant_id)
         ),
         "family_links": select(FamilyLink.id).where(scope.rows(FamilyLink)),
+        "abdm_transactions": select(AbdmTransaction.id).where(
+            scope.rows(AbdmTransaction), AbdmTransaction.gateway_txn_id.is_not(None)
+        ),
         "waitlist_entries": select(WaitlistEntry.id).where(scope.rows(WaitlistEntry)),
         "messages": select(Message.id).where(Message.conversation_id.in_(conversations)),
         "reply_drafts": select(ReplyDraft.id).where(ReplyDraft.conversation_id.in_(conversations)),
@@ -663,6 +683,9 @@ async def _kept_for_holds(session: AsyncSession, scope: _Scope) -> dict[str, int
         "enquiries": select(Enquiry.id).where(scope.kept(Enquiry.patient_id, Enquiry.account_holder_id)),
         "profile_claims": select(ProfileClaim.id).where(
             scope.kept(ProfileClaim.patient_id, ProfileClaim.claimant_id)
+        ),
+        "abdm_transactions": select(AbdmTransaction.id).where(
+            scope.kept(AbdmTransaction.patient_id, AbdmTransaction.account_holder_id)
         ),
     }
     if (patient_id := scope.subject.patient_id) is not None and scope.held.holders:

@@ -411,12 +411,34 @@ async def test_ac2_the_knowledge_search_uses_every_sealed_number_and_fails_close
             {"id": holder_id, "ct": wa_id.ciphertext, "v": wa_id.key_version, "b": _bidx(f"wa{phone}")},
         )
 
+        gaps = {}
+        for name, question in (
+            ("theirs", f"call me on {phone[-10:]} about fees"),
+            ("other", "parking fees?"),
+        ):
+            gaps[name] = await conn.scalar(
+                text(
+                    "insert into knowledge_gaps (tenant_id, question_redacted, locale, channel) "
+                    "values (:t, :q, 'en', 'whatsapp') returning id"
+                ),
+                {"t": tenant, "q": question},
+            )
+
     async def search() -> StepDone:
         async with UnitOfWork(maintenance, current_tenant()) as uow:
             return await vectors(StepRun(uow.session, _job(), Subject(person_id, holder_id), {}, now, keys))
 
     # The sealed person's number and WhatsApp id, each as E.164, international digits and national digits.
-    assert (await search()).evidence == {"searched": "phone_numbers", "forms": 3, "hits": 0}
+    found = {"searched": "phone_numbers", "forms": 3, "hits": 0}
+    assert (await search()).evidence == {**found, "texts_cleared": 1}  # the number redaction missed
+    async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
+        rows = await conn.execute(
+            text("select id, question_redacted from knowledge_gaps where id in (:a, :b)"),
+            {"a": gaps["theirs"], "b": gaps["other"]},
+        )
+        texts = {row.id: row.question_redacted for row in rows}
+    assert texts == {gaps["theirs"]: "[removed]", gaps["other"]: "parking fees?"}
+    assert (await search()).evidence == {**found, "texts_cleared": 0}
 
     async with schema_tx(migrator_engine, settings.db_test_schema, tenant) as conn:
         await conn.execute(text("update patients set phone_ct = '\\x01' where id = :id"), {"id": person_id})

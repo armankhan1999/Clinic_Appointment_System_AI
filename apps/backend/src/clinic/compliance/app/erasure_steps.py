@@ -16,6 +16,8 @@ StepFailedError with a code and ids or counts only. Every runner is idempotent: 
   tenant's active chunks are searched for the subject's numbers: the person's phone (plain, else sealed), the
   account's phone and WhatsApp id. A sealed number that does not open fails the step, so the search never
   runs short; a hit fails it with the chunk ids, for the DPO to retract the document version (E02-S07-AC2).
+  Knowledge gaps and routed questions whose redacted text still holds one of those numbers get "[removed]"
+  in its place (data LLD 5.3, `knowledge_questions`: K, or P).
   Names are not searched: a patient's name often matches a doctor's in the hospital's own documents.
 - recordings: each listed call's recording erased from the object store, every version and copy, then
   checked gone and its key cleared (E02-S07-AC5).
@@ -46,7 +48,7 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 import phonenumbers
-from sqlalchemy import Text, delete, func, literal, or_, select, update
+from sqlalchemy import ColumnElement, Text, delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clinic.assistant.infra.models import AgentRun, EvalCase
@@ -73,7 +75,7 @@ from clinic.compliance.app.erasure_inventory import (
 from clinic.compliance.infra.models import ErasureJob
 from clinic.db.models import HandoffTicket, Patient
 from clinic.integration.infra.models import Connector
-from clinic.knowledge.infra.models import KnowledgeChunk
+from clinic.knowledge.infra.models import KnowledgeChunk, KnowledgeGap, KnowledgeQuestion
 from clinic.patients.app.family import HOLDER_PHONE, PERSON_PHONE
 from clinic.patients.infra.models import AccountHolder
 from clinic.shared.crypto import CipherError, Field, TenantKeys
@@ -81,6 +83,7 @@ from clinic.shared.object_store import ErasableObjectStore, ObjectKey
 from clinic.shared.tenancy import current_tenant
 
 LIVE_CONNECTORS: Final = ("testing", "active", "paused", "error")
+REMOVED_TEXT: Final = "[removed]"  # data LLD 5.3, knowledge_questions
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +213,37 @@ async def vectors(run: StepRun) -> StepDone:
     )
     if hits:
         raise StepFailedError("subject_in_knowledge", {"chunks": [str(each) for each in hits]})
-    return StepDone("done", 0, {"searched": "phone_numbers", "forms": len(numbers), "hits": 0})
+    cleared = await _clear_knowledge_text(run, numbers)
+    return StepDone(
+        "done",
+        cleared,
+        {"searched": "phone_numbers", "forms": len(numbers), "hits": 0, "texts_cleared": cleared},
+    )
+
+
+async def _clear_knowledge_text(run: StepRun, numbers: list[str]) -> int:
+    """Unanswered questions and their routed copies are redacted before they are stored and link to no person;
+    a number of the subject's that redaction missed is replaced, with the rest of that text (data LLD 5.3)."""
+
+    def naming(column: Any) -> ColumnElement[bool]:
+        return or_(*(column.contains(each, autoescape=True) for each in numbers))
+
+    statements = (
+        update(KnowledgeGap)
+        .where(naming(KnowledgeGap.question_redacted))
+        .values(question_redacted=REMOVED_TEXT),
+        update(KnowledgeQuestion)
+        .where(naming(KnowledgeQuestion.question_redacted))
+        .values(question_redacted=REMOVED_TEXT),
+        update(KnowledgeQuestion)
+        .where(naming(KnowledgeQuestion.answer_redacted))
+        .values(answer_redacted=REMOVED_TEXT),
+    )
+    cleared = 0
+    for statement in statements:
+        result: Any = await run.session.execute(statement)
+        cleared += int(result.rowcount)
+    return cleared
 
 
 async def transcripts(run: StepRun) -> StepDone:

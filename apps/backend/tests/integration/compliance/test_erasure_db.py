@@ -149,7 +149,31 @@ async def _seed(
         ),
         {"t": tenant, "run": run, "staff": staff},
     )
-    return {"person": person, "holder": holder, "chat": chat, "call": call}
+    abdm = {"checked": uuid.uuid7(), "lookup": uuid.uuid7()}
+    for exchange in abdm.values():
+        await conn.execute(
+            text(
+                "insert into abdm_transactions (tenant_id, id, kind, patient_id, account_holder_id, "
+                "request_id, gateway_txn_id, status) values (:t, :id, 'abha_verify_otp', :p, :h, :r, :g, "
+                "'succeeded')"
+            ),
+            {
+                "t": tenant,
+                "id": exchange,
+                "p": person,
+                "h": holder,
+                "r": uuid.uuid7(),
+                "g": f"gw-{exchange.hex}",
+            },
+        )
+    await conn.execute(
+        text(
+            "insert into identity_verifications (tenant_id, patient_id, account_holder_id, method, outcome, "
+            "abdm_transaction_id) values (:t, :p, :h, 'abha_otp', 'passed', :x)"
+        ),
+        {"t": tenant, "p": person, "h": holder, "x": abdm["checked"]},
+    )
+    return {"person": person, "holder": holder, "chat": chat, "call": call, **abdm}
 
 
 VISIT = (
@@ -319,6 +343,28 @@ async def test_ac1_the_persons_own_copies_keep_no_identity(
     assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
 
 
+async def test_ac1_abdm_exchanges_go_unless_an_identity_check_points_at_them(
+    settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
+) -> None:
+    """The exchange an identity check (evidence) points at stays, without the gateway's reference."""
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
+        staff = await _staff(conn, TENANT_1_ID)
+        seeded = await _seed(conn, TENANT_1_ID, "+919800500009", staff)
+    subject = Subject(seeded["person"], seeded["holder"])
+
+    erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
+
+    assert erased.counts["abdm_transactions"] == 2  # one deleted, one cleared
+    async with schema_tx(migrator_engine, settings.db_test_schema, TENANT_1_ID) as conn:
+        rows = await conn.execute(
+            text("select id, gateway_txn_id from abdm_transactions where id in (:a, :b)"),
+            {"a": seeded["checked"], "b": seeded["lookup"]},
+        )
+        left = {row.id: row.gateway_txn_id for row in rows}
+    assert left == {seeded["checked"]: None}
+    assert await _left(maintenance, TENANT_1_ID, subject, retained=False) == {}
+
+
 async def test_ac3_a_held_subject_is_left_untouched(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
 ) -> None:
@@ -367,7 +413,8 @@ async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
     settings: Settings, clean_db: None, migrator_engine: AsyncEngine, maintenance: DbRouter
 ) -> None:
     """Patient A's chat runs through holder B; B is covered by the hold on C, another patient B looks after.
-    Erasing A alone leaves the chat, its messages and the A-B link, and lists them; A's own rows go."""
+    Erasing A alone leaves the chat, its messages, the A-B link and the ABDM exchanges B made for A, and lists
+    them; A's own rows go."""
     schema = settings.db_test_schema
     async with schema_tx(migrator_engine, schema, TENANT_1_ID) as conn:
         staff = await _staff(conn, TENANT_1_ID)
@@ -388,7 +435,13 @@ async def test_ac3_rows_shared_with_a_held_holder_are_kept_and_listed(
     erased = await _erase(maintenance, TENANT_1_ID, subject, staff)
 
     assert erased.held_by == ()  # A is not held; only what A shares with B is
-    assert erased.kept_for_holds == {"conversations": 1, "messages": 2, "family_links": 1, "appointments": 1}
+    assert erased.kept_for_holds == {
+        "conversations": 1,
+        "messages": 2,
+        "family_links": 1,
+        "appointments": 1,
+        "abdm_transactions": 2,
+    }
     assert erased.counts["appointments_cancelled"] == 1
     assert erased.counts.get("messages", 0) == 0
     assert erased.counts["person_identifiers"] == 2
