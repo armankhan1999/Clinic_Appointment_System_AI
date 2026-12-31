@@ -35,6 +35,7 @@ from clinic.db.models import (
     Reminder,
     StaffUser,
 )
+from clinic.identity.infra.models import Membership
 from clinic.patients.infra.models import FamilyLink
 from clinic.scheduling.infra.models import DoctorDelay, QueueToken
 from clinic.shared.db import tenant_session
@@ -113,6 +114,7 @@ async def _delete_staff(session: AsyncSession, username: str) -> bool:
     user = await session.scalar(select(StaffUser).where(StaffUser.username == username).with_for_update())
     if user is None:
         return False
+    await session.execute(delete(Membership).where(Membership.staff_user_id == user.id))  # its role grants
     await session.execute(delete(StaffUser).where(StaffUser.id == user.id))  # sessions cascade
     return True
 
