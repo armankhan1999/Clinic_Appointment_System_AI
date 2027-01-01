@@ -4977,8 +4977,8 @@
   "P3-S08-T03": {
    "status": "review",
    "date": "01 Jan 2027",
-   "commit": "c19d902",
-   "note": "Built and pushed (7f9cc5c API + p015, c19d902 console screens + create_operator.py); unit, e2e (stubbed API) pass. Waiting: owner installs pg_trgm (p014), applies p014+p015, API restart, then live browser pass and the integration suite."
+   "commit": "3bf9d2e",
+   "note": "API 7f9cc5c, console c19d902, fix 3bf9d2e (unit suites for the ops mount, redaction, approved grants in /auth/me). Waiting: pg_trgm for p014, p014+p015 on dev, API restart, operator account; then live browser pass and the integration suite."
   },
   "E20-S09-T02": {
    "status": "done",
@@ -5291,6 +5291,12 @@
    "date": "01 Jan 2027",
    "commit": "45146ba",
    "note": "CTL-03 F15 gate and CTL-15 tenant B 404 covered by set l tests; CTL-57 audit hashes only; SVG refused (415) and letterhead not served until scanner (CTL-55, CTL-22); no sibling write paths"
+  },
+  "E14-S05-T02": {
+   "status": "done",
+   "date": "01 Jan 2027",
+   "commit": "7c6921e",
+   "note": "rules-v1 scorer (scheduling/domain/no_show_rules.py): 0-100, tenant bands, reasons in en and hi; AC1 example scores 65 High; points Proposed until the first model card."
   }
  },
  "log": [
@@ -10480,6 +10486,24 @@
    "status": "review",
    "commit": "c19d902",
    "note": "Built and pushed (7f9cc5c API + p015, c19d902 console screens + create_operator.py); unit, e2e (stubbed API) pass. Waiting: owner installs pg_trgm (p014), applies p014+p015, API restart, then live browser pass and the integration suite."
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "E14-S05-T02"
+   ],
+   "status": "done",
+   "commit": "7c6921e",
+   "note": "rules-v1 scorer (scheduling/domain/no_show_rules.py): 0-100, tenant bands, reasons in en and hi; AC1 example scores 65 High; points Proposed until the first model card."
+  },
+  {
+   "date": "01 Jan 2027",
+   "tasks": [
+    "P3-S08-T03"
+   ],
+   "status": "review",
+   "commit": "3bf9d2e",
+   "note": "API 7f9cc5c, console c19d902, fix 3bf9d2e (unit suites for the ops mount, redaction, approved grants in /auth/me). Waiting: pg_trgm for p014, p014+p015 on dev, API restart, operator account; then live browser pass and the integration suite."
   }
  ]
 }
