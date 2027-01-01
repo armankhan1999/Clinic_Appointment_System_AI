@@ -227,7 +227,9 @@ class SqlOperatorSignIn:
             select(_grants.c.id, _grants.c.tenant_id, _grants.c.scope, _grants.c.expires_at)
             .where(
                 _grants.c.operator_id == operator_id,
-                _grants.c.status == "active",
+                # approve_operator_access (p002) starts a grant at approval; p002's guard also allows a
+                # later "active" state, so both count while the end time is ahead.
+                _grants.c.status.in_(("approved", "active")),
                 _grants.c.expires_at > func.now(),
             )
             .order_by(_grants.c.expires_at, _grants.c.id)

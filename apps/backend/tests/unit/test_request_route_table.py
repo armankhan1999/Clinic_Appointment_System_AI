@@ -49,6 +49,9 @@ NOT_STRICT_ROUTES: dict[str, str] = {
     "api /api/patient/v1/openapi.json": _DOCS,
     "api /api/patient/v1/docs": _DOCS,
     "api /api/patient/v1/docs/oauth2-redirect": _DOCS,
+    "api /api/ops/v1/openapi.json": _DOCS,
+    "api /api/ops/v1/docs": _DOCS,
+    "api /api/ops/v1/docs/oauth2-redirect": _DOCS,
     "api /api/patient/v1/csp-reports": (
         "browser payload: the CSP and Reporting API standards define the body, and browsers add members; "
         "tests/unit/test_csp_reports.py covers what it accepts"
@@ -432,13 +435,26 @@ PATIENT_PATHS = {
 }
 
 
+# The operations API's sign-in (backend LLD 7.5, P3-S08-T03), mounted at /api/ops/v1.
+OPS_ENDPOINTS = {
+    "POST /auth/login",
+    "POST /auth/login/resend",
+    "POST /auth/login/verify",
+    "POST /auth/logout",
+    "GET /auth/me",
+}
+
+
 def test_the_walk_sees_all_35_phase1_endpoints_the_new_ones_and_the_mounted_patient_api() -> None:
     strict = [(p, c) for p, c in _routes(all_apps()["api"]) if isinstance(c.original_route, StrictRoute)]
     staff = {f"{m} {path}" for path, c in strict if path.startswith("/api/v1/") for m in c.methods or ()}
     assert staff >= PHASE2_ENDPOINTS
     assert len(staff - PHASE2_ENDPOINTS) == 35  # backend LLD 7.8
-    patient = {path for path, _ in strict if not path.startswith("/api/v1/")}
+    patient = {path for path, _ in strict if path.startswith("/api/patient/v1/")}
     assert patient == {f"/api/patient/v1{path}" for path in PATIENT_PATHS}
+    ops = {f"{m} {path}" for path, c in strict if path.startswith("/api/ops/v1/") for m in c.methods or ()}
+    assert ops == {f"{m} /api/ops/v1{path}" for m, path in (e.split(" ") for e in OPS_ENDPOINTS)}
+    assert all(path.startswith(("/api/v1/", "/api/patient/v1/", "/api/ops/v1/")) for path, _ in strict)
 
 
 async def test_every_endpoint_rejects_an_unknown_query_parameter_and_an_unknown_body_field() -> None:

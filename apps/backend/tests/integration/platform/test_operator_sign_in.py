@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from clinic.config import DbTarget, SchemaSet, Settings
 from clinic.db.session import make_engine
 from clinic.identity.domain.operator_sign_in import code_hash, lock_key, token_hash
+from clinic.identity.infra.operator_sign_in import SqlOperatorSignIn
 from clinic.shared.passwords import hash_password
 
 from ...revisions import platform_revision
@@ -59,16 +60,22 @@ async def owner(
 
 
 @pytest.fixture
-async def ops(settings: Settings, platform_migrated: None) -> AsyncIterator[AsyncConnection]:
-    """clinic_test_platform_ops, each statement its own transaction."""
+async def ops_engine(settings: Settings, platform_migrated: None) -> AsyncIterator[AsyncEngine]:
+    """clinic_test_platform_ops on the test platform schema."""
     targets = DbTarget.operator_roles(settings, "test")
     assert targets is not None, "set DB_TEST_OPS_SIGNIN_PASSWORD and DB_TEST_PLATFORM_OPS_PASSWORD"
     engine = make_engine(targets[1], settings, null_pool=True)
     try:
-        async with on_schema(engine, settings.db_test_platform_schema, autocommit=True) as conn:
-            yield conn
+        yield engine
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def ops(settings: Settings, ops_engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    """clinic_test_platform_ops, each statement its own transaction."""
+    async with on_schema(ops_engine, settings.db_test_platform_schema, autocommit=True) as conn:
+        yield conn
 
 
 async def add_operator(owner: AsyncConnection, email: str, password: str) -> uuid.UUID:
@@ -236,10 +243,10 @@ async def test_a_code_opens_one_session_with_its_mfa_time_and_the_sign_in_is_aud
 
 
 async def test_an_operator_cannot_approve_their_own_request_as_the_second_operator(
-    owner: AsyncConnection, ops: AsyncConnection
+    settings: Settings, owner: AsyncConnection, ops: AsyncConnection, ops_engine: AsyncEngine
 ) -> None:
     tenant_id = await add_tenant(owner, await add_cluster(owner), "sunrise-hospitals", status="active")
-    await add_operator(owner, "ops-a@slotsense.test", "a long test password 3")
+    requester = await add_operator(owner, "ops-a@slotsense.test", "a long test password 3")
     await add_operator(owner, "ops-b@slotsense.test", "a long test password 4")
     first, second = (
         await signed_in(owner, "ops-a@slotsense.test"),
@@ -256,6 +263,10 @@ async def test_an_operator_cannot_approve_their_own_request_as_the_second_operat
     approve = "select approve_operator_access(:session, :grant, interval '1 hour')"
     assert await refused(ops, approve, {"session": first, "grant": grant_id}) == "42501"
     assert await ops.scalar(text(approve), {"session": second, "grant": grant_id}) == grant_id
+    # GET /auth/me lists the approved grant; active_grants reads through the ops pool only.
+    store = SqlOperatorSignIn(ops_engine, ops_engine, settings.db_test_platform_schema)
+    [grant] = await store.active_grants(requester)
+    assert (grant.grant_id, grant.tenant_id, grant.scope) == (grant_id, tenant_id, "read_only")
 
 
 async def test_five_failures_lock_an_email_whether_or_not_it_is_an_operator(owner: AsyncConnection) -> None:

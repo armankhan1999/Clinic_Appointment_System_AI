@@ -17,6 +17,7 @@ from starlette.requests import ClientDisconnect
 from starlette.routing import Mount
 
 from clinic.api.app import SECURITY_HEADERS, create_app
+from clinic.api.patient_app import PATIENT_API_PATH
 from clinic.platform.app.patient_site import PatientSites
 from clinic.platform.domain.patient_site import HostedTenant, PublicProfile
 from clinic.shared.observability import configure_logging
@@ -70,7 +71,7 @@ def no_database() -> AsyncSession:
 
 
 def patient_app(app: FastAPI) -> FastAPI:
-    [mount] = [route for route in app.routes if isinstance(route, Mount)]
+    [mount] = [route for route in app.routes if isinstance(route, Mount) and route.path == PATIENT_API_PATH]
     return cast(FastAPI, mount.app)
 
 

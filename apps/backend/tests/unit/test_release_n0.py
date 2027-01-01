@@ -561,11 +561,15 @@ DIRECT_DATABASE_USE = re.compile(
 # fingerprint and the rollback proof read every tenant's rows and the catalog as the table owner (data LLD
 # 4.8, steps M3 and M6; 4.3). The channel lookup runs before the tenant is known: it calls the definer
 # function platform.resolve_channel_route and inserts into unrouted_webhooks, nothing else (P2-S03-T02).
+# Operators belong to no tenant: their sign-in and sessions run on the platform schema through the sign-in
+# and ops roles' definer functions (D-71, platform revision p015), and the owner creates an operator.
 NOT_TENANT_PATHS = {
     "scripts/lint_platform_schema.py",
     "scripts/db_move.py",
     "scripts/rollback_proof.py",
+    "scripts/create_operator.py",
     "src/clinic/channels/infra/routing.py",
+    "src/clinic/identity/infra/operator_sign_in.py",
 }
 
 
